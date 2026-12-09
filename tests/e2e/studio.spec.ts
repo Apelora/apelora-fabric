@@ -935,6 +935,47 @@ test.describe("zones and shapes", () => {
     await expect(page.getByTestId("shape-kind").locator("[data-kind=triangle]")).toHaveAttribute("aria-checked", "true");
   });
 
+  test("a selected zone resizes from its corner handles; its border still moves it; each step is one undo", async ({ page }) => {
+    await open(page);
+    await page.getByTestId("shapes-button").click();
+    await page.getByTestId("add-shape-rect").click();
+    const before = (await shapes(page))[0]!;
+    const zoom = (await viewport(page)).zoom;
+    const zone = `.react-flow__node[data-id="${before.id}"]`;
+    // Drag from a point after checking what is on top there (the zone sits behind the modules).
+    const dragFrom = async (p: { x: number; y: number }, onTop: string, dx: number, dy: number) => {
+      expect(await page.evaluate(({ x, y, sel }) => !!document.elementFromPoint(x, y)?.closest(sel), { ...p, sel: onTop }), `${onTop} is on top`).toBe(true);
+      await page.mouse.move(p.x, p.y);
+      await page.mouse.down();
+      await page.mouse.move(p.x + dx / 2, p.y + dy / 2, { steps: 5 });
+      await page.mouse.move(p.x + dx, p.y + dy, { steps: 5 });
+      await page.mouse.up();
+    };
+    const br = `${zone} .react-flow__resize-control.handle.bottom.right`;
+    await dragFrom(await center(page.locator(br)), br, 80, 50);
+    const after = (await shapes(page))[0]!;
+    expect(after.width).toBeCloseTo(before.width + 80 / zoom, -1);
+    expect(after.height).toBeCloseTo(before.height + 50 / zoom, -1);
+    expect([after.x, after.y]).toEqual([before.x, before.y]);
+    // the bottom-left handle moves the origin too and keeps the right edge in place
+    const bl = `${zone} .react-flow__resize-control.handle.bottom.left`;
+    await dragFrom(await center(page.locator(bl)), bl, -40, 30);
+    const grown = (await shapes(page))[0]!;
+    expect(grown.x).toBeCloseTo(after.x - 40 / zoom, -1);
+    expect(grown.x + grown.width).toBeCloseTo(after.x + after.width, 0);
+    expect(grown.height).toBeCloseTo(after.height + 30 / zoom, -1);
+    expect(grown.y).toBe(after.y);
+    // the border between the handles still drags the zone rather than resizing it
+    const box = await shapeBox(page, before.id);
+    await dragFrom({ x: box.x + box.width / 2, y: box.y + box.height - 1 }, zone, 30, 20);
+    const moved = (await shapes(page))[0]!;
+    expect([moved.width, moved.height]).toEqual([grown.width, grown.height]);
+    expect(moved.x).toBeGreaterThan(grown.x);
+    for (let i = 0; i < 3; i++) await page.getByTestId("undo").click();
+    const undone = (await shapes(page))[0]!;
+    expect([undone.width, undone.height, undone.x, undone.y]).toEqual([before.width, before.height, before.x, before.y]);
+  });
+
   test("wrap a selection in a zone: sits behind modules, wraps them, opens the label editor; cables stay clickable", async ({ page }) => {
     await open(page);
     await wrapWebTier(page, "rounded");

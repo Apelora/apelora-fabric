@@ -209,6 +209,8 @@ body[data-menu="open"] .apl-port-tip { display: none; }
 .react-flow__node-shape { padding: 0; border: 0; background: none; pointer-events: none !important; }
 .apl-shape { position: relative; pointer-events: none; }
 .apl-shape .apl-shape-hit { pointer-events: stroke; cursor: grab; }
+/* The resize handles of a selected zone take the pointer too (the border lines between them still move the zone). */
+.apl-shape .react-flow__resize-control.handle { pointer-events: all; }
 .apl-shape[data-locked="true"] .apl-shape-hit { cursor: default; }
 .apl-shape-label {
   position: absolute; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; font-weight: 600;
