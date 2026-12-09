@@ -47,6 +47,15 @@ incus() { vm sudo incus "$@"; }
 [ -n "$addr" ] && [ -n "$cluster_addr" ] || { echo "no address for the Incus API" >&2; exit 1; }
 
 if ! incus cluster list >/dev/null 2>&1; then
+  # A member that was ever clustered has cluster.crt. Its cluster may just not answer yet (the
+  # other members still stopped or booting, or a member's user-v2 address changed): initialising
+  # it again would start a second cluster on top of the first.
+  if vm sudo test -e /var/lib/incus/cluster.crt; then
+    echo "Incus on $VM is clustered but its cluster does not answer. Start every member VM, check each" >&2
+    echo "one's eth0 address, then run this again; see 'A restarted lab does not come back' in" >&2
+    echo "docs/development/TEST-CLUSTER.md." >&2
+    exit 1
+  fi
   echo "initialising Incus as a one-member cluster (API on $addr, cluster traffic on $cluster_addr)"
   vm sudo incus admin init --preseed <<EOF
 config:
