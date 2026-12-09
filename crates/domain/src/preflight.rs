@@ -9,6 +9,20 @@ use crate::{ClusterMember, Network, Project, ServerInfo, StoragePool};
 
 /// Oldest Incus major version Apelora supports (the 7.0 long-term series and every 7.x since).
 pub const MIN_INCUS_MAJOR: u32 = 7;
+/// Oldest Incus release, as (major, minor), with no published security advisory open against it.
+/// Older releases still work but get a warning. 7.7.0 (2026-11-27) fixes 30 advisories that
+/// affect every earlier release, the 7.0 long-term series included; raise this with the pin when
+/// a newer release fixes more, and make it per series if the long-term series gets the fixes.
+pub const MIN_INCUS_WITHOUT_ADVISORIES: (u32, u32) = (7, 7);
+
+/// The detail of an `incus-version` warning for a release older than
+/// [`MIN_INCUS_WITHOUT_ADVISORIES`].
+pub(crate) fn advisories_detail(v: &str) -> String {
+    let (major, minor) = MIN_INCUS_WITHOUT_ADVISORIES;
+    format!(
+        "Incus {v} has published security advisories that {major}.{minor}.0 fixes; upgrade the Incus packages on every member"
+    )
+}
 /// Oldest kernel Apelora supports, as (major, minor).
 pub const MIN_KERNEL: (u32, u32) = (6, 12);
 /// API extensions instance lifecycle relies on.
@@ -88,8 +102,11 @@ pub fn evaluate(o: &Observed<'_>) -> Vec<Check> {
                 NotChecked,
                 "the server did not report its version",
             ),
-            Some((v, Some((major, _)))) if major >= MIN_INCUS_MAJOR => {
+            Some((v, Some(mm))) if mm >= MIN_INCUS_WITHOUT_ADVISORIES => {
                 check("incus-version", "Incus version", Pass, format!("Incus {v}"))
+            }
+            Some((v, Some((major, _)))) if major >= MIN_INCUS_MAJOR => {
+                check("incus-version", "Incus version", Warn, advisories_detail(v))
             }
             Some((v, _)) => check(
                 "incus-version",
@@ -337,7 +354,7 @@ mod tests {
     #[test]
     fn a_ready_cluster_passes_and_unmeasured_checks_say_so() {
         let s = server(
-            Some("7.0.2"),
+            Some("7.7.0"),
             Some("6.12.48-1-amd64"),
             &["instance_create_start", "operation_wait", "instance_oci"],
         );
@@ -441,6 +458,42 @@ mod tests {
                 .any(|c| c.id == "api-extensions" && c.detail.contains("instance_create_start"))
         );
         assert_eq!(overall(&checks), Fail);
+    }
+
+    #[test]
+    fn a_release_with_published_security_advisories_is_a_warning() {
+        use CheckStatus::*;
+        for (v, want) in [
+            ("7.0.2", Warn),
+            ("7.6", Warn),
+            ("7.7", Pass),
+            ("7.7.1", Pass),
+            ("7.10", Pass),
+            ("8.0", Pass),
+        ] {
+            let s = server(Some(v), None, &[]);
+            let checks = evaluate(&Observed {
+                server: &s,
+                members: &[],
+                projects: &[],
+                pools: &[],
+                networks: &[],
+                deploy_projects: &[],
+                volume_pool: None,
+            });
+            let c = checks
+                .iter()
+                .find(|c| c.id == "incus-version")
+                .expect("incus-version");
+            assert_eq!(c.status, want, "{v}");
+            if want == Warn {
+                assert!(
+                    c.detail.contains("security advisories") && c.detail.contains("7.7"),
+                    "{}",
+                    c.detail
+                );
+            }
+        }
     }
 
     #[test]

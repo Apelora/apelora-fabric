@@ -17,6 +17,8 @@ Run the commands as root (or with `sudo`) on the server named in each step. Valu
 
 Install the release that `upstream.lock.yaml` pins, and the same release on every server. Apelora is tested on the newest Incus release; a weekly check opens a pull request when upstream publishes another, and the pin moves after it has been tested. The `stable` channel offers only its newest release, so a server installed a few days after upstream publishes may be one release ahead of the pin: that works, and the Servers page says it is newer than the tested one. Once installed, hold the packages (step 1) so that an unattended `apt upgrade` never moves a server alone; upgrade all servers together with the [upgrade assistant](../runbooks/incus-rolling-upgrade.md). Staying on the 7.0 long-term series (channel `lts-7.0`) also works, because Apelora needs only the API extensions its preflight checks; that series was last tested on 7.0.2 (28 October 2026) and later Apelora versions are tested on the pinned release only. The reasoning is in [upstream Incus](../development/UPSTREAM-INCUS.md).
 
+Held packages also hold back security fixes. Incus 7.7.0 (27 November 2026) fixes 30 published security advisories that affect every earlier release, the 7.0 long-term series included, ten of them critical, several of them reachable by the restricted project and identity Apelora deploys with. Preflight and the checks for a joining server warn on any release before 7.7: upgrade all servers together with the [upgrade assistant](../runbooks/incus-rolling-upgrade.md).
+
 ## 1. Install Incus on every server
 
 There are two ways. Both end with `incus --version` printing the pinned release or a newer one.

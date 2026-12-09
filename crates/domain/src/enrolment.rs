@@ -8,7 +8,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::preflight::{Check, CheckStatus, MIN_INCUS_MAJOR, MIN_KERNEL, check, major_minor};
+use crate::preflight::{
+    Check, CheckStatus, MIN_INCUS_MAJOR, MIN_INCUS_WITHOUT_ADVISORIES, MIN_KERNEL,
+    advisories_detail, check, major_minor,
+};
 use crate::{ClusterMember, Network, ServerInfo, StoragePool};
 
 /// `scheduler.instance` value that keeps a member out of automatic placement.
@@ -197,6 +200,9 @@ pub fn admission_checks(i: &AdmissionInput<'_>) -> Vec<Check> {
                 i.cluster_version.unwrap_or_default()
             ),
         ),
+        Some((v, Some(mm))) if mm < MIN_INCUS_WITHOUT_ADVISORIES => {
+            check("incus-version", "Incus version", Warn, advisories_detail(v))
+        }
         Some((v, _)) => check("incus-version", "Incus version", Pass, v),
     });
 
@@ -495,6 +501,24 @@ mod tests {
         assert!(admissible(&checks), "{checks:#?}");
         assert_eq!(status_of(&checks, "ovn-chassis"), CheckStatus::NotChecked);
         assert_eq!(status_of(&checks, "architecture"), CheckStatus::Pass);
+    }
+
+    #[test]
+    fn a_member_on_a_release_with_published_security_advisories_is_admitted_with_a_warning() {
+        let m = member("m4", HELD, "aarch64");
+        let others = [member("m1", "all", "aarch64"), m.clone()];
+        for (v, want) in [("7.6", CheckStatus::Warn), ("7.7", CheckStatus::Pass)] {
+            let checks = admission_checks(&AdmissionInput {
+                member: &m,
+                server: &server(v, "6.12.111+deb13-cloud-arm64"),
+                cluster_version: Some(v),
+                others: &others,
+                pools: &[pool(&["m1", "m4"])],
+                networks: &[net("incusbr0", "bridge", &["m1", "m4"])],
+            });
+            assert!(admissible(&checks), "{v}: {checks:#?}");
+            assert_eq!(status_of(&checks, "incus-version"), want, "{v}");
+        }
     }
 
     #[test]
