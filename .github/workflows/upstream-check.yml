@@ -39,16 +39,20 @@ jobs:
           PINNED: ${{ steps.check.outputs.pinned }}
         run: |
           branch="upstream/incus-${TAG}"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-            echo "Branch $branch already exists; an update PR is open or was closed. Nothing to do."
+          # The branch alone proves nothing: on 2026-11-30 it was pushed but the pull request was
+          # refused, and every later run took the branch for an open or closed pull request.
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A pull request for $branch exists (open or closed). Nothing to do."
             exit 0
           fi
           bash scripts/upstream/prepare-update.sh "$TAG" | tee /tmp/summary.txt
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git commit -am "Upstream: Incus ${PINNED} -> ${TAG}"
-          git push origin "$branch"
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$branch"
+            git commit -am "Upstream: Incus ${PINNED} -> ${TAG}"
+            git push origin "$branch"
+          fi
           cat > /tmp/body.md <<EOF
           Upstream Incus published **${TAG}** (currently pinned: **${PINNED}**).
 
@@ -62,7 +66,10 @@ jobs:
 
           Opened automatically by the upstream-check workflow. No production system is upgraded by this PR.
           EOF
-          gh pr create --base main --head "$branch" --title "Upstream: Incus ${PINNED} -> ${TAG}" --body-file /tmp/body.md
+          if ! gh pr create --base main --head "$branch" --title "Upstream: Incus ${PINNED} -> ${TAG}" --body-file /tmp/body.md; then
+            echo "::error::Incus ${TAG} is out (pinned ${PINNED}) and branch ${branch} is pushed, but the pull request could not be opened. If GitHub says Actions may not create pull requests, allow it (Settings → Actions → General → Workflow permissions) or open it by hand: gh pr create --head ${branch}. This job fails every week until a pull request for the branch exists."
+            exit 1
+          fi
 
       - name: Report the newest release upstream (informational)
         run: echo "Newest Incus release upstream is ${{ steps.check.outputs.newest_feature }}; pinned ${{ steps.check.outputs.pinned }}."
