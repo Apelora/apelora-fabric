@@ -722,6 +722,17 @@ test.describe("selection and pan tools", () => {
     expect((await viewport(page)).x).toBeGreaterThan(panned.x + 20);
     await expect(page.getByTestId("selection-info")).toHaveCount(0);
   });
+
+  test("tool cursors: an arrow over empty canvas with the select tool, a hand with the pan tool", async ({ page }) => {
+    await open(page);
+    // React Flow draws the pane's cursor on a ::before layer that covers the pane, so check what the pointer actually shows.
+    const cursor = () => page.locator(".react-flow__pane").evaluate((el) => getComputedStyle(el, "::before").cursor);
+    expect(await cursor()).toBe("default");
+    await page.getByTestId("tool-pan").click();
+    expect(await cursor()).toBe("grab");
+    await page.getByTestId("tool-select").click();
+    expect(await cursor()).toBe("default");
+  });
 });
 
 test.describe("properties window", () => {
@@ -1140,6 +1151,18 @@ test.describe("responsive and themes", () => {
     const light = await node(page, "nginx-01").getByTestId("node-logo").evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(light).toBe("rgba(0, 0, 0, 0)");
   });
+
+  test("the canvas follows the Studio theme, not the system colour scheme", async ({ page }) => {
+    // React Flow 13 follows the system scheme unless told otherwise; its dark default background would cover the canvas colour.
+    await page.emulateMedia({ colorScheme: "dark" });
+    await open(page);
+    for (const theme of ["light", "winter", "night"]) {
+      await page.locator("select[aria-label=Theme]").selectOption(theme);
+      const layers = await page.locator(".react-flow__background").evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+      expect(layers.length, theme).toBeGreaterThan(0);
+      for (const bg of layers) expect(bg, theme).toBe("rgba(0, 0, 0, 0)");
+    }
+  });
 });
 
 test.describe("transitions", () => {
@@ -1203,6 +1226,15 @@ test.describe("cables and plugs", () => {
     await page.keyboard.press("Delete");
     await expect(page.getByTestId("plug-head")).toHaveCount(7);
     await expect(handle(page, "gateway-01", "lan").getByTestId("plug-head")).toHaveCount(0);
+  });
+
+  test("a selected cable stays behind the modules, like an unselected one", async ({ page }) => {
+    await open(page);
+    const layer = page.locator(".react-flow__edges > svg").filter({ has: page.locator('.react-flow__edge[data-id="conn-01"]') });
+    await expect(layer).toHaveCSS("z-index", "0");
+    await page.evaluate(() => (window as unknown as { __studio: { getState: () => { setSelection: (s: unknown) => void } } }).__studio.getState().setSelection({ nodes: [], edges: ["conn-01"] }));
+    await expect(page.locator('.react-flow__edge[data-id="conn-01"]')).toHaveClass(/selected/);
+    await expect(layer).toHaveCSS("z-index", "0");
   });
 
   test("a multi-link port takes several cables and shows ×N; a single-link port refuses a second cable", async ({ page }) => {

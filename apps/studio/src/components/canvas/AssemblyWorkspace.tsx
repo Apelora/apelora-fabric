@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  Background, BackgroundVariant, ConnectionMode, MiniMap, ReactFlow, SelectionMode, ViewportPortal, useReactFlow, useStore as useRFStore,
-  type Connection, type Edge, type NodeChange, type EdgeChange, type OnConnectEnd, type OnConnectStart,
+  Background, BackgroundVariant, ConnectionMode, MiniMap, ReactFlow, SelectionMode, ViewportPortal, useReactFlow, useViewportStore,
+  type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd, type OnConnectStart,
 } from "@xyflow/react";
 import { logoUrl, lookupClass } from "@apelora/module-catalog";
 import { DENSITY_SIZE, alignmentGuides, cableColorOf, effectiveSize, explainConnection, minHeightForPorts, portOf, tagNet, type Diagnostic, type ApplicationAssembly, type Endpoint } from "@apelora/assembly-model";
@@ -181,7 +181,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assembly.spec, assembly.editor.cables, diagnostics, selection.edges, showLabels, routing]);
 
-  const onNodesChange = useCallback((changes: NodeChange<AnyFlowNode>[]) => {
+  const onNodesChange = useCallback((changes: NodeChangeset<AnyFlowNode>) => {
     const s = api.getState();
     const moves = new Map<string, { x: number; y: number }>();
     const shapeMoves = new Map<string, { x: number; y: number }>();
@@ -204,7 +204,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
         } else moves.set(ch.id, ch.position);
       } else if (ch.type === "dimensions" && ch.dimensions && (ch.resizing || ch.setAttributes)) {
         if (isShape) {
-          const pos = changes.find((c) => c.type === "position" && c.id === ch.id);
+          const pos = changes.getForNode(ch.id).find((c) => c.type === "position");
           s.resizeShapeTransient(ch.id, { width: ch.dimensions.width, height: ch.dimensions.height, ...(pos && pos.type === "position" && pos.position ? { x: pos.position.x, y: pos.position.y } : {}) });
         }
         else s.resizeTransient(ch.id, ch.dimensions);
@@ -226,7 +226,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
     if (selChanged) s.setSelection({ nodes: selNodes, shapes: selShapes });
   }, [api]);
 
-  const onEdgesChange = useCallback((changes: EdgeChange<CableFlowEdge>[]) => {
+  const onEdgesChange = useCallback((changes: EdgeChangeset<CableFlowEdge>) => {
     let sel = api.getState().selection.edges;
     let changed = false;
     for (const ch of changes) {
@@ -276,7 +276,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
     api.getState().addFromCatalog(classId, { x: p.x - size.width / 2, y: p.y - size.height / 2 });
   }, [api, screenToFlowPosition]);
 
-  const zoom = useRFStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
 
   return (
     <section ref={frameRef} data-labels={showLabels ? "on" : "off"} data-tool={tool} data-cable={cableStyle} data-category={showCategory ? "on" : "off"} className="apl-canvas-frame flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Assembly canvas" data-testid="canvas-frame">
@@ -306,6 +306,10 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
           connectionMode={ConnectionMode.Loose}
           deleteKeyCode={["Backspace", "Delete"]}
           elevateNodesOnSelect={false}
+          // A selected cable stays behind the modules (React Flow 13 raises it above them by default).
+          elevateEdgesOnSelect={false}
+          // Our daisyUI themes colour the canvas; React Flow's own defaults stay light whatever the system scheme is.
+          forceColorMode="light"
           disableKeyboardA11y
           selectionOnDrag={tool === "select"}
           panOnDrag={tool === "pan" ? true : [1]}

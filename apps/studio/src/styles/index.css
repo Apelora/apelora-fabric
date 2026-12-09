@@ -71,9 +71,10 @@ body { overflow: hidden; }
 .apl-canvas-frame .react-flow__attribution { display: none; }
 
 /* ---- tools ---- */
-.apl-canvas-frame[data-tool="pan"] .react-flow__pane { cursor: grab; }
-.apl-canvas-frame[data-tool="pan"] .react-flow__pane.dragging { cursor: grabbing; }
-.apl-canvas-frame[data-tool="select"] .react-flow__pane { cursor: default; }
+/* React Flow puts the pane's cursor on a ::before layer that covers the pane, so set both. */
+.apl-canvas-frame[data-tool="pan"] .react-flow__pane, .apl-canvas-frame[data-tool="pan"] .react-flow__pane::before { cursor: grab; }
+.apl-canvas-frame[data-tool="pan"] .react-flow__pane.dragging, .apl-canvas-frame[data-tool="pan"] .react-flow__pane.dragging::before { cursor: grabbing; }
+.apl-canvas-frame[data-tool="select"] .react-flow__pane, .apl-canvas-frame[data-tool="select"] .react-flow__pane::before { cursor: default; }
 .react-flow__selection { background: color-mix(in oklab, var(--color-base-content) 6%, transparent); border: 1px solid color-mix(in oklab, var(--color-base-content) 45%, transparent); border-radius: 3px; }
 .react-flow__nodesselection-rect { border: 1px dashed color-mix(in oklab, var(--color-base-content) 45%, transparent); border-radius: 4px; background: transparent; }
 
