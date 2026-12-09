@@ -11,6 +11,7 @@
 # PostgreSQL (infra/dev/compose.yaml) and jq. Mutates only the test cluster.
 #   bash scripts/test-cluster/demo.sh            # log in a new temporary directory
 #   DEMO_SETTLE_SECS=300 bash scripts/test-cluster/demo.sh   # watch the restored member longer (issue #51)
+#   DEMO_STOP_AFTER=publish bash scripts/test-cluster/demo.sh   # only up to the publishing check
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -43,6 +44,9 @@ wait_job() {
 probe() {   # 8 requests to the service address from the client; prints the answering pages
   echo "incus exec $APP-client-01 --project apelora -- bash -c 'out=\"\"; for i in \$(seq 1 8); do r=\$(timeout 2 bash -c \"exec 3<>/dev/tcp/$1/80; printf \\\"GET / HTTP/1.0\\r\\n\\r\\n\\\" >&3; tail -1 <&3\" 2>/dev/null); out=\"\$out \${r:-FAIL}\"; done; echo \$out' </dev/null" | member apelora-incus
 }
+# Every lab member: each has its own uplink bridge, so only the member that hosts the router's
+# gateway port reaches it directly; trying fewer members fails whenever the gateway is elsewhere.
+lab_vms=$(limactl list --format '{{.Name}}' | grep -E '^apelora-incus(-[0-9]+)?$' | sort)
 vm_of() { case "$1" in apelora-test-1) echo apelora-incus ;; apelora-test-*) echo "apelora-incus-${1#apelora-test-}" ;; esac; }
 
 stopped_vm=""
@@ -168,7 +172,7 @@ published=""
 # Three rounds: on the lab a first attempt from every member sometimes gets no answer within
 # 3 s (seen twice in eight runs on 2026-10-26, cause not found); a real outage fails all three.
 for round in 1 2 3; do
-  for m in apelora-incus apelora-incus-2 apelora-incus-3; do
+  for m in $lab_vms; do
     r=$(echo "ip route replace $svc/32 via $router dev incusbr0; curl -s -m 3 http://$svc/ | head -1; ip route del $svc/32 via $router dev incusbr0" | member "$m")
     [ -n "$r" ] && published="$m" && break 2
   done
@@ -179,7 +183,24 @@ if [ -z "$published" ]; then
     say "load balancer $lb: $(incus_ query "/1.0/networks/$APP/load-balancers/$lb?project=apelora" | jq -c '{backends: [.backends[] | {(.name): .target_address}], ports: .ports, config}') state $(incus_ query "/1.0/networks/$APP/load-balancers/$lb/state?project=apelora" | jq -c '.backend_health')"
   done
 fi
+if [ -z "$published" ]; then
+  # What a person debugging this needs while the application still exists: how each member
+  # would reach the router, what answers (curl -v), and what OVN says about the router.
+  for m in $lab_vms; do
+    say "diagnostics on $m: $(printf '%s\n' \
+      "ip route replace $svc/32 via $router dev incusbr0" \
+      "echo route: \$(ip route get $svc | head -1)" \
+      "echo neighbour: \$(ip neigh show $router dev incusbr0)" \
+      "echo curl: \$(curl -sv -m 3 http://$svc/ 2>&1 | grep -E 'Trying|Connected|refused|timed out|HTTP/' | tr '\n' '|')" \
+      "ip route del $svc/32 via $router dev incusbr0" | member "$m" | tr '\n' ' ')"
+  done
+  say "OVN routers: $(echo 'ovn-nbctl lr-list; for r in $(ovn-nbctl lr-list | awk "{print \$2}" | tr -d "()"); do echo "$r: $(ovn-nbctl lr-route-list $r | tr "\n" ";") nat: $(ovn-nbctl lr-nat-list $r | tr "\n" ";")"; done' | member apelora-incus | tr '\n' ' ')"
+  say "gateway chassis: $(echo 'ovn-sbctl --columns=logical_port,chassis find port_binding type=chassisredirect' | member apelora-incus | tr '\n' ' ')"
+  say "router uplink: $(incus_ network show "$APP" --project apelora | tr '\n' ' ')"
+fi
 [ -n "$published" ] && pass "published port reachable from outside (via $published, the network's gateway; round $round)" || fail "published port not reachable"
+# DEMO_STOP_AFTER=publish repeats just the publishing check cheaply (about four minutes a run).
+if [ "${DEMO_STOP_AFTER:-}" = publish ]; then say "stopped after publishing (DEMO_STOP_AFTER=publish)"; exit 0; fi
 
 # --- A member fails ---------------------------------------------------------------------
 victim=$(echo "$status" | jq -r --arg c "$(echo "$status" | jq -r '.items[] | select(.module=="client-01") | .location')" \
