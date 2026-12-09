@@ -207,7 +207,7 @@ async fn the_none_algorithm_and_shared_secret_algorithms_are_refused() {
     let hs = encode(
         &Header::new(Algorithm::HS256),
         &claims(),
-        &EncodingKey::from_secret(b"secret"),
+        &EncodingKey::from_secret(b"secret").expect("hmac key"),
     )
     .expect("hs256");
     assert_eq!(
