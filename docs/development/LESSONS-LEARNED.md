@@ -217,6 +217,10 @@ Read these first. Most entries below come from one of four causes:
 - **A new storage key nearly overwrote the custom modules** (2026-10-25) → the catalog menu's open state was first given `apelora.studio.catalog.v1`, which already holds the custom module classes. → Grep for a localStorage key before choosing one; the menu state lives in `apelora.studio.catalog-menu.v1` and an e2e test checks the custom-class key is untouched.
 - **Prometheus stopped as soon as it started on the lab, with a data volume that worked in Docker** (2026-12-10) → the image runs as `nobody`, and the root of a new Incus custom volume belongs to the container's root, so its first write failed (`permission denied`) and the process exited. Docker had hidden this: it copies the image's own directory, owner included, into a new volume. → Before giving a runtime a volume, read the image's user (`docker inspect … --format '{{.Config.User}}'`). For an image that does not run as root, ship without a volume and say the data is lost when the instance is replaced, until the runtime can set a volume's owner.
 
+## Documentation
+
+- **The owner read the published runbooks and said they all needed clean writing** (2026-12-10) → pages chained facts with semicolons and parentheses, mixed internals into the steps and buried limits in the procedure; junior administrators could not follow them. Rewriting them also turned up wrong console paths, labels and audit action names. → Write to [WRITING.md](WRITING.md), and check every reworded fact against the code.
+
 ## Renames and compatibility
 
 - **"an module" left behind after renaming "appliance"** → the article sat before a line break. → Do renames with a regex that crosses line breaks, then grep `.env.example`, `CITATION.cff`, scripts and docs. Keep serde aliases and a migration for stored data.
