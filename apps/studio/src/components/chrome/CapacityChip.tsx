@@ -62,6 +62,7 @@ export function CapacityChip() {
     const r = load.report;
     return capacityFit(demand, r.servers.map((s) => ({
       label: s.label,
+      architecture: s.architecture,
       acceptsModules: s.acceptsModules,
       cpuThreads: s.cpuThreads ?? null,
       memoryFreeBytes: s.memory ? s.memory.totalBytes - s.memory.usedBytes : null,
@@ -115,6 +116,8 @@ export function CapacityChip() {
 
 function Details({ report, fit, demand, designOnly }: { report: CapacityReport; fit: CapacityFit; demand: ReturnType<typeof capacityDemand>; designOnly: number }) {
   const t = report.totals;
+  // Each server's architecture, when the cluster mixes them: it decides which servers count for a module.
+  const mixed = new Set(report.servers.map((s) => s.architecture)).size > 1;
   const rows: [string, string, string][] = [
     ["vCPU", String(demand.cpu), `${t.cpuThreads} threads`],
     ["Memory", formatMemory(demand.memoryMiB), `${formatBytes(t.memoryFreeBytes)} of ${formatBytes(t.memoryTotalBytes)}`],
@@ -143,7 +146,7 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
             <li key={s.label} className="flex items-baseline justify-between gap-3">
               <span className="min-w-0 truncate">{s.label}</span>
               <span className="shrink-0 text-right tabular-nums text-base-content/70">
-                {s.acceptsModules && s.memory ? `${formatBytes(s.memory.totalBytes - s.memory.usedBytes)} free, ${s.cpuThreads ?? "?"} threads` : s.reason ?? "unknown"}
+                {s.acceptsModules && s.memory ? `${formatBytes(s.memory.totalBytes - s.memory.usedBytes)} free, ${s.cpuThreads ?? "?"} threads${mixed ? `, ${s.architecture}` : ""}` : s.reason ?? "unknown"}
               </span>
             </li>
           ))}

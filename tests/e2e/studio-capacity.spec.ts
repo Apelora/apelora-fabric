@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, type Page, type Route } from "@playwright/test";
 
 import { capacity } from "./health-fixtures";
-import { expect, open } from "./helpers";
+import { catalogTile, expect, open } from "./helpers";
 
 // The Studio's capacity chip: what the design asks for next to what the cluster has free,
 // only when connected to a control plane; otherwise it says capacity is unknown here.
@@ -70,6 +70,45 @@ test("connected: too little free memory does not fit and says by how much", asyn
   await chip(page).click();
   await expect(chip(page)).toHaveText("Capacity: does not fit");
   await expect(panel(page)).toContainText(/Not enough free memory: the design asks for .+, 102 MiB is free\./);
+});
+
+test("connected: a module built for one architecture counts only servers of it, and says when there are none", async ({ page }) => {
+  // A deployable class declared for aarch64 only, as an imported file can bring one.
+  const armOnly = {
+    id: "custom-arm-tool", version: "1.0.0", displayName: "Arm tool", category: "Custom", summary: "Runs on aarch64 only.", iconAssetPath: "",
+    runtimeImage: { ref: null }, runtime: { kind: "incus-system-container", image: { server: "https://images.linuxcontainers.org", alias: "debian/13" } },
+    architectures: ["aarch64"], ports: [{ id: "net", name: "net", direction: "input", type: "network", optional: true, multiplicity: "one" }], resources: { cpu: 1, memoryMiB: 256 }, custom: true,
+  };
+  await page.addInitScript((cls) => {
+    if (sessionStorage.getItem("__seeded")) return;
+    localStorage.clear();
+    localStorage.setItem("apelora.studio.tour.v1", "1");
+    localStorage.setItem("apelora.studio.catalog.v1", JSON.stringify([cls]));
+    sessionStorage.setItem("__seeded", "1");
+  }, armOnly);
+  await signedIn(page);
+  const x86 = (label: string) => ({ label, acceptsModules: true, reason: null, architecture: "x86_64", cpuThreads: 8, load: 0.1, memory: { usedBytes: 1 * GIB, totalBytes: 32 * GIB }, volumePool: { usedBytes: 0, totalBytes: 100 * GIB } });
+  const totals = { serversAccepting: 2, cpuThreads: 16, memoryFreeBytes: 62 * GIB, memoryTotalBytes: 64 * GIB, volumePoolFreeBytes: 200 * GIB };
+  let servers = [x86("Server 1"), x86("Server 2")];
+  await stub(page, { "/api/v1/health": { json: health }, "/api/v1/whoami": { json: designer }, "/api/v1/capacity": () => ({ json: capacity({ servers, totals }) }) });
+  await page.goto("/");
+  await page.waitForSelector("[data-testid=module-node]");
+  await (await catalogTile(page, "custom-arm-tool")).click();
+  await chip(page).click();
+  await expect(chip(page)).toHaveText("Capacity: does not fit");
+  const p = panel(page);
+  await expect(p.getByTestId("capacity-verdict")).toHaveText("The design does not fit.");
+  await expect(p).toContainText("No server runs aarch64, which custom-arm-tool-01 needs.");
+  // One architecture in the cluster: the list does not repeat it.
+  await expect(p.getByTestId("capacity-servers").locator("li")).toHaveText([/^Server 1\s*31 GiB free, 8 threads$/, /^Server 2\s*31 GiB free, 8 threads$/]);
+
+  // With one aarch64 server, the design fits there (NGINX declares both) and the panel says only that server counts for the module.
+  servers = [x86("Server 1"), { ...x86("Server 2"), architecture: "aarch64" }];
+  await chip(page).click();
+  await chip(page).click();
+  await expect(chip(page)).toHaveText("Capacity: fits on one server");
+  await expect(p).toContainText("Only 1 of 2 servers runs aarch64, which custom-arm-tool-01 needs.");
+  await expect(p.getByTestId("capacity-servers").locator("li")).toHaveText([/Server 1\s*31 GiB free, 8 threads, x86_64/, /Server 2\s*31 GiB free, 8 threads, aarch64/]);
 });
 
 test("mock data is labelled; a refused permission is explained", async ({ page }) => {
