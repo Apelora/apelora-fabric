@@ -58,7 +58,7 @@ The words Apelora uses, in plain English, each with the page that explains it. F
 | Term | Meaning | More |
 |---|---|---|
 | **Server, member** | One physical or virtual machine in the Incus cluster. The Console says *server*; Incus says *member* | [Servers and network](servers-and-network.md) |
-| **Quorum, voter** | The members that hold the cluster's database are its voters. The cluster accepts changes while a majority of them answer | [Reading quorum](../runbooks/incus-rolling-upgrade.md#reading-quorum-servers--members--cluster-database) |
+| **Quorum, voter** | The members that hold the cluster's database are its voters. The cluster accepts changes while a majority of them answer | [Reading quorum](../runbooks/incus-rolling-upgrade.md#read-quorum) |
 | **Evacuate, restore** | Moving every instance off a server before maintenance, and back afterwards | [Maintenance on a server](../runbooks/member-maintenance.md) |
 | **Fencing** | Proving a failed server is really off before its stateful modules start elsewhere, so two servers never write the same disk | [A server fails](../runbooks/member-failure.md) |
 | **Join token** | A single-use secret that lets an approved new server join the cluster | [Add a server](../runbooks/member-join.md) |

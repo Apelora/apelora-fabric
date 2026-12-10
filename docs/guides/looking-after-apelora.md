@@ -99,7 +99,7 @@ The **Upgrade assistant** on **Servers → Upgrades** remembers where you are. I
 | The restore drill failed | The backup cannot be restored, or a decryption key is missing | Read the drill's result file. Fix it before you need the backup |
 | The control plane does not start after an upgrade | A database upgrade step failed | Read its log. Roll back as above if you cannot fix it |
 | *Wait before upgrading* on **Servers → Upgrades** | A server does not answer, or the cluster has no majority to spare | Bring the server back first ([a server fails](../runbooks/member-failure.md)) |
-| A server does not come back Online after the package upgrade | Incus did not start with the new release | Leave it evacuated and read its Incus log ([rolling upgrade](../runbooks/incus-rolling-upgrade.md#when-a-step-fails)) |
+| A server does not come back Online after the package upgrade | Incus did not start with the new release | Leave it evacuated and read its Incus log ([rolling upgrade](../runbooks/incus-rolling-upgrade.md#if-something-goes-wrong)) |
 | Two database servers are down at once | The cluster lost its majority | [The cluster loses quorum](../runbooks/quorum-loss.md) |
 
 ## Before you rely on it
