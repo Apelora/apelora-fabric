@@ -47,7 +47,7 @@ Explain what changed, actual tests and commands run, source/API reference, remai
 
 Runbook: `docs/development/TEST-CLUSTER.md` (`scripts/test-cluster/up.sh`, `down.sh`). Real tests: `services/deployment-worker/tests/real_incus.rs` (ignored by default; refuse to run against the mock).
 
-- **`"profiles": []` applies no profiles** (no root disk: "No root device could be found"); only an absent list gets `default`. Send the field only when non-empty.
+- **`"profiles": []` applies no profiles** (no root disk: "No root device could be found"), and an absent list does not mean `default` either: Incus then uses the image's own profile list, which a cached image can have empty (2026-12-10). Always name the profiles; `default` when the design names none.
 - **Instance source fingerprint wins over the alias** (`source.fingerprint`), so a pinned simplestreams image is exactly that image. For OCI the fingerprint would be passed to the registry client as a reference: pin OCI images with a digest in the alias (`repository@sha256:…`; a multi-arch index digest works).
 - **`volatile.base_image`** records the image fingerprint of every instance, OCI included; for OCI it is Incus's own hash, not the registry's manifest digest. Compare pins against it.
 - Incus places an instance only on members whose architecture the image offers (`SuitableArchitectures`); `InstancesPost.architecture` is ignored for image sources. So Apelora checks before creating (`lifecycle::placeable`): a standalone server against `environment.architectures`, a cluster against its members, and in a cluster that mixes architectures only a fingerprint pin is accepted. Never let a create succeed and then refuse the result.

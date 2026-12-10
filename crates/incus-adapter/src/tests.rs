@@ -576,9 +576,9 @@ async fn a_pinned_image_is_requested_by_fingerprint() {
     let (_, body) = seen.lock().expect("log")[0].clone();
     assert_eq!(body["type"], "virtual-machine");
     assert_eq!(
-        body.get("profiles"),
-        None,
-        "absent, so Incus applies the default profile (an empty list would apply none)"
+        body["profiles"],
+        json!(["default"]),
+        "named: without a list Incus uses the image's own, and a cached image can carry an empty one (no root disk)"
     );
     assert_eq!(
         body["source"],

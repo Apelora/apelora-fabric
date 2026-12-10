@@ -892,11 +892,14 @@ impl IncusClient {
             "config": config,
             "start": spec.start,
         });
-        // Incus applies the `default` profile only when the list is absent; an empty list
-        // means no profiles at all (and so no root disk).
-        if !spec.profiles.is_empty() {
-            body["profiles"] = json!(spec.profiles);
-        }
+        // Always named: without a list Incus uses the image's own profile list, and a cached
+        // image can carry an empty one (seen on the test cluster, 2026-12-10), which leaves the
+        // instance without a root disk. An empty list in the request would apply none either.
+        body["profiles"] = if spec.profiles.is_empty() {
+            json!(["default"])
+        } else {
+            json!(spec.profiles)
+        };
         self.start_operation(
             Method::POST,
             &format!("/1.0/instances?project={}", spec.project),
