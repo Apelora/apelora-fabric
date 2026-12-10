@@ -31,7 +31,11 @@ Two records answer different questions:
 
 An invalid `RUST_LOG` is reported on standard error, and the service then logs at `info`.
 
-`APELORA_LOG_FORMAT` chooses the line format. The default, `text`, is meant for a terminal. Set it to `json` when you ship logs to a log store. Each JSON line holds `timestamp`, `level`, `target`, `fields` (the `message` and the structured fields) and `span` (the request or job the line belongs to).
+`APELORA_LOG_FORMAT` chooses the line format. The default, `text`, is meant for a terminal: it is coloured only when standard output is a terminal, so the journal and log files get no colour codes. Set it to `json` when you ship logs to a log store. Each JSON line holds `timestamp`, `service` (`control-plane` or `deployment-worker`), `level`, `target`, `fields` (the `message` and the structured fields) and `span` (the request or job the line belongs to).
+
+Every line starts with its time in RFC 3339, in UTC, with microseconds, for example `2026-12-10T09:30:00.123456Z`.
+
+The same field names are used everywhere: `request_id`, `actor`, `job`, `kind`, `application`, `project`, `module`, `member`, `instance` (always `project/name`), `incus_operation` (an Incus operation id), `operation` (an application operation id), `volume`, `client_ip` (the caller's address), `error` (the error text) and durations ending in `_secs` or `_ms`.
 
 ## Follow one request
 
@@ -61,13 +65,15 @@ Find what you see in the first column. Log lines are shown as the service writes
 
 | What you see | Why | What to do |
 |---|---|---|
-| `WARN credential refused credential="identity-provider token" issuer=… code="invalid_token" reason=…` | The identity provider's token did not match. The `reason` says what. | Read the reason; see the next three rows. |
+| `WARN credential refused client_ip=… credential="identity-provider token" issuer=… code="invalid_token" error=…` | The identity provider's token did not match. The `error` says what. The first refusal from an address is a warning; more from it within ten minutes are at debug, so set `RUST_LOG=info,apelora_control_plane=debug` to see each one. | Read the error; see the next three rows. |
 | … `the token was issued by a different identity provider (https://id.example/realms/x; expected https://id.example/realms/main)` | The issuer differs, often by a trailing slash or another realm. | Make the configured issuer match the token's exactly. |
 | … `the token is not meant for this API (audience apelora-console; expected one of apelora-api)` | The provider puts the client id in the audience, not the API's identifier. | Configure the provider to put the API's identifier in the audience, or change the expected audience. |
 | … `signed with a key the identity provider does not publish (key id …)` | The provider rotated its keys. Apelora re-reads them at most once a minute. | Wait a minute and try again. |
 | `credential="API token" …` `the API token is unknown, revoked or expired` | The API token is not valid. | Use a valid token, or create a new one. |
 | `legacy API tokens are disabled` | `APELORA_LEGACY_TOKENS` is `disabled`, and the caller used an `apl_` token. | Sign in, or use a personal or service token. |
-| `request denied code="account_disabled"` | The person's account is turned off. It is also audited as `auth.refused`. | An administrator re-enables the account, if that is intended. |
+| `request refused status=403 code="account_disabled"` | The person's account is turned off. It is also audited as `auth.refused`. | An administrator re-enables the account, if that is intended. |
+| `WARN sign-in: password refused client_ip=… failure="wrong"` (`unknown`, `disabled` or `locked`) | A local or directory password was refused. Like refused tokens, the first from an address is a warning and the rest are at debug. The username is only in the debug line and in the audit event `auth.password.failed` or `auth.directory.failed`. | Look the attempt up in **Audit** to see which account it was for. |
+| `WARN sign-in: attempts limited for this address client_ip=… retry_after_secs=…` | Ten password attempts from one address in a minute. Said once while it lasts. | Wait the time given, or find out who is guessing. |
 
 ### The identity provider is not reachable
 
@@ -90,7 +96,7 @@ Find what you see in the first column. Log lines are shown as the service writes
 
 The answer carries `Retry-After` (in seconds) and the code `rate_limited`. The first refusal while a limit is spent is logged at warn, in the request's span, with its request id and never a token:
 
-`WARN rate limit: refusing requests limit="public" client=203.0.113.7 retry_after_secs=1`
+`WARN rate limit: refusing requests limit="public" client_ip=203.0.113.7 actor="-" retry_after_secs=1`
 
 Later refusals are logged at debug, so a flood of requests does not flood the log.
 
@@ -98,7 +104,7 @@ Later refusals are logged at debug, so a flood of requests does not flood the lo
 |---|---|---|
 | `limit="public"` | One address called the public routes (`/health`, `/sign-in`, the OpenAPI document, the terminal websocket) or sent requests without a token too often. A load balancer probing `/health` every 2 s uses 30 a minute. | Probe less often, or raise `APELORA_RATE_LIMIT_PUBLIC_*`. |
 | `limit="failed-sign-in"` | Tokens from this address were refused repeatedly. Until the bucket refills, every request with a token from that address is refused before the token is checked. | Look for the `credential refused` lines before it. The settings are `APELORA_RATE_LIMIT_FAILED_AUTH_*`. |
-| `limit="writes"` with `client=user:…`, `service:…` or `token:…` | One caller sent many changes, typically a script in a loop. | Slow the caller down, or raise `APELORA_RATE_LIMIT_WRITES_*`. |
+| `limit="writes"` with `actor=user:…`, `service:…` or `token:…` | One caller sent many changes, typically a script in a loop. | Slow the caller down, or raise `APELORA_RATE_LIMIT_WRITES_*`. |
 | Every browser is limited at once | The control plane sits behind a proxy and sees only the proxy's address. The start-up warning `APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES` says so too. | Set `APELORA_TRUSTED_PROXIES` to the proxy's address. |
 
 The limits are kept in memory, per API process. With several processes, the effective limit is that many times larger. The settings and their defaults are in Details.
@@ -297,7 +303,7 @@ Through the API:
 
 - `tailKib` is 1 to 1024, default 64. The text starts at the first whole line. The answer says whether it was cut, and the whole log's size.
 - Logs larger than 64 MiB are refused. Read them on the member.
-- Reading needs `application.logs.read` on the instance's application, or `instance.manage` on its environment.
+- Reading needs `application.logs.read` on the instance's application, or `instance.manage` on its environment. Every read of a log file or the console log is audited as `instance.logs.read` (the file, how much was asked for and how much came back), because a guest's logs can hold its users' data.
 - Reads are logged at info (`instance log read`, without the content). They are not audited.
 
 ## Support bundle and effective settings
@@ -341,30 +347,53 @@ Values are shown only from an allow-list. Secrets, `DATABASE_URL`, the paths of 
 ### The request id
 
 - A caller may send its own `x-request-id`: at most 64 characters of letters, digits, `.`, `_` and `-`. Anything else is replaced by a new UUID.
-- It is on every log line written while the request is handled, in the `request` span, together with the method and the path. The query string is never logged.
+- It is on every log line written while the request is handled, in the `request` span, together with the method, the path and, once the caller is known, `actor` (as in the audit trail: `user:<id>`, `service:<id>` or `token:<name>`). The query string is never logged. Work a request starts in parallel (reading several directories, mirrors, sectors or members at once) stays in the same span.
 - It is added as `requestId` to the detail of every audit event recorded during the request.
 - It is named in the message of a `500 store_error`.
-- Worker lines carry a `job` span instead, with `job` (the id), `kind`, `target` (`project/name`, or the application) and `request_id`. The request id is that of the request that queued the job, or `-` for jobs the supervisor or the scheduler queued.
+- Worker lines carry a `job` span instead, with `job` (the id), `kind`, `resource` (`project/name`, or the application), `sector` and `request_id`. The request id is that of the request that queued the job, or `-` for jobs the supervisor or the scheduler queued.
 - `GET /api/v1/jobs/{id}` shows a job's status and last error. `GET /api/v1/jobs/{id}/detail` adds every attempt and the linked jobs.
 - In the database, the jobs a request queued: `SELECT id, kind, status FROM jobs WHERE request_id = '3f2a…'` (indexed).
-- The worker logs the Incus operation it waits on inside the job span: `started operation operation=…` for lifecycle jobs, `move: waiting on the Incus operation operation=…` for moves.
-- Operations that an adapter call waits on internally (volume copies, backups) are logged at debug as `incus: operation succeeded operation=…` in the job span. They are not yet listed on the job.
+- The worker logs the Incus operation it waits on inside the job span: `started operation incus_operation=…` for lifecycle jobs, `move: waiting on the Incus operation incus_operation=…` for moves.
+- Operations that an adapter call waits on internally (volume copies, backups) are logged at debug as `incus: operation succeeded incus_operation=…` in the job span. They are not yet listed on the job.
 
 ### Logged or audited
 
 | Event | Log | Audit |
 |---|---|---|
-| A request completes | debug (2xx and 3xx), info (4xx), warn (5xx), with the status, latency and error `code` | — |
-| No credential, or an unknown one (401) | debug when there is no token; otherwise warn `credential refused`, with the credential kind and, for provider tokens, the issuer | Not audited: anyone could fill the trail with them |
-| Refused by permission (403: `forbidden`, `mfa_required`, `route_not_authorizable`, `account_disabled`) | warn `request denied` | `access.denied`, with `code` and `reason` |
+| A request completes | One line per request, the only line for its error: debug (2xx and 3xx, 401, 429), info (other 4xx), warn (5xx), error (500). It has the status, `latency_ms`, the error `code` and `error`, which for a `500 store_error` is the database's own text. | — |
+| No credential, or an unknown one (401) | debug when there is no token; otherwise warn `credential refused` once per client address in ten minutes, then debug, with the credential kind and, for provider tokens, the issuer | Not audited: anyone could fill the trail with them |
+| A refused password (local or directory) | warn `sign-in: password refused` once per client address in ten minutes, then debug; the username only at debug | `auth.password.failed` or `auth.directory.failed`, with the username |
+| Refused by permission (403: `forbidden`, `mfa_required`, `route_not_authorizable`, `account_disabled`) | info `request refused` | `access.denied`, with `code` and `reason` |
 | An action that needs an approval, sent without one (`approval_required`) | info | Not audited: it is the normal first step of the approval flow |
-| An approval that is spent, someone else's, or for another action (`approval_invalid`) | warn `approval refused` | `access.denied` with `code: approval_invalid`, the approval id and the permission |
+| An approval that is spent, someone else's, or for another action (`approval_invalid`) | info `request refused` | `access.denied` with `code: approval_invalid`, the approval id and the permission |
+| A directory's **Test sign-in** | info `directory check`, without the username | `identity.directory.checked`, with the username and the outcome, never the password |
+| Reading an instance's log file or console log | debug | `instance.logs.read`, with the file and the size |
+| The supervisor or the storage schedule removes an old scheduled backup | info `storage: old scheduled backup pruned` | `application.volume.backup.pruned` |
+| A command line `token` or `identity` command | — | actor `cli`, with `osUser` (from `USER` or `LOGNAME`) in the detail |
 | Every change made through the API | info where useful | Always, with the actor, target and outcome, in the same transaction as the change. Exceptions: [identity and authorization §8](../architecture/IDENTITY-AND-AUTHORIZATION.md#8-audit-trail) |
 | Sign-in with an identity provider's token | debug | `auth.oidc.signed_in`, on the first request of each hour per person |
 | An audit export | info | `audit.exported`, with the format and filters |
-| The audit write itself fails | error `audit: could not record <action>` | — (that is the failure) |
+| The audit write itself fails | error `audit: could not record the event`, with `action` | — (that is the failure) |
 
 Never in logs, audit detail or error messages: bearer tokens, API and service tokens, Incus join tokens, certificates and keys, passwords, the `Authorization` header, and request bodies. Only the **kind** of a refused credential is logged. Values read from an unverified token (issuer, audience, key id) are public identifiers. They are shown without control characters and shortened to 120 characters.
+
+### Personal data in the logs
+
+Some log fields identify people. Treat the log store like the audit trail: limit who can read it, and keep it only as long as you need it.
+
+| Field | Where | Level |
+|---|---|---|
+| `username` | A successful password or directory sign-in, a password set through a setup link | info |
+| `username` | A refused password, a locked account | debug only |
+| `client_ip` | Refused credentials and passwords, rate limits, dropped TLS connections | warn for the first of a run, debug after |
+| `actor` | Every line of a signed-in request (`user:<id>`, `service:<id>`, `token:<name>`) | any |
+| `user` | A session issued, an account locked (an id, not a name) | info, warn |
+
+E-mail addresses are never logged; they are in the audit trail and the user records only.
+
+The default outbox sink (`APELORA_OUTBOX_SINK=log`) writes one `outbox: message` line at info for every audit event, with its `actor` and `audit_target`. That copies audit actors into the logs, and the target of some events is a username (`auth.password.failed`, `auth.locked`). Set `APELORA_OUTBOX_SINK=off` on every worker if your logs must not hold them.
+
+How long logs are kept is your choice: Apelora writes to standard output and keeps nothing itself. Set the retention in the journal (`SystemMaxUse=`, `MaxRetentionSec=` in `journald.conf`) or in your log store, to match your organisation's rules for personal data.
 
 ### Rate limit settings
 

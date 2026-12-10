@@ -75,7 +75,7 @@ By default the answer is `text/plain; version=0.0.4`. A collector that sends `Ac
 
 ### 2.4 Logs, traces and profiles
 
-- **Logs.** Both services write `RUST_LOG` lines, `info` by default. `APELORA_LOG_FORMAT=json` writes one JSON object per line, with the fields of the current `request` or `job` span: `request_id`, and on the worker also `job`, `kind` and `target`. The example collector tails those files into Loki.
+- **Logs.** Both services write `RUST_LOG` lines, `info` by default. Every line starts with its time in RFC 3339, in UTC, with microseconds (`2026-12-10T09:30:00.123456Z`). `APELORA_LOG_FORMAT=json` writes one JSON object per line, with `service` (`control-plane` or `deployment-worker`) and, under `span`, the fields of the current `request` or `job` span: `request_id` and `actor` on the control plane, and on the worker `job`, `kind`, `resource` and `sector`. Text lines are coloured only on a terminal. Field names, levels and which fields are personal data are listed in the [troubleshooting runbook](../runbooks/troubleshooting.md). The example collector tails those files into Loki.
 - **Traces.** Off by default. `APELORA_OTLP_ENDPOINT` names an `http` or `https` URL of a Tempo or collector *inside* the site. Both services then post completed `request` and `job` spans to it as OTLP/HTTP JSON. The same `request_id` hashes to the same trace in both processes, so a job the API queued shows with its request. Nothing is sent unless this is set. Keep it on loopback.
 - **Profiles.** Apelora does not push CPU profiles. The example collector runs Pyroscope, so an operator can add a profiler later, with eBPF on Linux or an SDK. Until then the Pyroscope UI is empty.
 
@@ -96,6 +96,7 @@ All names start with `apelora_`. Counters end in `_total`. Durations are in seco
 | Layer | Family (labels) | Type | Source |
 |---|---|---|---|
 | API | `http_requests_total` (route, method, status) · `http_request_duration_seconds` (route, method) · `http_requests_in_flight` · `http_rate_limited_total` (route) | counter · histogram · gauge · counter | The request middleware (`api/requests.rs`). Every 429 counts as rate limited, whichever limiter sent it. |
+| API | `tls_connections_dropped_total` (outcome = too_many_handshakes, failed, timed_out) | counter | The API's own TLS listener (`serve.rs`): a connection closed before its first request. A rise in `too_many_handshakes` means more clients are connecting at once than the listener lets shake hands (256). |
 | API | `auth_attempts_total` (method = oidc, service, api_token, none, development, unrecognised; result = ok, refused, error) · `authz_denials_total` (permission; `no_route_rule`; `other`) | counters | Authentication and the authorisation refusals (`api.rs`, `authz.rs`). |
 | Database | `store_errors_total` (class = store_unavailable, store_error) | counter | The API's error mapping and the worker's job loop. |
 | Database | `db_pool_connections` (state = in_use, idle, max) · `db_pool_acquire_seconds` · `db_up` | gauge · histogram · gauge | Sampled at scrape in each process: one acquire, with a 2 s limit. |
