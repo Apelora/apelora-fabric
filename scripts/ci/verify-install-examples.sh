@@ -11,6 +11,18 @@ need_linux=${APELORA_REQUIRE_INSTALL_CHECKS:-0}
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# The backup scripts' environment file (/etc/apelora/db-backup.env, read by
+# apelora-db-backup.service and apelora-db-restore-drill.service). Every name in it must be
+# one the scripts read: they take the directory from APELORA_BACKUP_DIR. The control plane's
+# APELORA_DB_BACKUP_DIR is a different setting, in the control plane's environment.
+backup_env='APELORA_BACKUP_DIR=/srv/apelora-backups'
+for name in $(printf '%s\n' "$backup_env" | cut -d= -f1); do
+  if ! grep -q "\${$name" "$root/scripts/ops/db-backup.sh" "$root/scripts/ops/db-restore-drill.sh"; then
+    echo "db-backup.env: the backup scripts do not read $name" >&2
+    exit 1
+  fi
+done
+
 if ! have systemd-analyze || ! have nginx; then
   if [ "$need_linux" = 1 ]; then
     echo "systemd-analyze and nginx are required (ubuntu-24.04 CI)" >&2
@@ -30,7 +42,7 @@ sudo install -m 0755 /bin/true /usr/local/bin/apelora-deployment-worker
 sudo install -m 0755 /bin/true /opt/apelora/ops/db-backup.sh
 sudo install -m 0755 /bin/true /opt/apelora/ops/db-restore-drill.sh
 printf 'DATABASE_URL=postgres://apelora@127.0.0.1/apelora\n' | sudo tee /etc/apelora/apelora.env >/dev/null
-printf 'APELORA_DB_BACKUP_DIR=/srv/apelora-backups\n' | sudo tee /etc/apelora/db-backup.env >/dev/null
+printf '%s\n' "$backup_env" | sudo tee /etc/apelora/db-backup.env >/dev/null
 sudo chmod 0640 /etc/apelora/apelora.env /etc/apelora/db-backup.env
 sudo chown root:apelora /etc/apelora/apelora.env /etc/apelora/db-backup.env
 sudo chown apelora:apelora /srv/apelora-backups
