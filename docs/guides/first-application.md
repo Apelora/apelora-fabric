@@ -4,10 +4,7 @@ Go from an empty canvas to NGINX running as two replicas, then stop it and tidy 
 
 The token needs a role that may deploy, such as `operator`. To create one, see [signing in](signing-in.md).
 
-No cluster yet? You can follow along in two ways:
-
-- **The test cluster.** [Testing without hardware](testing-without-hardware.md) starts a disposable Incus cluster on your workstation, with the control plane and the worker.
-- **The simulated cluster.** Nothing is installed but the repository. Every step below works, but nothing really runs, and the screens say *mock*. The commands are in [running it on the simulated cluster](#running-it-on-the-simulated-cluster).
+No cluster yet? [Testing without hardware](testing-without-hardware.md) runs everything on your workstation. On a simulated cluster every step below works, but nothing really runs and the screens say *mock*. On a disposable Incus cluster in virtual machines, the instances are real.
 
 ## 1. Sign in to the Studio
 
@@ -120,19 +117,6 @@ Its drafts and versions are kept, and so are its stopped instances. **Restore ap
 | The connect dialog refuses the token | It was mistyped, revoked or has expired | Create a new one ([signing in](signing-in.md)) |
 | **Deploy…** is greyed out | You are not connected, or nothing is published yet. Its tooltip says which | Connect, then publish (step 6) |
 | *The Apelora control plane is not reachable…* | The control plane is not running | Start it ([the control plane or the worker is down](../runbooks/api-outage.md)) |
-| Jobs stay *queued* | No worker is running | Start the worker, or the control plane with its built-in worker as shown below |
+| Jobs stay *queued* | No worker is running | Start the worker. On a workstation, see [testing without hardware](testing-without-hardware.md) |
 | A job fails with an Incus error | The deploy identity cannot use its project, or the cluster is full | See [deploy identity](../runbooks/deploy-identity.md) and [troubleshooting](../runbooks/troubleshooting.md) |
 | You may not deploy or operate | Your role does not include it | Ask for the Application Operator role on the project |
-
-## Running it on the simulated cluster
-
-Run each command from the repository's top folder, each long-lived one in its own terminal:
-
-```sh
-docker compose -f infra/dev/compose.yaml up -d                                    # the development database
-APELORA_MOCK_WORKER=1 cargo run -p apelora-control-plane --features dev-worker    # the control plane, with a worker on a simulated Incus
-npm run dev                                                                       # the Studio at http://127.0.0.1:5173
-cargo run -p apelora-control-plane -- token create --name me --role fabric-admin  # a token, shown once
-```
-
-Nothing runs on a server. The screens say *mock* wherever they show the cluster.
