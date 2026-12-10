@@ -86,7 +86,21 @@ describe("runtimes", () => {
     // Its server name and certificate reach it as SETUP_/SECRET_ variables, which its image does not read.
     expect([...appliedSettings(get("nginx"))]).toEqual(["channel"]);
     expect([...appliedSettings(get("valkey"))].sort()).toEqual(["append-only", "eviction", "maxmemory"]);
+    expect([...appliedSettings(get("memcached"))].sort()).toEqual(["max-conn", "memory-mb"]);
+    // Scrape targets, the scrape interval, alert routing and the payload limit live in configuration files Apelora does not write yet.
+    expect([...appliedSettings(get("prometheus"))]).toEqual(["retention-days"]);
+    expect(appliedSettings(get("alertmanager")).size).toBe(0);
+    expect([...appliedSettings(get("nats"))]).toEqual(["jetstream"]);
     expect(appliedSettings(get("postgresql")).size).toBe(0);
+  });
+
+  it("an on/off setting adds or drops its flag (NATS JetStream)", () => {
+    const entry = (jetstream: boolean) => {
+      const r = instanceRequestFor(get("nats"), { config: { jetstream } }, target);
+      return r.ok ? r.request.config?.["oci.entrypoint"] : r.error;
+    };
+    expect(entry(true)).toBe("docker-entrypoint.sh nats-server -p 4222 -m 8222 -js -sd /data");
+    expect(entry(false)).toBe("docker-entrypoint.sh nats-server -p 4222 -m 8222 -sd /data");
   });
 
   it("a module's own resources become Incus limits; a container's fraction of a CPU becomes a quota", () => {

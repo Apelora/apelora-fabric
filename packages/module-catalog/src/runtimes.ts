@@ -67,4 +67,119 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
       },
     },
   },
+  // Long-term releases offered by the image server on 2026-12-10 (the interim 26.10 is left out).
+  ubuntu: {
+    kind: "incus-system-container",
+    imageBy: {
+      property: "version",
+      images: {
+        "22.04": { server: "https://images.linuxcontainers.org", alias: "ubuntu/22.04" },
+        "24.04": { server: "https://images.linuxcontainers.org", alias: "ubuntu/24.04" },
+        "26.04": { server: "https://images.linuxcontainers.org", alias: "ubuntu/26.04" },
+      },
+    },
+  },
+  // Releases offered by the image server on 2026-12-10 (3.19 and 3.20 are gone from it; edge is left out).
+  alpine: {
+    kind: "incus-system-container",
+    imageBy: {
+      property: "version",
+      images: {
+        "3.21": { server: "https://images.linuxcontainers.org", alias: "alpine/3.21" },
+        "3.22": { server: "https://images.linuxcontainers.org", alias: "alpine/3.22" },
+        "3.23": { server: "https://images.linuxcontainers.org", alias: "alpine/3.23" },
+        "3.24": { server: "https://images.linuxcontainers.org", alias: "alpine/3.24" },
+        "3.25": { server: "https://images.linuxcontainers.org", alias: "alpine/3.25" },
+      },
+    },
+  },
+  // Releases offered by the image server on 2026-12-10.
+  rocky: {
+    kind: "incus-system-container",
+    imageBy: {
+      property: "version",
+      images: {
+        "8": { server: "https://images.linuxcontainers.org", alias: "rockylinux/8" },
+        "9": { server: "https://images.linuxcontainers.org", alias: "rockylinux/9" },
+        "10": { server: "https://images.linuxcontainers.org", alias: "rockylinux/10" },
+      },
+    },
+  },
+  // Releases offered by the image server on 2026-12-10.
+  almalinux: {
+    kind: "incus-system-container",
+    imageBy: {
+      property: "version",
+      images: {
+        "8": { server: "https://images.linuxcontainers.org", alias: "almalinux/8" },
+        "9": { server: "https://images.linuxcontainers.org", alias: "almalinux/9" },
+        "10": { server: "https://images.linuxcontainers.org", alias: "almalinux/10" },
+      },
+    },
+  },
+  // Releases offered by the image server on 2026-12-10 (40 to 42 are gone from it).
+  fedora: {
+    kind: "incus-system-container",
+    imageBy: {
+      property: "version",
+      images: {
+        "43": { server: "https://images.linuxcontainers.org", alias: "fedora/43" },
+        "44": { server: "https://images.linuxcontainers.org", alias: "fedora/44" },
+        "45": { server: "https://images.linuxcontainers.org", alias: "fedora/45" },
+      },
+    },
+  },
+  // Leap and Tumbleweed as offered by the image server on 2026-12-10 (Leap 15.6 is gone from it).
+  opensuse: {
+    kind: "incus-system-container",
+    imageBy: {
+      property: "version",
+      images: {
+        "16.0": { server: "https://images.linuxcontainers.org", alias: "opensuse/16.0" },
+        "16.1": { server: "https://images.linuxcontainers.org", alias: "opensuse/16.1" },
+        "tumbleweed": { server: "https://images.linuxcontainers.org", alias: "opensuse/tumbleweed" },
+      },
+    },
+  },
+  // Multi-architecture index digest resolved on 2026-12-10 (tag 1.6). Runs as its own unprivileged
+  // user; the memory and connection settings become its -m and -c flags. Keeps nothing, so
+  // replicas are interchangeable.
+  memcached: {
+    kind: "incus-oci-container",
+    availability: "stateless",
+    image: { registry: "https://docker.io", reference: "library/memcached@sha256:bb8bea16b4cd536df6d0953ee213ab00efcc9a054b3119992a7f57ba13aa91ff", version: "1.6.46" },
+    command: ["docker-entrypoint.sh", "memcached", "-m", "{memory-mb}", "-c", "{max-conn}"],
+  },
+  // Multi-architecture index digest resolved on 2026-12-10 (tag v3.16.0). The image's own
+  // configuration file scrapes only Prometheus itself: cables to other modules open the network
+  // path, but scrape targets and the scrape interval are not written yet (kept in the design).
+  // Retention becomes its flag. No volume: it runs as an unprivileged user that cannot write to
+  // a new volume (permission denied on the test cluster, 2026-12-10), so its history is kept
+  // inside the instance and starts over when the instance is replaced.
+  prometheus: {
+    kind: "incus-oci-container",
+    image: { registry: "https://docker.io", reference: "prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06", version: "3.16.0" },
+    command: ["/bin/prometheus", "--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time={retention-days}d"],
+  },
+  // Multi-architecture index digest resolved on 2026-12-10 (tag v0.35.1). One instance: gossip
+  // with other instances is turned off. Its routing settings live in its configuration file,
+  // which Apelora does not write yet (kept in the design); the image's own file sends to a
+  // local webhook that does not exist. No volume, for the same reason as Prometheus: silences
+  // are kept inside the instance and lost when it is replaced.
+  alertmanager: {
+    kind: "incus-oci-container",
+    image: { registry: "https://docker.io", reference: "prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36", version: "0.35.1" },
+    command: ["/bin/alertmanager", "--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="],
+  },
+  // Multi-architecture index digest of the Alpine-based image resolved on 2026-12-10 (tag
+  // 2.15.3-alpine; the plain image has no shell, so nothing could be checked inside it). Started
+  // without the image's configuration file, so no cluster port with its sample password is open;
+  // monitoring answers on 8222. JetStream becomes -js and stores its data on a volume.
+  nats: {
+    kind: "incus-oci-container",
+    availability: "stateful",
+    image: { registry: "https://docker.io", reference: "library/nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a", version: "2.15.3" },
+    command: ["docker-entrypoint.sh", "nats-server", "-p", "4222", "-m", "8222", "{jetstream:-js|}", "-sd", "/data"],
+    volumes: [{ name: "data", sizeMiB: 1024, path: "/data" }],
+  },
 };

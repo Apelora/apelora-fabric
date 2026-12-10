@@ -48,6 +48,166 @@
       "alias": "debian/13"
     },
     {
+      "class": "ubuntu",
+      "displayName": "Ubuntu",
+      "setting": "version = 22.04",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "ubuntu/22.04"
+    },
+    {
+      "class": "ubuntu",
+      "displayName": "Ubuntu",
+      "setting": "version = 24.04",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "ubuntu/24.04"
+    },
+    {
+      "class": "ubuntu",
+      "displayName": "Ubuntu",
+      "setting": "version = 26.04",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "ubuntu/26.04"
+    },
+    {
+      "class": "alpine",
+      "displayName": "Alpine Linux",
+      "setting": "version = 3.21",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "alpine/3.21"
+    },
+    {
+      "class": "alpine",
+      "displayName": "Alpine Linux",
+      "setting": "version = 3.22",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "alpine/3.22"
+    },
+    {
+      "class": "alpine",
+      "displayName": "Alpine Linux",
+      "setting": "version = 3.23",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "alpine/3.23"
+    },
+    {
+      "class": "alpine",
+      "displayName": "Alpine Linux",
+      "setting": "version = 3.24",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "alpine/3.24"
+    },
+    {
+      "class": "alpine",
+      "displayName": "Alpine Linux",
+      "setting": "version = 3.25",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "alpine/3.25"
+    },
+    {
+      "class": "rocky",
+      "displayName": "Rocky Linux",
+      "setting": "version = 8",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "rockylinux/8"
+    },
+    {
+      "class": "rocky",
+      "displayName": "Rocky Linux",
+      "setting": "version = 9",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "rockylinux/9"
+    },
+    {
+      "class": "rocky",
+      "displayName": "Rocky Linux",
+      "setting": "version = 10",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "rockylinux/10"
+    },
+    {
+      "class": "almalinux",
+      "displayName": "AlmaLinux",
+      "setting": "version = 8",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "almalinux/8"
+    },
+    {
+      "class": "almalinux",
+      "displayName": "AlmaLinux",
+      "setting": "version = 9",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "almalinux/9"
+    },
+    {
+      "class": "almalinux",
+      "displayName": "AlmaLinux",
+      "setting": "version = 10",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "almalinux/10"
+    },
+    {
+      "class": "fedora",
+      "displayName": "Fedora",
+      "setting": "version = 43",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "fedora/43"
+    },
+    {
+      "class": "fedora",
+      "displayName": "Fedora",
+      "setting": "version = 44",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "fedora/44"
+    },
+    {
+      "class": "fedora",
+      "displayName": "Fedora",
+      "setting": "version = 45",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "fedora/45"
+    },
+    {
+      "class": "opensuse",
+      "displayName": "openSUSE",
+      "setting": "version = 16.0",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "opensuse/16.0"
+    },
+    {
+      "class": "opensuse",
+      "displayName": "openSUSE",
+      "setting": "version = 16.1",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "opensuse/16.1"
+    },
+    {
+      "class": "opensuse",
+      "displayName": "openSUSE",
+      "setting": "version = tumbleweed",
+      "protocol": "simplestreams",
+      "server": "https://images.linuxcontainers.org",
+      "alias": "opensuse/tumbleweed"
+    },
+    {
       "class": "valkey",
       "displayName": "Valkey",
       "protocol": "oci",
@@ -55,11 +215,39 @@
       "alias": "valkey/valkey@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
     },
     {
+      "class": "memcached",
+      "displayName": "Memcached",
+      "protocol": "oci",
+      "server": "https://docker.io",
+      "alias": "library/memcached@sha256:bb8bea16b4cd536df6d0953ee213ab00efcc9a054b3119992a7f57ba13aa91ff"
+    },
+    {
+      "class": "nats",
+      "displayName": "NATS",
+      "protocol": "oci",
+      "server": "https://docker.io",
+      "alias": "library/nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
+    },
+    {
+      "class": "prometheus",
+      "displayName": "Prometheus",
+      "protocol": "oci",
+      "server": "https://docker.io",
+      "alias": "prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+    },
+    {
       "class": "blackbox-exporter",
       "displayName": "Blackbox exporter",
       "protocol": "oci",
       "server": "https://docker.io",
       "alias": "prom/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13"
+    },
+    {
+      "class": "alertmanager",
+      "displayName": "Alertmanager",
+      "protocol": "oci",
+      "server": "https://docker.io",
+      "alias": "prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
     },
     {
       "class": "uptime-kuma",

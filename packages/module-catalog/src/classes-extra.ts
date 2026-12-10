@@ -207,11 +207,11 @@ export const EXTRA_CLASSES: readonly ClassDef[] = [
 
   // ---- Operating systems ----
   a("debian", "Debian", "Debian Linux base image.", "debian", [], [], 1, 512, [ver(["12", "13"], "12"), txt("hostname", "Hostname", "node", "System"), txt("packages", "Extra packages", "", "System")]),
-  a("ubuntu", "Ubuntu", "Ubuntu Server base image.", "ubuntu", [], [], 1, 512, [ver(["22.04", "24.04"], "24.04"), txt("hostname", "Hostname", "node", "System"), txt("packages", "Extra packages", "", "System")]),
-  a("alpine", "Alpine Linux", "Minimal Alpine Linux base image.", "alpinelinux", [], [], 1, 256, [ver(["3.19", "3.20", "3.21"], "3.21"), txt("hostname", "Hostname", "node", "System"), txt("packages", "Extra packages", "", "System")]),
-  a("rocky", "Rocky Linux", "Rocky Linux base image (RHEL-compatible).", "rockylinux", [], [], 1, 512, [ver(["8", "9"], "9"), txt("hostname", "Hostname", "node", "System")]),
-  a("almalinux", "AlmaLinux", "AlmaLinux base image (RHEL-compatible).", "almalinux", [], [], 1, 512, [ver(["8", "9"], "9"), txt("hostname", "Hostname", "node", "System")]),
-  a("fedora", "Fedora", "Fedora Linux base image.", "generic-server", [], [], 1, 512, [ver(["40", "41", "42"], "42"), txt("hostname", "Hostname", "node", "System")]),
+  a("ubuntu", "Ubuntu", "Ubuntu Server base image.", "ubuntu", [], [], 1, 512, [ver(["22.04", "24.04", "26.04"], "26.04"), txt("hostname", "Hostname", "node", "System"), txt("packages", "Extra packages", "", "System")]),
+  a("alpine", "Alpine Linux", "Minimal Alpine Linux base image.", "alpinelinux", [], [], 1, 256, [ver(["3.21", "3.22", "3.23", "3.24", "3.25"], "3.25"), txt("hostname", "Hostname", "node", "System"), txt("packages", "Extra packages", "", "System")]),
+  a("rocky", "Rocky Linux", "Rocky Linux base image (RHEL-compatible).", "rockylinux", [], [], 1, 512, [ver(["8", "9", "10"], "10"), txt("hostname", "Hostname", "node", "System")]),
+  a("almalinux", "AlmaLinux", "AlmaLinux base image (RHEL-compatible).", "almalinux", [], [], 1, 512, [ver(["8", "9", "10"], "10"), txt("hostname", "Hostname", "node", "System")]),
+  a("fedora", "Fedora", "Fedora Linux base image.", "generic-server", [], [], 1, 512, [ver(["43", "44", "45"], "45"), txt("hostname", "Hostname", "node", "System")]),
 
   // ---- Microsoft Windows (no Microsoft artwork is bundled; a valid Microsoft licence is required to run these) ----
   a("windows-server", "Windows Server", "Windows Server base image. A valid Microsoft licence is required; no image is bundled.", "generic-window", [], [], 2, 4096,
@@ -312,7 +312,7 @@ export const EXTRA_CLASSES: readonly ClassDef[] = [
     [i("http", "http", "HTTP requests")], [o("db", "postgres", "Database connection", "o1"), o("cache", "redis", "Cache connection", "o1")], 1, 256,
     [txt("program", "Program path", "/srv/app/app", "Runtime"), txt("args", "Arguments", "", "Runtime"), num("max-procs", "Threads running Go code", 0, 0, 256, "Runtime", "0 uses every vCPU.")]),
   a("opensuse", "openSUSE", "openSUSE Leap or Tumbleweed base image.", "opensuse", [], [], 1, 512,
-    [pick("version", "Version", ["15.6", "tumbleweed"], "15.6", "Software", "Leap is the stable release; Tumbleweed is rolling."), txt("hostname", "Hostname", "node", "System"), txt("packages", "Extra packages", "", "System")]),
+    [pick("version", "Version", ["16.0", "16.1", "tumbleweed"], "16.1", "Software", "Leap is the stable release; Tumbleweed is rolling."), txt("hostname", "Hostname", "node", "System"), txt("packages", "Extra packages", "", "System")]),
 
   // ---- Data ----
   a("yugabytedb", "YugabyteDB", "YugabyteDB: distributed SQL database that speaks the PostgreSQL protocol and replicates across nodes and zones.", "generic-database",

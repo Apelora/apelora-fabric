@@ -262,7 +262,7 @@ export const METRICS: Readonly<Record<string, Metrics>> = {
   nats: M("exporter", "text", "checked", ["Connections", "Slow consumers", "Pending bytes per client", "Route health", "Stream and consumer state"], {
     port: 7777, path: "/metrics", separateListener: true, health: { port: 8222, path: "/healthz" },
     enable: "Set the monitoring port (off until set; 8222 by convention) and run the project's exporter process against it; it serves on 7777.",
-    note: "The monitoring port answers JSON without authentication and lists client details: keep it on the application network.",
+    note: "The monitoring port answers JSON without authentication and lists client details: keep it on the application network. Apelora's runtime turns the monitoring port on (8222); it does not run the exporter yet.",
   }),
   mosquitto: M("native", "protocol", "partly-checked", ["Connected clients", "Messages and bytes in and out", "Subscriptions", "Load averages"], {
     port: 1883, onByDefault: true, auth: "configurable",

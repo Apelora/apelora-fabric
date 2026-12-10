@@ -93,8 +93,10 @@ describe("metrics of deployable classes", () => {
       const r = instanceRequestFor(c, {}, { project: "p", name: "n" });
       if (!r.ok) throw new Error(r.error);
       expect(Object.keys(r.request.config ?? {}).every((k) => k.startsWith("limits.") || k.startsWith("environment.") || k === "oci.entrypoint"), c.id).toBe(true);
-      // A command carries settings; none of them starts an exporter or a metrics listener.
-      expect(r.request.config?.["oci.entrypoint"] ?? "", c.id).not.toMatch(/metric|export|prometheus/i);
+      // A command carries settings; none of them starts an exporter or a metrics listener. Words
+      // naming the class's own program or files (Prometheus's) are not an added listener.
+      const words = (r.request.config?.["oci.entrypoint"] ?? "").split(" ").filter((w) => !w.includes(c.id));
+      expect(words.join(" "), c.id).not.toMatch(/metric|export|prometheus/i);
     }
     // NGINX's status page needs a configuration file the OCI runtime cannot add yet.
     expect(lookupClass("nginx", "1.0.0")!.metrics!.note).toMatch(/does not turn it on yet/);

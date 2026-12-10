@@ -96,6 +96,10 @@ Licences from each project's own repository or documentation, for the 59 classes
 
 Facts that shaped these manifests: Mattermost's metrics endpoint needs a commercial licence (the free edition has no `mon` output); Meilisearch's metrics are experimental; Kea has no built-in metrics text (its project's monitoring agent exports them); BIND's statistics channel answers JSON/XML, not metrics text; Uptime Kuma's metrics depend on the version (newer ones add an off switch); step-ca's metrics listener is in the source but not in its documentation. Already in the catalog with a source-available licence: Vault and Consul (BUSL-1.1) and recent ScyllaDB releases; CockroachDB, ArangoDB and MongoDB are believed to be source-available too (not rechecked on this date). OpenBao (MPL-2.0) and Valkey (BSD-3-Clause) are the open alternatives to Vault and Redis; FerretDB the open MongoDB-protocol one.
 
+### Images given a runtime on 2026-12-10
+
+Licences of the software in the images the catalog now runs (from each image's own labels or the project's repository): Memcached BSD-3-Clause; Prometheus and Alertmanager Apache-2.0; NATS server Apache-2.0. Ubuntu, Alpine Linux, Rocky Linux, AlmaLinux, Fedora and openSUSE are distributions under mixed open licences, run from the Incus image server's builds. Facts that shaped the runtimes: the plain NATS image has no shell, so the Alpine-based one is used; Prometheus and Alertmanager run as an unprivileged user that cannot write to a new Incus volume, so they keep their data inside the instance; NATS's bundled configuration file opens a cluster port with a sample password, so the server is started with flags instead.
+
 ### Metrics facts that shaped the catalog (researched 2026-10)
 
 Full per-class data: `packages/module-catalog/src/metrics.ts` (with confidence). Separate exporters and agents are described generically, never by project name.

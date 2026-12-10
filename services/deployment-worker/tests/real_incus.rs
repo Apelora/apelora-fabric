@@ -310,9 +310,10 @@ async fn catalog_runtimes_run(pool: Pool) {
             );
         }
         eprintln!(
-            "{} {}: running on {} from image {}{}",
+            "{} {}: running on {} ({}) from image {}{}",
             entry["class"],
             entry["config"],
+            s.location,
             s.architecture,
             s.base_image.as_deref().unwrap_or("?"),
             if entry["check"].is_string() {

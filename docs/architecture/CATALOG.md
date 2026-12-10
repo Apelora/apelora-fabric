@@ -372,7 +372,7 @@ Windows systems (3) · Directory & access (2) · Servers & apps (5)
 
 ## Deployable modules
 
-7 of 143 classes have an Incus runtime; the others are design-only. A runtime is added only after its images have run on the disposable test cluster. The runtime decides the instance kind: a system container unless the class needs an OCI application container or a virtual machine ([how a module becomes instances](PLATFORM-ARCHITECTURE.md#41-from-an-application-to-running-instances)).
+17 of 143 classes have an Incus runtime; the others are design-only. A runtime is added only after its images have run on the disposable test cluster. The runtime decides the instance kind: a system container unless the class needs an OCI application container or a virtual machine ([how a module becomes instances](PLATFORM-ARCHITECTURE.md#41-from-an-application-to-running-instances)).
 
 | Module | Runtime | Image by setting |
 |---|---|---|
@@ -380,7 +380,17 @@ Windows systems (3) · Directory & access (2) · Servers & apps (5)
 | **NGINX** (`nginx`) | OCI application container (`incus-oci-container`) | channel = stable: `library/nginx@sha256:eb1c896deef8…` (1.30.6)<br>channel = mainline: `library/nginx@sha256:c4d1df1ca40e…` (1.31.8) |
 | **Linux base** (`linux-base`) | virtual machine (`incus-vm`) | `debian/13` |
 | **Debian** (`debian`) | system container (`incus-system-container`) | version = 12: `debian/12`<br>version = 13: `debian/13` |
+| **Ubuntu** (`ubuntu`) | system container (`incus-system-container`) | version = 22.04: `ubuntu/22.04`<br>version = 24.04: `ubuntu/24.04`<br>version = 26.04: `ubuntu/26.04` |
+| **Alpine Linux** (`alpine`) | system container (`incus-system-container`) | version = 3.21: `alpine/3.21`<br>version = 3.22: `alpine/3.22`<br>version = 3.23: `alpine/3.23`<br>version = 3.24: `alpine/3.24`<br>version = 3.25: `alpine/3.25` |
+| **Rocky Linux** (`rocky`) | system container (`incus-system-container`) | version = 8: `rockylinux/8`<br>version = 9: `rockylinux/9`<br>version = 10: `rockylinux/10` |
+| **AlmaLinux** (`almalinux`) | system container (`incus-system-container`) | version = 8: `almalinux/8`<br>version = 9: `almalinux/9`<br>version = 10: `almalinux/10` |
+| **Fedora** (`fedora`) | system container (`incus-system-container`) | version = 43: `fedora/43`<br>version = 44: `fedora/44`<br>version = 45: `fedora/45` |
+| **openSUSE** (`opensuse`) | system container (`incus-system-container`) | version = 16.0: `opensuse/16.0`<br>version = 16.1: `opensuse/16.1`<br>version = tumbleweed: `opensuse/tumbleweed` |
 | **Valkey** (`valkey`) | OCI application container (`incus-oci-container`) | `valkey/valkey@sha256:3add1a336a92…` (9.1.3) |
+| **Memcached** (`memcached`) | OCI application container (`incus-oci-container`) | `library/memcached@sha256:bb8bea16b4cd…` (1.6.46) |
+| **NATS** (`nats`) | OCI application container (`incus-oci-container`) | `library/nats@sha256:558394a23dd3…` (2.15.3) |
+| **Prometheus** (`prometheus`) | OCI application container (`incus-oci-container`) | `prom/prometheus@sha256:e04987641b57…` (3.16.0) |
 | **Blackbox exporter** (`blackbox-exporter`) | OCI application container (`incus-oci-container`) | `prom/blackbox-exporter@sha256:ea1c7aa3ef3f…` (0.29.1) |
+| **Alertmanager** (`alertmanager`) | OCI application container (`incus-oci-container`) | `prom/alertmanager@sha256:4e3d029e69c7…` (0.35.1) |
 | **Uptime Kuma** (`uptime-kuma`) | OCI application container (`incus-oci-container`) | `louislam/uptime-kuma@sha256:20abea8c48a1…` (2.5.8) |
 
