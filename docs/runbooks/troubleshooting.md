@@ -1,368 +1,404 @@
 # Troubleshooting with logs and the audit trail
 
-Use this page to find out why something failed: which log lines to look for, how to follow one
-request from the API to the worker and Incus, and what to hand over when you ask for help.
+Use this page when something in Apelora failed and you need to know why. It shows which log lines to look for, how to follow one request from the API through the worker to Incus, how to retry or cancel a job, and what to hand over when you ask for help.
 
-Both services, `apelora-control-plane` and `apelora-deployment-worker`, write one line per event
-to standard output. The audit trail (`GET /api/v1/audit`, Fabric Console → Audit) is a
-separate, append-only record of who did what. Use the logs to find out **why** something
-happened; use the audit trail to find out **who** asked for it and what was decided.
+## Before you start
 
-## Choosing what is logged
+- You can read the logs of both services, `apelora-control-plane` and `apelora-deployment-worker`. Each writes one line per event to standard output, so your service manager holds them (for example `journalctl -u apelora-control-plane`).
+- To read the audit trail you need the `audit.read` permission. To see jobs you need `cluster.view`, `application.view` or `instance.manage`.
+- For JSON logs, `jq` helps.
 
-`RUST_LOG` selects what is written; without it both services log at `info`. Directives are
-comma-separated `target=level` pairs, the most specific one wins:
+Two records answer different questions:
+
+| Record | Where | It answers |
+|---|---|---|
+| The logs | Standard output of each service | **Why** something happened |
+| The audit trail | Fabric Console → **Audit**, or `GET /api/v1/audit` | **Who** asked for it, and what was decided. It is append-only. |
+
+## Choose what is logged
+
+`RUST_LOG` selects what each service writes. Without it, both log at `info`. It takes comma-separated `target=level` pairs, and the most specific one wins.
 
 | Goal | `RUST_LOG` |
 |---|---|
 | Normal operation | unset, or `info` |
-| Every API request with status and latency | `info,apelora_control_plane::api::requests=debug` |
-| Why the API refused something (code and message of every 4xx) | `info,apelora_control_plane=debug` |
+| Every API request with its status and latency | `info,apelora_control_plane::api::requests=debug` |
+| Why the API refused something (the code and message of every 4xx) | `info,apelora_control_plane=debug` |
 | Every Incus request (method, path, status, latency) | `info,apelora_incus_adapter=debug` |
 | Worker decisions (lifecycle steps, moves, supervisor skips) | `info,apelora_deployment_worker=debug` |
 | Only problems | `warn` |
-| Database driver detail | add `sqlx=debug` (verbose: every statement) |
+| Database driver detail | add `sqlx=debug`. This is verbose: it logs every statement. |
 
-An invalid `RUST_LOG` is reported on standard error and the service logs at `info`.
+An invalid `RUST_LOG` is reported on standard error, and the service then logs at `info`.
 
-`APELORA_LOG_FORMAT=json` writes one JSON object per line (`timestamp`, `level`, `target`,
-`fields` with `message` and the structured fields, and `span` with the request or job the line
-belongs to). The default, `text`, is meant for a terminal. Ship JSON to a log store.
+`APELORA_LOG_FORMAT` chooses the line format. The default, `text`, is meant for a terminal. Set it to `json` when you ship logs to a log store. Each JSON line holds `timestamp`, `level`, `target`, `fields` (the `message` and the structured fields) and `span` (the request or job the line belongs to).
 
-## The request id
+## Follow one request
 
-Every API response has an `x-request-id` header. A caller may send its own (at most 64
-characters of letters, digits, `.`, `_`, `-`); anything else is replaced by a new UUID. The id:
+Every API response carries an `x-request-id` header. The same id is on every log line written while the request was handled, and in the detail of every audit event it recorded. Use it to follow a request end to end.
 
-- is on every log line written while the request is handled, in the `request` span together
-  with the method and the path (never the query string);
-- is added as `requestId` to the detail of every audit event recorded during the request;
-- is named in the message of a `500 store_error`, so a person reporting a failure can quote it.
+1. **Find the request id.** Take it from the browser's network panel (the `x-request-id` response header), or from the error message: a `500 store_error` names it.
+2. **Set it in your shell.**
 
-To follow one request: take the id from the browser's network panel (or the error message) and
-search the logs for it, e.g. `grep 'request_id=3f2a…'`, or `jq 'select(.span.request_id=="3f2a…")'`
-for JSON logs. Then look for the same id in the audit detail.
+   ```sh
+   ID=3f2a9c1e-0000-4000-8000-000000000000
+   ```
 
-Worker lines carry a `job` span instead: `job` (id), `kind`, `target` (`project/name` or the
-application) and `request_id`, the id of the request that queued the job (`-` for jobs the
-supervisor or the scheduler queued). `GET /api/v1/jobs/{id}` shows the same job's status and
-last error; `GET /api/v1/jobs/{id}/detail` adds every attempt and the linked jobs (see
-[Retrying and cancelling a job](#retrying-and-cancelling-a-job)).
+3. **Search the control plane's log for it.** For text logs, `grep "request_id=$ID"`. For JSON logs, `jq --arg id "$ID" 'select(.span.request_id==$id)'`. You should see the lines from the `request` span, with the method and the path.
+4. **Find the audit event.** In **Audit**, look for the event whose detail has `requestId` equal to the id. For a request that queued work, the event is `<kind>.requested`, `application.deploy.requested` or `application.<action>.requested`. For a single job, its detail also has `jobId`.
+5. **Find the job.** In the Fabric Console, open **Operations**. The request id is shown under the change, with a copy button. Through the API, `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` return `requestId`. An application start, stop or restart queues a coordinating `application.operation` job, and every instance job it queues carries the same request id.
+6. **Search the worker's log for the job.** Worker lines carry a `job` span with the job id and the request id, so the same `grep` or `jq` command finds them.
+7. **Find the Incus operation.** On the job, `incusOperations` lists every Incus operation it started, oldest first. `incusOperation` is the one the current attempt is still waiting on. On a cluster member, run `incus operation show <operation id>` to see what Incus did.
+8. **If Incus no longer knows the operation,** it has forgotten it: Incus drops finished operations after a while. The id stays recorded in Apelora.
 
-### From a request id to the job and the Incus operation
-
-1. **Request → job.** The audit row of the request (`<kind>.requested`, `application.deploy.requested`,
-   `application.<action>.requested`) has `requestId` and, for single jobs, `jobId` in its detail.
-   The job itself stores the id: `GET /api/v1/jobs/{id}` and `GET /api/v1/jobs` return
-   `requestId`, and the Console's Operations view shows it under the change, with a copy
-   button. In the database: `SELECT id, kind, status FROM jobs WHERE request_id = '3f2a…'`
-   (indexed). An application start, stop or restart queues a coordinating
-   `application.operation` job, and every instance job it queues carries the same request id.
-2. **Job → worker log lines.** Search for the job id or the request id: the worker's `job` span
-   has both, e.g. `jq 'select(.span.request_id=="3f2a…")'`.
-3. **Job → Incus operation.** `incusOperations` on the job lists every Incus operation it started,
-   oldest first; `incusOperation` is the one the current attempt is still waiting on. The worker
-   logs `started operation operation=…` (lifecycle jobs) or `move: waiting on the Incus operation
-   operation=…` (moves) inside the job span. On a member, `incus operation show <id>` shows what
-   Incus did while it still keeps the operation; Incus forgets finished operations after a
-   while, the id in Apelora stays. Operations an adapter call waits on internally (volume
-   copies, backups) are logged at debug as `incus: operation succeeded operation=…` in the job
-   span but are not yet listed on the job.
-
-## Logged or audited
-
-| Event | Log | Audit |
-|---|---|---|
-| A request completes | debug (2xx/3xx), info (4xx), warn (5xx), with status, latency and error `code` | — |
-| No or unknown credential (401) | debug (no token) / warn `credential refused` with the credential kind and, for provider tokens, the issuer | not audited: anyone could fill the trail with them |
-| Refused by permission (403: `forbidden`, `mfa_required`, `route_not_authorizable`, `account_disabled`) | warn `request denied` | `access.denied` with `code` and `reason` |
-| Action that needs an approval, none presented (`approval_required`) | info | not audited: it is the normal first step of the approval flow |
-| Approval presented that is spent, someone else's or for another action (`approval_invalid`) | warn `approval refused` | `access.denied` with `code: approval_invalid`, the approval id and permission |
-| Every change made through the API | info where useful | always, with actor, target and outcome, in the same transaction as the change (exceptions: [identity and authorization §8](../architecture/IDENTITY-AND-AUTHORIZATION.md#8-audit-trail)) |
-| Sign-in with an identity provider's token | debug | `auth.oidc.signed_in`, on the first request of each hour per person |
-| An audit export | info | `audit.exported` with the format and filters |
-| The audit write itself fails | error `audit: could not record <action>` | — (that is the failure) |
-
-Never in logs, audit detail or error messages: bearer tokens, API and service tokens, Incus join
-tokens, certificates and keys, passwords, the `Authorization` header, request bodies. Only the
-**kind** of a refused credential is logged. Values read from an unverified token (issuer,
-audience, key id) are public identifiers; they are shown without control characters and
-shortened to 120 characters.
+See Details for the request id rules, the `job` span's fields, and the database query that does step 5.
 
 ## Common problems and the lines to look for
 
+Find what you see in the first column. Log lines are shown as the service writes them.
+
 ### Cannot sign in
 
-- `WARN credential refused credential="identity-provider token" issuer=… code="invalid_token" reason=…`
-  The reason says what did not match, for example
-  `the token was issued by a different identity provider (https://id.example/realms/x; expected https://id.example/realms/main)`
-  (a trailing slash or another realm), `the token is not meant for this API (audience apelora-console; expected one of apelora-api)`
-  (the provider puts the client id, not the API's identifier, in the audience), or
-  `signed with a key the identity provider does not publish (key id …)` (keys rotated; they are re-read at most once a minute).
-- `credential="API token" … the API token is unknown, revoked or expired`, or `legacy API tokens are disabled`.
-- `request denied code="account_disabled"`: the person's account is turned off (also audited as `auth.refused`).
+| What you see | Why | What to do |
+|---|---|---|
+| `WARN credential refused credential="identity-provider token" issuer=… code="invalid_token" reason=…` | The identity provider's token did not match. The `reason` says what. | Read the reason; see the next three rows. |
+| … `the token was issued by a different identity provider (https://id.example/realms/x; expected https://id.example/realms/main)` | The issuer differs, often by a trailing slash or another realm. | Make the configured issuer match the token's exactly. |
+| … `the token is not meant for this API (audience apelora-console; expected one of apelora-api)` | The provider puts the client id in the audience, not the API's identifier. | Configure the provider to put the API's identifier in the audience, or change the expected audience. |
+| … `signed with a key the identity provider does not publish (key id …)` | The provider rotated its keys. Apelora re-reads them at most once a minute. | Wait a minute and try again. |
+| `credential="API token" …` `the API token is unknown, revoked or expired` | The API token is not valid. | Use a valid token, or create a new one. |
+| `legacy API tokens are disabled` | `APELORA_LEGACY_TOKENS` is `disabled`, and the caller used an `apl_` token. | Sign in, or use a personal or service token. |
+| `request denied code="account_disabled"` | The person's account is turned off. It is also audited as `auth.refused`. | An administrator re-enables the account, if that is intended. |
 
 ### The identity provider is not reachable
 
-- At start and after a change: `WARN identity provider not reachable: its tokens are refused until it answers (retried every minute) provider=… issuer=… error=…`.
-- When it answers again: `INFO identity provider accepted for sign-in`.
+| What you see | Why | What to do |
+|---|---|---|
+| `WARN identity provider not reachable: its tokens are refused until it answers (retried every minute) provider=… issuer=… error=…` | At start, or after a change, the provider did not answer. Its tokens are refused until it does. Apelora retries every minute. | Check that the provider is up and reachable from the control plane. |
+| `INFO identity provider accepted for sign-in` | It answers again. | Nothing. |
 
 ### Incus is unreachable or refuses Apelora
 
-- API answers `502 incus_unreachable` / `incus_authentication` / `incus_api_error`; the access log
-  line is `WARN request failed code="incus_unreachable"` and the message names the Incus request,
-  e.g. `cannot reach the Incus server: GET /1.0/instances?recursion=1&all-projects=true: … Connection refused`.
-- `HTTP 401`/`403` in the message: the client certificate is not trusted or not allowed in the
-  project (see [deploy-identity.md](deploy-identity.md), [certificates.md](certificates.md)).
-- `HTTP 502 with a reply that is not from the Incus API`: something between Apelora and Incus
-  (a proxy or load balancer) answered instead of Incus.
-- With `RUST_LOG=info,apelora_incus_adapter=debug`: `DEBUG incus: response request="GET /1.0/…" status=200 latency_ms=12`
-  for every call, and `incus: request not sent or not answered` with the cause chain (TLS
-  verification, DNS, timeout).
+| What you see | Why | What to do |
+|---|---|---|
+| The API answers `502 incus_unreachable`, `incus_authentication` or `incus_api_error`. The access log line is `WARN request failed code="incus_unreachable"`, and the message names the Incus request, for example `cannot reach the Incus server: GET /1.0/instances?recursion=1&all-projects=true: … Connection refused` | Apelora could not reach Incus, or Incus refused the request. | Check that Incus runs and that the control plane can reach it. |
+| `HTTP 401` or `HTTP 403` in the message | Incus does not trust the client certificate, or does not allow it in the project. | See [the deploy identity cannot see its project](deploy-identity.md) and [rotate Apelora's Incus certificates](certificates.md). |
+| `HTTP 502 with a reply that is not from the Incus API` | Something between Apelora and Incus answered instead of Incus, such as a proxy or a load balancer. | Check the network path to Incus. |
+| With `RUST_LOG=info,apelora_incus_adapter=debug`: `DEBUG incus: response request="GET /1.0/…" status=200 latency_ms=12` | One line per Incus call. | Use it to see which call fails. |
+| `incus: request not sent or not answered`, with the cause chain | The request failed before Incus answered: TLS verification, DNS, or a timeout. | Fix the cause the chain names. |
 
 ### `429 rate_limited` (too many requests)
 
-The answer has `Retry-After` (seconds) and the code `rate_limited`. The first refusal while a
-limit is spent is logged at warn in the request's span (with its request id; never a token):
-`WARN rate limit: refusing requests limit="public" client=203.0.113.7 retry_after_secs=1`.
-Further refusals are logged at debug, so a flood does not flood the log.
+The answer carries `Retry-After` (in seconds) and the code `rate_limited`. The first refusal while a limit is spent is logged at warn, in the request's span, with its request id and never a token:
 
-- `limit="public"`: one address called the public routes (`/health`, `/sign-in`, the OpenAPI
-  document, the terminal websocket) or sent requests without a token too often
-  (`APELORA_RATE_LIMIT_PUBLIC_*`). A load balancer probing `/health` every 2 s uses 30 a minute.
-- `limit="failed-sign-in"`: tokens from this address were refused repeatedly; until the bucket
-  refills, every request with a token from it is refused before the token is checked
-  (`APELORA_RATE_LIMIT_FAILED_AUTH_*`). Look for the `credential refused` lines before it.
-- `limit="writes"` with `client=user:…`/`service:…`/`token:…`: one caller sent many changes
-  (`APELORA_RATE_LIMIT_WRITES_*`), typically a script in a loop.
-- **Every browser is limited together:** the control plane sits behind a proxy and sees only the
-  proxy's address. Set `APELORA_TRUSTED_PROXIES` to the proxy's address; the start-up warning
-  `APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES` says so too.
-- The limits are per API process (in memory); with several processes the effective limit is
-  that many times larger.
+`WARN rate limit: refusing requests limit="public" client=203.0.113.7 retry_after_secs=1`
+
+Later refusals are logged at debug, so a flood of requests does not flood the log.
+
+| What you see | Why | What to do |
+|---|---|---|
+| `limit="public"` | One address called the public routes (`/health`, `/sign-in`, the OpenAPI document, the terminal websocket) or sent requests without a token too often. A load balancer probing `/health` every 2 s uses 30 a minute. | Probe less often, or raise `APELORA_RATE_LIMIT_PUBLIC_*`. |
+| `limit="failed-sign-in"` | Tokens from this address were refused repeatedly. Until the bucket refills, every request with a token from that address is refused before the token is checked. | Look for the `credential refused` lines before it. The settings are `APELORA_RATE_LIMIT_FAILED_AUTH_*`. |
+| `limit="writes"` with `client=user:…`, `service:…` or `token:…` | One caller sent many changes, typically a script in a loop. | Slow the caller down, or raise `APELORA_RATE_LIMIT_WRITES_*`. |
+| Every browser is limited at once | The control plane sits behind a proxy and sees only the proxy's address. The start-up warning `APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES` says so too. | Set `APELORA_TRUSTED_PROXIES` to the proxy's address. |
+
+The limits are kept in memory, per API process. With several processes, the effective limit is that many times larger. The settings and their defaults are in Details.
 
 ### The control plane refuses to start (listening and TLS)
 
-- `refusing to serve plain HTTP on 0.0.0.0:8080: bearer tokens would cross the network unencrypted …`:
-  `APELORA_API_ADDR` is not a loopback address. Set `APELORA_TLS_CERT` and `APELORA_TLS_KEY`
-  (PEM files), or put a TLS-terminating proxy in front (`infra/serve/apelora.conf`) and set
-  `APELORA_BEHIND_PROXY=1` (and `APELORA_TRUSTED_PROXIES`), or listen on `127.0.0.1`.
-- `APELORA_TLS_CERT is set but APELORA_TLS_KEY is not` (or the reverse): set both or neither.
-- `APELORA_TLS_CERT (/path): cannot read a PEM certificate chain: …` / `APELORA_TLS_KEY (/path): cannot read a PEM private key: …`:
-  the file is missing, unreadable for the service user, or not PEM.
-- `APELORA_TLS_CERT/APELORA_TLS_KEY do not form a usable pair`: the key does not belong to the
-  certificate, or the key type is not supported.
-- `APELORA_BEHIND_PROXY must be 1 … or 0`, `APELORA_TRUSTED_PROXIES: "…" is not an address or CIDR range`,
-  `APELORA_RATE_LIMIT_… must be a whole number …`: a setting could not be read.
-- After start, `control plane listening … tls=true` confirms HTTPS. Failed handshakes are logged
-  at debug (`tls: handshake failed`), so a client that cannot connect is visible with
-  `RUST_LOG=info,apelora_control_plane=debug`.
+| What you see | Why | What to do |
+|---|---|---|
+| `refusing to serve plain HTTP on 0.0.0.0:8080: bearer tokens would cross the network unencrypted …` | `APELORA_API_ADDR` is not a loopback address, and no TLS is set up. | Do one of three things: set `APELORA_TLS_CERT` and `APELORA_TLS_KEY` (PEM files); or put a TLS-terminating proxy in front (`infra/serve/apelora.conf`) and set `APELORA_BEHIND_PROXY=1` and `APELORA_TRUSTED_PROXIES`; or listen on `127.0.0.1`. |
+| `APELORA_TLS_CERT is set but APELORA_TLS_KEY is not`, or the reverse | Only one of the pair is set. | Set both, or neither. |
+| `APELORA_TLS_CERT (/path): cannot read a PEM certificate chain: …` or `APELORA_TLS_KEY (/path): cannot read a PEM private key: …` | The file is missing, the service user cannot read it, or it is not PEM. | Fix the file or its permissions. |
+| `APELORA_TLS_CERT/APELORA_TLS_KEY do not form a usable pair` | The key does not belong to the certificate, or its type is not supported. | Use the matching key. |
+| `APELORA_BEHIND_PROXY must be 1 … or 0`, `APELORA_TRUSTED_PROXIES: "…" is not an address or CIDR range`, `APELORA_RATE_LIMIT_… must be a whole number …` | A setting could not be read. | Correct the value. |
+| `control plane listening … tls=true` | It started and serves HTTPS. | Nothing. |
+| A client cannot connect over TLS | Failed handshakes are logged at debug only, as `tls: handshake failed`. | Set `RUST_LOG=info,apelora_control_plane=debug` to see them. |
 
 ### `/health` says Incus is not connected, but not why
 
-The public `/api/v1/health` says only whether Incus answered (asked at most every 15 s). The
-reason and the versions are on `GET /api/v1/system` (Fabric Console → Administration → System,
-signed in) and in the log: `WARN health: Incus is not reachable error=…` once when it stops
-answering, `INFO health: Incus is reachable again` when it is back.
+The public `GET /api/v1/health` says only whether Incus answered. It asks Incus at most every 15 s.
+
+| Where | What it adds |
+|---|---|
+| Fabric Console → **Administration** → **System**, or `GET /api/v1/system` (signed in, `cluster.view`) | The reason and the versions |
+| The control plane's log | `WARN health: Incus is not reachable error=…` once when Incus stops answering, and `INFO health: Incus is reachable again` when it is back |
 
 ### A job fails or keeps being retried
 
-- `INFO job: claimed attempt=2 max_attempts=5` in the `job{job=… kind=… target=…}` span.
-- `WARN job: attempt failed; will be retried attempt=2 max_attempts=5 retry_in_secs=4 error=…`:
-  retried with exponential back-off (at most 300 s).
-- `ERROR job: failed; no attempts left` or `ERROR job: rejected; retrying cannot help` (for
-  example the instance is not Apelora's): the job is `failed` and `last_error` holds the reason.
-- `WARN incus: operation failed operation=… error=…` or `incus: operation still running when the wait ended`
-  just before: Incus itself reported the failure, or the operation is slower than the wait; the
-  next attempt waits on the same operation.
-- `INFO network: not everything has an address yet; the sync is retried`: normal while
-  instances start; a `network.sync` job that ends `failed` with `waiting for …` means an
-  instance never got an address.
-- `ERROR job: database error while running the job`: PostgreSQL was unavailable; the job is
-  taken over once its 30 s lease expires.
-- `WARN job: stopped working on it (another worker holds it now)`: the lease was lost (a pause
-  longer than the lease); the other worker's result counts.
+Worker lines for a job sit in a `job{job=… kind=… target=…}` span.
 
-### Retrying and cancelling a job
-
-The job's page (Console → Operations → the change; `GET /api/v1/jobs/{id}/detail`) shows every
-attempt with its worker, start, duration, outcome, error and the Incus operations it started;
-who queued the job; its request id; and the jobs linked to it (retries, and other jobs the same
-request queued, such as an application operation's instance jobs). An attempt marked
-**Worker stopped; taken over** (`lost`) was claimed again after its worker stopped renewing the
-lease.
-
-**Retry** (`POST /api/v1/jobs/{id}/retry`, Console: Retry) queues a *new* job with the same kind
-and request, linked by `retryOf`. The failed job stays exactly as it was, as evidence. Refusals
-(409, audited as a denied `job.retry`):
-
-- `not_failed`: only failed jobs are retried;
-- `already_retried`: the job was retried already; retry the newer job if it failed too;
-- `superseded`: a newer job for the same instance (or the same kind for the same application)
-  was queued since; retrying would undo it;
-- `not_retryable`: an application operation; start, stop or restart the application again,
-  which plans anew from what runs now.
-
-**Cancel** (`POST /api/v1/jobs/{id}/cancel`, Console: Cancel…): a waiting job with nothing in
-flight is cancelled at once (`outcome: cancelled`). Otherwise the request is recorded
-(`outcome: requested`, the status shows *cancelling*) and the worker stops at the kind's next
-safe point, logging `job: cancelled on request at a safe point note=…`. It never stops in the
-middle of an Incus change: a change already sent is waited on to its end.
-
-| Kind | Where it stops |
-|---|---|
-| `instance.start`, `stop`, `restart`, `delete` | before each change it asks Incus for (a cancelled delete may leave the instance stopped) |
-| `instance.create` | only before the instance exists; once created, its volumes are attached and it is started |
-| `instance.move` | while the instance is still on its original member (started again there if the move had stopped it); once on the new member, the move is finished |
-| `application.operation` | between phases: the running phase's instance jobs finish, later phases are skipped, the operation ends `cancelled` |
-| `network.sync`, `volume.backup` | only before they start |
-
-A job whose earlier attempt left an Incus operation unfinished waits on it first, then stops.
-Both actions need the permission that queues that kind of job, checked on its target:
-`instance.manage` on the environment for single instances, `application.operate` (start, stop,
-restart, backups, operations) or `application.deploy` (create, delete, networks) on the
-application. Others get 403 (audited as `access.denied`), and people who may not see the job get
-404. Successful requests are audited as `job.retry` / `job.cancel` with the job ids.
-
-In the database: `SELECT attempt, worker, started_at, ended_at, outcome, error, incus_operations
-FROM job_attempts WHERE job_id = '…' ORDER BY attempt`; `SELECT id, status FROM jobs WHERE
-retry_of = '…'`.
-
-### Reading an instance's logs
-
-Console → Instances → the instance → Logs, or the API:
-
-- `GET /api/v1/instances/{project}/{name}/logs`: the log files Incus lists for it, by name only
-  (typically `lxc.log` for containers, `qemu.log` for VMs; Incus's own paths are never shown);
-- `GET …/logs/{file}?tailKib=64`: the end of one listed file;
-- `GET …/console-log?tailKib=64`: the end of the console output (Incus `type=log`).
-
-`tailKib` is 1–1024 (default 64); the text starts at the first whole line, and the answer says
-whether it was cut and the whole log's size. Logs larger than 64 MiB are refused (read them on
-the member). Nothing is streamed; Refresh reads again. Reading needs `application.logs.read` on
-the instance's application or `instance.manage` on its environment; reads are logged at info
-(`instance log read`, without the content) and not audited. With the mock provider the text is
-labelled `Mock ·` and is fixture data. Incus keeps a container's console output in a ring
-buffer, so an empty console log right after a start is normal.
+| What you see | Why | What to do |
+|---|---|---|
+| `INFO job: claimed attempt=2 max_attempts=5` | A worker started an attempt. | Nothing. |
+| `WARN job: attempt failed; will be retried attempt=2 max_attempts=5 retry_in_secs=4 error=…` | The attempt failed. The job is retried with exponential back-off, at most 300 s apart. | Read `error`. |
+| `ERROR job: failed; no attempts left`, or `ERROR job: rejected; retrying cannot help` (for example, the instance is not Apelora's) | The job is now `failed`, and `last_error` holds the reason. | Fix the cause, then [retry it](#retrying-and-cancelling-a-job). |
+| Just before that: `WARN incus: operation failed operation=… error=…` | Incus itself reported the failure. | Read Incus's error. |
+| Just before that: `incus: operation still running when the wait ended` | The Incus operation is slower than the wait. | Nothing: the next attempt waits on the same operation. |
+| `INFO network: not everything has an address yet; the sync is retried` | Normal while instances start. | Nothing. |
+| A `network.sync` job ends `failed` with `waiting for …` | An instance never got an address. | Look at that instance. |
+| `ERROR job: database error while running the job` | PostgreSQL was unavailable. | Nothing: another attempt takes the job over once its 30 s lease expires. |
+| `WARN job: stopped working on it (another worker holds it now)` | This worker lost the job's lease, after a pause longer than the lease. | Nothing: the other worker's result counts. |
 
 ### An operation (start, stop, restart) reports a failed phase
 
-- `WARN operation: phase failed; later phases skipped operation=… phase=0 action=start instance=apelora/shop-db-01-r1 reason=…`.
-  The coordinating job still ends `succeeded`: the operation, not the job, records the failure
-  (`GET /api/v1/applications/{name}/operations/{id}`).
-- `WARN operation: cannot read the instance from Incus to confirm its state; looking again`:
-  the phase waits instead of guessing.
+| What you see | Why | What to do |
+|---|---|---|
+| `WARN operation: phase failed; later phases skipped operation=… phase=0 action=start instance=apelora/shop-db-01-r1 reason=…` | One phase failed, so the later phases did not run. The coordinating job still ends `succeeded`: the operation records the failure, not the job. | Read the operation: `GET /api/v1/applications/{name}/operations/{id}`. |
+| `WARN operation: cannot read the instance from Incus to confirm its state; looking again` | The phase waits instead of guessing. | Check that Incus answers. |
 
 ### Queued jobs start only after a delay
 
-Workers are woken by PostgreSQL `NOTIFY apelora_jobs` when a job is queued, and check every 2 s
-in any case. A job that starts about 2 s late means the wake-up is not working:
+When a job is queued, PostgreSQL wakes the workers (`NOTIFY apelora_jobs`). Workers also check every 2 s in any case. So a job that starts about 2 s late means the wake-up is not working.
 
-- `WARN job wake-up: cannot listen for queued jobs; checking for work on the idle interval until it can`
-  (at start) or `WARN job wake-up: the listener failed; …`: the listening connection was refused
-  or lost; `INFO job wake-up: listening for queued jobs again` follows once it is back.
-- `WARN job wake-up: the listener's connection dropped and was re-established; checking for work now`:
-  a connection reaper or a database restart cut it; nothing to do unless it repeats.
-- A connection pooler in transaction mode between the worker and PostgreSQL does not deliver
-  notifications: connect the worker directly or in session mode.
+| What you see | Why | What to do |
+|---|---|---|
+| `WARN job wake-up: cannot listen for queued jobs; checking for work on the idle interval until it can` (at start), or `WARN job wake-up: the listener failed; …` | The listening connection was refused or lost. | Check the worker's database connection. `INFO job wake-up: listening for queued jobs again` follows once it is back. |
+| `WARN job wake-up: the listener's connection dropped and was re-established; checking for work now` | A connection reaper or a database restart cut the connection. | Nothing, unless it repeats. |
+| Jobs are always about 2 s late, with no warning | A connection pooler in transaction mode sits between the worker and PostgreSQL. It does not deliver notifications. | Connect the worker directly, or through the pooler in session mode. |
 
 ### The supervisor does not restore something
 
-- Only one worker supervises: the holder of the `replica-supervisor` leader lease. Look for
-  `INFO leader: lease acquired; acting as the leader lease=replica-supervisor holder=<worker> generation=<n>`
-  and `INFO leader: lease lost …`. In the database: `SELECT holder, generation, expires_at FROM
-  leader_leases`. Workers that do not hold it skip their passes (debug: `another worker holds
-  the leader lease`). A holder that stops renewing is replaced 15 s after its last renewal; a
-  worker that stops cleanly gives the lease up by letting it expire, so expect up to 15 s plus
-  one supervision interval before the new leader acts. Set a distinct `APELORA_WORKER_ID` per
-  worker so the holder names the process.
-- `WARN supervisor: pass stopped by a refused write`: a leader that stalled past its lease
-  tried to write after another worker took over; nothing was written. Normal after a long pause
-  (a suspended VM, a database outage); the new leader's next pass acts instead.
-- `WARN leader: cannot renew the lease; writes stay fenced until it is renewed`: the database
-  is not reachable; the supervisor writes nothing until it is.
+Only one worker supervises: the one holding the `replica-supervisor` leader lease. The others skip their passes (at debug: `another worker holds the leader lease`).
 
-- `WARN supervisor: instance is missing or stopped; only stateless replicas are restored automatically`
-  (logged again when the state changes, at most every 10 minutes otherwise).
-- `WARN supervisor: cannot read the cluster members; offline detection and substitutes are skipped until they can be read`.
-- With `apelora_deployment_worker=debug`: why a replica was skipped (`a job for the instance is in flight or failed recently`,
-  `stopped on purpose through Apelora`).
+1. **Find the leader.** Look for `INFO leader: lease acquired; acting as the leader lease=replica-supervisor holder=<worker> generation=<n>` and `INFO leader: lease lost …`. In the database: `SELECT holder, generation, expires_at FROM leader_leases`.
+2. **If you run several workers,** give each a distinct `APELORA_WORKER_ID`, so the holder names the process.
+3. **Read the lines in the table below.**
+
+A holder that stops renewing is replaced 15 s after its last renewal. A worker that stops cleanly gives the lease up by letting it expire. So expect up to 15 s plus one supervision interval before a new leader acts.
+
+| What you see | Why | What to do |
+|---|---|---|
+| `WARN supervisor: pass stopped by a refused write` | A leader that stalled past its lease tried to write after another worker took over. Nothing was written. Normal after a long pause, such as a suspended VM or a database outage. | Nothing: the new leader's next pass acts instead. |
+| `WARN leader: cannot renew the lease; writes stay fenced until it is renewed` | The database is not reachable. The supervisor writes nothing until it is. | See [The database](#the-database). |
+| `WARN supervisor: instance is missing or stopped; only stateless replicas are restored automatically (repeated at most every 10 minutes)` | The instance belongs to a singleton or stateful module, which the supervisor does not restore. Logged again when the state changes, otherwise at most every 10 minutes. | Restore it yourself. |
+| `WARN supervisor: cannot read the cluster members; offline detection and substitutes are skipped until they can be read` | The worker cannot read the cluster from Incus. | Check that Incus answers and that the worker can reach it (see [Incus is unreachable or refuses Apelora](#incus-is-unreachable-or-refuses-apelora)). |
+| With `RUST_LOG` including `apelora_deployment_worker=debug`: `a job for the instance is in flight or failed recently`, or `stopped on purpose through Apelora` | Why a replica was skipped. | Wait for the job, or start the instance if it should run. |
 
 ### The database
 
-- `503 store_unavailable` and `WARN store: the database is not reachable`: PostgreSQL is down,
-  refusing connections or out of connections; check `DATABASE_URL` and the server.
-- `500 store_error` (the message names the request id) and `ERROR store: database error error=…`
-  in the log line with that id: the database refused one statement; the log has its text.
+| What you see | Why | What to do |
+|---|---|---|
+| `503 store_unavailable`, and `WARN store: the database is not reachable` in the log | PostgreSQL is down, refuses connections, or has no connections left. | Check `DATABASE_URL` and the PostgreSQL server. |
+| `500 store_error` (the message names the request id), and `ERROR store: database error error=…` in the log line with that id | The database refused one statement. | Read the statement's error in the log. |
 
 ### The audit trail is not being written
 
-- A change answers `500 store_error`, and the log line with its request id says
-  `ERROR store: database error` with an error about `audit_events` or `outbox`: the change's audit
-  row could not be written, so **the change was rolled back** with it; nothing was stored and the
-  request can be repeated once the cause is fixed. Check that PostgreSQL is up and has disk
-  space, that nobody added a trigger or permission change on `audit_events` or `outbox`, and the
-  database log. Changes made in Incus (join tokens, evacuation, member removal, snapshots) and the
-  Incus step of volume and machine changes are the exception: Incus has already acted, so look
-  before repeating them.
-- `ERROR audit: could not record access.denied error=…` (or another refusal, a failed sign-in,
-  `auth.oidc.signed_in`, `emergency_access.request`): events that change nothing are written on
-  their own; the request is still answered and only the log has it. Check the same things.
+| What you see | Why | What to do |
+|---|---|---|
+| A change answers `500 store_error`, and the log line with its request id says `ERROR store: database error` with an error about `audit_events` or `outbox` | The change's audit row could not be written, so **the change was rolled back** with it. Nothing was stored. | Check that PostgreSQL is up and has disk space, that nobody added a trigger or a permission change on `audit_events` or `outbox`, and read the database log. Then repeat the request. |
+| The same, for a change made in Incus: join tokens, evacuation, member removal, snapshots, or the Incus step of a volume or machine change | These are the exception: Incus has already acted. | Look at what Incus did before you repeat the request. |
+| `ERROR audit: could not record access.denied error=…`, or the same for another refusal, a failed sign-in, `auth.oidc.signed_in` or `emergency_access.request` | Events that change nothing are written on their own. The request is still answered, and only the log has the event. | Check the same things as in the first row. |
 
 ### `TRUNCATE audit_events` is refused
 
-By design: `audit_events is append-only`. Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`.
-Retention through monthly partitions is planned; until then the table only grows. When cleaning up test data, delete the other rows in their own
-statements and leave the audit trail alone.
+This is by design. The error is `audit_events is append-only`. Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on the audit table. Retention through monthly partitions is planned. Until then the table only grows. When you clean up test data, delete the other rows in their own statements and leave the audit trail alone.
 
 ### The outbox backlog grows
 
-Every audit row writes an outbox message; the worker that holds the `outbox-relay` lease delivers
-them (today to its log, `INFO outbox: message`). If `apelora_outbox_pending` or
-`apelora_outbox_oldest_pending_age_seconds` keeps growing:
+Every audit row also writes an outbox message. The worker that holds the `outbox-relay` lease delivers them. Today it delivers them to its own log, as `INFO outbox: message`. Use these steps when the metric `apelora_outbox_pending` or `apelora_outbox_oldest_pending_age_seconds` keeps growing.
 
-1. Is a relay running? `SELECT holder, generation, expires_at > now() FROM leader_leases WHERE name = 'outbox-relay'`.
-   No row, or an expired one, means no worker is relaying: check that a worker runs and that
-   `APELORA_OUTBOX_SINK` is not `off` (with `off` nothing is relayed and the backlog only grows).
-   The worker logs `outbox relay started` at start and `leader: lease acquired` when it takes over.
-2. Are deliveries failing? The relay logs `WARN outbox: delivery failed; will retry` with the
-   message id, topic, attempts and reason, and `apelora_outbox_failing` counts them. The reason is
-   also in the table: `SELECT id, topic, attempts, last_error, next_attempt_at FROM outbox WHERE delivered_at IS NULL ORDER BY id LIMIT 20`.
-   Retries wait 2, 4, 8 … seconds, at most five minutes; nothing is dropped.
-3. `WARN outbox: pass stopped: the relay lease is no longer held`: another worker took over; it
-   delivers the rest (some messages may be delivered twice, by design).
+1. **Check that a relay runs.** In the database:
 
-Delivered messages are removed after seven days; undelivered ones are kept.
+   ```sql
+   SELECT holder, generation, expires_at > now() FROM leader_leases WHERE name = 'outbox-relay';
+   ```
+
+   No row, or an expired one, means no worker is relaying. Check that a worker runs and that `APELORA_OUTBOX_SINK` is not `off`. With `off`, nothing is relayed and the backlog only grows. The worker logs `outbox relay started` at start, and `leader: lease acquired` when it takes over.
+2. **Check whether deliveries fail.** The relay logs `WARN outbox: delivery failed; will retry` with the message id, topic, attempts and reason. The metric `apelora_outbox_failing` counts them. The reason is also in the table:
+
+   ```sql
+   SELECT id, topic, attempts, last_error, next_attempt_at FROM outbox WHERE delivered_at IS NULL ORDER BY id LIMIT 20;
+   ```
+
+   Retries wait 2, 4, 8 … seconds, at most five minutes. Nothing is dropped.
+3. **If you see `WARN outbox: pass stopped: the relay lease is no longer held`,** another worker took over. It delivers the rest. Some messages may be delivered twice, by design.
+
+Delivered messages are removed after seven days. Undelivered ones are kept.
+
+## Retrying and cancelling a job
+
+The job's page shows everything about it:
+
+- every attempt, with its worker, start, duration, outcome, error and the Incus operations it started;
+- who queued the job, and its request id;
+- the jobs linked to it: its retries, and other jobs the same request queued, such as an application operation's instance jobs.
+
+An attempt marked **Worker stopped; taken over** (`lost`) was claimed again after its worker stopped renewing the lease.
+
+### Retry a failed job
+
+1. **Open the job.** In the Fabric Console, open **Operations** and choose the change. Through the API: `GET /api/v1/jobs/{id}/detail`.
+2. **Fix the cause first.** Read the last attempt's error.
+3. **Choose Retry.** Through the API: `POST /api/v1/jobs/{id}/retry`. You should see a *new* job with the same kind and request, linked to the failed one by `retryOf`. The failed job stays exactly as it was, as evidence.
+
+If the retry is refused, the answer is `409` and the refusal is audited as a denied `job.retry`:
+
+| Code | Why | What to do |
+|---|---|---|
+| `not_failed` | Only failed jobs are retried. | Wait for the job to end. |
+| `already_retried` | The job was retried already. | If the newer job failed too, retry that one. |
+| `superseded` | A newer job for the same instance, or of the same kind for the same application, was queued since. Retrying would undo it. | Look at the newer job. |
+| `not_retryable` | It is an application operation. | Start, stop or restart the application again. That plans anew from what runs now. |
+
+### Cancel a job
+
+1. **Open the job** as above.
+2. **Choose Cancel…** and confirm. Through the API: `POST /api/v1/jobs/{id}/cancel`.
+3. **Read the result.**
+   - A waiting job with nothing in flight is cancelled at once (`outcome: cancelled`).
+   - Otherwise the request is recorded (`outcome: requested`) and the status shows **cancelling**. The worker stops at the next safe point for the job's kind and logs `job: cancelled on request at a safe point note=…`.
+
+A job never stops in the middle of an Incus change: a change already sent is waited on to its end. A job whose earlier attempt left an Incus operation unfinished waits on it first, then stops.
+
+| Kind | Where it stops |
+|---|---|
+| `instance.start`, `stop`, `restart`, `delete` | Before each change it asks Incus for. A cancelled delete may leave the instance stopped. |
+| `instance.create` | Only before the instance exists. Once created, its volumes are attached and it is started. |
+| `instance.move` | While the instance is still on its original member. It is started again there if the move had stopped it. Once on the new member, the move is finished. |
+| `application.operation` | Between phases. The running phase's instance jobs finish, later phases are skipped, and the operation ends `cancelled`. |
+| `network.sync`, `volume.backup` | Only before they start. |
+
+### Who may retry or cancel
+
+Both actions need the permission that queues that kind of job, checked on the job's target:
+
+| Job | Permission |
+|---|---|
+| A single instance outside an application | `instance.manage` on its environment |
+| An application's start, stop, restart, backups, restores and operations | `application.operate` on the application |
+| An application's create, delete and networks | `application.deploy` on the application |
+| A job with no instance or application | `cluster.manage`, platform-wide |
+
+Others get `403`, audited as `access.denied`. People who may not see the job get `404`. Successful requests are audited as `job.retry` and `job.cancel`, with the job ids.
+
+To read the same in the database:
+
+```sql
+SELECT attempt, worker, started_at, ended_at, outcome, error, incus_operations
+  FROM job_attempts WHERE job_id = '…' ORDER BY attempt;
+SELECT id, status FROM jobs WHERE retry_of = '…';
+```
+
+## Reading an instance's logs
+
+1. **Open the instance.** In the Fabric Console, open **Instances**, choose the instance, and go to **Logs**.
+2. **Read the log file or the console output.** You see the end of it (64 KiB by default). Choose **Refresh** to read again. Nothing is streamed.
+
+With the mock provider, the text is marked **Mock · not read from Incus** and is test data. Incus keeps a container's console output in a ring buffer, so an empty console log right after a start is normal.
+
+Through the API:
+
+| Request | What it returns |
+|---|---|
+| `GET /api/v1/instances/{project}/{name}/logs` | The log files Incus lists for the instance, by name only: typically `lxc.log` for containers and `qemu.log` for VMs. Incus's own paths are never shown. |
+| `GET /api/v1/instances/{project}/{name}/logs/{file}?tailKib=64` | The end of one listed file |
+| `GET /api/v1/instances/{project}/{name}/console-log?tailKib=64` | The end of the console output (Incus `type=log`) |
+
+- `tailKib` is 1 to 1024, default 64. The text starts at the first whole line. The answer says whether it was cut, and the whole log's size.
+- Logs larger than 64 MiB are refused. Read them on the member.
+- Reading needs `application.logs.read` on the instance's application, or `instance.manage` on its environment.
+- Reads are logged at info (`instance log read`, without the content). They are not audited.
 
 ## Support bundle and effective settings
 
-When you ask someone for help, give them a **support bundle** instead of screenshots and copied
-settings: Fabric Console → Administration → Support bundle → *Download support bundle*, or
-`curl -H "Authorization: Bearer $TOKEN" -o bundle.tar https://<api>/api/v1/support-bundle`.
-It needs `support.bundle` (Fabric Administrator and Platform Super Admin hold it) and is recorded
-in the audit trail as `support.bundle.downloaded` before the first byte is sent. Nothing is
-uploaded anywhere; the file exists only where you save it, so it works without internet access.
+When you ask someone for help, give them a **support bundle** instead of screenshots and copied settings.
+
+1. **Download it.** In the Fabric Console, open **Administration** and choose **Download support bundle** under **Support bundle**. Or, with an API token:
+
+   ```sh
+   API=https://apelora.example
+   curl -H "Authorization: Bearer $TOKEN" -o bundle.tar "$API/api/v1/support-bundle"
+   ```
+
+2. **Add the recent errors from the logs yourself.** The control plane keeps no log lines in memory, so the bundle holds none. For example: `journalctl -u apelora-control-plane --since "-1h" -p err`.
+3. **Look through the log lines you add** for anything secret before you hand them over.
+
+It needs the `support.bundle` permission, which Fabric Administrator and Platform Super Admin hold. The download is recorded in the audit trail as `support.bundle.downloaded` before the first byte is sent. Nothing is uploaded anywhere: the file exists only where you save it, so it works without internet access.
 
 | File | What it holds |
 |---|---|
-| `manifest.json` | who made it, when, the request id, the control plane's version, every file with its size, and the parts left out with the reason (for example a part the caller may not read) |
-| `versions.json` | the control plane, its API, the pinned Incus release, Incus as observed now, certificate expiry |
-| `settings.json` | the effective settings (below), sign-in settings saved in the Console, the workers seen in the last day |
-| `health.json`, `preflight.json` | the Health page's report and the preflight checks |
-| `jobs-failed.json` | jobs that failed in the last 24 hours (at most 50) with every attempt, error, request id and Incus operation; never a job's request body, which can hold instance configuration |
-| `metrics.txt` | the control plane's metrics, refreshed |
-| `logs/README.txt` | where the log lines are: the control plane does **not** keep log lines in memory, so the bundle holds none; collect the last hour of errors from your service manager (`journalctl -u apelora-control-plane --since "-1h" -p err`) |
+| `manifest.json` | Who made it, when, the request id, the control plane's version, every file with its size, and the parts left out with the reason (for example, a part the caller may not read) |
+| `versions.json` | The control plane, its API, the pinned Incus release, Incus as observed now, certificate expiry |
+| `settings.json` | The effective settings (below), the sign-in settings saved in the Console, and the workers seen in the last day |
+| `health.json`, `preflight.json` | The Health page's report and the preflight checks |
+| `jobs-failed.json` | Jobs that failed in the last 24 hours (at most 50), with every attempt, error, request id and Incus operation. Never a job's request body, which can hold instance configuration. |
+| `metrics.txt` | The control plane's metrics, refreshed |
+| `logs/README.txt` | Where the log lines are, and the `journalctl` command above |
 
-**Never in a bundle:** tokens, passwords, certificates or keys. Every part is built from listed
-fields, and every byte also passes through a scrubber that replaces Apelora tokens (`apl_`,
-`aps_`, `apu_`, `apt_`, `apw_`), PEM blocks, bearer values, JSON web tokens and passwords in URLs.
-Still look through log lines you add yourself.
+**Never in a bundle:** tokens, passwords, certificates or keys. Every part is built from listed fields. Every byte also passes through a scrubber that replaces Apelora tokens (`apl_`, `aps_`, `apu_`, `apt_`, `apw_`), PEM blocks, bearer values, JSON web tokens and passwords in URLs.
 
-**Effective settings** (Administration → Settings, `GET /api/v1/settings`, needs `cluster.view`):
-every setting the control plane and the worker read, with the value this control plane started
-with, whether it is the default, and where it came from (environment, default, not set, saved in
-the Console). Values are shown only by allow-list: secrets, `DATABASE_URL`, and the paths of key
-and certificate files say only *Set, not shown*; so does any value that looks like a credential.
-An `APELORA_*` variable this version does not read is listed as *Not a setting this version
-reads*: a misspelt name is a common reason for "the setting does nothing". The worker does not
-report its settings; its own environment is what it runs with.
+**Effective settings** are on **Administration → Settings**, or `GET /api/v1/settings` (needs `cluster.view`). They list every setting the control plane and the worker read, with:
+
+- the value this control plane started with;
+- whether it is the default;
+- where it came from: the environment, the default, not set, or saved in the Console.
+
+Values are shown only from an allow-list. Secrets, `DATABASE_URL`, the paths of key and certificate files, and any value that looks like a credential show only as **Set, not shown**. An `APELORA_*` variable this version does not read is marked **Not a setting this version reads**: a misspelt name is a common reason why "the setting does nothing". The worker does not report its settings; its own environment is what it runs with.
+
+## Details
+
+### The request id
+
+- A caller may send its own `x-request-id`: at most 64 characters of letters, digits, `.`, `_` and `-`. Anything else is replaced by a new UUID.
+- It is on every log line written while the request is handled, in the `request` span, together with the method and the path. The query string is never logged.
+- It is added as `requestId` to the detail of every audit event recorded during the request.
+- It is named in the message of a `500 store_error`.
+- Worker lines carry a `job` span instead, with `job` (the id), `kind`, `target` (`project/name`, or the application) and `request_id`. The request id is that of the request that queued the job, or `-` for jobs the supervisor or the scheduler queued.
+- `GET /api/v1/jobs/{id}` shows a job's status and last error. `GET /api/v1/jobs/{id}/detail` adds every attempt and the linked jobs.
+- In the database, the jobs a request queued: `SELECT id, kind, status FROM jobs WHERE request_id = '3f2a…'` (indexed).
+- The worker logs the Incus operation it waits on inside the job span: `started operation operation=…` for lifecycle jobs, `move: waiting on the Incus operation operation=…` for moves.
+- Operations that an adapter call waits on internally (volume copies, backups) are logged at debug as `incus: operation succeeded operation=…` in the job span. They are not yet listed on the job.
+
+### Logged or audited
+
+| Event | Log | Audit |
+|---|---|---|
+| A request completes | debug (2xx and 3xx), info (4xx), warn (5xx), with the status, latency and error `code` | — |
+| No credential, or an unknown one (401) | debug when there is no token; otherwise warn `credential refused`, with the credential kind and, for provider tokens, the issuer | Not audited: anyone could fill the trail with them |
+| Refused by permission (403: `forbidden`, `mfa_required`, `route_not_authorizable`, `account_disabled`) | warn `request denied` | `access.denied`, with `code` and `reason` |
+| An action that needs an approval, sent without one (`approval_required`) | info | Not audited: it is the normal first step of the approval flow |
+| An approval that is spent, someone else's, or for another action (`approval_invalid`) | warn `approval refused` | `access.denied` with `code: approval_invalid`, the approval id and the permission |
+| Every change made through the API | info where useful | Always, with the actor, target and outcome, in the same transaction as the change. Exceptions: [identity and authorization §8](../architecture/IDENTITY-AND-AUTHORIZATION.md#8-audit-trail) |
+| Sign-in with an identity provider's token | debug | `auth.oidc.signed_in`, on the first request of each hour per person |
+| An audit export | info | `audit.exported`, with the format and filters |
+| The audit write itself fails | error `audit: could not record <action>` | — (that is the failure) |
+
+Never in logs, audit detail or error messages: bearer tokens, API and service tokens, Incus join tokens, certificates and keys, passwords, the `Authorization` header, and request bodies. Only the **kind** of a refused credential is logged. Values read from an unverified token (issuer, audience, key id) are public identifiers. They are shown without control characters and shortened to 120 characters.
+
+### Rate limit settings
+
+| Setting | Default | What it limits |
+|---|---|---|
+| `APELORA_RATE_LIMIT_PUBLIC_PER_MIN`, `APELORA_RATE_LIMIT_PUBLIC_BURST` | 120 a minute, 60 saved up | Public requests, per client address |
+| `APELORA_RATE_LIMIT_FAILED_AUTH_PER_MIN`, `APELORA_RATE_LIMIT_FAILED_AUTH_BURST` | 10 a minute, 20 saved up | Refused credentials, per client address |
+| `APELORA_RATE_LIMIT_WRITES_PER_MIN`, `APELORA_RATE_LIMIT_WRITES_BURST` | 600 a minute, 200 saved up | Changes, per signed-in caller |
+| `APELORA_RATE_LIMIT_MAX_CLIENTS` | 10000 | Buckets kept per limit |
+| `APELORA_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed |
+
+All settings are listed in the [settings reference](../architecture/SETTINGS.md).
+
+### Timings
+
+| What | Value |
+|---|---|
+| A job's lease; a lost worker's job is taken over when it expires | 30 s |
+| Longest wait between a job's attempts | 300 s |
+| Workers check for queued jobs even without a wake-up | every 2 s |
+| A leader that stops renewing is replaced | 15 s after its last renewal |
+| The public health check asks Incus | at most every 15 s |
+| Outbox retries | 2, 4, 8 … s, at most 5 minutes |
+| Delivered outbox messages are kept | 7 days |
+
+## Before you rely on it
+
+- The log lines and request ids on this page were produced by the control plane running against a simulated cluster. The worker's and Incus's lines are covered by automated tests. None of them has yet been read off a real cluster incident.
+- Following a request id to its job and Incus operation has been tested against a simulated cluster with a real PostgreSQL, not yet in a real incident.
+- Retrying and cancelling a job have been tested against a simulated cluster with a real PostgreSQL, not yet in a real incident.
+- Reading an instance's logs has been tried on a running container on a test cluster.
+
+## Further reading
+
+- [Identity and authorization §8](../architecture/IDENTITY-AND-AUTHORIZATION.md#8-audit-trail): what the audit trail records.
+- [Monitoring](../architecture/MONITORING.md): metrics and alerting.
+- [Settings reference](../architecture/SETTINGS.md): every setting and its default.

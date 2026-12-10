@@ -1,163 +1,360 @@
 # Back up and restore Apelora's own database
 
-This page backs up Apelora's own database outside the cluster, proves each backup with a restore drill, and restores the control plane onto a new host when its host is lost. You need shell access to a host that reaches PostgreSQL, and storage that does not depend on the cluster.
+Use this page to back up Apelora's own PostgreSQL database to storage outside the cluster, to prove each backup with a restore drill, and to restore the control plane onto a new host when its host or database is lost. It is for the administrator who runs the Apelora control plane.
 
-Decision: [ADR 0011](../adr/0011-one-design-every-size.md) decision 6 (backed up outside the cluster, restores drilled) and decision 7 (a small installation may run its plane on the cluster it manages, so the plane must be restorable onto any Linux host). Scripts: `scripts/ops/db-backup.sh`, `scripts/ops/db-restore-drill.sh`, `scripts/ops/db-restore-new-host.sh`, `scripts/ops/wal-archive.sh`, `scripts/ops/wal-restore.sh`, `scripts/ops/db-basebackup.sh`.
+Apelora's database holds its designs, applications, jobs, identities and audit trail. Your running applications do not depend on it: Incus runs them. But without a backup, losing this database loses Apelora's whole record of them.
+
+## Before you start
+
+- You have a root shell on a host that reaches PostgreSQL. This is often the control plane's host, or a separate backup host.
+- You can sign in to PostgreSQL as a superuser once, to create the backup role.
+- You have storage that does not depend on the cluster Apelora manages (see section 2).
+- You have access to your secret store, for the database password and, if you encrypt, the private key.
+- On the host that runs the backup:
+  - the PostgreSQL client tools (`pg_dump`, `pg_restore`, `psql`) of the **same or a newer major version** than the server, or Docker to run them in a container (see Details);
+  - bash 4 or newer (on macOS, run the scripts with `/opt/homebrew/bin/bash`);
+  - `sha256sum` or `shasum`;
+  - `age` or `openssl`, only if you encrypt backups.
+
+The scripts are in `scripts/ops/` in the Apelora repository:
+
+| Script | What it does |
+|---|---|
+| `db-backup.sh` | Writes a logical backup (a dump) and removes old ones |
+| `db-restore-drill.sh` | Restores a backup into a scratch database, checks it and drops it |
+| `db-restore-new-host.sh` | Restores a backup onto an empty database on a new host, checks it and keeps it |
+| `wal-archive.sh`, `wal-restore.sh`, `db-basebackup.sh` | Continuous archiving (section 6) |
+| `db-common.sh`, `db-verify.sql` | Shared code and checks that the scripts above load from their own directory |
 
 ## 1. What to back up, and what is not in the dump
 
 | What | Where it lives | How it is protected |
 |---|---|---|
-| **Apelora's database**: designs and revisions, applications, jobs, operations, volumes and their backups' records, machines, identities, roles, approvals, API token hashes, sign-in settings, the audit trail (append-only) | PostgreSQL | `db-backup.sh` (logical dump), and continuous archiving in production (§6) |
-| **Environment configuration** of the control plane and worker: the `APELORA_*` settings, `RUST_LOG`, unit files | the plane's host | keep a copy **with secret values removed** in your configuration management, next to the backups. `.env.example` lists every setting |
-| **Secrets**: the database password, the Incus client certificates and keys (deploy and admin identity), the pinned Incus server certificate, the API's TLS key | the operator's secret store | **not in the dump** and never in the backup directory. A restore needs them, so check they can be fetched when you run a drill |
-| Incus's own state (members, instances, pools) | Incus | Incus recovers its own database from the members; not Apelora's job |
-| Application data (volumes) | Incus pools | volume snapshots and backups (Fabric Console → volumes; tiers in [STORAGE](../architecture/STORAGE.md)) |
+| **Apelora's database**: designs and revisions, applications, jobs, operations, volumes and the records of their backups, machines, identities, roles, approvals, API token hashes, sign-in settings, and the audit trail (append-only) | PostgreSQL | `db-backup.sh` (a logical dump), plus continuous archiving in production (section 6) |
+| **Environment configuration** of the control plane and the worker: the `APELORA_*` settings, `RUST_LOG`, the unit files | The control plane's host | Keep a copy **with the secret values removed** in your configuration management, next to the backups. `.env.example` lists every setting. |
+| **Secrets**: the database password, the Incus client certificates and keys (deploy and admin identity), the pinned Incus server certificate, the API's TLS key | Your secret store | **Not in the dump**, and never in the backup directory. A restore needs them, so check during each drill that you can still fetch them. |
+| Incus's own state (members, instances, pools) | Incus | Incus recovers its own database from the members. This is not Apelora's job. |
+| Application data (volumes) | Incus storage pools | Volume snapshots and backups in the Fabric Console (see [An application's volumes](volumes.md)) |
 
-The dump holds sensitive data: user names, token hashes, the whole audit trail and the cluster layout. Treat it like a secret:
+The dump holds sensitive data: user names, token hashes, the whole audit trail and the layout of the cluster. Treat it like a secret:
 
-- encrypt it (§4), or keep it on storage that is encrypted at rest;
+- encrypt it (section 4), or keep it on storage that is encrypted at rest;
 - let only the backup operators read it.
 
 ## 2. Where backups go: outside the managed cluster
 
-The backup directory must not depend on the cluster Apelora manages. It may not be:
+The backup directory must not depend on the cluster that Apelora manages. It must **not** be:
 
 - a member's disk;
 - an Incus storage pool or volume;
 - the SAN that holds the cluster's shared pool.
 
-This matters most for a small installation whose plane runs as system containers on that same cluster: a cluster-wide outage takes the plane down, and the backup must survive it.
+This matters most in a small installation where the control plane runs as system containers on that same cluster. An outage of the whole cluster then takes the control plane down too, and the backup must survive it.
 
-- Use a separate server or network share, mounted on the host that runs the backup, then copied to a second site with your usual tooling.
-- `db-backup.sh` refuses a directory that does not exist, so a missing mount fails loudly instead of filling a local disk. Create the directory once, on the mounted storage, with mode `0700`.
-- It also refuses relative paths and any directory inside a source checkout.
+Use a separate server or a network share, mounted on the host that runs the backup. Copy it on to a second site with your usual tooling.
 
-## 3. Set up
+## 3. Set up the backup host
 
-Prerequisites on the host that runs the backup (often the plane's host, or a backup host that can reach PostgreSQL):
+1. **Mount the off-cluster storage** on the backup host, for example at `/srv/apelora-backups`.
+2. **Create the backup directory once**, on the mounted storage, owned by the user the backups run as (`apelora` in the example units; the [install guide](../guides/installing-apelora.md) creates it), with mode `0700`:
 
-- **PostgreSQL client tools** (`pg_dump`, `pg_restore`, `psql`) of the **same or a newer major version** than the server.
-  - Without them, set `APELORA_PG_CLIENT_IMAGE=postgres:18-alpine` (any image of that major version): the tools then run in a throwaway container on the host network.
-  - Container mode passes only value variables; it refuses file-based ones such as `PGPASSFILE`.
-- **bash 4 or newer** and `sha256sum` or `shasum`. On macOS, run the scripts with `/opt/homebrew/bin/bash`.
-- **A role for backups that can read everything.** As a superuser:
-  ```sql
-  CREATE ROLE apelora_backup LOGIN PASSWORD '…';   -- set the password from the secret store
-  GRANT pg_read_all_data TO apelora_backup;
-  ```
-- **The scripts** copied from `scripts/ops/` (all three files together) to e.g. `/opt/apelora/ops/`.
-- **An environment file** `/etc/apelora/db-backup.env`, owned by root, mode `0600`:
-  ```sh
-  DATABASE_URL=postgres://apelora_backup:…@db.internal:5432/apelora?sslmode=verify-full
-  # or the standard variables instead: PGHOST, PGPORT, PGUSER, PGDATABASE, PGPASSFILE=/etc/apelora/pgpass
-  APELORA_BACKUP_DIR=/srv/apelora-backups
-  APELORA_BACKUP_KEEP=30
-  # APELORA_BACKUP_AGE_RECIPIENTS=/etc/apelora/backup-recipients.txt   (public keys only, §4)
-  ```
+   ```sh
+   install -d -m 0700 -o apelora -g apelora /srv/apelora-backups
+   ```
 
-Connection settings never appear on a command line, in output or in the files written: a URL is split into the standard `PG*` variables inside the script.
+   The scripts refuse a directory that does not exist. A missing mount then fails loudly instead of filling a local disk.
+3. **Create a backup role that can read everything.** As a PostgreSQL superuser, run:
 
-### Run a backup by hand
+   ```sql
+   CREATE ROLE apelora_backup LOGIN PASSWORD '…';   -- set the password from the secret store
+   GRANT pg_read_all_data TO apelora_backup;
+   ```
 
-```sh
-set -a; . /etc/apelora/db-backup.env; set +a
-/opt/apelora/ops/db-backup.sh
-```
+4. **Copy the scripts.** Copy `db-backup.sh`, `db-restore-drill.sh`, `db-restore-new-host.sh`, `db-common.sh` and `db-verify.sql` from `scripts/ops/` to one directory, for example `/opt/apelora/ops/`. Keep them together: the scripts load `db-common.sh` and `db-verify.sql` from their own directory.
+5. **Write the environment file** `/etc/apelora/db-backup.env`, owned by root, mode `0600`:
 
-It writes three files, named by UTC time, then removes the oldest complete backups beyond `--keep`:
+   ```sh
+   DATABASE_URL=postgres://apelora_backup:…@db.internal:5432/apelora?sslmode=verify-full
+   # or the standard variables instead: PGHOST, PGPORT, PGUSER, PGDATABASE, PGPASSFILE=/etc/apelora/pgpass
+   APELORA_BACKUP_DIR=/srv/apelora-backups
+   APELORA_BACKUP_KEEP=30
+   # APELORA_BACKUP_AGE_RECIPIENTS=/etc/apelora/backup-recipients.txt   (public keys only, section 4)
+   ```
 
-| File | Contents |
+   The scripts never show connection settings on a command line, in their output or in the files they write. They split a URL into the standard `PG*` variables themselves.
+6. **Run a first backup by hand.** As root:
+
+   ```sh
+   set -a; . /etc/apelora/db-backup.env; set +a
+   /opt/apelora/ops/db-backup.sh
+   ```
+
+   You should see `backup written: /srv/apelora-backups/apelora-db-<UTC time>.dump (…)`. The backup directory now holds three files for it (see Details).
+7. **If you ran the backup as root, give the files to the backup user.** The files are written with mode `0600`, and the scheduled drill runs as `apelora`:
+
+   ```sh
+   chown apelora:apelora /srv/apelora-backups/apelora-db-*
+   ```
+
+8. **Drill it at once** (section 7).
+
+## 4. Encryption (optional, your choice)
+
+The backup host needs only public material. The script refuses a recipient file that contains a private key.
+
+| Method | Option, or variable | What you give it | File written |
+|---|---|---|---|
+| age | `--age-recipients FILE` or `APELORA_BACKUP_AGE_RECIPIENTS` | A file with one or more public recipients | `….dump.age` |
+| OpenSSL | `--openssl-cert FILE` or `APELORA_BACKUP_OPENSSL_CERT` | An X.509 certificate | `….dump.cms` (CMS, AES-256) |
+
+Give one method, not both. The private key stays in the secret store. It is used only where a drill or a restore runs.
+
+> **Warning:** losing the private key loses every encrypted backup. The drill proves the key is still available.
+
+With no recipient, the dump is written unencrypted (mode `0600`). Encryption at rest is then the job of the backup storage.
+
+## 5. Schedule backups and drills
+
+Example systemd units are in [`infra/systemd/`](../../infra/systemd/):
+
+| Unit | When |
 |---|---|
-| `apelora-db-<UTC time>.dump` | `pg_dump --format=custom` of the whole database |
-| `….dump.sha256` | its SHA-256, checkable with `sha256sum -c` |
-| `….dump.json` | the manifest, below |
+| `apelora-db-backup.service` with `apelora-db-backup.timer` | Every day at 02:15 UTC, with up to 15 minutes of random delay |
+| `apelora-db-restore-drill.service` with `apelora-db-restore-drill.timer` | Every Sunday at 04:00 UTC |
 
-The manifest holds:
-- the migrations: count, latest version and a fingerprint;
-- the exact row count of every table;
-- whether the audit append-only trigger was present;
-- the size and the tool versions.
+Both services run as the user `apelora`, read `/etc/apelora/db-backup.env`, and may write only to `/srv/apelora-backups`. If your backup directory is elsewhere, change `RequiresMountsFor=` and `ReadWritePaths=` in both service files.
 
-Safety rules:
-- A failed run keeps nothing.
-- The dump is refused if its table of contents lacks the audit table's data or its append-only trigger.
-- The dump is refused if a migration ran during the backup.
-- Exit status 1 always comes with a message saying why.
+1. **Copy the four unit files** to `/etc/systemd/system/`.
+2. **Enable both timers:**
 
-## 4. Encryption (optional, operator's choice)
+   ```sh
+   systemctl daemon-reload
+   systemctl enable --now apelora-db-backup.timer apelora-db-restore-drill.timer
+   ```
 
-Only public material is needed on the backup host. The script refuses a file that contains a private key.
+3. **Check that the timers are listed:** `systemctl list-timers 'apelora-db-*'`.
+4. **Show the backups in the Fabric Console.** Set `APELORA_DB_BACKUP_DIR` on the control plane to the directory the backup script writes to, and restart the control plane. Read access is enough, and the dumps themselves may live elsewhere. Open **Administration → Apelora's database backups**. You should see **Newest backup**, **Last verified restore** and **Latest drill**, and an overall state (see Details). The Console only reads the scripts' records. It runs nothing.
+5. **Alert on symptoms, not only on unit failures.** Alert when:
+   - the newest `apelora-db-*.json` is older than 26 hours;
+   - `restore-drill-last-verified.json` is older than 35 days.
 
-- **age:** `--age-recipients FILE` (or `APELORA_BACKUP_AGE_RECIPIENTS`) holds one or more public recipients. Writes `….dump.age`.
-- **openssl:** `--openssl-cert FILE` (or `APELORA_BACKUP_OPENSSL_CERT`) is an X.509 certificate. Writes `….dump.cms` (CMS, AES-256).
-
-The private key stays in the secret store and is used only where a drill or a restore runs. Losing it loses every encrypted backup; the drill proves it is still available.
-
-With no recipient, the dump is written unencrypted (mode `0600`), and encryption at rest is the backup storage's job.
-
-## 5. Schedule (systemd example)
-
-Example units are in [`infra/systemd/`](../../infra/systemd/): `apelora-db-backup.service` with `apelora-db-backup.timer` (02:15 UTC, 15 minutes of jitter), and `apelora-db-restore-drill.service` with `apelora-db-restore-drill.timer` (Sunday 04:00 UTC). Copy them to `/etc/systemd/system/`.
-
-Enable both timers:
-
-```sh
-systemctl daemon-reload
-systemctl enable --now apelora-db-backup.timer apelora-db-restore-drill.timer
-```
-
-**See it in the Console.** Set `APELORA_DB_BACKUP_DIR` on the control plane to the directory the backup script writes to (read access is enough; the dumps themselves may live elsewhere). *Administration → Apelora's database backups* then shows the newest backup (age, size, encryption), the last verified restore, and any failed drill, with warnings at 26 hours without a backup, 35 days without a verified restore, an unencrypted backup or an empty one, and a failing state at 72 hours, 70 days or a drill that failed after the last pass (`GET /api/v1/database-backups`, needs `cluster.view`). It only reads the scripts' records; it runs nothing.
-
-Alert on symptoms, not only on unit failures:
-- the newest `apelora-db-*.json` is older than 26 hours;
-- `restore-drill-last-verified.json` is older than 35 days.
-
-`ls -t /srv/apelora-backups/apelora-db-*.json | head -1` and the `drilled_at` field in the drill result give both ages.
+   `ls -t /srv/apelora-backups/apelora-db-*.json | head -1` and the `drilled_at` field of the drill result give both ages. Apelora's built-in alert **Apelora's database restore is not proven** watches the second one when you set `APELORA_RESTORE_DRILL_RECORD` on the worker (see [Alerts](alerts.md)).
 
 ## 6. Continuous archiving (recommended for production)
 
-A daily dump can lose up to a day of changes. Production installations should also use PostgreSQL's continuous archiving, which keeps every change. The scripts are `wal-archive.sh` (the server's `archive_command`), `db-basebackup.sh` (a base backup that waits until the segment it needs is in the archive) and `wal-restore.sh` (the new server's `restore_command`). The server still has to be configured where PostgreSQL runs:
+A daily dump can lose up to a day of changes. PostgreSQL's continuous archiving keeps every change, so production installations should use it as well.
 
-```
-archive_mode = on
-archive_command = '/opt/apelora/ops/wal-archive.sh %p %f'
-archive_timeout = 60
-```
+PostgreSQL writes every change to its write-ahead log (WAL) first. Continuous archiving copies each completed WAL file (a segment) to off-cluster storage. A **base backup** is a copy of the whole data directory that recovery starts from. Recovery then replays the archived segments on top of it.
 
-`APELORA_WAL_DIR` is the off-cluster directory from §2, and it must be set in the server's environment. The role that runs `db-basebackup.sh` needs replication. A logical dump is still required: it restores across a major version, and the base backup does not.
+> Keep the daily dumps as well. A logical dump restores across PostgreSQL major versions, and the drill checks it automatically. Archiving is physical and tied to one major version.
 
-1. **Base backups and archived write-ahead log.** PostgreSQL writes every change to its write-ahead log (WAL).
-   - With `archive_mode = on` and an `archive_command` (or `archive_library`), each completed WAL segment is copied to the off-cluster storage of §2.
-   - `archive_timeout` (e.g. 60 s) bounds how long a quiet database waits before a segment is shipped, so it bounds the data at risk.
-   - A **base backup** (`pg_basebackup`, weekly or daily) gives the starting point. The archive must hold every segment from the oldest base backup you keep onwards.
-2. **Point-in-time recovery.** Restore the base backup into an empty data directory. Put an empty `recovery.signal` file there, and start the server with `restore_command = '/opt/apelora/ops/wal-restore.sh %f %p'` and `APELORA_WAL_DIR` in its environment. A missing file makes `wal-restore.sh` exit 1 and print nothing, which is how recovery knows it has reached the end. Optionally set `recovery_target_time`. The server replays the archived segments and then opens.
-3. **Monitor the archiver.**
-   - `SELECT archived_count, failed_count, last_archived_time, last_failed_time FROM pg_stat_archiver;`
-   - Alert when `last_archived_time` falls behind or `failed_count` grows.
-   - When archiving fails, WAL piles up on the server's disk until the disk fills.
-4. **Drill it too.** At least each quarter, recover a base backup plus WAL to a chosen time on a separate host, then run the checks of §7 against it. Point `APELORA_DRILL_DATABASE_URL` at it and compare with a dump of the same time.
-5. **Keep the dumps as well.** A logical dump restores across PostgreSQL major versions and is what `db-restore-drill.sh` verifies automatically. Archiving is physical and tied to one major version.
+### Turn on archiving
+
+These steps run on the PostgreSQL server.
+
+1. **Create the archive directory** on off-cluster storage (section 2), for example `/srv/apelora-wal`. It must exist, be an absolute path, and be writable by the PostgreSQL server's user.
+2. **Copy `wal-archive.sh`, `wal-restore.sh` and `db-common.sh`** to `/opt/apelora/ops/` on the PostgreSQL server.
+3. **Set `APELORA_WAL_DIR=/srv/apelora-wal` in the PostgreSQL server's environment.** The archive script reads it there.
+4. **Configure archiving** in `postgresql.conf`:
+
+   ```
+   archive_mode = on
+   archive_command = '/opt/apelora/ops/wal-archive.sh %p %f'
+   archive_timeout = 60
+   ```
+
+   `archive_timeout` (60 s here) bounds how long a quiet database waits before it ships a segment. It therefore bounds the changes at risk. Instead of `archive_command`, an `archive_library` also works.
+5. **Restart PostgreSQL**, then check the archiver:
+
+   ```sql
+   SELECT archived_count, failed_count, last_archived_time, last_failed_time FROM pg_stat_archiver;
+   ```
+
+   You should see `archived_count` grow and `failed_count` stay at 0.
+6. **Alert** when `last_archived_time` falls behind or `failed_count` grows.
+
+> **Warning:** when archiving fails, WAL files pile up on the server's disk until the disk fills.
+
+### Take base backups
+
+1. **Give a role replication rights.** The role that runs `db-basebackup.sh` needs replication (a superuser has it).
+2. **Take a base backup**, weekly or daily:
+
+   ```sh
+   DATABASE_URL=postgres://… APELORA_BACKUP_DIR=/srv/apelora-backups APELORA_WAL_DIR=/srv/apelora-wal \
+     /opt/apelora/ops/db-basebackup.sh
+   ```
+
+   You should see `base backup written: /srv/apelora-backups/base-<UTC time>`. The script uses `pg_basebackup --wal-method=none`, waits until the segment the backup needs is archived, and checks that it is in `APELORA_WAL_DIR`. It writes `base-<UTC time>/` (mode `0700`) and `base-<UTC time>.json` in the backup directory.
+3. **Keep the archive complete.** The archive must hold every segment from the oldest base backup you keep onwards.
+
+### Recover to a point in time
+
+1. **Restore the base backup into an empty data directory** on the server you recover to.
+2. **Create an empty file `recovery.signal`** in that data directory.
+3. **Set the restore command** in its configuration, and `APELORA_WAL_DIR` in the server's environment:
+
+   ```
+   restore_command = '/opt/apelora/ops/wal-restore.sh %f %p'
+   ```
+
+   To stop at a chosen time, also set `recovery_target_time`.
+4. **Start the server.** It replays the archived segments, then opens. When `wal-restore.sh` is asked for a file the archive does not have, it exits 1 and prints nothing. That is how recovery knows it has reached the end.
+
+### Drill it too
+
+At least once a quarter, recover a base backup plus WAL to a chosen time on a separate host. Then run the checks of section 7 against it: point `APELORA_DRILL_DATABASE_URL` at it, and compare it with a dump of the same time.
 
 A standby server (streaming replication) protects against losing the primary's host. It is not a backup: a mistaken delete reaches the standby at once. Use both.
 
 ## 7. The restore drill
 
-A backup that has never been restored does not count as one. The Console shows the age of the last verified restore when `APELORA_DB_BACKUP_DIR` points at this directory.
+A backup that has never been restored does not count as one. The drill restores a backup into a new scratch database, checks it and drops it. It never touches the live database.
 
-```sh
-set -a; . /etc/apelora/db-backup.env; set +a
-/opt/apelora/ops/db-restore-drill.sh                       # the newest backup
-/opt/apelora/ops/db-restore-drill.sh --backup apelora-db-20261021T021500Z.dump
-# encrypted: --age-identity FILE, or --openssl-key FILE --openssl-cert FILE
-```
+1. **Load the environment and run the drill on the newest backup:**
 
-The drill never touches the live database.
+   ```sh
+   set -a; . /etc/apelora/db-backup.env; set +a
+   /opt/apelora/ops/db-restore-drill.sh
+   ```
+
+   - To drill a named backup, add `--backup apelora-db-20261021T021500Z.dump`.
+   - For an encrypted backup, add `--age-identity FILE`, or `--openssl-key FILE --openssl-cert FILE`.
+2. **Read the result.** Each check prints `[ok]`, and the exit status is 0 only when every check passed. The drill writes `restore-drill-last.json` to the backup directory after every drill, and `restore-drill-last-verified.json` after a passing one only.
+3. **If the drill failed, treat it as having no backup.** Read `reason` and the checks in `restore-drill-last.json`, fix the cause, run a new backup, and drill again.
+
+**Where to run it.** Preferably against a separate PostgreSQL on another host: set `APELORA_DRILL_DATABASE_URL` to it. That also proves the backup restores away from the control plane. The drill's role needs `CREATEDB`.
+
+**When to run it.** Weekly by timer, after every Apelora upgrade, and after any change to the backup setup, keys or storage.
+
+The Console shows the age of the last verified restore when `APELORA_DB_BACKUP_DIR` points at this directory.
+
+## 8. Restore the plane onto a new Linux host
+
+Use this when the control plane's host or its database is lost. In a small installation, the plane may have run on the cluster it manages.
+
+- If Incus is running, workloads keep running while the plane is down. Only changes wait.
+- If the cluster itself is down, recover it first ([The cluster loses quorum](quorum-loss.md)). The plane's restore does not depend on the cluster, so you can do it at the same time on a host outside the cluster.
+
+1. **Prepare the host.** Any Linux host that can reach the Incus API of the members (port 8443) and the backup storage. Install:
+   - PostgreSQL of the same or a newer major version than `server_version` in the backup's manifest;
+   - the Apelora control plane and worker at **the same release as the backup, or newer**. The manifest's `migrations.latest` must not be above what the binaries know. A newer binary migrates the database forward when it starts.
+2. **Fetch the secrets** from the secret store:
+   - the database password;
+   - the Incus deploy and admin client certificates and keys;
+   - the pinned Incus server certificate;
+   - the API's TLS key;
+   - for an encrypted backup, its private key.
+3. **Pick the backup and check its checksum.** Use the newest one with a passing drill if you can:
+
+   ```sh
+   cd /srv/apelora-backups && sha256sum -c apelora-db-<time>.dump.sha256
+   ```
+
+   You should see `apelora-db-<time>.dump: OK`.
+4. **Create an empty database and its role** on the new host, as the PostgreSQL superuser:
+
+   ```sh
+   createuser --login apelora          # then set its password from the secret store
+   createdb --owner apelora apelora
+   ```
+
+5. **Restore the backup.** Set the addresses first. `DATABASE_URL` names the old, live database: the script only compares its host and port, to refuse restoring onto that server, and never connects to it.
+
+   ```sh
+   export DATABASE_URL=postgres://apelora@old-db.internal:5432/apelora
+   export APELORA_RESTORE_DATABASE_URL=postgres://apelora@new-host.internal:5432/apelora
+   export APELORA_BACKUP_DIR=/srv/apelora-backups
+   /opt/apelora/ops/db-restore-new-host.sh
+   ```
+
+   It takes the newest backup unless you give `--backup <file>`. For an encrypted backup, add `--age-identity FILE`, or `--openssl-key FILE --openssl-cert FILE`. It restores, runs the drill's checks, and keeps the database. It writes its result to `restore-new-host-last.json` in the backup directory.
+6. **Check the restored database** the way the drill does:
+   - `SELECT count(*), max(version) FROM _sqlx_migrations WHERE success` equals `migrations` in the manifest;
+   - the audit trigger is present: `SELECT tgname FROM pg_trigger WHERE tgname = 'audit_events_no_change'` returns one row.
+7. **Restore the configuration.** Put back the environment file from configuration management and the secrets from the store. Set `DATABASE_URL` to the new database.
+8. **Start the control plane.** Do not start the worker yet. `GET /api/v1/health` should answer, and the Fabric Console should show the members and instances, read live from Incus.
+9. **Review the jobs the backup recorded as unfinished.** The worker claims them again when it starts, although some may have finished after the backup:
+
+   ```sql
+   SELECT id, kind, status, created_at FROM jobs WHERE status IN ('pending', 'running') ORDER BY created_at;
+   ```
+
+   Mark any job that must not run again as `cancelled` (`UPDATE jobs SET status = 'cancelled' WHERE id = '<id>';`), and record why.
+10. **Start the worker.**
+11. **Point clients at the new host:** the DNS name or load balancer, and the API's TLS certificate.
+12. **Reconcile what the backup missed** (section 9).
+13. **Take a new backup and run a drill at once.**
+
+## 9. What is lost between backups
+
+Running workloads are **not** lost: Incus runs them, and they do not depend on the plane. What is lost is Apelora's record of the changes made after the backup:
+
+| With a daily dump | With continuous archiving |
+|---|---|
+| Up to about 24 hours | Up to `archive_timeout` (about a minute) |
+
+Changes in that window:
+
+- **Designs, drafts, revisions, applications and lifecycle operations** saved after the backup. Designers save them again from exported files where they have them.
+- **Jobs and deployments.** Instances that Incus created after the backup exist, but Apelora's records do not know them. Compare the Incus instances in the deploy projects (`APELORA_DEPLOY_PROJECTS`) with the Fabric Console. Then redeploy or remove the extra instances on purpose. Nothing is deleted automatically.
+- **Audit rows** written after the backup. Keep exports of the audit log if you need them for longer than the backup's age.
+- **Security changes: revocations come undone.** API tokens revoked, and role assignments or service identities removed, after the backup are valid again after a restore. Before you reopen the API:
+  - revoke again everything revoked since the backup ([Revoke access](access-revocation.md));
+  - rotate tokens if you are unsure;
+  - check the sign-in settings.
+- **Machines and join tokens.** Machines enrolled after the backup must be enrolled again. Revoke in Incus any unused join tokens issued since then.
+
+## If something goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| `the backup directory does not exist: … (mount the off-cluster storage and create it first)` | The storage is not mounted, or the directory was never created | Mount the storage. Create the directory as in section 3. |
+| `the backup directory must be an absolute path`, or `refusing to use a directory inside a source checkout` | The directory is relative, or inside a source checkout | Use an absolute path on off-cluster storage. |
+| `another backup is running in … (if none is, remove the stale lock …)` | A backup is running, or one stopped without removing its lock | If no backup runs, remove the lock directory the message names. |
+| `pg_dump is not installed; install the PostgreSQL client tools …` | No client tools on the host | Install them, or set `APELORA_PG_CLIENT_IMAGE` (see Details). |
+| `PGPASSFILE names a file, which a client container cannot see …` | Container mode passes only values, not files | Use `DATABASE_URL` or value variables, or install the client tools. |
+| `… contains a private key; this host needs only the public recipient …` | The recipient file holds a private key | Give only the public recipient or certificate. Keep the private key in the secret store. |
+| `the database's migrations changed during the backup (an upgrade ran); run the backup again` | Apelora was upgraded during the backup | Run the backup again. Nothing was kept. |
+| `the dump has no data entry for audit_events; nothing was kept`, or `… no audit_events_no_change trigger …` | The dump lacks the audit table's data or its append-only trigger | Check that the backup role has `pg_read_all_data` and that `DATABASE_URL` points at Apelora's database. |
+| `… is not an Apelora database (no _sqlx_migrations or audit_events table); check DATABASE_URL` | The connection points at the wrong database | Fix `DATABASE_URL`. |
+| `cannot create the scratch database (the role needs CREATEDB; or set APELORA_DRILL_DATABASE_URL)` | The drill's role may not create databases | Grant `CREATEDB`, or point the drill at another server. |
+| `checksum mismatch for …: the file is damaged or was changed` | The backup file is damaged | Use another backup. Find out what changed the file. |
+| `… is encrypted with age; give --age-identity` | An encrypted backup and no key | Give the private key where the drill or restore runs. |
+| `warning: the scratch database … could not be dropped; drop it by hand` (also in `warnings` in the result) | The drill could not clean up | Drop that database by hand. |
+| `refusing to restore onto …, which is the live database's server …` | The restore target is on the live database's server | Use a PostgreSQL on the new host. |
+| `the target database … is not empty (… tables); create a new empty database` | The target already has tables | Create a new, empty database (section 8, step 4). |
+| `the archive already has a different file named …` | A different WAL file with the same name is already archived | Do not remove either file. A WAL segment never changes, so check that only one PostgreSQL server archives to this directory. |
+| `bash 4 or newer is required` | An old bash, for example on macOS | Run the script with a newer bash (`/opt/homebrew/bin/bash` on macOS). |
+
+Every failure exits with status 1 and a message saying why. A failed backup keeps nothing.
+
+## Details
+
+**Files written for each backup** (named by UTC time):
+
+| File | Contents |
+|---|---|
+| `apelora-db-<UTC time>.dump` (or `.dump.age`, `.dump.cms` when encrypted) | `pg_dump --format=custom` of the whole database |
+| `….sha256` | Its SHA-256, checkable with `sha256sum -c` |
+| `….json` | The manifest: the migrations (count, latest version and a fingerprint), the exact row count of every table, whether the audit append-only trigger was present, the size and the tool versions |
+
+**Retention.** After a backup, the script removes the oldest complete backups beyond `--keep` (`APELORA_BACKUP_KEEP`, default 14, from 1 to 9999). Only complete backups (the data file, `.sha256` and `.json`) with the names the script writes are counted or removed.
+
+**Safety rules of the backup.**
+
+- A failed run keeps nothing.
+- The dump is refused if its table of contents lacks the audit table's data or its append-only trigger (checked for unencrypted dumps; the drill checks encrypted ones).
+- The dump is refused if a migration ran during the backup.
+- Exit status 1 always comes with a message saying why.
+
+**What the drill does, in order.**
+
 1. It creates a new scratch database named `apelora_restore_drill_<time>_<pid>`.
 2. It checks the file's SHA-256 against the `.sha256` file and the manifest.
 3. It decrypts as a stream, so no plaintext copy is written to disk.
 4. It restores with `pg_restore --exit-on-error --single-transaction`, without owners or grants.
-5. It verifies:
+5. It verifies that:
    - the migrations (count, latest version, fingerprint) equal the manifest's;
    - every table that had rows still has rows;
    - `audit_events` has at least as many rows as recorded;
@@ -165,85 +362,45 @@ The drill never touches the live database.
    - an `UPDATE` and a `DELETE` of an audit row are refused in the scratch copy.
 6. It drops the scratch database, whatever the outcome.
 
-Results go to the backup directory:
-- `restore-drill-last.json` after every drill: time, backup, its creation time, duration, verdict, reason, each check;
-- `restore-drill-last-verified.json` after a passing one only.
+`restore-drill-last.json` holds the time, the backup, its creation time, the duration, the verdict, the reason and each check.
 
-The exit status is 0 only when every check passed.
+**Script options and variables.**
 
-- **Where to run it:** preferably against a separate PostgreSQL on another host (`APELORA_DRILL_DATABASE_URL`). That also proves the backup restores away from the plane. The drill role needs `CREATEDB`.
-- **When:** weekly by timer; after every Apelora upgrade; after any change to the backup setup, keys or storage.
-- **On failure:** treat it as having no backup. Read `reason` and the checks, fix the cause, run a new backup and drill again. A scratch database that could not be dropped is named in `warnings`; drop it by hand.
+| Option | Variable | Used by | Meaning |
+|---|---|---|---|
+| `--dir DIR` | `APELORA_BACKUP_DIR` | backup, drill, new host, base backup | The backup directory |
+| `--keep N` | `APELORA_BACKUP_KEEP` | backup | Complete backups to keep (default 14) |
+| `--age-recipients FILE` | `APELORA_BACKUP_AGE_RECIPIENTS` | backup | Encrypt with age to these public keys |
+| `--openssl-cert FILE` | `APELORA_BACKUP_OPENSSL_CERT` | backup, drill, new host | Encrypt to, or decrypt with, this certificate |
+| `--age-identity FILE` | `APELORA_BACKUP_AGE_IDENTITY` | drill, new host | Decrypt `.age` backups |
+| `--openssl-key FILE` | `APELORA_BACKUP_OPENSSL_KEY` | drill, new host | Decrypt `.cms` backups, with the certificate |
+| `--backup NAME` | — | drill, new host | A backup file in the directory; default the newest |
+| `--restore-url URL` | `APELORA_RESTORE_DATABASE_URL` | new host | The empty database on the new host |
+| `--wal-dir DIR` | `APELORA_WAL_DIR` | base backup (WAL scripts: the variable only) | The WAL archive directory |
+| — | `APELORA_DRILL_DATABASE_URL` | drill | The server for the scratch database; otherwise `DATABASE_URL` or the `PG*` variables |
+| — | `DATABASE_URL`, or `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSFILE` … | all | The connection; never printed |
 
-## 8. Restore the plane onto a new Linux host
+**Running the client tools in a container.** Without the PostgreSQL client tools, set `APELORA_PG_CLIENT_IMAGE=postgres:18-alpine` (any image of the same or a newer major version than the server). Each tool then runs in a throwaway container on the host network. Container mode passes only value variables. It refuses file-based ones such as `PGPASSFILE`.
 
-Use this when the plane's host or database is lost. In a small installation, the plane may have run on the cluster it manages (ADR 0011 decision 7).
+**The Console's backup view** (`GET /api/v1/database-backups`, needs `cluster.view`):
 
-- If Incus is running, workloads keep running while the plane is down. Only changes wait.
-- If the cluster itself is down, recover it first ([quorum-loss.md](quorum-loss.md)). The plane's restore does not depend on it, and can be done in parallel on a host outside the cluster.
-
-Steps:
-
-1. **Host.** Any Linux host that can reach the Incus API of the members (port 8443) and the backup storage. Install:
-   - PostgreSQL of the same or a newer major version than the manifest's `server_version`;
-   - the Apelora control plane and worker, at **the same release or newer** than the backup. The manifest's `migrations.latest` must not be above what the binaries know; a newer binary migrates forward when it starts.
-2. **Secrets** from the secret store:
-   - the database password;
-   - the Incus deploy and admin client certificates and keys;
-   - the pinned server certificate;
-   - the API's TLS key;
-   - for an encrypted backup, its private key.
-3. **Pick and check the backup.** Use the newest one with a passing drill if possible:
-   ```sh
-   cd /srv/apelora-backups && sha256sum -c apelora-db-<time>.dump.sha256
-   ```
-4. **Empty database and role:**
-   ```sh
-   createuser --login apelora          # then set its password from the secret store
-   createdb --owner apelora apelora
-   ```
-5. **Restore** with `db-restore-new-host.sh`. It refuses the live server (same host and port) and a database that already has tables, decrypts when you give the key, restores, runs the drill's checks, and keeps the database.
-   ```sh
-   DATABASE_URL=postgres://…live… APELORA_RESTORE_DATABASE_URL=postgres://…new-host…/apelora \
-     APELORA_BACKUP_DIR=/srv/apelora-backups /opt/apelora/ops/db-restore-new-host.sh
-   ```
-   Decrypt an encrypted backup with `--age-identity` or `--openssl-key` and `--openssl-cert`, as for the drill.
-6. **Check** it like the drill does:
-   - `SELECT count(*), max(version) FROM _sqlx_migrations WHERE success` equals the manifest's `migrations`;
-   - the audit trigger is present: `SELECT tgname FROM pg_trigger WHERE tgname = 'audit_events_no_change'`.
-7. **Configuration:** restore the environment file from configuration management. Put the secrets back from the store, and set `DATABASE_URL` to the new database.
-8. **Start the control plane first, then the worker.**
-   - `GET /api/v1/health` answers.
-   - The Fabric Console shows the members and instances, read live from Incus.
-   - Jobs recorded as pending or running in the backup are claimed again by the worker once it starts, although some may have finished after the backup. Review them before starting the worker:
-     ```sql
-     SELECT id, kind, status, created_at FROM jobs WHERE status IN ('pending', 'running') ORDER BY created_at;
-     ```
-     Mark any that must not run again as `cancelled`, and record why.
-9. **Point clients at the new host** (DNS name or load balancer, API TLS certificate).
-10. **Reconcile what the backup missed** (§9). Then take a new backup and run a drill at once.
-
-## 9. What is lost between backups
-
-Running workloads are **not** lost: Incus runs them, and they do not depend on the plane. What is lost is Apelora's record of changes made after the backup:
-
-| With a daily dump | With continuous archiving |
+| State | When |
 |---|---|
-| up to ~24 hours | up to `archive_timeout` (about a minute) |
-
-Changes in that window:
-
-- **Designs, drafts, revisions, applications and lifecycle operations** saved after the backup. Designers re-save them from exported files where they have them.
-- **Jobs and deployments.** Instances Incus created after the backup exist but are unknown to Apelora's records. Compare the Incus instances in the deploy projects (`APELORA_DEPLOY_PROJECTS`) with the Fabric Console, then redeploy or remove the extras deliberately. Nothing is deleted automatically.
-- **Audit rows** written after the backup. Keep exports of the audit log if you need them beyond the backup's age.
-- **Security changes: revocations come undone.** API tokens revoked, and role assignments or service identities removed, after the backup are valid again after a restore. Before reopening the API:
-  - revoke again everything revoked since the backup ([access-revocation.md](access-revocation.md));
-  - rotate tokens if unsure;
-  - check sign-in settings.
-- **Machines and join tokens.** Machines enrolled after the backup must be enrolled again. Unused join tokens issued since then should be revoked in Incus.
+| **Backed up and verified** | Nothing below applies |
+| **Needs attention** | No backup for 26 hours; no verified restore for 35 days, or none yet; the newest backup is not encrypted; a record cannot be read |
+| **Not protected** | No backup for 72 hours, or none written yet; no verified restore for 70 days; the newest backup is empty; a drill failed after the last passing one |
 
 ## Before you rely on it
 
-- The scripts have been run against PostgreSQL 18, and the example units have been started on a test host. The timers have not yet run on their own schedule on a production host. Check the first scheduled backup and drill yourself (Administration → Apelora's database backups shows them).
+- The scripts have been run against PostgreSQL 18, on a workstation.
+- The example units have been started on a test host. The timers have not yet fired on their own schedule on a production host. Check the first scheduled backup and drill yourself: **Administration → Apelora's database backups** shows them.
+- Continuous archiving and point-in-time recovery have been tried on a throwaway PostgreSQL.
 - Restoring onto a new host has been tried with a second PostgreSQL on the same machine, not on a second machine.
-- Starting the control plane and the worker on a restored database has been rehearsed on one machine without a cluster (`scripts/ops/test-db-plane.sh`): the jobs in the backup were picked up and later ones were absent. Reconciling what the backup missed against a live cluster (§9) has not been rehearsed. Rehearse the whole path once before you need it.
+- Starting the control plane and the worker on a restored database has been rehearsed on one machine without a cluster (`scripts/ops/test-db-plane.sh`). The jobs in the backup were picked up, and later ones were absent. Reconciling what the backup missed against a live cluster (section 9) has not been rehearsed.
+- The Console's backup view has been tested with sample records, not against a real scheduled run.
+- Rehearse the whole path once before you need it.
+
+## Further reading
+
+- [ADR 0011](../adr/0011-one-design-every-size.md), decisions 6 and 7. The database is backed up outside the cluster, and restores are drilled. A small installation may run its plane on the cluster it manages, so the plane must be restorable onto any Linux host.
+- [Storage](../architecture/STORAGE.md): the protection tiers for application data.

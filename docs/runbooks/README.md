@@ -1,10 +1,10 @@
 # Runbooks
 
-Step-by-step procedures for operating an Apelora fabric: find your situation in the table and follow its page. When part of a procedure has not yet been carried out in practice, the page says so in a short list at its end.
+Step-by-step procedures for running an Apelora installation. They are written for the administrators who look after the servers, including those new to Incus. Find your situation in the table and follow its page.
 
-Apelora never writes Incus's database, and it moves instances only by asking Incus (the `instance.move`
-job). Membership, placement, evacuation and migration are Incus operations that Apelora requests,
-previews and audits.
+Each page starts with what you need before you begin. It ends with a short list, *Before you rely on it*, that says which parts have been tried in practice and which have not.
+
+Incus runs the instances and owns the cluster: its members, where instances are placed, evacuation and migration. Apelora asks Incus to do these things, shows you a preview first, and records each one in its audit log. It never writes Incus's database. It moves an instance only by asking Incus.
 
 | Situation |
 |---|

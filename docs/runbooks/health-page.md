@@ -1,60 +1,85 @@
 # Reading the Health page
 
-Use the Health page to see what is wrong and where to look first. Open Fabric Console → **Health**
-(needs `cluster.view`, held by Fabric administrators, Viewers and Auditors at platform level).
+Use the Health page when you want to know what is wrong and where to look first. This page explains what each state and each row means, what to check first for each row, and how to read the server cards.
 
-The page reads again every 20 seconds while it is visible, and says when it last read. If a read
-fails, the last figures stay on screen with a notice that says how old they are; nothing is
-filled in.
+## Before you start
+
+- You need the `cluster.view` permission. Fabric Administrators, Viewers and Auditors hold it at platform level.
+- Open the Fabric Console and choose **Health**.
 
 <p align="center">
   <img src="../screenshots/28-console-health-degraded-1440x900.png" alt="The Health page with an overall state of Down: deployment workers down, job queue down, Incus degraded with node-3 offline, identity provider unreachable, and three server cards with CPU, memory and storage bars and warnings" width="720">
 </p>
 
+## Read the page
+
+1. **Check when it last read.** The top of the page says *Checked … ago*. The page reads again every 20 seconds while it is visible. Choose **Read now** to read at once.
+2. **If you see "Could not read the latest state",** the last read failed. The figures on screen are the last ones that were read, and the notice says how old they are. Nothing is filled in.
+3. **Read the overall state.** It is the worst state of any component (see States). *Not set up* counts as healthy here.
+4. **Find the rows that are Down or Degraded.** Each row gives its reason. Use the table in [What to do per row](#what-to-do-per-row) for the first checks.
+5. **Look at the server cards** under **Servers**, for the server a row or a warning names (see [Servers](#servers)).
+
 ## States
 
-| Word | Meaning |
+| State | Meaning |
 |---|---|
 | Healthy | Observed and fine |
-| Degraded | Works, with a problem worth fixing soon (a server not online, memory above 90 %, a pool above 85 %, an unreachable identity provider, failed jobs) |
-| Down | Something does not work for anyone (no worker runs, the database or Incus cannot be reached) |
-| Unknown | Could not be observed; never counted as healthy |
-| Not set up | Deliberately absent (development mode has no database; mock data has no Incus) |
-
-The overall state is the worst component state; *Not set up* counts as healthy there.
+| Degraded | Works, with a problem worth fixing soon: a server not online, memory above 90 %, a pool above 85 %, an unreachable identity provider, failed jobs |
+| Down | Something does not work for anyone: no worker runs, or the database or Incus cannot be reached |
+| Unknown | Could not be observed. Never counted as healthy. |
+| Not set up | Deliberately absent. Development mode has no database, and mock data has no Incus. |
 
 ## What to do per row
 
 | Row | Down or degraded because | First checks |
 |---|---|---|
-| Control plane | Sign-in is off (development mode) | Start it with `DATABASE_URL` set |
-| Database | Not reachable, slow (a trivial query over 500 ms), or the schema is behind this build | `DATABASE_URL`, PostgreSQL running; restart the control plane (it applies migrations) |
-| Deployment workers | No heartbeat within 45 s; a worker lost in the last 10 minutes | Start `apelora-deployment-worker` with the same `DATABASE_URL`; read its log ([troubleshooting](troubleshooting.md)) |
-| Job queue | Jobs wait and no worker runs; the oldest waited over 2 min; a job's worker lease expired (stalled); failures in the last hour | Operations page for the jobs and their last error |
-| Incus | Not reachable; a server not Online | [api-outage](api-outage.md), [member-failure](member-failure.md), Servers → Members for evacuate and restore |
-| Networks, Storage pools | Not `Created`, or missing on a server (OVN networks are exempt: they list only the members present when they were created) | Networks or Storage page; the Incus log on the named server |
-| Identity providers | An enabled provider did not answer at the last check (retried every minute) | Identity & Access → Sign-in |
+| Control plane | Sign-in is off (development mode) | Start the control plane with `DATABASE_URL` set. |
+| Database | It cannot be reached; it is slow (a trivial query takes over 500 ms); or its schema is behind this build | Check `DATABASE_URL` and that PostgreSQL runs. Restart the control plane: it applies migrations at start. |
+| Deployment workers | No heartbeat within 45 s; or a worker was lost in the last 10 minutes | Start `apelora-deployment-worker` with the same `DATABASE_URL`. Read its log ([troubleshooting](troubleshooting.md)). |
+| Job queue | Jobs wait and no worker runs; the oldest job waited over 2 minutes; a job's worker lease expired (stalled); or jobs failed in the last hour | Open **Operations** for the jobs and their last error. |
+| Incus | It cannot be reached; or a server is not Online | See [the control plane or the worker is down](api-outage.md) and [a server fails](member-failure.md). Use **Servers → Members** to evacuate and restore. |
+| Networks, Storage pools | Not `Created`, or missing on a server. OVN networks are exempt from the second check: they list only the members present when they were created. | Open the **Networks** or **Storage** page, and read the Incus log on the named server. |
+| Identity providers | An enabled provider did not answer at the last check. It is checked again every minute. | Open **Identity & Access → Sign-in**. |
 
 ## Servers
 
-Each card shows Incus's status, roles, architecture, whether automatic placement is held, and
-uptime; CPU as *load on threads* (1-minute load average from Incus), memory and every storage
-pool as *used of total*. Warnings come from the server. **Instances** lists what runs there in
-the projects Apelora's Incus identity may see; instances in other projects are not shown.
+Each server card shows:
 
-A server whose resources cannot be read within 5 seconds (for example an offline member) says
-so; its figures are never shown as zero.
+- Incus's status for the server, its database roles, its architecture, whether it is held out of automatic placement, and its uptime;
+- CPU as *load on threads*: the 1-minute load average Incus reports, against the number of CPU threads;
+- memory, and every storage pool, as *used of total*;
+- warnings, which come from the server.
 
-## Where the numbers come from
+Choose **Instances** on a card to list what runs on that server. The list holds only instances in the Incus projects that Apelora's Incus identity may see. Instances in other projects are not shown.
+
+A server whose resources cannot be read within 5 seconds says so, for example an offline member. Its figures are never shown as zero.
+
+## Details
+
+### Where the numbers come from
 
 | Figure | Source |
 |---|---|
-| CPU threads, memory used and total | `GET /1.0/resources?target=<member>` (memory used excludes caches) |
-| Load averages, uptime, pool space per member | `GET /1.0/cluster/members/<member>/state` |
-| Worker heartbeats | Table `worker_heartbeats` (written every 15 s by each worker) |
-| Job counts | Table `jobs` |
-| Database round trip and schema | `SELECT 1`; `_sqlx_migrations` |
+| CPU threads, memory used and total | `GET /1.0/resources?target=<member>` in Incus. Memory used excludes caches. |
+| Load averages, uptime, pool space per member | `GET /1.0/cluster/members/<member>/state` in Incus |
+| Worker heartbeats | The `worker_heartbeats` table. Each worker writes to it every 15 s. |
+| Job counts | The `jobs` table |
+| Database round trip and schema | `SELECT 1`, and the `_sqlx_migrations` table |
 
-API: `GET /api/v1/health/components`, `GET /api/v1/health/servers`. The Studio's capacity
-chip uses `GET /api/v1/capacity` (named servers with `cluster.view`, numbered ones with
-`capacity.view`). Design: [health and capacity](../design/health-and-capacity.md).
+### API
+
+| Request | What it returns | Permission |
+|---|---|---|
+| `GET /api/v1/health/components` | The component rows | `cluster.view` |
+| `GET /api/v1/health/servers` | The server cards | `cluster.view` |
+| `GET /api/v1/capacity` | The Studio's capacity chip | `cluster.view` shows named servers; `capacity.view` shows numbered ones |
+
+## Before you rely on it
+
+- The page and its API have been tested with simulated data.
+- The server figures (CPU threads, load, memory, storage pool space, members by status, networks and pools) were read from a four-server test cluster with Apelora's restricted Incus identity, and matched what Incus itself reported.
+- Worker heartbeats and job counts have been tested against PostgreSQL, but not yet during a real incident.
+
+## Further reading
+
+- [Health and capacity](../design/health-and-capacity.md): the design behind this page.
