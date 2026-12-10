@@ -278,6 +278,32 @@ fn message(id: u16, rcode: u8, name: &str, qtype: u16, answer: Option<&[u8]>) ->
     out
 }
 
+/// Whether `reply` is a response to `query`: the same id, the response bit set, and the same
+/// single question (the name without regard to case, the type and the class). A forwarder takes
+/// only such a reply, so a datagram that merely arrives first cannot answer for the upstream.
+pub fn answers(query: &[u8], reply: &[u8]) -> bool {
+    match (question(query), question(reply)) {
+        (Some(asked), Some(answered)) => {
+            reply[..2] == query[..2] && reply[2] & 0x80 != 0 && asked == answered
+        }
+        _ => false,
+    }
+}
+
+/// The single question of a message: its name (lower case), type and class.
+fn question(packet: &[u8]) -> Option<(String, u16, u16)> {
+    if packet.len() < 12 || u16::from_be_bytes([packet[4], packet[5]]) != 1 {
+        return None;
+    }
+    let (name, at) = read_name(packet, 12)?;
+    let fixed = packet.get(at..at + 4)?;
+    Some((
+        name,
+        u16::from_be_bytes([fixed[0], fixed[1]]),
+        u16::from_be_bytes([fixed[2], fixed[3]]),
+    ))
+}
+
 fn parse_query(packet: &[u8]) -> Option<Query> {
     if packet.len() < 12 {
         return None;
@@ -368,6 +394,37 @@ fn dns_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_answers_a_query_only_with_its_id_and_question() {
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        write_name(&mut query, "example.org");
+        query.extend([0, 1, 0, 1]);
+        let a = |id, name| a_response(id, name, Ipv4Addr::new(192, 0, 2, 1));
+        assert!(answers(&query, &a(0x1234, "example.org")));
+        assert!(
+            answers(&query, &a(0x1234, "EXAMPLE.org")),
+            "case is not part of a name"
+        );
+        assert!(!answers(&query, &a(0x1235, "example.org")), "another id");
+        assert!(
+            !answers(&query, &a(0x1234, "example.com")),
+            "another question"
+        );
+        assert!(
+            !answers(
+                &query,
+                &aaaa_response(0x1234, "example.org", Ipv6Addr::LOCALHOST)
+            ),
+            "another type"
+        );
+        assert!(!answers(&query, &query), "a query is not a reply");
+        assert!(!answers(&query, &servfail(0x1234)), "no question in it");
+        assert!(
+            !answers(&query, &a(0x1234, "example.org")[..20]),
+            "cut short"
+        );
+    }
 
     #[test]
     fn names_follow_the_module_and_the_application() {
