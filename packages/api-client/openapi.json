@@ -27460,7 +27460,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Profiles to apply, in order; empty applies the project's `default` profile."
+            "description": "Profiles to apply, in order; empty applies the project's `default` profile. A caller may\nname only `default`."
           },
           "project": {
             "type": "string",

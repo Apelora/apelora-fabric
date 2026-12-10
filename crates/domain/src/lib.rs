@@ -383,7 +383,8 @@ pub struct InstanceSpec {
     pub kind: InstanceKind,
     /// The image it is built from.
     pub source: ImageSource,
-    /// Profiles to apply, in order; empty applies the project's `default` profile.
+    /// Profiles to apply, in order; empty applies the project's `default` profile. A caller may
+    /// name only `default`.
     #[serde(default)]
     pub profiles: Vec<String>,
     /// Extra instance config; keys under `user.apelora.` are reserved.
@@ -489,6 +490,15 @@ impl InstanceSpec {
     /// spec Apelora will create with the caller's own `owner` put back (see `applications::check`).
     pub fn validate_from_caller(&self) -> Result<(), String> {
         self.validate()?;
+        // A profile can carry any config or device, so naming another one would get around the
+        // allow-list below in a project that does not restrict them. Apelora's runtimes name
+        // none (the adapter then applies `default`).
+        if !(self.profiles.is_empty() || self.profiles == ["default"]) {
+            return Err(format!(
+                "profiles {:?}: an instance gets its project's default profile only (leave profiles out)",
+                self.profiles
+            ));
+        }
         if self.owner.is_some() {
             return Err(
                 "the owner labels (owner) are set by Apelora when an application is deployed"
@@ -996,6 +1006,36 @@ mod tests {
                 .is_err_and(|e| e.contains("rootPool"))
         );
         assert_eq!(spec().validate_from_caller(), Ok(()));
+    }
+
+    #[test]
+    fn a_caller_applies_only_the_projects_default_profile() {
+        // A profile can carry any config or device (privileged, raw.lxc, a host path), so naming
+        // one would get around the config allow-list in a project that does not restrict them.
+        for profiles in [vec![], vec!["default".to_owned()]] {
+            let s = InstanceSpec {
+                profiles,
+                ..spec()
+            };
+            assert_eq!(s.validate_from_caller(), Ok(()));
+        }
+        for profiles in [
+            vec!["privileged".to_owned()],
+            vec!["default".to_owned(), "host-gpu".to_owned()],
+            vec!["default".to_owned(), "default".to_owned()],
+            vec!["../default".to_owned()],
+            vec![String::new()],
+        ] {
+            let s = InstanceSpec {
+                profiles: profiles.clone(),
+                ..spec()
+            };
+            assert!(
+                s.validate_from_caller()
+                    .is_err_and(|e| e.contains("profile")),
+                "{profiles:?}"
+            );
+        }
     }
 
     #[test]

@@ -2148,7 +2148,7 @@ export type InstanceSpec = {
   name: string;
   network?: NetworkAttachment | null;
   owner?: Owner | null;
-  /** Profiles to apply, in order; empty applies the project's `default` profile. */
+  /** Profiles to apply, in order; empty applies the project's `default` profile. A caller may name only `default`. */
   profiles?: string[];
   /** The Incus project to create it in. */
   project: string;
