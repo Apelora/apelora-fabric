@@ -1530,13 +1530,15 @@ impl Provider {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push((name.to_owned(), command.to_vec()));
-                let behaviour = m
-                    .probe_results
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(name)
-                    .cloned()
-                    .unwrap_or(ProbeBehaviour::Exit(0));
+                let behaviour = {
+                    let results = m.probe_results.lock().unwrap_or_else(|e| e.into_inner());
+                    command
+                        .iter()
+                        .find_map(|a| results.get(&format!("{name}@{a}")))
+                        .or_else(|| results.get(name))
+                        .cloned()
+                        .unwrap_or(ProbeBehaviour::Exit(0))
+                };
                 Ok(match behaviour {
                     ProbeBehaviour::Exit(code) => ProbeRun {
                         exit: Some(code),
@@ -2437,7 +2439,9 @@ pub struct MockIncus {
     /// still held by another host, this many times (tests).
     pub lock_refusals: Arc<Mutex<std::collections::BTreeMap<String, u32>>>,
     /// What a readiness command inside an instance (by name) ends with (tests); unlisted
-    /// instances exit 0. `Err` makes the command unable to run at all.
+    /// instances exit 0. `Err` makes the command unable to run at all. A key `<name>@<argument>`
+    /// applies only to commands with that argument (a reachability check of one address), and
+    /// comes before the instance's own key.
     pub probe_results: Arc<Mutex<std::collections::BTreeMap<String, ProbeBehaviour>>>,
     /// Every readiness command run on the mock: (instance, command), oldest first.
     pub probes_run: Arc<Mutex<Vec<ProbeCall>>>,

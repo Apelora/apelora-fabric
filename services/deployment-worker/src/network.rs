@@ -116,7 +116,7 @@ fn forget_ipv6_wait(key: &str) {
 /// other instances, whose own trouble must not keep capacity out for good.
 const REJOIN_HOLD: Duration = Duration::from_secs(120);
 /// How long one reachability check may take inside the instance that runs it.
-const REJOIN_PROBE_SECS: u8 = 5;
+pub(crate) const REJOIN_PROBE_SECS: u8 = 5;
 
 fn rejoin_held_since() -> &'static Mutex<BTreeMap<String, Instant>> {
     static HELD: OnceLock<Mutex<BTreeMap<String, Instant>>> = OnceLock::new();
@@ -357,7 +357,7 @@ async fn services(
         if backends.is_empty() {
             backends = draining;
         } else if !draining.is_empty() {
-            tracing::info!(application = %app, module = %a, drained = draining.len(), "network: replicas about to move are left out of the service address");
+            tracing::info!(application = %app, module = %a, drained = draining.len(), "network: replicas about to move, or that other members cannot reach, are left out of the service address");
         }
         if backends.is_empty() {
             waiting.push(format!("an address of a {a} replica for its service"));
@@ -603,7 +603,7 @@ fn host_address(addresses: &[String]) -> Option<IpAddr> {
 }
 
 /// The instance address of the same family as the service listen address (`/32` or `/128`).
-fn backend_for_listen(listen: IpAddr, addresses: Vec<String>) -> Option<IpAddr> {
+pub(crate) fn backend_for_listen(listen: IpAddr, addresses: Vec<String>) -> Option<IpAddr> {
     let suffix = match listen {
         IpAddr::V4(_) => "/32",
         IpAddr::V6(_) => "/128",
@@ -623,7 +623,7 @@ enum Rejoin {
 }
 
 /// What one check from another member found.
-enum Reach {
+pub(crate) enum Reach {
     Answered,
     NoAnswer(String),
     /// The check could not be made there (no tool in the instance, Incus refused): it says
@@ -638,7 +638,7 @@ if command -v bash >/dev/null 2>&1; then exec $t bash -c 'exec 3<>"/dev/tcp/$0/$
 if command -v nc >/dev/null 2>&1; then exec nc -z -w 3 "$1" "$2"; fi
 exit 127"#;
 
-fn reach_command(address: IpAddr, port: u16) -> Vec<String> {
+pub(crate) fn reach_command(address: IpAddr, port: u16) -> Vec<String> {
     vec![
         "sh".into(),
         "-c".into(),
@@ -649,7 +649,7 @@ fn reach_command(address: IpAddr, port: u16) -> Vec<String> {
     ]
 }
 
-fn reach_of(run: Result<apelora_incus_adapter::ProbeRun, AdapterError>) -> Reach {
+pub(crate) fn reach_of(run: Result<apelora_incus_adapter::ProbeRun, AdapterError>) -> Reach {
     match run {
         Err(e) => Reach::Unknown(e.to_string()),
         Ok(r) => match (r.exit, r.timed_out, r.error) {
@@ -668,7 +668,7 @@ fn reach_of(run: Result<apelora_incus_adapter::ProbeRun, AdapterError>) -> Reach
 
 /// The numeric user the check runs as inside the other instance: the readiness commands' user
 /// (`APELORA_PROBE_UID`, `nobody` by default). Opening a connection needs no privilege.
-fn probe_uid() -> u32 {
+pub(crate) fn probe_uid() -> u32 {
     std::env::var("APELORA_PROBE_UID")
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())
@@ -699,10 +699,64 @@ async fn rejoin_check(
         crate::supervisor::count_action("rejoin_check", "unchecked");
         return Rejoin::Join;
     }
+    let Reached { answered, failed } = reach_from(provider, p, instance, probers, address).await;
+    let Some(Unreached {
+        prober,
+        prober_member,
+        port,
+        why,
+    }) = failed.first()
+    else {
+        let outcome = if answered > 0 { "passed" } else { "unchecked" };
+        tracing::info!(instance = %format!("{p}/{instance}"), %member, answered, "network: the replica answers from other members; it joins its service address");
+        forget_rejoin_hold(&key);
+        crate::supervisor::count_action("rejoin_check", outcome);
+        return Rejoin::Join;
+    };
+    if rejoin_hold_over(&key) {
+        tracing::warn!(instance = %format!("{p}/{instance}"), %member, %prober, %prober_member, port, error = %why, hold_secs = REJOIN_HOLD.as_secs(), "network: the replica still does not answer from another member; it joins its service address anyway after the hold");
+        forget_rejoin_hold(&key);
+        crate::supervisor::count_action("rejoin_check", "hold_ended");
+        return Rejoin::Join;
+    }
+    tracing::warn!(instance = %format!("{p}/{instance}"), %member, %prober, %prober_member, port, error = %why, "network: the replica does not answer from another member; it stays out of its service address");
+    crate::supervisor::count_action("rejoin_check", "held");
+    Rejoin::Hold(format!(
+        "{instance} on {member} to answer {prober} on {prober_member} at port {port} ({why}); it stays out of {module}'s service address until then, at most {} s",
+        REJOIN_HOLD.as_secs()
+    ))
+}
+
+/// What the instances on other members found when they opened a connection to a replica.
+pub(crate) struct Reached {
+    /// How many got an answer.
+    pub answered: usize,
+    /// Those that got none, sorted (checks that could not be made are in neither).
+    pub failed: Vec<Unreached>,
+}
+
+/// A check from another member that got no answer.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Unreached {
+    pub prober: String,
+    pub prober_member: String,
+    pub port: u16,
+    pub why: String,
+}
+
+/// Opens a connection to `address` on each prober's port from inside each prober (`instance`
+/// only names the replica in the log), side by side.
+pub(crate) async fn reach_from(
+    provider: &Provider,
+    project: &str,
+    instance: &str,
+    probers: Vec<(String, String, u16)>,
+    address: IpAddr,
+) -> Reached {
     let uid = probe_uid();
     let mut set = tokio::task::JoinSet::new();
     for (prober, prober_member, port) in probers {
-        let (provider, project) = (provider.clone(), p.to_owned());
+        let (provider, project) = (provider.clone(), project.to_owned());
         set.spawn(async move {
             let run = provider
                 .run_probe(
@@ -724,32 +778,19 @@ async fn rejoin_check(
         };
         match reach {
             Reach::Answered => answered += 1,
-            Reach::NoAnswer(why) => failed.push((prober, prober_member, port, why)),
+            Reach::NoAnswer(why) => failed.push(Unreached {
+                prober,
+                prober_member,
+                port,
+                why,
+            }),
             Reach::Unknown(why) => {
-                tracing::info!(instance = %format!("{p}/{instance}"), %prober, error = %why, "network: the reachability check could not be made from this instance");
+                tracing::info!(instance = %format!("{project}/{instance}"), %prober, error = %why, "network: the reachability check could not be made from this instance");
             }
         }
     }
     failed.sort();
-    let Some((prober, prober_member, port, why)) = failed.first() else {
-        let outcome = if answered > 0 { "passed" } else { "unchecked" };
-        tracing::info!(instance = %format!("{p}/{instance}"), %member, answered, "network: the replica answers from other members; it joins its service address");
-        forget_rejoin_hold(&key);
-        crate::supervisor::count_action("rejoin_check", outcome);
-        return Rejoin::Join;
-    };
-    if rejoin_hold_over(&key) {
-        tracing::warn!(instance = %format!("{p}/{instance}"), %member, %prober, %prober_member, port, error = %why, hold_secs = REJOIN_HOLD.as_secs(), "network: the replica still does not answer from another member; it joins its service address anyway after the hold");
-        forget_rejoin_hold(&key);
-        crate::supervisor::count_action("rejoin_check", "hold_ended");
-        return Rejoin::Join;
-    }
-    tracing::warn!(instance = %format!("{p}/{instance}"), %member, %prober, %prober_member, port, error = %why, "network: the replica does not answer from another member; it stays out of its service address");
-    crate::supervisor::count_action("rejoin_check", "held");
-    Rejoin::Hold(format!(
-        "{instance} on {member} to answer {prober} on {prober_member} at port {port} ({why}); it stays out of {module}'s service address until then, at most {} s",
-        REJOIN_HOLD.as_secs()
-    ))
+    Reached { answered, failed }
 }
 
 /// Deletes the application's ACLs and address sets for modules no longer in the design
@@ -779,7 +820,7 @@ async fn remove_stale(provider: &Provider, s: &NetworkSync) -> Result<(), Adapte
 
 /// The instances Incus reports, the members that cannot be asked about theirs, and the
 /// replicas being drained before Incus moves them.
-struct Inventory {
+pub(crate) struct Inventory {
     observed: Vec<Instance>,
     unavailable: Vec<String>,
     drains: Vec<apelora_persistence::drains::Drain>,
@@ -806,6 +847,19 @@ impl Inventory {
         })
     }
 
+    /// An inventory from what a supervision pass has already read.
+    pub(crate) fn from_parts(
+        observed: Vec<Instance>,
+        unavailable: Vec<String>,
+        drains: Vec<apelora_persistence::drains::Drain>,
+    ) -> Self {
+        Inventory {
+            observed,
+            unavailable,
+            drains,
+        }
+    }
+
     fn running(&self, project: &str, instance: &str) -> bool {
         self.observed
             .iter()
@@ -826,7 +880,7 @@ impl Inventory {
     }
 
     /// The member the instance runs on.
-    fn location(&self, project: &str, instance: &str) -> Option<String> {
+    pub(crate) fn location(&self, project: &str, instance: &str) -> Option<String> {
         self.observed
             .iter()
             .find(|i| i.project == project && i.name == instance)
@@ -836,7 +890,12 @@ impl Inventory {
     /// Instances that can check `module` from another member than `member`: running instances
     /// of the modules connected to it over TCP on a port (the network's rules let exactly those
     /// through), on online members, one per member, with the port their connection uses.
-    fn probers(&self, s: &NetworkSync, module: &str, member: &str) -> Vec<(String, String, u16)> {
+    pub(crate) fn probers(
+        &self,
+        s: &NetworkSync,
+        module: &str,
+        member: &str,
+    ) -> Vec<(String, String, u16)> {
         let mut connected: Vec<(&str, u16)> = s
             .connections
             .iter()

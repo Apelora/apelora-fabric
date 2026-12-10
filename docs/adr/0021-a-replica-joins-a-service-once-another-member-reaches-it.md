@@ -1,6 +1,6 @@
 # ADR 0021 — A replica joins a serving service address once another member reaches it
 
-Status: **accepted** (2026-12-10, owner's standing instruction: decide by best practice and record it) · Date: 2026-12-10
+Status: **accepted** (2026-12-10, owner's standing instruction: decide by best practice and record it; amended the same day with point 6, the checks after joining) · Date: 2026-12-10
 
 ## Context
 
@@ -46,6 +46,31 @@ belongs.
    job's error, so it retries (2, 4, 8, 16 s, then the supervisor's minute). The worker counts
    each decision in `apelora_supervisor_actions_total{action="rejoin_check"}` with outcome
    `passed`, `held`, `hold_ended` or `unchecked`.
+6. **After joining, the checks go on (amended 2026-12-10).** A check before joining cannot see a
+   path that breaks after it, which is what the lab showed (see Consequences). The worker that
+   holds the supervisor's lease runs a reachability watch every 10 s. It checks each replica in
+   a service address from the same checkers as above: every 10 s for the first 5 minutes after
+   the replica joined, then at the health cadence (`APELORA_SUPERVISE_SECS`).
+   - **Taken out** when a checker gets no answer while OVN's check from the replica's own member
+     passes, the replica answers a connection to its own address from inside itself, and the
+     same checker still reaches another replica of the service. Without that last answer the
+     checker's own trouble cannot be ruled out; without the answer inside the replica, its
+     application may simply have stopped, which OVN's check notices only about 10 s later (the
+     lab showed this: a closed port was taken for a broken path). A replica with no tool inside
+     to tell needs two failed checks in a row. The last replica that answers is never taken
+     out. A replica on a member Incus does not report online is not checked and does not count
+     as answering: OVN's state for it is stale, and the member-failure path owns it (the lab
+     showed the watch checking a replica on a member that had just been force-stopped).
+   - **How:** a drain recorded by `supervisor:unreachable` (the same mechanism as before a move,
+     so the sync leaves it out), the audit action `application.replica.unreachable` with the
+     checker, its member, the port and the reason, and a network sync.
+   - **Put back** when the checkers reach it again, when no checker is left, or when it does not
+     answer inside itself either (then it is the health check's to find and restart): the drain
+     ends, `application.replica.reachable` is audited, and the sync lets it join after the check
+     before joining (point 1). While it stays unreachable, the watch renews its drain so the
+     15-minute limit on drains does not put it back.
+   - Counted in `apelora_supervisor_actions_total{action="reach_watch"}` with outcome `passed`,
+     `unchecked`, `inconclusive`, `taken_out`, `kept_out` or `put_back`.
 
 ## Consequences
 
@@ -63,6 +88,16 @@ belongs.
   load balancer sent it failed for at least five minutes while OVN called it online. Either the
   path broke after the check, or only the path through the load balancer was broken. Issue #51
   stays open; the next step depends on which (see current-state.md).
+- **The watch after joining (point 6) checks the direct path only.** A checker opens a
+  connection to the replica's own address. If the fault is only on the path through the load
+  balancer (the translated address on the client's member), the watch cannot see it: a request
+  to the service address cannot be sent to one chosen backend. The #51 recurrence did not show
+  which path was broken, because the demo's probe of the replica's own address then measured
+  the other replica. `scripts/test-cluster/path-capture.sh` now snapshots both paths when
+  requests fail, so the next recurrence will tell.
+- The watch costs one exec per checker for each replica every 10 s for 5 minutes after it
+  joins, then one per health interval; and, only when a check fails, one more to the other
+  replica and one inside the replica.
 - The hold lives in the worker's memory. A worker that restarts, or another worker that takes
   the next attempt, starts the 120 s again; the hold is still bounded.
 

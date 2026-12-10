@@ -863,6 +863,31 @@ pub async fn supervise(
         .with_probe_uid(probe_uid)
         .with_recovery(recovery)
         .with_rebalance(rebalance);
+    // The reachability watch (issue #51): every 10 s, under the same lease, on its own task so
+    // a long pass does not delay it.
+    let reach = tokio::spawn({
+        let (pool, provider, rx) = (pool.clone(), provider.clone(), rx.clone());
+        async move {
+            let mut watch = crate::reach::ReachWatch::new(every);
+            let mut generation = None;
+            loop {
+                tokio::time::sleep(crate::reach::WATCH_EVERY).await;
+                let current = rx.borrow().clone();
+                let Some(lease) = current else {
+                    generation = None;
+                    continue;
+                };
+                if generation != Some(lease.generation) {
+                    watch.forget();
+                    generation = Some(lease.generation);
+                }
+                if let Err(e) = watch.pass(&pool, &provider, Some(&lease)).await {
+                    tracing::warn!(error = %e, "reach: pass failed");
+                }
+            }
+        }
+    });
+    let _reach = AbortOnDrop(reach);
     loop {
         let current = rx.borrow().clone();
         let started = std::time::Instant::now();
@@ -2171,6 +2196,295 @@ mod tests {
         assert_eq!(sync().await, Outcome::Succeeded);
         assert_eq!(backends().await, ["r1", "r2"]);
         assert_eq!(probes().len(), before, "no prober on another member");
+    }
+
+    /// After a replica joins, the watch keeps checking it from other members (issue #51): every
+    /// 10 s for five minutes, then at the health cadence. One that other members stop reaching
+    /// while its own member still does is taken out, and put back once it answers again.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_replica_other_members_stop_reaching_is_taken_out_until_it_answers_again(pool: Pool) {
+        use crate::reach::{REACH_DRAIN_BY, ReachWatch};
+        use apelora_domain::network::network_name;
+        use apelora_incus_adapter::ProbeBehaviour;
+        use apelora_persistence::Outcome;
+        use apelora_persistence::drains::{Drain, active_drains_by};
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let (r1, r2, db) = ("shop-web-01", "shop-web-01-r2", "shop-db-01");
+        for (name, member) in [
+            (r1, "mock-member-01"),
+            (r2, "mock-member-02"),
+            (db, "mock-member-03"),
+        ] {
+            let mut instances = mock.instances.lock().expect("lock");
+            let i = instances
+                .iter_mut()
+                .find(|i| i.instance.name == name)
+                .expect("instance");
+            i.instance.location = member.into();
+        }
+        // The database connects to the web service on port 80.
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("app");
+        let d = serde_json::to_value([
+            desired("web-01", 2, Availability::Stateless),
+            desired("db-01", 1, Availability::Stateful),
+        ])
+        .expect("json");
+        let conns = json!([{ "from": "db-01", "to": "web-01", "transport": "tcp", "port": 80 }]);
+        apelora_persistence::record_deployment(
+            &pool,
+            &apelora_persistence::NewDeployment {
+                application_id: app.id,
+                project: PROJECT,
+                revision: 2,
+                desired: &d,
+                connections: Some(&conns),
+                uplink: Some("incusbr0"),
+                service_range: Some("198.18.100.0/28"),
+                published: None,
+            },
+        )
+        .await
+        .expect("record");
+        let record = apelora_persistence::list_deployments(&pool)
+            .await
+            .expect("deployments")
+            .into_iter()
+            .find(|x| x.application == "shop")
+            .expect("shop");
+        let s = sync_request_for(&record).expect("a sync request");
+        let sync = || crate::network::sync(&pool, &provider, &s);
+        let backends = || async {
+            let lbs = provider
+                .load_balancers(PROJECT, &network_name("shop"))
+                .await
+                .expect("lbs");
+            let mut names: Vec<String> = lbs[0].backends.iter().map(|b| b.name.clone()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+        let address = |name: &'static str| {
+            let provider = provider.clone();
+            async move {
+                provider
+                    .instance_addresses(PROJECT, name)
+                    .await
+                    .expect("addresses")[0]
+                    .trim_end_matches("/32")
+                    .to_owned()
+            }
+        };
+        let (a1, a2) = (address(r1).await, address(r2).await);
+        // Checks from the database of one replica's address (not counting checks run inside it).
+        let checks_of = |a: &str| {
+            mock.probes_run
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter(|(prober, c)| prober == db && c.iter().any(|x| x == a))
+                .count()
+        };
+        let set = |key: String, b: Option<ProbeBehaviour>| {
+            let mut results = mock.probe_results.lock().expect("lock");
+            match b {
+                Some(b) => results.insert(key, b),
+                None => results.remove(&key),
+            };
+        };
+        let ours = || active_drains_by(&pool, REACH_DRAIN_BY);
+        let audited = |action: &'static str| {
+            let pool = pool.clone();
+            async move {
+                recent_audit(&pool, 100)
+                    .await
+                    .expect("audit")
+                    .into_iter()
+                    .filter(|e| e.action == action && e.target == format!("{PROJECT}/{r1}"))
+                    .count()
+            }
+        };
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let mut watch = ReachWatch::new(Duration::from_secs(30));
+
+        // Both answer from the database's member.
+        watch
+            .pass_at(&pool, &provider, None, at(0))
+            .await
+            .expect("pass");
+        assert_eq!((checks_of(&a1), checks_of(&a2)), (1, 1), "both checked");
+        // Just joined: checked every 10 s, so not again 5 s later.
+        watch
+            .pass_at(&pool, &provider, None, at(5))
+            .await
+            .expect("pass");
+        assert_eq!((checks_of(&a1), checks_of(&a2)), (1, 1));
+
+        // r1 stops answering from the database's member; its own member (OVN's check) still
+        // reaches it, and the database still reaches r2: r1 is taken out, with a reason.
+        set(format!("{db}@{a1}"), Some(ProbeBehaviour::TimesOut));
+        watch
+            .pass_at(&pool, &provider, None, at(11))
+            .await
+            .expect("pass");
+        assert_eq!(
+            ours().await.expect("drains"),
+            [Drain {
+                project: PROJECT.into(),
+                instance: r1.into(),
+                from_member: "mock-member-01".into(),
+            }]
+        );
+        assert_eq!(audited("application.replica.unreachable").await, 1);
+        let detail = recent_audit(&pool, 100)
+            .await
+            .expect("audit")
+            .into_iter()
+            .find(|e| e.action == "application.replica.unreachable")
+            .expect("audited")
+            .detail
+            .to_string();
+        assert!(
+            detail.contains(db) && detail.contains("mock-member-03"),
+            "{detail}"
+        );
+        assert!(
+            recent_jobs(&pool, 50)
+                .await
+                .expect("jobs")
+                .iter()
+                .any(|j| j.kind == "network.sync" && j.status == "pending"),
+            "a sync is queued"
+        );
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r2"], "out of the service address");
+
+        // Still unreachable: it stays out.
+        watch
+            .pass_at(&pool, &provider, None, at(22))
+            .await
+            .expect("pass");
+        assert_eq!(ours().await.expect("drains").len(), 1);
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r2"]);
+
+        // It answers again: put back, and the sync lets it rejoin once its check passes.
+        set(format!("{db}@{a1}"), None);
+        watch
+            .pass_at(&pool, &provider, None, at(33))
+            .await
+            .expect("pass");
+        assert!(ours().await.expect("drains").is_empty(), "put back");
+        assert_eq!(audited("application.replica.reachable").await, 1);
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+
+        // r1's application stops answering inside it before OVN's check notices: not a broken
+        // path, so it stays (the health check takes it from here).
+        set(format!("{r1}@{a1}"), Some(ProbeBehaviour::Exit(1)));
+        set(format!("{db}@{a1}"), Some(ProbeBehaviour::TimesOut));
+        watch
+            .pass_at(&pool, &provider, None, at(44))
+            .await
+            .expect("pass");
+        assert!(
+            ours().await.expect("drains").is_empty(),
+            "an application failure"
+        );
+        // With no tool inside r1 to tell, it takes a second failed check to take it out.
+        set(format!("{r1}@{a1}"), Some(ProbeBehaviour::Exit(127)));
+        watch
+            .pass_at(&pool, &provider, None, at(55))
+            .await
+            .expect("pass");
+        assert!(
+            ours().await.expect("drains").is_empty(),
+            "once is not enough"
+        );
+        watch
+            .pass_at(&pool, &provider, None, at(66))
+            .await
+            .expect("pass");
+        assert_eq!(ours().await.expect("drains").len(), 1, "twice is");
+        set(format!("{r1}@{a1}"), None);
+        set(format!("{db}@{a1}"), None);
+        watch
+            .pass_at(&pool, &provider, None, at(77))
+            .await
+            .expect("pass");
+        assert!(ours().await.expect("drains").is_empty());
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+
+        // Never the last replica that answers: r2 fails at its own member, r1 from the others.
+        mock.net().failing.insert(r2.into());
+        set(format!("{db}@{a1}"), Some(ProbeBehaviour::TimesOut));
+        watch
+            .pass_at(&pool, &provider, None, at(88))
+            .await
+            .expect("pass");
+        assert!(
+            ours().await.expect("drains").is_empty(),
+            "the service keeps r1"
+        );
+        mock.net().failing.clear();
+
+        // A database that reaches neither replica says nothing about either.
+        set(format!("{db}@{a2}"), Some(ProbeBehaviour::TimesOut));
+        watch
+            .pass_at(&pool, &provider, None, at(99))
+            .await
+            .expect("pass");
+        assert!(
+            ours().await.expect("drains").is_empty(),
+            "the check is in doubt"
+        );
+        set(format!("{db}@{a1}"), None);
+        set(format!("{db}@{a2}"), None);
+
+        // Five minutes after it joined, r2 is checked at the health cadence (30 s here).
+        let n = checks_of(&a2);
+        watch
+            .pass_at(&pool, &provider, None, at(301))
+            .await
+            .expect("pass");
+        assert_eq!(checks_of(&a2), n + 1);
+        watch
+            .pass_at(&pool, &provider, None, at(312))
+            .await
+            .expect("pass");
+        assert_eq!(checks_of(&a2), n + 1, "not every 10 s any more");
+        watch
+            .pass_at(&pool, &provider, None, at(332))
+            .await
+            .expect("pass");
+        assert_eq!(checks_of(&a2), n + 2);
+
+        // A replica on a member Incus no longer reports online belongs to the member-failure
+        // path: OVN's state for it is stale, nothing answers there and nothing runs inside it,
+        // so the watch leaves it alone instead of draining it (lab, 2026-12-10).
+        set_member(&mock, "mock-member-01", "Offline");
+        set(format!("{db}@{a1}"), Some(ProbeBehaviour::TimesOut));
+        set(format!("{r1}@{a1}"), Some(ProbeBehaviour::Exit(127)));
+        let (n1, n2) = (checks_of(&a1), checks_of(&a2));
+        for secs in [363, 394, 425] {
+            watch
+                .pass_at(&pool, &provider, None, at(secs))
+                .await
+                .expect("pass");
+        }
+        assert_eq!(
+            checks_of(&a1),
+            n1,
+            "not checked while its member is offline"
+        );
+        assert!(ours().await.expect("drains").is_empty());
+        assert_eq!(checks_of(&a2), n2 + 3, "r2 is still watched");
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

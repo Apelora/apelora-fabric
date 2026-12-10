@@ -292,6 +292,9 @@ for _ in $(seq 1 30); do sleep 5; [ "$(api "$API/cluster" | jq -r --arg m "$targ
 # The moved replica rejoins its service address at the next supervision pass (10 s here).
 sleep 20
 say "while $target is evacuated: $(incus_ list "$APP-web-01" --project apelora -f csv -c nsL4 | tr '\n' ' ')· backends $(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -c '[.backends[] | {(.name): .target_address}] | add')"
+# Which member is the application network's gateway (its router's external port), for issue #51.
+gw_uuid=$(incus_ config get "$mover" volatile.uuid --project apelora)
+say "the network's gateway is on $(printf '%s\n' "p=\$(ovn-nbctl --no-leader-only --bare --columns=name list logical_switch_port | grep -- '$gw_uuid' | head -1); c=\$(ovn-sbctl --no-leader-only --bare --columns=chassis find port_binding logical_port=cr-\${p%%-instance-*}-lr-lrp-ext); ovn-sbctl --no-leader-only --bare --columns=hostname list chassis \$c" | member apelora-incus | tr -d '\n')"
 # --- Issue #51 on purpose (DEMO_BREAK_PATH=plan prints it, DEMO_BREAK_PATH=1 does it) -------
 # A temporary OVN ACL on the application's switch drops only the client's TCP port 80 to the
 # returning replica's port. OVN's health check comes from its own source address, so it still
@@ -372,8 +375,28 @@ if [ -n "$own" ]; then
   ( while [ ! -f "$run/stop-direct" ]; do echo "$(date +%T) $(probe "$own")" >> "$direct"; done ) &
   directwatcher=$!
 fi
+# Read-only snapshots of the path (path-capture.sh): one 30 s into the window to compare with,
+# and, the first time requests fail in the window, one then and one 90 s later (issue #51).
+win_start=$(date +%T)
+(
+  sleep 30
+  bash "$here/path-capture.sh" "$APP" "$mover" "$APP-client-01" "$svc" > "$run/capture-baseline.txt" 2>&1
+  n=0
+  while [ ! -f "$run/stop-direct" ] && [ "$n" -lt 2 ]; do
+    fails=$({ awk -v s="$win_start" '$1 >= s' "$watch" "$direct" | grep -c FAIL || true; })
+    if [ "$fails" -ge 3 ]; then
+      n=$((n + 1))
+      echo "$(date +%T) $fails request rounds with a failure in the window" > "$run/capture-fail-$n.txt"
+      bash "$here/path-capture.sh" "$APP" "$mover" "$APP-client-01" "$svc" >> "$run/capture-fail-$n.txt" 2>&1
+      [ "$n" -lt 2 ] && sleep 90
+    fi
+    sleep 5
+  done
+) &
+capturer=$!
 sleep "$settle"
-touch "$run/stop-watch" "$run/stop-direct"; wait "$watcher" "$lbwatcher" ${directwatcher:-} || true
+touch "$run/stop-watch" "$run/stop-direct"; wait "$watcher" "$lbwatcher" ${directwatcher:-} "$capturer" || true
+for c in "$run"/capture-*.txt; do [ -f "$c" ] && say "path capture: $c"; done
 d_requests=$(( $(wc -w < "$direct") - $(wc -l < "$direct") )); d_failed=$({ grep -o FAIL "$direct" || true; } | wc -l | tr -d ' ')
 d_first=$({ grep FAIL "$direct" || true; } | head -1 | cut -d' ' -f1); d_last=$({ grep FAIL "$direct" || true; } | tail -1 | cut -d' ' -f1)
 say "$mover at its own address after the restore: $d_requests requests, $d_failed failed${d_first:+ (from $d_first to $d_last)}"
@@ -387,7 +410,9 @@ say "service during the evacuation and the restore: $requests requests, $failed 
 uuid=$(incus_ config get "$mover" volatile.uuid --project apelora)
 say "after the window: $mover in Incus: $(incus_ list "^$mover\$" --project apelora -f csv -c nsL4 | tr '\n' ' ')· backends $(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -c '[.backends[] | {(.name): .target_address}] | add') · OVN port: $(printf '%s\n' "p=\$(ovn-nbctl --no-leader-only --bare --columns=name list logical_switch_port | grep -- '$uuid' | head -1); echo \$p; ovn-nbctl --no-leader-only --columns=dynamic_addresses,port_security list logical_switch_port \$p; echo chassis \$(ovn-sbctl --no-leader-only --bare --columns=chassis find port_binding logical_port=\$p)" | member apelora-incus | tr '\n' ' ')"
 count_log() { { grep -E "$1" "$run/worker.log" || true; } | wc -l | tr -d ' '; }
-say "checks before a replica joins its service address (worker log): $(count_log 'answers from other members') passed, $(count_log 'stays out of its service address') held, $(count_log 'joins its service address unchecked') unchecked, $(count_log 'anyway after the hold') joined after the hold"
+say "checks before a replica joins its service address (worker log): $(count_log 'answers from other members') passed, $(count_log 'stays out of its service address') held, $(count_log 'joins its service address unchecked') unchecked, $(count_log 'anyway after the hold') joined after the hold; after joining (reach watch): $(count_log 'it leaves its service address until it answers again') taken out, $(count_log 'goes back to its service address') put back"
+{ grep -E 'reach: ' "$run/worker.log" || true; } | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400 >> "$log"
+say "the worker's checks so far: $({ curl -s -m 3 "http://${APELORA_WORKER_METRICS_ADDR:-127.0.0.1:9471}/metrics" | grep -E '^apelora_supervisor_actions_total\{.*action="(rejoin_check|reach_watch)"' || true; } | sed -E 's/^apelora_supervisor_actions_total\{.*(action="[a-z_]+",outcome="[a-z_]+")\}/\1/' | tr '\n' ' ')"
 # Draining removes the ten seconds in which a moving replica still got requests (issue #50).
 # What is left on the lab is a rare single request lost while OVN applies a change: allow one
 # in a thousand, and fail on anything more (a replica unreachable after it moved back, issue #51).

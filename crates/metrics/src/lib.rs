@@ -252,7 +252,7 @@ pub static LEASE_LOST: Counter = Counter::new(
 );
 pub static SUPERVISOR_ACTIONS: Counter = Counter::new(
     "apelora_supervisor_actions",
-    "Replica actions the supervisor took, by action (recreate, restart, substitute, retire, health_restart) and outcome (queued, deferred); and rejoin_check, the check before a replica joins a serving service address (passed, held, hold_ended, unchecked).",
+    "Replica actions the supervisor took, by action (recreate, restart, substitute, retire, health_restart) and outcome (queued, deferred); rejoin_check, the check before a replica joins a serving service address (passed, held, hold_ended, unchecked); and reach_watch, the checks from other members after it joined (passed, unchecked, inconclusive, taken_out, kept_out, put_back).",
     &["action", "outcome"],
 );
 pub static SUPERVISOR_PASS: Histogram = Histogram::new(

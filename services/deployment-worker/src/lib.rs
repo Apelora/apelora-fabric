@@ -13,6 +13,7 @@ pub mod mobility;
 pub mod network;
 pub mod operations;
 pub mod outbox;
+pub mod reach;
 pub mod recovery;
 pub mod retention;
 pub mod rollout;

@@ -142,6 +142,7 @@ Apelora does not remove an unreachable member. For a member that is evacuated an
 | The alert **Jobs are failing** for `network.sync` | Same cause as above. | Same as above. |
 | A backend stays `unknown` in the load balancer's state | Its health check has not been applied again yet. | Wait for the next network sync. A failed sync is retried after a minute. |
 | The `network.sync` job says `waiting for <replica> on <member> to answer <instance> on <member> at port <port> …; it stays out of <module>'s service address until then, at most 120 s` | A replica that moved, a substitute or a returning replica does not answer from another member yet. Its own health check may still pass, because the load balancer checks it from its own member. The other replicas serve meanwhile. | Wait up to two minutes. If it keeps appearing, check the network path between the two members named (see [A network incident](network-incident.md)). After 120 s the replica joins anyway, and the worker logs `still does not answer from another member; it joins its service address anyway`. |
+| The audit log shows `application.replica.unreachable` for a replica | After it joined its service address, an instance on another server stopped getting an answer from it, while its own server still did and the same instance still reached another replica. Apelora took it out of the service address; the other replicas serve. The entry names the checking instance, its server, the port and the reason. | Nothing at first: it goes back by itself once the other servers reach it again (`application.replica.reachable`). If it stays out, check the network path between the two servers named (see [A network incident](network-incident.md)). Restarting the replica through Apelora also moves it back through the check. |
 | A server stays **Waiting for fencing** | See the reasons table under [Modules on shared storage](#modules-on-shared-storage). | As the table says. |
 | `the BMC offers neither cipher suite 17 nor 3` | The IPMI BMC offers only weaker encryption. | Use Redfish or MAAS for that server. |
 
@@ -220,12 +221,26 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
 | Not checked | A service with no replica serving yet, a module with no TCP connection to it, no connected instance on another member, or an instance without `bash` or `nc` |
 | Metric | `apelora_supervisor_actions_total{action="rejoin_check"}`, outcome `passed`, `held`, `hold_ended` or `unchecked` |
 
+**After it joined.** The checks go on, from the same instances: every 10 s for the first 5 minutes after a replica joins, then once per supervision pass (`APELORA_SUPERVISE_SECS`, 30 s by default). They run on the worker that leads the supervision.
+
+| What | Value |
+|---|---|
+| Taken out when | A check from another server gets no answer, the load balancer's own check (from the replica's server) passes, the replica answers a connection to its own address from inside itself (without `bash` or `nc` in it: the next check fails too), and the same checking instance still reaches another replica of the service |
+| Never taken out | The last replica of the service that answers, or when the checking instance reaches no replica at all (its own trouble) |
+| Not checked | A replica on a server Incus does not report online: the member-failure steps above handle it |
+| How | A drain recorded by `supervisor:unreachable`, the audit action `application.replica.unreachable` (with the checking instance, its server, the port and the reason), and a network sync |
+| Put back when | The other servers reach it again, no checking instance is left, or it does not answer inside itself either (then the health check finds it and restarts it). Audit action `application.replica.reachable`; it then rejoins through the check above |
+| While it stays out | Checked every 10 s; its drain is renewed, so the 15-minute limit on drains does not put it back |
+| Metric | `apelora_supervisor_actions_total{action="reach_watch"}`, outcome `passed`, `unchecked`, `inconclusive`, `taken_out`, `kept_out` or `put_back` |
+
 **Audit actions:**
 
 | Action | When |
 |---|---|
 | `application.replica.substitute` | A substitute replica was created |
 | `application.replica.retire` | One of two instances in a replica slot was deleted |
+| `application.replica.unreachable` | A replica was taken out of its service address because another server could not reach it |
+| `application.replica.reachable` | That replica went back (it rejoins after the check before joining) |
 | `cluster.member.failed` | A failure was opened for an Offline member |
 | `cluster.member.power_off` | A power-off through a BMC, with outcome (`denied`, `failed`) and reason |
 | `cluster.member.fenced` | The evidence that a server was fenced |

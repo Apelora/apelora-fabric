@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Replicas taken out of their service addresses before Incus moves them (migration 0034).
+//! Replicas taken out of their service addresses before Incus moves them (migration 0034), and
+//! replicas the worker took out because other members could not reach them (issue #51).
 
 use sqlx::{FromRow, PgPool};
 
@@ -84,6 +85,20 @@ pub async fn active_drains(pool: &PgPool) -> Result<Vec<Drain>> {
     .await?)
 }
 
+/// The drains that still hold and were recorded by `by` (the worker's reachability watch keeps
+/// its own: replicas other members cannot reach, issue #51).
+pub async fn active_drains_by(pool: &PgPool, by: &str) -> Result<Vec<Drain>> {
+    Ok(sqlx::query_as::<_, Drain>(
+        "SELECT project, instance, from_member FROM instance_drains
+         WHERE requested_at >= now() - make_interval(secs => $1) AND requested_by = $2
+         ORDER BY project, instance",
+    )
+    .bind(DRAIN_LIFETIME_SECS as f64)
+    .bind(by)
+    .fetch_all(pool)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +131,19 @@ mod tests {
         assert_eq!(
             active_drains(&pool).await.expect("list")[0],
             d("shop-web-01", "m3")
+        );
+        assert_eq!(
+            active_drains_by(&pool, "alex")
+                .await
+                .expect("by alex")
+                .len(),
+            2
+        );
+        assert!(
+            active_drains_by(&pool, "sam")
+                .await
+                .expect("by sam")
+                .is_empty()
         );
         assert_eq!(end_drains_from(&pool, "m2").await.expect("end"), 1);
         // Undoing a drain removes only that one (the same instance leaving that member).
