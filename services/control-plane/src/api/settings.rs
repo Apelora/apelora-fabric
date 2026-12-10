@@ -29,8 +29,10 @@ pub enum Reads {
     ControlPlane,
     Worker,
     Both,
-    /// The web development server (`npm run dev`), not a service.
+    /// The web development servers (`npm run dev`, `npm run dev:console`), not a service.
     DevServer,
+    /// `apelora-dns`, inside an application's resolver module (documented, never in [`SETTINGS`]).
+    DnsResolver,
 }
 
 impl Reads {
@@ -40,607 +42,1485 @@ impl Reads {
             Reads::Worker => vec!["worker".into()],
             Reads::Both => vec!["control-plane".into(), "worker".into()],
             Reads::DevServer => vec!["web-dev-server".into()],
+            Reads::DnsResolver => vec!["dns-resolver".into()],
+        }
+    }
+
+    /// The words the settings reference uses.
+    fn label(self) -> &'static str {
+        match self {
+            Reads::ControlPlane => "control plane",
+            Reads::Worker => "worker",
+            Reads::Both => "both",
+            Reads::DevServer => "web development servers",
+            Reads::DnsResolver => "DNS resolver",
         }
     }
 }
 
-/// One setting this version reads.
+/// The task a setting belongs to. The settings reference has one section per group, in this
+/// order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    Database,
+    Incus,
+    Serving,
+    SignIn,
+    Networking,
+    Storage,
+    Replicas,
+    Fencing,
+    Alerts,
+    Observability,
+    Sessions,
+    Sectors,
+    Development,
+}
+
+impl Group {
+    pub const ALL: [Group; 13] = [
+        Group::Database,
+        Group::Incus,
+        Group::Serving,
+        Group::SignIn,
+        Group::Networking,
+        Group::Storage,
+        Group::Replicas,
+        Group::Fencing,
+        Group::Alerts,
+        Group::Observability,
+        Group::Sessions,
+        Group::Sectors,
+        Group::Development,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Database => "Database",
+            Group::Incus => "Incus connection",
+            Group::Serving => "Serving the API",
+            Group::SignIn => "Sign-in",
+            Group::Networking => "Networking",
+            Group::Storage => "Storage and backups",
+            Group::Replicas => "Replicas, health and updates",
+            Group::Fencing => "Fencing failed servers",
+            Group::Alerts => "Alerts and audit messages",
+            Group::Observability => "Logs, metrics and traces",
+            Group::Sessions => "Terminal and remote desktop sessions",
+            Group::Sectors => "Sectors and place",
+            Group::Development => "Development only",
+        }
+    }
+
+    pub fn intro(self) -> &'static str {
+        match self {
+            Group::Database => {
+                "Apelora keeps its state in PostgreSQL: designs, deployments, jobs, people, roles and the audit trail. \
+                 Both services connect to the same database and bring its schema up to date at start. \
+                 Backing up that database is a separate task, done by scripts ([database backup runbook](../runbooks/apelora-database-backup.md))."
+            }
+            Group::Incus => {
+                "Apelora reaches Incus only through its REST API, over TLS with client certificates. \
+                 It uses two Incus identities ([ADR 0003](../adr/0003-incus-identities-and-cluster-join.md)). \
+                 The *deploy identity* is restricted to Apelora's projects. Both services use it for instances, volumes and networks. \
+                 The *admin identity* is unrestricted. Only the control plane uses it, for cluster administration such as join tokens and new projects. \
+                 Without `APELORA_INCUS_URL`, each process uses its own simulated cluster (the *mock provider*), and every page says \"Mock\"."
+            }
+            Group::Serving => {
+                "Where the control plane's API listens, how it protects the connection, and how fast one client may call it. \
+                 On any address other than loopback, the control plane needs TLS of its own or a TLS-terminating proxy in front, and a database. \
+                 Otherwise it refuses to start. \
+                 The rate limits are kept in memory, per control plane process. A refused request gets `429 rate_limited` with a `Retry-After` header."
+            }
+            Group::SignIn => {
+                "How people and programs prove who they are ([signing in](../guides/signing-in.md)). \
+                 These settings set up one identity provider (OIDC) from the environment. \
+                 More providers, local accounts and directories are set up in the Fabric Console, in addition to this one. \
+                 The environment's provider cannot be changed or removed there. \
+                 Sign-in needs `DATABASE_URL`: without a database, no one signs in and every caller acts as an administrator."
+            }
+            Group::Networking => {
+                "Apelora gives each application its own OVN network, with rules compiled from the connections drawn in the Studio ([servers and network](../guides/servers-and-network.md)). \
+                 That needs an uplink network in Incus. \
+                 Service addresses are the stable addresses modules reach each other at. \
+                 The resolver module answers name lookups for them inside an application ([ADR 0004](../adr/0004-service-discovery.md))."
+            }
+            Group::Storage => {
+                "Incus storage pools that hold module volumes and their backups ([storage](STORAGE.md)). \
+                 Each volume class in a design maps to one pool. \
+                 A design whose volumes have no pool configured cannot be deployed."
+            }
+            Group::Replicas => {
+                "The worker's replica supervisor checks every replica, restarts unhealthy ones and replaces those on a failed server. \
+                 Only one worker supervises at a time: the one holding the `replica-supervisor` lease. \
+                 Any worker can take it over, so give every worker the same values. \
+                 Most of these settings fall back to their default, without a message, when the value cannot be read."
+            }
+            Group::Fencing => {
+                "Before Apelora restarts a module from shared storage on another server, it makes sure the failed server is off: it *fences* it ([ADR 0013](../adr/0013-fencing-before-restart.md), [ADR 0014](../adr/0014-bmc-power-off-fencing.md), [member failure runbook](../runbooks/member-failure.md)). \
+                 Three things count as proof. The server's storage lease is dead, read by the fence probe. A person confirms the server is off. Or Apelora switches the server off through its BMC (baseboard management controller), directly or through MAAS. \
+                 The supervising worker does the fencing, so every worker needs the same settings and secrets. \
+                 The control plane also uses MAAS to list and install machines ([installing a server with MAAS](../design/provisioner-maas.md))."
+            }
+            Group::Alerts => {
+                "The worker evaluates the built-in alert rules and delivers notifications ([alerts runbook](../runbooks/alerts.md)). \
+                 Audit messages and alert notifications leave through the *outbox relay*, run by one worker at a time. \
+                 Secrets for alert channels are environment variables on every worker."
+            }
+            Group::Observability => {
+                "What the services write to their logs, where they serve metrics, and where they send traces ([monitoring](MONITORING.md)). \
+                 A wrong log setting never stops a service: it writes a message and uses the default."
+            }
+            Group::Sessions => {
+                "Terminal, PowerShell and remote desktop sessions into modules, brokered by the control plane ([terminal sessions](../guides/terminal-sessions.md)). \
+                 Sessions need a database. \
+                 PowerShell and remote desktop are off by default: neither has been run against a Windows guest."
+            }
+            Group::Sectors => {
+                "Where this installation sits, and how it reaches other Incus clusters registered as *sectors* ([ADR 0008](../adr/0008-sectors.md), [global fabric](GLOBAL-FABRIC.md)). \
+                 Region, site and sector name this control plane's own cluster, the *home sector*."
+            }
+            Group::Development => {
+                "Settings for working on Apelora itself and for the disposable test cluster. Never use them in production."
+            }
+        }
+    }
+}
+
+/// One setting this version reads, with what an administrator needs to set it.
 pub struct Setting {
     pub name: &'static str,
+    pub group: Group,
     pub reads: Reads,
     /// What applies when it is not set; `None`: the feature is off or the value is computed.
     pub default: Option<&'static str>,
+    /// The reference's Default column when `default` is `None` (empty: "None").
+    pub unset: &'static str,
     /// The value may be shown (still subject to [`secret_name`] and [`scrub`]).
     pub shown: bool,
+    /// What it does: one or two sentences, also shown in the Console.
     pub what: &'static str,
+    /// When it must be set (`No` when never).
+    pub required: &'static str,
+    /// Allowed values and format.
+    pub values: &'static str,
+    /// A value to copy and adapt (a path, address or name, never a real secret).
+    pub example: &'static str,
+    /// What happens when it is wrong: refused at start, a fall-back, or an error at use.
+    pub wrong: &'static str,
+    /// Settings read with it or checked against it.
+    pub related: &'static [&'static str],
 }
 
-const fn s(
-    name: &'static str,
-    reads: Reads,
-    default: Option<&'static str>,
-    what: &'static str,
-) -> Setting {
-    Setting {
-        name,
-        reads,
-        default,
-        shown: true,
-        what,
-    }
-}
+/// The fields every declaration starts from.
+const BASE: Setting = Setting {
+    name: "",
+    group: Group::Development,
+    reads: Reads::ControlPlane,
+    default: None,
+    unset: "",
+    shown: true,
+    what: "",
+    required: "No",
+    values: "",
+    example: "",
+    wrong: "",
+    related: &[],
+};
 
-/// A setting whose value is never shown (a secret, or the path of a certificate or key file).
-const fn hidden(name: &'static str, reads: Reads, what: &'static str) -> Setting {
-    Setting {
-        name,
-        reads,
-        default: None,
-        shown: false,
-        what,
-    }
-}
+use Group::{
+    Alerts, Database, Development, Fencing, Incus, Networking, Observability, Replicas, Sectors,
+    Serving, Sessions, SignIn, Storage,
+};
+use Reads::{Both, DevServer, DnsResolver, Worker};
 
-use Reads::{Both, ControlPlane as Cp, DevServer, Worker};
+/// Refused at start, for the integer settings of the session limits.
+const STOPS: &str = "Outside the range or not a number: the control plane refuses to start.";
 
 /// Every setting the control plane and the worker read (a test compares this with the source).
 pub const SETTINGS: &[Setting] = &[
-    hidden(
-        "DATABASE_URL",
-        Both,
-        "PostgreSQL connection (contains a password); without it the control plane runs without sign-in on loopback only",
-    ),
-    s(
-        "RUST_LOG",
-        Both,
-        Some("info"),
-        "Which log lines are written",
-    ),
-    s(
-        "APELORA_LOG_FORMAT",
-        Both,
-        Some("text"),
-        "text or json log lines",
-    ),
-    s(
-        "APELORA_OTLP_ENDPOINT",
-        Both,
-        Some("off"),
-        "OTLP/HTTP traces for request and job spans (off, or an http(s) URL of a Tempo or collector inside the site)",
-    ),
-    s(
-        "APELORA_API_ADDR",
-        Cp,
-        Some("127.0.0.1:8080"),
-        "Address the API listens on",
-    ),
-    hidden(
-        "APELORA_TLS_CERT",
-        Cp,
-        "Certificate chain file for HTTPS served by the API itself",
-    ),
-    hidden(
-        "APELORA_TLS_KEY",
-        Cp,
-        "Private key file for HTTPS served by the API itself",
-    ),
-    s(
-        "APELORA_BEHIND_PROXY",
-        Cp,
-        Some("0"),
-        "1: a TLS-terminating proxy is in front",
-    ),
-    s(
-        "APELORA_TRUSTED_PROXIES",
-        Cp,
-        None,
-        "Proxies whose X-Forwarded-For is believed",
-    ),
-    s(
-        "APELORA_RATE_LIMIT_PUBLIC_PER_MIN",
-        Cp,
-        Some("120"),
-        "Public requests per client address per minute",
-    ),
-    s(
-        "APELORA_RATE_LIMIT_PUBLIC_BURST",
-        Cp,
-        Some("60"),
-        "Public requests saved up per client address",
-    ),
-    s(
-        "APELORA_RATE_LIMIT_FAILED_AUTH_PER_MIN",
-        Cp,
-        Some("10"),
-        "Refused credentials per client address per minute",
-    ),
-    s(
-        "APELORA_RATE_LIMIT_FAILED_AUTH_BURST",
-        Cp,
-        Some("20"),
-        "Refused credentials saved up per client address",
-    ),
-    s(
-        "APELORA_RATE_LIMIT_WRITES_PER_MIN",
-        Cp,
-        Some("600"),
-        "Changes per signed-in caller per minute",
-    ),
-    s(
-        "APELORA_RATE_LIMIT_WRITES_BURST",
-        Cp,
-        Some("200"),
-        "Changes saved up per signed-in caller",
-    ),
-    s(
-        "APELORA_RATE_LIMIT_MAX_CLIENTS",
-        Cp,
-        Some("10000"),
-        "Buckets kept per limit",
-    ),
-    s(
-        "APELORA_INCUS_URL",
-        Both,
-        None,
-        "Incus API address; without it the mock is used",
-    ),
-    hidden(
-        "APELORA_INCUS_CLIENT_CERT",
-        Both,
-        "Client certificate file of the restricted deploy identity",
-    ),
-    hidden(
-        "APELORA_INCUS_CLIENT_KEY",
-        Both,
-        "Private key file of the restricted deploy identity",
-    ),
-    hidden(
-        "APELORA_INCUS_SERVER_CERT",
-        Both,
-        "Pinned Incus server certificate file",
-    ),
-    s(
-        "APELORA_INCUS_TLS_SERVER_NAME",
-        Both,
-        None,
-        "Name to expect in the Incus server certificate",
-    ),
-    hidden(
-        "APELORA_INCUS_ADMIN_CLIENT_CERT",
-        Cp,
-        "Client certificate file of the unrestricted admin identity",
-    ),
-    hidden(
-        "APELORA_INCUS_ADMIN_CLIENT_KEY",
-        Cp,
-        "Private key file of the unrestricted admin identity",
-    ),
-    s(
-        "APELORA_DEPLOY_PROJECTS",
-        Both,
-        Some("apelora"),
-        "Incus projects Apelora may change",
-    ),
-    s(
-        "APELORA_NETWORK_UPLINK",
-        Cp,
-        None,
-        "Uplink for per-application OVN networks",
-    ),
-    s(
-        "APELORA_SERVICE_ADDRESSES",
-        Cp,
-        None,
-        "Routed IPv4 (/16–/30) or IPv6 (/112–/126) range for service addresses",
-    ),
-    s(
-        "APELORA_VOLUME_POOL",
-        Cp,
-        None,
-        "Storage pool behind the data-local volume class",
-    ),
-    s(
-        "APELORA_SHARED_POOL",
-        Cp,
-        None,
-        "Shared storage pool behind the data-replicated volume class (modules that restart on another server after fencing)",
-    ),
-    s(
-        "APELORA_PROBE_UID",
-        Worker,
-        Some("65534"),
-        "User a module's readiness command runs as inside its instances (not root by default)",
-    ),
-    s(
-        "APELORA_DB_BACKUP_DIR",
-        Cp,
-        None,
-        "Directory the database backup and restore-drill scripts write their records to (read only; Administration shows whether backups are recent and a restore was verified)",
-    ),
-    s(
-        "APELORA_IMAGE_MIRRORS",
-        Both,
-        None,
-        "Image mirrors, upstream=mirror pairs",
-    ),
-    s(
-        "APELORA_IMAGE_SERVERS",
-        Both,
-        Some("any"),
-        "mirrors-only refuses every server that is not a mirror",
-    ),
-    s(
-        "APELORA_LEGACY_TOKENS",
-        Cp,
-        Some("enabled"),
-        "disabled refuses legacy apl_ API tokens",
-    ),
-    s(
-        "APELORA_OIDC_ISSUER",
-        Cp,
-        None,
-        "Identity provider set by the environment",
-    ),
-    s(
-        "APELORA_OIDC_AUDIENCE",
-        Cp,
-        None,
-        "Names this API has at the provider",
-    ),
-    s(
-        "APELORA_OIDC_CLIENT_ID",
-        Cp,
-        None,
-        "Public browser client (no secret)",
-    ),
-    s(
-        "APELORA_OIDC_SCOPES",
-        Cp,
-        Some("openid profile email"),
-        "Scopes the browser asks for",
-    ),
-    s("APELORA_OIDC_LABEL", Cp, None, "Name on the sign-in button"),
-    s("APELORA_OIDC_JWKS_URL", Cp, None, "The provider's key set"),
-    s(
-        "APELORA_OIDC_GROUPS_CLAIM",
-        Cp,
-        Some("groups"),
-        "Claim holding group names",
-    ),
-    s(
-        "APELORA_OIDC_USERNAME_CLAIM",
-        Cp,
-        Some("preferred_username"),
-        "Claim holding the user name",
-    ),
-    s(
-        "APELORA_OIDC_MFA_AMR",
-        Cp,
-        None,
-        "amr values that count as multi-factor",
-    ),
-    s(
-        "APELORA_OIDC_MFA_ACR",
-        Cp,
-        None,
-        "acr values that count as multi-factor",
-    ),
-    s(
-        "APELORA_OIDC_AUTHORIZED_PARTIES",
-        Cp,
-        None,
-        "Clients a token must be issued to (azp)",
-    ),
-    s(
-        "APELORA_CONSOLE_ACCESS",
-        Cp,
-        Some("enabled"),
-        "disabled turns terminal sessions off",
-    ),
-    s(
-        "APELORA_CONSOLE_UID",
-        Cp,
-        Some("1000"),
-        "User terminal sessions run as",
-    ),
-    s(
-        "APELORA_MOCK_WORKER",
-        Cp,
-        None,
-        "1 runs the deployment worker inside the control plane on the mock cluster (development builds with the dev-worker feature only)",
-    ),
-    s(
-        "APELORA_DRAIN_WAIT_SECS",
-        Cp,
-        Some("30"),
-        "Seconds evacuating or restoring a member waits for its replicas to leave their service addresses; 0 skips it",
-    ),
-    s(
-        "APELORA_CONSOLE_GID",
-        Cp,
-        Some("1000"),
-        "Group terminal sessions run as",
-    ),
-    s(
-        "APELORA_CONSOLE_IDLE_SECS",
-        Cp,
-        Some("900"),
-        "No typing for this long ends a session",
-    ),
-    s(
-        "APELORA_CONSOLE_MAX_SECS",
-        Cp,
-        Some("3600"),
-        "Absolute limit of a session",
-    ),
-    s(
-        "APELORA_CONSOLE_MAX_SESSIONS",
-        Cp,
-        Some("3"),
-        "Open sessions and tickets per person",
-    ),
-    s(
-        "APELORA_CONSOLE_POWERSHELL",
-        Cp,
-        Some("disabled"),
-        "enabled offers PowerShell",
-    ),
-    s(
-        "APELORA_RDP_GATEWAY",
-        Cp,
-        Some("disabled"),
-        "enabled offers remote desktop sessions into Windows modules through the control plane (the person runs apelora-desktop-tunnel; not yet verified against a Windows guest)",
-    ),
-    s(
-        "APELORA_ALLOWED_ORIGINS",
-        Cp,
-        None,
-        "Browser origins besides the API's own host",
-    ),
-    s(
-        "APELORA_REGION",
-        Both,
-        Some("default"),
-        "Constant region label on metrics",
-    ),
-    s(
-        "APELORA_SITE",
-        Both,
-        Some("default"),
-        "Constant site label on metrics",
-    ),
-    s(
-        "APELORA_SECTOR",
-        Both,
-        Some("default"),
-        "Constant sector label on metrics",
-    ),
-    s(
-        "APELORA_METRICS_ADDR",
-        Cp,
-        Some("off"),
-        "Separate metrics listener without authentication",
-    ),
-    s(
-        "APELORA_WORKER_METRICS_ADDR",
-        Both,
-        Some("127.0.0.1:9471"),
-        "The worker's metrics and liveness listener",
-    ),
-    s(
-        "APELORA_WORKER_ID",
-        Worker,
-        None,
-        "Worker name (default worker-<process id>)",
-    ),
-    s(
-        "APELORA_SUPERVISE_SECS",
-        Worker,
-        Some("30"),
-        "Seconds between replica supervisor passes",
-    ),
-    s(
-        "APELORA_RECOVER_AFTER_SECS",
-        Worker,
-        Some("120"),
-        "Offline time before replicas are substituted",
-    ),
-    s(
-        "APELORA_REBALANCE",
-        Worker,
-        None,
-        "1: move a stateless replica that shares a server with another of its module (off when unset)",
-    ),
-    s(
-        "APELORA_DNS_BINARY",
-        Worker,
-        None,
-        "Path of the Linux apelora-dns executable the worker copies into a resolver (default: apelora-dns next to the worker)",
-    ),
-    s(
-        "APELORA_HEALTH_FAIL_AFTER_SECS",
-        Worker,
-        Some("20"),
-        "Failing checks for this long: unhealthy",
-    ),
-    s(
-        "APELORA_HEALTH_RESTART_AFTER_SECS",
-        Worker,
-        Some("60"),
-        "Unhealthy for this long: restarted",
-    ),
-    s(
-        "APELORA_UPDATE_HEALTHY_SECS",
-        Worker,
-        Some("20"),
-        "A rolling update's new replica must pass its service's health check this long before the old one goes",
-    ),
-    s(
-        "APELORA_UPDATE_TIMEOUT_SECS",
-        Worker,
-        Some("300"),
-        "A new replica not healthy this long after it was created stops the rolling update; it is removed and the old replicas keep serving",
-    ),
-    s(
-        "APELORA_UPDATE_DRAIN_SECS",
-        Worker,
-        Some("5"),
-        "Seconds an old replica keeps running after it left its service address, for requests in flight to finish",
-    ),
-    s(
-        "APELORA_FENCE_PROBE",
-        Worker,
-        Some("off"),
-        "How the worker reads the shared storage's leases to fence a failed server (off or ssh)",
-    ),
-    hidden(
-        "APELORA_FENCE_PROBE_KEY",
-        Worker,
-        "Private key of the fence probe's forced SSH command",
-    ),
-    hidden(
-        "APELORA_FENCE_PROBE_KNOWN_HOSTS",
-        Worker,
-        "Pinned host keys of the members the fence probe reads",
-    ),
-    s(
-        "APELORA_FENCE_PROBE_USER",
-        Worker,
-        Some("apelora-fence"),
-        "Account of the fence probe on each member",
-    ),
-    s(
-        "APELORA_FENCE_PROBE_TARGETS",
-        Worker,
-        None,
-        "Where the fence probe reaches each member (member=host[:port]); default the member's address, port 22",
-    ),
-    s(
-        "APELORA_FENCE_LOCKSPACE",
-        Worker,
-        None,
-        "The shared volume group's lockspace the fence probe reads; default the only one joined",
-    ),
-    hidden(
-        "APELORA_BMC_MAP",
-        Worker,
-        "File naming each server's BMC (ADR 0014): provider (redfish, ipmi, maas), address, user, the name of its password variable and its hardware UUID (for IPMI the system GUID). No passwords in it; absent: no fencing through a BMC",
-    ),
-    s(
-        "APELORA_MAAS_URL",
-        Both,
-        None,
-        "Address of the MAAS region API (https://host:5240/MAAS); empty: only manual machines. The control plane lists its machines; the worker can fence through it",
-    ),
-    hidden(
-        "APELORA_MAAS_API_KEY",
-        Both,
-        "MAAS API key (consumer:token:secret) of a dedicated MAAS user; read once at start, never shown",
-    ),
-    s(
-        "APELORA_MAAS_CA",
-        Both,
-        None,
-        "PEM file of the authority that signed MAAS's certificate; default the system roots",
-    ),
-    s(
-        "APELORA_BMC_FENCE_AFTER_SECS",
-        Worker,
-        Some("30"),
-        "A server Offline for this long (at least 20) is switched off through its BMC and fenced",
-    ),
-    s(
-        "APELORA_BMC_ALLOW_LAB",
-        Worker,
-        None,
-        "Allows the lab-only provider that stops a Lima VM (the disposable test cluster); never in production",
-    ),
-    s(
-        "APELORA_BACKUP_POOL",
-        Worker,
-        None,
-        "Pool scheduled backups are copied to",
-    ),
-    s(
-        "APELORA_OUTBOX_SINK",
-        Worker,
-        Some("log"),
-        "Where audit messages are relayed",
-    ),
-    s(
-        "APELORA_ALERT_EVALUATE_SECS",
-        Worker,
-        Some("30"),
-        "How often built-in alert rules are evaluated (0: off)",
-    ),
-    s(
-        "APELORA_RESTORE_DRILL_RECORD",
-        Worker,
-        None,
-        "The restore drill's result file the restore-age alert reads",
-    ),
-    s(
-        "APELORA_API_URL",
-        DevServer,
-        Some("http://127.0.0.1:8080"),
-        "Where the web development server sends /api",
-    ),
+    // Database
+    Setting {
+        name: "DATABASE_URL",
+        group: Database,
+        reads: Both,
+        shown: false,
+        what: "The PostgreSQL database that holds Apelora's state. Both services bring its schema up to date at start.",
+        required: "Yes, except for development on loopback",
+        values: "A PostgreSQL connection URL. It holds a password.",
+        example: "`postgres://apelora:PASSWORD@db.internal:5432/apelora`",
+        wrong: "Unreachable or refused: the service stops at start with the database's error. Not set: the control plane runs without sign-in, every caller acts as an administrator, it listens only on loopback, and anything that needs the database answers 503. The worker logs a warning and exits.",
+        related: &["APELORA_API_ADDR", "APELORA_MOCK_WORKER"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DB_BACKUP_DIR",
+        group: Database,
+        what: "The directory where the database backup and restore-drill scripts leave their records. Administration then shows whether backups are recent and a restore was verified. Apelora only reads it.",
+        unset: "None: the backup check is off",
+        values: "A directory path the control plane can read. It is the scripts' `APELORA_BACKUP_DIR`.",
+        example: "`/srv/apelora-backups`",
+        wrong: "Not checked at start. A missing or unreadable directory shows as unreadable on Administration.",
+        related: &["APELORA_RESTORE_DRILL_RECORD"],
+        ..BASE
+    },
+    // Incus connection
+    Setting {
+        name: "APELORA_INCUS_URL",
+        group: Incus,
+        reads: Both,
+        what: "The Incus API address of any cluster member.",
+        unset: "None: the mock provider",
+        required: "Yes, to run on a real cluster",
+        values: "An `https://` URL with a host. The port defaults to 8443.",
+        example: "`https://10.0.0.11:8443`",
+        wrong: "Not https or no host: the service refuses to start. Unreachable: the service starts, then health, preflight and jobs report the error.",
+        related: &[
+            "APELORA_INCUS_CLIENT_CERT",
+            "APELORA_INCUS_CLIENT_KEY",
+            "APELORA_INCUS_SERVER_CERT",
+            "APELORA_INCUS_TLS_SERVER_NAME",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_INCUS_CLIENT_CERT",
+        group: Incus,
+        reads: Both,
+        shown: false,
+        what: "The certificate file of the restricted deploy identity.",
+        required: "With `APELORA_INCUS_URL`",
+        values: "Path of a PEM X.509 v3 certificate.",
+        example: "`/etc/apelora/deploy.crt`",
+        wrong: "Missing or unreadable: the service refuses to start. A certificate Incus does not trust, or that is not granted a project, fails at use. Preflight names the project it cannot see.",
+        related: &["APELORA_INCUS_CLIENT_KEY", "APELORA_DEPLOY_PROJECTS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_INCUS_CLIENT_KEY",
+        group: Incus,
+        reads: Both,
+        shown: false,
+        what: "The private key file of the restricted deploy identity.",
+        required: "With `APELORA_INCUS_URL`",
+        values: "Path of a PEM private key that matches `APELORA_INCUS_CLIENT_CERT`.",
+        example: "`/etc/apelora/deploy.key`",
+        wrong: "Missing or unreadable: the service refuses to start.",
+        related: &["APELORA_INCUS_CLIENT_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_INCUS_SERVER_CERT",
+        group: Incus,
+        reads: Both,
+        shown: false,
+        what: "The Incus cluster's certificate. Apelora trusts only this certificate: it is pinned.",
+        required: "With `APELORA_INCUS_URL`",
+        values: "Path of a PEM certificate.",
+        example: "`/etc/apelora/cluster.crt`",
+        wrong: "Missing or unreadable, or not valid for the expected name: the service refuses to start. A certificate other than the one Incus presents fails every call with a TLS error.",
+        related: &["APELORA_INCUS_TLS_SERVER_NAME"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_INCUS_TLS_SERVER_NAME",
+        group: Incus,
+        reads: Both,
+        what: "The name to expect in the Incus server certificate, when it is not the host in `APELORA_INCUS_URL`.",
+        unset: "The URL's host, else `unspecified`",
+        values: "A name the server certificate covers.",
+        example: "`incus.internal`",
+        wrong: "Not in the certificate: the service refuses to start. When it differs from the URL's host, that host is resolved once at start and a host that does not resolve stops the start.",
+        related: &["APELORA_INCUS_URL", "APELORA_INCUS_SERVER_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_INCUS_ADMIN_CLIENT_CERT",
+        group: Incus,
+        shown: false,
+        what: "The certificate file of the unrestricted admin identity. It creates join tokens, evacuates and removes members, creates environment projects and manages machines. Never give it to the worker.",
+        unset: "None: cluster administration is off",
+        required: "For cluster administration and tenancy",
+        values: "Path of a PEM X.509 v3 certificate. Set it with `APELORA_INCUS_ADMIN_CLIENT_KEY`.",
+        example: "`/etc/apelora/admin.crt`",
+        wrong: "Only one of the pair set, or a file unreadable: the control plane refuses to start. Not set: those actions answer `503 cluster_admin_not_configured`.",
+        related: &["APELORA_INCUS_ADMIN_CLIENT_KEY", "APELORA_INCUS_URL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_INCUS_ADMIN_CLIENT_KEY",
+        group: Incus,
+        shown: false,
+        what: "The private key file of the unrestricted admin identity.",
+        required: "With `APELORA_INCUS_ADMIN_CLIENT_CERT`",
+        values: "Path of a PEM private key.",
+        example: "`/etc/apelora/admin.key`",
+        wrong: "Only one of the pair set, or a file unreadable: the control plane refuses to start.",
+        related: &["APELORA_INCUS_ADMIN_CLIENT_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DEPLOY_PROJECTS",
+        group: Incus,
+        default: Some("apelora"),
+        what: "The Incus projects Apelora may deploy into, besides each environment's own project.",
+        values: "Project names separated by commas. A name is 1 to 63 letters, digits and `-`, starting with a letter.",
+        example: "`apelora,apelora-lab`",
+        wrong: "An invalid name: the control plane refuses to start. A project missing in Incus or not granted to the deploy identity: preflight fails and names it. An empty value allows no project: deployments outside an environment's project are refused.",
+        related: &["APELORA_INCUS_CLIENT_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_IMAGE_MIRRORS",
+        group: Incus,
+        reads: Both,
+        what: "Image servers inside your network to use instead of public ones ([disconnected installations](DISCONNECTED.md)). The worker uses them when it creates instances. The control plane checks them in preflight.",
+        unset: "None: images come from the catalog's servers",
+        values: "`upstream=mirror` pairs separated by commas. Both sides are `https://` URLs without credentials. Each upstream appears once.",
+        example: "`https://images.linuxcontainers.org=https://mirror.internal/images`",
+        wrong: "A malformed pair, a URL that is not https, credentials in a URL or an upstream listed twice: the service refuses to start. A mirror that does not answer: preflight fails.",
+        related: &["APELORA_IMAGE_SERVERS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_IMAGE_SERVERS",
+        group: Incus,
+        reads: Both,
+        default: Some("any"),
+        what: "Whether instances may use image servers that are not mirrors.",
+        values: "`any`, or `mirrors-only`: every image must come from a mirror.",
+        example: "`mirrors-only`",
+        wrong: "Another value, or `mirrors-only` with no mirror: the service refuses to start. An image from a server that is not a mirror fails when the instance is created.",
+        related: &["APELORA_IMAGE_MIRRORS"],
+        ..BASE
+    },
+    // Serving the API
+    Setting {
+        name: "APELORA_API_ADDR",
+        group: Serving,
+        default: Some("127.0.0.1:8080"),
+        what: "The address and port the API listens on.",
+        values: "`IP:port`, or `[IPv6]:port`. Host names are refused.",
+        example: "`0.0.0.0:8443`",
+        wrong: "Unreadable: the control plane refuses to start (`AddrParseError`). A port in use: it stops when it binds. Not loopback without TLS or a proxy, or without a database: it refuses to start and says which is missing.",
+        related: &["APELORA_TLS_CERT", "APELORA_BEHIND_PROXY", "DATABASE_URL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_TLS_CERT",
+        group: Serving,
+        shown: false,
+        what: "The certificate chain the API serves HTTPS with. With TLS, the API also sends HSTS. The file is read at start: a new certificate needs a restart.",
+        unset: "None: plain HTTP",
+        required: "On an address other than loopback, unless behind a proxy",
+        values: "Path of a PEM certificate chain. Set it with `APELORA_TLS_KEY`.",
+        example: "`/etc/apelora/tls/api.crt`",
+        wrong: "Only one of the pair set, a file unreadable, no certificate in it, or a key that does not match: the control plane refuses to start and says which.",
+        related: &[
+            "APELORA_TLS_KEY",
+            "APELORA_BEHIND_PROXY",
+            "APELORA_API_ADDR",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_TLS_KEY",
+        group: Serving,
+        shown: false,
+        what: "The private key of `APELORA_TLS_CERT`.",
+        required: "With `APELORA_TLS_CERT`",
+        values: "Path of a PEM private key.",
+        example: "`/etc/apelora/tls/api.key`",
+        wrong: "Only one of the pair set, unreadable, or not matching the certificate: the control plane refuses to start.",
+        related: &["APELORA_TLS_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_BEHIND_PROXY",
+        group: Serving,
+        default: Some("0"),
+        what: "Says that a proxy in front terminates TLS, so the API may serve plain HTTP on an address other than loopback. Ignored when the API has TLS of its own.",
+        required: "On an address other than loopback, without TLS",
+        values: "`1`, `true` or `yes`; `0`, `false` or `no`.",
+        example: "`1`",
+        wrong: "Another value: the control plane refuses to start. Set without `APELORA_TRUSTED_PROXIES`: a warning, and every client shares the proxy's rate limits.",
+        related: &["APELORA_TRUSTED_PROXIES", "APELORA_TLS_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_TRUSTED_PROXIES",
+        group: Serving,
+        what: "The proxies whose `X-Forwarded-For` header is believed. The client address found there is used for rate limits, sign-in throttling and the audit of sessions.",
+        unset: "None: the connection's address is the client",
+        values: "Addresses or CIDR ranges, IPv4 or IPv6, separated by commas.",
+        example: "`10.0.0.5,10.0.1.0/24`",
+        wrong: "An entry that is not an address or range: the control plane refuses to start.",
+        related: &["APELORA_BEHIND_PROXY"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RATE_LIMIT_PUBLIC_PER_MIN",
+        group: Serving,
+        default: Some("120"),
+        what: "Requests per minute, per client address, to public paths: health, sign-in, the OpenAPI document and session connections. With a database, also every request without a token.",
+        values: "A whole number from 0 to 1000000. `0` turns this limit off.",
+        example: "`300`",
+        wrong: "Outside the range or not a number: the control plane refuses to start.",
+        related: &["APELORA_RATE_LIMIT_PUBLIC_BURST", "APELORA_TRUSTED_PROXIES"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RATE_LIMIT_PUBLIC_BURST",
+        group: Serving,
+        default: Some("60"),
+        what: "Public requests one client address may make at once, before the per-minute rate applies.",
+        values: "A whole number from 0 to 1000000. `0` turns this limit off.",
+        example: "`100`",
+        wrong: "Outside the range or not a number: the control plane refuses to start.",
+        related: &["APELORA_RATE_LIMIT_PUBLIC_PER_MIN"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RATE_LIMIT_FAILED_AUTH_PER_MIN",
+        group: Serving,
+        default: Some("10"),
+        what: "Refused tokens per minute, per client address. Past the limit, every request with a token from that address gets 429 before its token is checked.",
+        values: "A whole number from 0 to 1000000. `0` turns this limit off.",
+        example: "`20`",
+        wrong: "Outside the range or not a number: the control plane refuses to start.",
+        related: &["APELORA_RATE_LIMIT_FAILED_AUTH_BURST"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RATE_LIMIT_FAILED_AUTH_BURST",
+        group: Serving,
+        default: Some("20"),
+        what: "Refused tokens one client address may send at once, before the per-minute rate applies.",
+        values: "A whole number from 0 to 1000000. `0` turns this limit off.",
+        example: "`40`",
+        wrong: "Outside the range or not a number: the control plane refuses to start.",
+        related: &["APELORA_RATE_LIMIT_FAILED_AUTH_PER_MIN"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RATE_LIMIT_WRITES_PER_MIN",
+        group: Serving,
+        default: Some("600"),
+        what: "Changes per minute, per caller: every request other than GET, HEAD and OPTIONS.",
+        values: "A whole number from 0 to 1000000. `0` turns this limit off.",
+        example: "`1200`",
+        wrong: "Outside the range or not a number: the control plane refuses to start.",
+        related: &["APELORA_RATE_LIMIT_WRITES_BURST"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RATE_LIMIT_WRITES_BURST",
+        group: Serving,
+        default: Some("200"),
+        what: "Changes one caller may make at once, before the per-minute rate applies.",
+        values: "A whole number from 0 to 1000000. `0` turns this limit off.",
+        example: "`400`",
+        wrong: "Outside the range or not a number: the control plane refuses to start.",
+        related: &["APELORA_RATE_LIMIT_WRITES_PER_MIN"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RATE_LIMIT_MAX_CLIENTS",
+        group: Serving,
+        default: Some("10000"),
+        what: "How many clients each limit keeps track of. When it is full, clients with an unused allowance are forgotten first, then the least recent.",
+        values: "A whole number from 1 to 10000000.",
+        example: "`50000`",
+        wrong: "Outside the range or not a number: the control plane refuses to start.",
+        related: &["APELORA_RATE_LIMIT_PUBLIC_PER_MIN"],
+        ..BASE
+    },
+    // Sign-in
+    Setting {
+        name: "APELORA_OIDC_ISSUER",
+        group: SignIn,
+        what: "The identity provider whose tokens the API accepts. It must equal the tokens' `iss` exactly: a trailing `/` matters.",
+        unset: "None: no provider from the environment",
+        required: "For sign-in through a provider set by the environment",
+        values: "The provider's issuer URL. With `APELORA_OIDC_CLIENT_ID`, it must be `https://`.",
+        example: "`https://id.example.test/realms/apelora`",
+        wrong: "Without `APELORA_OIDC_AUDIENCE` or `APELORA_OIDC_JWKS_URL`, or not https for browser sign-in: the control plane refuses to start. A different issuer: it starts, and every token is refused as issued by a different provider.",
+        related: &[
+            "APELORA_OIDC_AUDIENCE",
+            "APELORA_OIDC_JWKS_URL",
+            "APELORA_OIDC_CLIENT_ID",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_AUDIENCE",
+        group: SignIn,
+        what: "The names this API has at the provider. A token's `aud` must contain one of them.",
+        required: "With `APELORA_OIDC_ISSUER`",
+        values: "Names separated by commas. Exact and case-sensitive.",
+        example: "`apelora-api`",
+        wrong: "Missing with the issuer: the control plane refuses to start. Wrong: every token is refused as not meant for this API.",
+        related: &["APELORA_OIDC_ISSUER", "APELORA_OIDC_AUTHORIZED_PARTIES"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_JWKS_URL",
+        group: SignIn,
+        what: "Where the provider publishes the keys that sign its tokens. Apelora reads them at the first token and again when a new key appears, at most once a minute.",
+        required: "With `APELORA_OIDC_ISSUER`",
+        values: "An `https://` URL. `http://` only to localhost.",
+        example: "`https://id.example.test/realms/apelora/protocol/openid-connect/certs`",
+        wrong: "Missing with the issuer, or not https: the control plane refuses to start. Unreachable: it starts, and every token is refused until the keys can be read.",
+        related: &["APELORA_OIDC_ISSUER"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_CLIENT_ID",
+        group: SignIn,
+        what: "The provider's public client for the Studio and the Console. With it, the sign-in page shows a button for this provider. It has no secret.",
+        unset: "None: tokens are accepted, but there is no sign-in button",
+        required: "For a sign-in button",
+        values: "The client id registered at the provider.",
+        example: "`apelora-console`",
+        wrong: "Without the issuer, audience and key set, or with an issuer that is not https: the control plane refuses to start. A wrong id fails at the provider when someone signs in.",
+        related: &[
+            "APELORA_OIDC_ISSUER",
+            "APELORA_OIDC_SCOPES",
+            "APELORA_OIDC_LABEL",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_SCOPES",
+        group: SignIn,
+        default: Some("openid profile email"),
+        what: "The scopes the sign-in page asks the provider for. Read only with `APELORA_OIDC_CLIENT_ID`.",
+        values: "Scopes separated by spaces, including `openid`.",
+        example: "`openid profile email groups`",
+        wrong: "Without `openid`, empty, or separated by commas: the control plane refuses to start.",
+        related: &["APELORA_OIDC_CLIENT_ID"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_LABEL",
+        group: SignIn,
+        default: Some("your organization"),
+        what: "The provider's name on the sign-in button and in the Console. Read only with `APELORA_OIDC_CLIENT_ID`.",
+        values: "Any text.",
+        example: "`Example Corp`",
+        wrong: "Nothing is checked.",
+        related: &["APELORA_OIDC_CLIENT_ID"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_GROUPS_CLAIM",
+        group: SignIn,
+        default: Some("groups"),
+        what: "The token claim that holds the person's groups. Group mappings in the Console turn them into roles.",
+        values: "A claim name. The claim must be a list of names.",
+        example: "`roles`",
+        wrong: "A claim the token does not have: the person signs in with no groups, so no group roles.",
+        related: &["APELORA_OIDC_USERNAME_CLAIM"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_USERNAME_CLAIM",
+        group: SignIn,
+        default: Some("preferred_username"),
+        what: "The token claim that holds the person's user name.",
+        values: "A claim name. The claim must be text of at most 255 characters.",
+        example: "`email`",
+        wrong: "A claim the token does not have: the person signs in without a user name.",
+        related: &["APELORA_OIDC_GROUPS_CLAIM"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_MFA_AMR",
+        group: SignIn,
+        default: Some("mfa,otp,hwk"),
+        what: "Values of the token's `amr` claim that prove multi-factor sign-in. One match is enough. Role assignments that require multi-factor count only then.",
+        values: "Values separated by commas. A value replaces the whole default list.",
+        example: "`mfa,hwk,swk`",
+        wrong: "Values the provider never sends: people who did use multi-factor are treated as if they did not.",
+        related: &["APELORA_OIDC_MFA_ACR"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_MFA_ACR",
+        group: SignIn,
+        what: "Values of the token's `acr` claim that also prove multi-factor sign-in, in addition to `APELORA_OIDC_MFA_AMR`.",
+        unset: "None: `acr` is not used",
+        values: "Values separated by commas, matched exactly.",
+        example: "`gold`",
+        wrong: "A value the provider never sends: it never matches.",
+        related: &["APELORA_OIDC_MFA_AMR"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OIDC_AUTHORIZED_PARTIES",
+        group: SignIn,
+        what: "The clients a token must have been issued to (its `azp` claim).",
+        unset: "None: `azp` is not checked",
+        values: "Client ids separated by commas, matched exactly.",
+        example: "`apelora-console,apelora-cli`",
+        wrong: "A token without `azp`, or from a client not listed, is refused.",
+        related: &["APELORA_OIDC_CLIENT_ID", "APELORA_OIDC_AUDIENCE"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_LEGACY_TOKENS",
+        group: SignIn,
+        default: Some("enabled"),
+        what: "Whether the old platform-wide API tokens (`apl_`) are accepted. Personal and service tokens are not affected. The Console has the same switch, and a token must pass both.",
+        values: "`disabled`, `off`, `false` or `0` refuse them. Anything else accepts them.",
+        example: "`disabled`",
+        wrong: "A misspelt value accepts the tokens, without a message. Turned off here, the Console cannot turn them back on.",
+        related: &["APELORA_OIDC_ISSUER"],
+        ..BASE
+    },
+    // Networking
+    Setting {
+        name: "APELORA_NETWORK_UPLINK",
+        group: Networking,
+        what: "The Incus network that each application's own OVN network connects through.",
+        unset: "None: applications share their project's network, and connections are not enforced",
+        required: "With `APELORA_SERVICE_ADDRESSES`, and to enforce connections",
+        values: "An Incus network name: 1 to 63 letters, digits and `-`, starting with a letter.",
+        example: "`UPLINK`",
+        wrong: "An invalid name: the control plane refuses to start. A network missing in Incus: Administration → Networks warns, and deployments fail in Incus.",
+        related: &["APELORA_SERVICE_ADDRESSES"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SERVICE_ADDRESSES",
+        group: Networking,
+        what: "The address ranges Apelora gives service addresses from. They must be routed to the uplink.",
+        unset: "None: modules get no service addresses, and nothing is published",
+        values: "Ranges separated by commas: IPv4 from /16 to /30, or IPv6 from /112 to /126, with no host bits set.",
+        example: "`198.18.100.0/24`",
+        wrong: "A range outside those sizes, with host bits set, or without `APELORA_NETWORK_UPLINK`: the control plane refuses to start. Not routed: Administration → Networks warns. All addresses taken: `409 service_range_exhausted`.",
+        related: &["APELORA_NETWORK_UPLINK"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DNS_BINARY",
+        group: Networking,
+        reads: Worker,
+        what: "The `apelora-dns` program the worker copies into an application's resolver module.",
+        unset: "`apelora-dns` next to the worker program",
+        values: "Path of a Linux executable built for the cluster.",
+        example: "`/usr/local/lib/apelora/apelora-dns`",
+        wrong: "Not checked at start. Missing, or not a Linux executable: the network job of an application with a resolver fails and is retried.",
+        related: &["APELORA_DNS_RECORDS_FILE"],
+        ..BASE
+    },
+    // Storage and backups
+    Setting {
+        name: "APELORA_VOLUME_POOL",
+        group: Storage,
+        what: "The Incus storage pool behind the `data-local` volume class. It also holds root disks of environment projects when Incus's default profile has none.",
+        unset: "None: designs with volumes cannot be deployed",
+        required: "For designs with `data-local` volumes",
+        values: "A pool name: 1 to 63 letters, digits and `-`, starting with a letter.",
+        example: "`local`",
+        wrong: "An invalid name: the control plane refuses to start. A pool missing in Incus: preflight fails, and deployments with volumes are refused.",
+        related: &["APELORA_SHARED_POOL", "APELORA_BACKUP_POOL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SHARED_POOL",
+        group: Storage,
+        what: "The shared storage pool behind the `data-replicated` volume class. A module on it can restart on another server after its server fails and is fenced.",
+        unset: "None: designs with replicated volumes cannot be deployed",
+        required: "For designs with `data-replicated` volumes",
+        values: "A pool name whose driver all servers share: `lvmcluster` or `ceph`.",
+        example: "`shared`",
+        wrong: "An invalid name: the control plane refuses to start. A missing pool, or one that is not shared: deployments with replicated volumes are refused and say why.",
+        related: &["APELORA_FENCE_PROBE", "APELORA_VOLUME_POOL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_BACKUP_POOL",
+        group: Storage,
+        reads: Both,
+        what: "The storage pool that volume backups are copied to. The control plane uses it for backups people start and before a restore. The worker uses it for scheduled backups.",
+        unset: "None: no backups",
+        required: "For volume backups and restores",
+        values: "A pool name: 1 to 63 letters, digits and `-`, starting with a letter. Use the same value for both services.",
+        example: "`backup`",
+        wrong: "An invalid name: the service refuses to start. A missing pool: each backup fails with Incus's error. Not set: backups answer `409 backup_pool_missing`, and scheduled ones are recorded as not configured.",
+        related: &["APELORA_VOLUME_POOL"],
+        ..BASE
+    },
+    // Replicas, health and updates
+    Setting {
+        name: "APELORA_WORKER_ID",
+        group: Replicas,
+        reads: Worker,
+        what: "This worker's name in heartbeats, leases and the Health page. Give each worker its own.",
+        unset: "`worker-<process id>`",
+        values: "Any text.",
+        example: "`worker-db1`",
+        wrong: "Two workers with the same name share one heartbeat, and the leases cannot tell them apart.",
+        related: &[],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SUPERVISE_SECS",
+        group: Replicas,
+        reads: Worker,
+        default: Some("30"),
+        what: "Seconds between two passes of the replica supervisor. Health is checked once per pass.",
+        values: "Whole seconds. `0` turns the supervisor off: no health restarts, no replacement, no fencing.",
+        example: "`15`",
+        wrong: "Not a whole number: `30`, without a message.",
+        related: &[
+            "APELORA_RECOVER_AFTER_SECS",
+            "APELORA_HEALTH_FAIL_AFTER_SECS",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RECOVER_AFTER_SECS",
+        group: Replicas,
+        reads: Worker,
+        default: Some("120"),
+        what: "How long a server must be offline before the stateless replicas on it are replaced elsewhere. A new supervising worker starts counting again.",
+        values: "Whole seconds.",
+        example: "`300`",
+        wrong: "Not a whole number: `120`, without a message.",
+        related: &["APELORA_SUPERVISE_SECS", "APELORA_BMC_FENCE_AFTER_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_REBALANCE",
+        group: Replicas,
+        reads: Worker,
+        what: "Moves a stateless replica that shares a server with another replica of its module, one move per pass.",
+        unset: "None: off",
+        values: "`1` turns it on. Anything else leaves it off.",
+        example: "`1`",
+        wrong: "Another value, such as `true`: off, without a message.",
+        related: &["APELORA_SUPERVISE_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_PROBE_UID",
+        group: Replicas,
+        reads: Worker,
+        default: Some("65534"),
+        what: "The user a module's readiness command runs as inside its instances. The default is `nobody`, not root.",
+        values: "A user id.",
+        example: "`1000`",
+        wrong: "Not a number: `65534`, without a message. `0` runs it as root, with a warning.",
+        related: &["APELORA_HEALTH_FAIL_AFTER_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_HEALTH_FAIL_AFTER_SECS",
+        group: Replicas,
+        reads: Worker,
+        default: Some("20"),
+        what: "How long a replica's checks must fail before it counts as unhealthy.",
+        values: "Seconds, 0 or more. Fractions are allowed.",
+        example: "`40`",
+        wrong: "Negative or not a number: `20`, without a message.",
+        related: &[
+            "APELORA_HEALTH_RESTART_AFTER_SECS",
+            "APELORA_SUPERVISE_SECS",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_HEALTH_RESTART_AFTER_SECS",
+        group: Replicas,
+        reads: Worker,
+        default: Some("60"),
+        what: "How long a stateless replica stays unhealthy before it is restarted. It counts from the moment it became unhealthy.",
+        values: "Seconds, 0 or more. Fractions are allowed.",
+        example: "`120`",
+        wrong: "Negative or not a number: `60`, without a message.",
+        related: &["APELORA_HEALTH_FAIL_AFTER_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_UPDATE_HEALTHY_SECS",
+        group: Replicas,
+        reads: Worker,
+        default: Some("20"),
+        what: "In a rolling update, how long a new replica must stay healthy before an old one is removed. Without a service address, it only has to be running.",
+        values: "Whole seconds from 0 to 86400.",
+        example: "`60`",
+        wrong: "Outside the range or not a number: `20`, without a message.",
+        related: &["APELORA_UPDATE_TIMEOUT_SECS", "APELORA_UPDATE_DRAIN_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_UPDATE_TIMEOUT_SECS",
+        group: Replicas,
+        reads: Worker,
+        default: Some("300"),
+        what: "In a rolling update, how long a new replica has to become healthy. Past it, the update stops: the new replica is removed and the old ones keep serving.",
+        values: "Whole seconds from 0 to 86400.",
+        example: "`600`",
+        wrong: "Outside the range or not a number: `300`, without a message.",
+        related: &["APELORA_UPDATE_HEALTHY_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_UPDATE_DRAIN_SECS",
+        group: Replicas,
+        reads: Worker,
+        default: Some("5"),
+        what: "In a rolling update, how long an old replica keeps running after it left its service address, so requests in progress can finish.",
+        values: "Whole seconds from 0 to 86400.",
+        example: "`30`",
+        wrong: "Outside the range or not a number: `5`, without a message.",
+        related: &["APELORA_UPDATE_HEALTHY_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DRAIN_WAIT_SECS",
+        group: Replicas,
+        default: Some("30"),
+        what: "When a server is evacuated or restored, how long to wait for its replicas to leave their service addresses first. Past it, the move goes ahead and says so.",
+        values: "Whole seconds from 0 to 600. `0` skips the wait.",
+        example: "`60`",
+        wrong: "Outside the range or not a number: the control plane refuses to start. `0` logs a warning.",
+        related: &["APELORA_UPDATE_DRAIN_SECS"],
+        ..BASE
+    },
+    // Fencing failed servers
+    Setting {
+        name: "APELORA_FENCE_PROBE",
+        group: Fencing,
+        reads: Worker,
+        default: Some("off"),
+        what: "How the worker reads the shared storage's leases, to learn whether a failed server is really off. `ssh` runs one fixed command on a healthy server.",
+        values: "`off` or `ssh`.",
+        example: "`ssh`",
+        wrong: "Another value: the worker refuses to start. Off: a failed server on shared storage is fenced only by a person or a BMC.",
+        related: &[
+            "APELORA_FENCE_PROBE_KEY",
+            "APELORA_FENCE_PROBE_KNOWN_HOSTS",
+            "APELORA_FENCE_PROBE_USER",
+            "APELORA_FENCE_PROBE_TARGETS",
+            "APELORA_FENCE_LOCKSPACE",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_FENCE_PROBE_KEY",
+        group: Fencing,
+        reads: Worker,
+        shown: false,
+        what: "The SSH private key of the fence probe. Each server allows it to run only the lease reading.",
+        required: "With `APELORA_FENCE_PROBE=ssh`",
+        values: "Path of an SSH private key file.",
+        example: "`/etc/apelora/fence-probe.key`",
+        wrong: "Missing or not a file: the worker refuses to start. Refused by a server: the probe fails for that server, which is then not fenced by its lease.",
+        related: &["APELORA_FENCE_PROBE", "APELORA_FENCE_PROBE_KNOWN_HOSTS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_FENCE_PROBE_KNOWN_HOSTS",
+        group: Fencing,
+        reads: Worker,
+        shown: false,
+        what: "The servers' SSH host keys the fence probe trusts. No other key is accepted.",
+        required: "With `APELORA_FENCE_PROBE=ssh`",
+        values: "Path of a `known_hosts` file.",
+        example: "`/etc/apelora/fence-probe.known_hosts`",
+        wrong: "Missing or not a file: the worker refuses to start. A host key that does not match: the probe fails for that server.",
+        related: &["APELORA_FENCE_PROBE_TARGETS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_FENCE_PROBE_USER",
+        group: Fencing,
+        reads: Worker,
+        default: Some("apelora-fence"),
+        what: "The account the fence probe signs in as on each server.",
+        values: "1 to 63 letters, digits and `-`, starting with a letter.",
+        example: "`apelora-fence`",
+        wrong: "An invalid name: the worker refuses to start.",
+        related: &["APELORA_FENCE_PROBE_KEY"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_FENCE_PROBE_TARGETS",
+        group: Fencing,
+        reads: Worker,
+        what: "Where the fence probe reaches each server, when not at the host of its Incus address.",
+        unset: "The host of each server's Incus address, port 22",
+        values: "`member=host[:port]` entries separated by commas.",
+        example: "`server-1=10.0.0.11,server-2=10.0.0.12:2222`",
+        wrong: "A malformed entry, port or host: the worker refuses to start.",
+        related: &["APELORA_FENCE_PROBE_KNOWN_HOSTS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_FENCE_LOCKSPACE",
+        group: Fencing,
+        reads: Worker,
+        what: "The shared volume group's lockspace the fence probe reads.",
+        unset: "The only `lvm_` lockspace joined",
+        required: "When a server has joined more than one `lvm_` lockspace",
+        values: "A lockspace name.",
+        example: "`lvm_shared`",
+        wrong: "Not checked at start. Not joined, or not set with several joined: the probe fails for that server and says why.",
+        related: &["APELORA_FENCE_PROBE", "APELORA_SHARED_POOL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_BMC_MAP",
+        group: Fencing,
+        reads: Worker,
+        shown: false,
+        what: "A JSON file that names the BMC of each server Apelora may switch off. Each entry names its provider (`redfish`, `ipmi`, `maas`, or `lima` in the lab), its address and user, the variable holding its password, and the hardware UUID the BMC must report. It holds no passwords.",
+        unset: "None: no fencing through a BMC",
+        values: "Path of a JSON file. The fields are in the [member failure runbook](../runbooks/member-failure.md).",
+        example: "`/etc/apelora/bmc.json`",
+        wrong: "Unreadable, or any wrong field: the worker refuses to start and names the server and field. At use, a BMC that cannot be read or reports another UUID is not switched off, and a warning is logged.",
+        related: &[
+            "APELORA_BMC_FENCE_AFTER_SECS",
+            "APELORA_BMC_SECRET_<NAME>",
+            "APELORA_MAAS_URL",
+            "APELORA_BMC_ALLOW_LAB",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_BMC_FENCE_AFTER_SECS",
+        group: Fencing,
+        reads: Worker,
+        default: Some("30"),
+        what: "How long a server must be offline before it is switched off through its BMC and fenced. It counts from the first supervisor pass that saw it offline.",
+        values: "Whole seconds from 20 to 3600.",
+        example: "`60`",
+        wrong: "Outside the range or not a number: the worker refuses to start, even without a BMC map.",
+        related: &["APELORA_BMC_MAP"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_MAAS_URL",
+        group: Fencing,
+        reads: Both,
+        what: "The MAAS region API. The control plane lists and installs machines through it. The worker switches off servers whose BMC entry names `maas`.",
+        unset: "None: only machines added by hand",
+        required: "With `APELORA_MAAS_API_KEY`, and for `maas` entries in the BMC map",
+        values: "`https://host[:port][/MAAS]`.",
+        example: "`https://maas.internal:5443/MAAS`",
+        wrong: "Not https, or set without the API key: the control plane refuses to start. A `maas` entry without it: the worker refuses to start. MAAS unreachable: `502 provisioner_unavailable`, and nothing is switched off.",
+        related: &["APELORA_MAAS_API_KEY", "APELORA_MAAS_CA", "APELORA_BMC_MAP"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_MAAS_API_KEY",
+        group: Fencing,
+        reads: Both,
+        shown: false,
+        what: "The API key of a MAAS user kept for Apelora. Read once at start.",
+        required: "With `APELORA_MAAS_URL`",
+        values: "`consumer:token:secret`.",
+        example: "`CONSUMER:TOKEN:SECRET`",
+        wrong: "Not three parts, or set without the URL: the service refuses to start. A key MAAS refuses: each call fails.",
+        related: &["APELORA_MAAS_URL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_MAAS_CA",
+        group: Fencing,
+        reads: Both,
+        what: "The certificate authority that signed MAAS's certificate, when the system's roots do not cover it.",
+        unset: "The system's root certificates",
+        values: "Path of a PEM certificate file.",
+        example: "`/etc/apelora/maas-ca.crt`",
+        wrong: "Missing or not PEM: the service refuses to start. An empty value stops the worker when the BMC map has a `maas` entry.",
+        related: &["APELORA_MAAS_URL"],
+        ..BASE
+    },
+    // Alerts and audit messages
+    Setting {
+        name: "APELORA_ALERT_EVALUATE_SECS",
+        group: Alerts,
+        reads: Worker,
+        default: Some("30"),
+        what: "How often the built-in alert rules are evaluated. One worker evaluates at a time.",
+        values: "`0` turns it off on this worker. Otherwise whole seconds from 5 to 3600.",
+        example: "`60`",
+        wrong: "Another value: the worker refuses to start. No worker evaluating: the Alerts page says alerts may be out of date.",
+        related: &["APELORA_RESTORE_DRILL_RECORD"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RESTORE_DRILL_RECORD",
+        group: Alerts,
+        reads: Worker,
+        what: "The restore drill's result file. The restore-age rule warns when the last verified restore is too old.",
+        unset: "None: the rule shows Not set up",
+        values: "Path of `restore-drill-last-verified.json`, readable on the worker's host.",
+        example: "`/srv/apelora-backups/restore-drill-last-verified.json`",
+        wrong: "Not checked at start. Missing: the rule fires. Unreadable or in another format: the rule shows unavailable.",
+        related: &["APELORA_DB_BACKUP_DIR", "APELORA_ALERT_EVALUATE_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OUTBOX_SINK",
+        group: Alerts,
+        reads: Worker,
+        default: Some("log"),
+        what: "Where the outbox relay sends audit messages. The same relay delivers alert notifications to webhooks.",
+        values: "`log` writes them as log lines. `off` runs no relay on this worker: no audit messages and no alert notifications from it.",
+        example: "`off`",
+        wrong: "Another value: the worker refuses to start. Off on every worker: messages wait, and the outbox and leader alerts fire.",
+        related: &["APELORA_ALERT_SECRET_<NAME>"],
+        ..BASE
+    },
+    // Logs, metrics and traces
+    Setting {
+        name: "RUST_LOG",
+        group: Observability,
+        reads: Both,
+        default: Some("info"),
+        what: "Which log lines are written, by level and by part of the program.",
+        values: "A filter: a level (`error`, `warn`, `info`, `debug`, `trace`), or levels per module.",
+        example: "`info,apelora_deployment_worker=debug`",
+        wrong: "Not a valid filter: a message, and logging at `info`.",
+        related: &["APELORA_LOG_FORMAT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_LOG_FORMAT",
+        group: Observability,
+        reads: Both,
+        default: Some("text"),
+        what: "Whether log lines are plain text or JSON.",
+        values: "`text` or `json`, lower case.",
+        example: "`json`",
+        wrong: "Another value: a message, and text.",
+        related: &["RUST_LOG"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_OTLP_ENDPOINT",
+        group: Observability,
+        reads: Both,
+        default: Some("off"),
+        what: "Where to send traces of requests and jobs, over OTLP/HTTP. `/v1/traces` is added to the path.",
+        values: "`off`, or an `http://` or `https://` URL inside the installation.",
+        example: "`http://127.0.0.1:4318`",
+        wrong: "Not a URL, or no scheme: traces stay off, without a message. A receiver that is down: spans are dropped.",
+        related: &[],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_METRICS_ADDR",
+        group: Observability,
+        default: Some("off"),
+        what: "A second listener for the control plane's `/metrics`, without sign-in. The API address serves `/metrics` too, with sign-in.",
+        values: "`off`, or `IP:port`.",
+        example: "`127.0.0.1:9470`",
+        wrong: "Not an address: the control plane refuses to start. Not loopback: a warning, because anyone who reaches it reads the metrics.",
+        related: &["APELORA_WORKER_METRICS_ADDR"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_WORKER_METRICS_ADDR",
+        group: Observability,
+        reads: Both,
+        default: Some("127.0.0.1:9471"),
+        what: "Where the worker serves `/metrics` and `/healthz`, without sign-in. The control plane only shows it in Monitoring.",
+        values: "`off`, or `IP:port`.",
+        example: "`10.0.0.5:9471`",
+        wrong: "Not an address, or the port in use: the worker refuses to start. Not loopback: a warning.",
+        related: &["APELORA_METRICS_ADDR"],
+        ..BASE
+    },
+    // Terminal and remote desktop sessions
+    Setting {
+        name: "APELORA_CONSOLE_ACCESS",
+        group: Sessions,
+        default: Some("enabled"),
+        what: "Turns every kind of session off or on: terminal, PowerShell and remote desktop.",
+        values: "`enabled`; `disabled` or `off`.",
+        example: "`disabled`",
+        wrong: "Another value, such as `on`: the control plane refuses to start. Off: opening a session answers `503 console_disabled`.",
+        related: &["APELORA_CONSOLE_POWERSHELL", "APELORA_RDP_GATEWAY"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_CONSOLE_UID",
+        group: Sessions,
+        default: Some("1000"),
+        what: "The user a Linux terminal session runs as inside the instance.",
+        values: "A user id from 0 to 4000000000.",
+        example: "`1001`",
+        wrong: "Outside the range: the control plane refuses to start. `0` runs sessions as root, with a warning.",
+        related: &["APELORA_CONSOLE_GID"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_CONSOLE_GID",
+        group: Sessions,
+        default: Some("1000"),
+        what: "The group a Linux terminal session runs as inside the instance.",
+        values: "A group id from 0 to 4000000000.",
+        example: "`1001`",
+        wrong: STOPS,
+        related: &["APELORA_CONSOLE_UID"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_CONSOLE_IDLE_SECS",
+        group: Sessions,
+        default: Some("900"),
+        what: "A session with no typing for this long ends.",
+        values: "Whole seconds from 30 to 86400.",
+        example: "`600`",
+        wrong: STOPS,
+        related: &["APELORA_CONSOLE_MAX_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_CONSOLE_MAX_SECS",
+        group: Sessions,
+        default: Some("3600"),
+        what: "A session ends this long after it opened, even while in use.",
+        values: "Whole seconds from 60 to 28800.",
+        example: "`7200`",
+        wrong: STOPS,
+        related: &["APELORA_CONSOLE_IDLE_SECS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_CONSOLE_MAX_SESSIONS",
+        group: Sessions,
+        default: Some("3"),
+        what: "How many sessions, open or about to open, one person may have at once.",
+        values: "A whole number from 1 to 20.",
+        example: "`5`",
+        wrong: STOPS,
+        related: &[],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_CONSOLE_POWERSHELL",
+        group: Sessions,
+        default: Some("disabled"),
+        what: "Offers PowerShell sessions into Windows modules.",
+        values: "`enabled`; `disabled` or `off`.",
+        example: "`enabled`",
+        wrong: "Another value, such as `1`: the control plane refuses to start.",
+        related: &["APELORA_CONSOLE_ACCESS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_RDP_GATEWAY",
+        group: Sessions,
+        default: Some("disabled"),
+        what: "Offers remote desktop sessions into Windows modules. The person runs `apelora-desktop-tunnel`, and the control plane relays the connection without decrypting it ([design](../design/remote-desktop.md)).",
+        values: "`enabled`; `disabled` or `off`.",
+        example: "`enabled`",
+        wrong: "Another value, such as `1`: the control plane refuses to start.",
+        related: &["APELORA_CONSOLE_ACCESS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_ALLOWED_ORIGINS",
+        group: Sessions,
+        what: "Web addresses, besides the API's own, that the Studio or the Console may open sessions from. It applies only to session connections: the API has no other cross-origin access.",
+        unset: "None: only pages served under the API's own host",
+        required: "When the Studio or the Console is served under another host name than the API",
+        values: "Origins separated by commas: `http://` or `https://`, a host and an optional port, no path.",
+        example: "`https://studio.example.test`",
+        wrong: "A value that is not an origin: the control plane refuses to start. A page from an origin not listed cannot open sessions.",
+        related: &["APELORA_CONSOLE_ACCESS"],
+        ..BASE
+    },
+    // Sectors and place
+    Setting {
+        name: "APELORA_REGION",
+        group: Sectors,
+        reads: Both,
+        default: Some("default"),
+        what: "The region of this installation. It labels metrics and alert notifications, and appears in Monitoring and the site report.",
+        values: "1 to 63 lowercase letters, digits and `-`, starting and ending with a letter or digit.",
+        example: "`eu-west`",
+        wrong: "Another form: the service refuses to start.",
+        related: &["APELORA_SITE", "APELORA_SECTOR"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SITE",
+        group: Sectors,
+        reads: Both,
+        default: Some("default"),
+        what: "The site (data centre) of this installation's own cluster. Used like the region, and to tell whether a registered sector is in another site.",
+        values: "1 to 63 lowercase letters, digits and `-`, starting and ending with a letter or digit.",
+        example: "`dc1`",
+        wrong: "Another form: the service refuses to start.",
+        related: &["APELORA_REGION", "APELORA_SECTOR"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SECTOR",
+        group: Sectors,
+        reads: Both,
+        default: Some("default"),
+        what: "The name of this installation's own cluster, the home sector. No registered sector may have the same name.",
+        values: "1 to 63 lowercase letters, digits and `-`, starting and ending with a letter or digit.",
+        example: "`dc1-a`",
+        wrong: "Another form: the service refuses to start.",
+        related: &["APELORA_SITE", "APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT"],
+        ..BASE
+    },
+    // Development only
+    Setting {
+        name: "APELORA_MOCK_WORKER",
+        group: Development,
+        what: "Runs the deployment worker inside the control plane, on the same simulated cluster, so deployments show their instances. The control plane then reads the worker's settings too.",
+        unset: "None: off",
+        values: "`1`. Anything else is ignored. Needs a build with `--features dev-worker`.",
+        example: "`1`",
+        wrong: "Without the build feature, without `DATABASE_URL`, or with `APELORA_INCUS_URL`: the control plane refuses to start.",
+        related: &["DATABASE_URL", "APELORA_INCUS_URL", "APELORA_WORKER_ID"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_BMC_ALLOW_LAB",
+        group: Development,
+        reads: Worker,
+        what: "Allows `lima` entries in the BMC map: a provider that force-stops a VM of the disposable test cluster.",
+        unset: "None: `lima` entries are refused",
+        required: "For `lima` entries",
+        values: "`1`. Anything else leaves it off.",
+        example: "`1`",
+        wrong: "A `lima` entry without it: the worker refuses to start.",
+        related: &["APELORA_BMC_MAP"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_API_URL",
+        group: Development,
+        reads: DevServer,
+        default: Some("http://127.0.0.1:8080"),
+        what: "Where the Studio's and the Console's development and preview servers send `/api`. It must be in the shell's environment: no `.env` file is read.",
+        values: "A URL.",
+        example: "`http://127.0.0.1:8081`",
+        wrong: "Wrong: every API call from the page fails. An empty value is used as given.",
+        related: &["APELORA_API_ADDR"],
+        ..BASE
+    },
 ];
 
+/// Settings that are documented but not reported by `GET /api/v1/settings`: variables whose
+/// names an administrator chooses (their values are secrets), and those of the DNS resolver,
+/// which runs inside a module.
+pub const OTHER_SETTINGS: &[Setting] = &[
+    Setting {
+        name: "APELORA_BMC_SECRET_<NAME>",
+        group: Fencing,
+        reads: Worker,
+        shown: false,
+        what: "The password of a BMC. The `secretRef` of its entry in `APELORA_BMC_MAP` is this variable's full name. Read at each use, never stored or logged.",
+        required: "For each `redfish` or `ipmi` entry, on every worker",
+        values: "The name is `APELORA_BMC_SECRET_` and then capital letters, digits and `_`, at most 80 characters in all. The value is the password.",
+        example: "`APELORA_BMC_SECRET_RACK1`",
+        wrong: "A bad name in the map: the worker refuses to start. Not set or refused at use: the server is not switched off, and a warning is logged.",
+        related: &["APELORA_BMC_MAP"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_ALERT_SECRET_<NAME>",
+        group: Alerts,
+        reads: Worker,
+        shown: false,
+        what: "The signing secret of a webhook alert channel. The channel's `secretRef` is this variable's full name. Read at each delivery, never stored or logged.",
+        required: "For each webhook channel, on every worker",
+        values: "The name is `APELORA_ALERT_SECRET_` and then 1 to 64 capital letters, digits and `_`. The value is the HMAC key.",
+        example: "`APELORA_ALERT_SECRET_OPS`",
+        wrong: "A bad name: the channel is refused with 400. Not set: each delivery fails and is retried, and the channel shows Failing. After setting it, restart the workers.",
+        related: &["APELORA_OUTBOX_SINK"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT",
+        group: Sectors,
+        shown: false,
+        what: "The client certificate for a registered sector. `<CREDENTIALS>` is the name given as `credentials` when the sector was registered. Read each time the sector is checked, never stored.",
+        required: "For each registered sector",
+        values: "Path of a PEM certificate. `<CREDENTIALS>` is 1 to 40 capital letters, digits and `_`.",
+        example: "`APELORA_SECTOR_DC2_CLIENT_CERT=/etc/apelora/dc2.crt`",
+        wrong: "Not set or unreadable: the sector shows `not-configured` and says why. Refused by the sector: it shows `unreachable`. The control plane never refuses to start for it.",
+        related: &[
+            "APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY",
+            "APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY",
+        group: Sectors,
+        shown: false,
+        what: "The private key of that client certificate.",
+        required: "For each registered sector",
+        values: "Path of a PEM private key.",
+        example: "`APELORA_SECTOR_DC2_CLIENT_KEY=/etc/apelora/dc2.key`",
+        wrong: "Not set or unreadable: the sector shows `not-configured`.",
+        related: &["APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT",
+        group: Sectors,
+        shown: false,
+        what: "The registered sector's Incus certificate, pinned like `APELORA_INCUS_SERVER_CERT`.",
+        required: "For each registered sector",
+        values: "Path of a PEM certificate.",
+        example: "`APELORA_SECTOR_DC2_SERVER_CERT=/etc/apelora/dc2-cluster.crt`",
+        wrong: "Not set or unreadable: the sector shows `not-configured`. Not the sector's certificate: it shows `unreachable`.",
+        related: &["APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DNS_RECORDS_FILE",
+        group: Networking,
+        reads: DnsResolver,
+        default: Some("/etc/apelora-dns.records"),
+        what: "The service names the resolver answers. The worker writes this file. It is read again on every query.",
+        values: "Path of a file of `name address` lines. Keep the default: the worker writes there.",
+        example: "`/etc/apelora-dns.records`",
+        wrong: "Missing: no names are answered and every lookup is forwarded. Bad lines are skipped.",
+        related: &["APELORA_DNS_UPSTREAM_FILE", "APELORA_DNS_BINARY"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DNS_UPSTREAM_FILE",
+        group: Networking,
+        reads: DnsResolver,
+        default: Some("/etc/apelora-dns.upstream"),
+        what: "The resolvers every other lookup is forwarded to. The worker writes this file. It is read again on every query.",
+        values: "Path of a file of IP addresses. Keep the default: the worker writes there.",
+        example: "`/etc/apelora-dns.upstream`",
+        wrong: "Missing: forwarded lookups fail (SERVFAIL). Bad entries are skipped.",
+        related: &["APELORA_DNS_RECORDS_FILE"],
+        ..BASE
+    },
+];
+
+/// Text for one table cell: no line breaks, `|` escaped.
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|").replace('\n', " ")
+}
+
 /// The settings reference as a Markdown document (`docs/architecture/SETTINGS.md`, generated from
-/// [`SETTINGS`] so that it cannot drift: a test compares it with the committed file).
+/// [`SETTINGS`] and [`OTHER_SETTINGS`] so that it cannot drift: a test compares it with the
+/// committed file).
 pub fn markdown() -> String {
     use std::fmt::Write;
     let mut out = String::from(
         "# Settings reference\n\n\
+         This page lists every setting of the Apelora control plane and deployment worker, grouped by task. \
+         Find the task, then the setting: its row says what it does, which service reads it, whether it is required, \
+         its default and allowed values, an example, what happens when it is wrong, and which settings go with it.\n\n\
          Generated by `apelora-control-plane settings` (`npm run settings:doc`) from the list the control plane itself \
-         reports at `GET /api/v1/settings`. Do not edit by hand.\n\n\
-         Every setting is an environment variable. The control plane reads its own at start; the worker reads its \
-         own; a setting both read must be given to both. A value marked *never shown* (a secret, or the path of a \
-         certificate or key file) is not displayed by the Console or the API. Defaults apply when the variable is not set; \
-         *none* means the feature is off or the value is worked out.\n",
+         reports at `GET /api/v1/settings`. Do not edit by hand: change the declarations in \
+         `services/control-plane/src/api/settings.rs`, following the [writing standard](../development/WRITING.md), and regenerate.\n\n\
+         ## How settings work\n\n\
+         - Every setting is an environment variable.\n\
+         - Each service reads its environment once, at start. After a change, restart the service.\n\
+         - The example systemd units give both services the same file, `/etc/apelora/apelora.env` \
+         ([installing Apelora](../guides/installing-apelora.md#3-configure)). A setting both services read must have the same value for both.\n\
+         - A setting that is not set takes its default.\n\
+         - Most wrong values stop the service at start, with a message that names the setting. \
+         The *If it is wrong* column says when a service carries on instead.\n\
+         - *Administration → Settings* in the Fabric Console shows the values this control plane runs with. \
+         It never shows secrets or the paths of key and certificate files: those rows say *Never shown*. \
+         It cannot show a worker's values.\n\
+         - A development control plane started with `APELORA_MOCK_WORKER=1` runs the worker inside itself, so it reads the worker's settings too.\n\n\
+         ## Columns\n\n\
+         | Column | Says |\n|---|---|\n\
+         | Setting | The variable's name |\n\
+         | What it does | Its effect, in one or two sentences |\n\
+         | Read by | The control plane, the worker, or both |\n\
+         | Required | When it must be set |\n\
+         | Default | What applies when it is not set |\n\
+         | Allowed values | The form a value must have |\n\
+         | Example | A value to adapt |\n\
+         | If it is wrong | Whether the service refuses to start, falls back to the default, or fails later, and how that shows |\n\
+         | Related | Settings read with it or checked against it |\n\n\
+         ## Groups\n\n",
     );
-    for (reads, title) in [
-        (Reads::Both, "Read by the control plane and the worker"),
-        (Reads::ControlPlane, "Read by the control plane only"),
-        (Reads::Worker, "Read by the worker only"),
-        (Reads::DevServer, "Read by the web development server only"),
-    ] {
-        let mut rows: Vec<&Setting> = SETTINGS.iter().filter(|x| x.reads == reads).collect();
-        if rows.is_empty() {
-            continue;
-        }
-        rows.sort_by_key(|x| x.name);
+    let all = || SETTINGS.iter().chain(OTHER_SETTINGS);
+    for g in Group::ALL {
+        let _ = writeln!(out, "- [{}](#{})", g.title(), anchor(g.title()));
+    }
+    for g in Group::ALL {
+        // Declaration order: the setting a reader needs first comes first.
+        let rows: Vec<&Setting> = all().filter(|x| x.group == g).collect();
         let _ = write!(
             out,
-            "\n## {title}\n\n| Setting | Default | What it does |\n|---|---|---|\n"
+            "\n## {}\n\n{}\n\n\
+             | Setting | What it does | Read by | Required | Default | Allowed values | Example | If it is wrong | Related |\n\
+             |---|---|---|---|---|---|---|---|---|\n",
+            g.title(),
+            g.intro()
         );
         for x in rows {
-            let default = x.default.map_or("none".to_owned(), |d| format!("`{d}`"));
-            let what = x.what.replace('|', "\\|");
-            let note = if x.shown || x.what.contains("never shown") {
-                ""
-            } else {
-                " (never shown)"
+            let default = match (x.default, x.unset) {
+                (Some(d), _) => format!("`{d}`"),
+                (None, "") => "None".to_owned(),
+                (None, text) => text.to_owned(),
             };
-            let _ = writeln!(out, "| `{}` | {default} | {what}{note} |", x.name);
+            let never = if x.shown { "" } else { " *Never shown.*" };
+            let related = if x.related.is_empty() {
+                "—".to_owned()
+            } else {
+                x.related
+                    .iter()
+                    .map(|r| format!("`{r}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let _ = writeln!(
+                out,
+                "| `{}` | {}{never} | {} | {} | {} | {} | {} | {} | {} |",
+                x.name,
+                cell(x.what),
+                x.reads.label(),
+                cell(x.required),
+                cell(&default),
+                cell(x.values),
+                cell(x.example),
+                cell(x.wrong),
+                cell(&related),
+            );
         }
     }
     out.push_str(
-        "\n## Named by other settings\n\n\
-         These variables have names an administrator chooses, so they are not listed above. Their values are \
-         secrets: read when needed, never stored, logged or shown.\n\n\
-         | Setting | Read by | What it does |\n|---|---|---|\n\
-         | `APELORA_ALERT_SECRET_<NAME>` | worker | The signing secret of an alert channel whose `secretRef` names it ([alerts runbook](../runbooks/alerts.md)) |\n\
-         | `APELORA_BMC_SECRET_<NAME>` | worker | The password of a BMC whose entry in `APELORA_BMC_MAP` names it as `secretRef` ([member-failure runbook](../runbooks/member-failure.md)) |\n\
-         | `APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT`, `_CLIENT_KEY`, `_SERVER_CERT` | control plane | Paths of the Incus identity and server certificate of a registered sector whose `credentials` names them ([ADR 0008](../adr/0008-sectors.md)); read when the sector is probed, never stored |\n\
-         \n## Read by the DNS resolver\n\n\
-         `apelora-dns` runs inside an application's resolver module, not on the servers.\n\n\
-         | Setting | Default | What it does |\n|---|---|---|\n\
-         | `APELORA_DNS_RECORDS_FILE` | `/etc/apelora-dns.records` | The service names it answers (`name address` lines), read again on every query |\n\
-         | `APELORA_DNS_UPSTREAM_FILE` | `/etc/apelora-dns.upstream` | The resolvers it forwards every other lookup to |\n",
+        "\n## Before you rely on it\n\n\
+         - PowerShell and remote desktop sessions have never been run against a Windows guest. Terminal sessions have not been run against a real Incus cluster.\n\
+         - Fencing through a BMC was tried in the lab with a provider that stops a virtual machine. The Redfish and IPMI providers were tried only against test servers, never real hardware.\n\
+         - MAAS was used to list machines in the lab. Installing machines through it was not tried on hardware.\n\
+         - Alerts have not been tried on the test cluster.\n\
+         - What is verified, how and when, is in [current state](current-state.md).\n",
     );
     out
+}
+
+/// The heading anchor GitHub and the website give a title: lower case, spaces to `-`, other
+/// punctuation dropped.
+fn anchor(title: &str) -> String {
+    title
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' => Some(c),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Names that suggest a secret: their values are never shown, whatever [`SETTINGS`] says.
@@ -1102,6 +1982,61 @@ mod tests {
         assert_eq!(scrub("plain text: ünïcode"), "plain text: ünïcode");
     }
 
+    /// Every documented setting answers the reference's questions: what it does, when it is
+    /// required, its values, an example and what happens when it is wrong; its related settings
+    /// exist; and every group has settings, in the reference in the declared order.
+    #[test]
+    fn every_setting_is_documented_completely() {
+        let all: Vec<&Setting> = SETTINGS.iter().chain(OTHER_SETTINGS).collect();
+        let mut names: Vec<&str> = all.iter().map(|x| x.name).collect();
+        names.sort_unstable();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(names.len(), before, "a setting is declared twice");
+        for x in &all {
+            for (field, text) in [
+                ("what", x.what),
+                ("required", x.required),
+                ("values", x.values),
+                ("example", x.example),
+                ("wrong", x.wrong),
+            ] {
+                assert!(!text.trim().is_empty(), "{}: {field} is empty", x.name);
+            }
+            for r in x.related {
+                assert!(*r != x.name, "{} names itself as related", x.name);
+                assert!(
+                    all.iter().any(|y| y.name == *r),
+                    "{}: related {r} is not a setting",
+                    x.name
+                );
+            }
+        }
+        let doc = markdown();
+        let mut at = 0;
+        for g in Group::ALL {
+            assert!(all.iter().any(|x| x.group == g), "{g:?} has no settings");
+            let heading = format!("\n## {}\n", g.title());
+            let found = doc[at..]
+                .find(&heading)
+                .unwrap_or_else(|| panic!("{heading:?} missing or out of order"));
+            at += found + heading.len();
+        }
+        for x in &all {
+            assert!(doc.contains(&format!("| `{}` |", x.name)), "{}", x.name);
+        }
+    }
+
+    #[test]
+    fn group_anchors_follow_the_heading_rule() {
+        assert_eq!(
+            anchor("Logs, metrics and traces"),
+            "logs-metrics-and-traces"
+        );
+        assert_eq!(anchor("Sign-in"), "sign-in");
+        assert_eq!(anchor("Incus connection"), "incus-connection");
+    }
+
     /// Every `APELORA_*` name the services read is in [`SETTINGS`], so a new setting cannot be
     /// missing from the Administration page.
     #[test]
@@ -1144,7 +2079,11 @@ mod tests {
                 if partial || name == "APELORA_BUILD_COMMIT" {
                     continue;
                 }
-                if !SETTINGS.iter().any(|d| d.name == name) {
+                if !SETTINGS
+                    .iter()
+                    .chain(OTHER_SETTINGS)
+                    .any(|d| d.name == name)
+                {
                     missing.push(format!("{name} ({})", f.display()));
                 }
             }
