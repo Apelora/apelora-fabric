@@ -3785,14 +3785,21 @@ export type Readiness = {
 
 /** One replica to move so a module is spread again. */
 export type RebalanceMove = {
+  /** The application the module belongs to. */
   application: string;
+  /** The member it runs on now, holding two or more of the module's replicas. */
   from: string;
+  /** The replica that moves: the highest-named one on the crowded member. */
   instance: string;
-  /** A virtual machine moves while it runs. A container stops briefly, then starts. */
+  /** A virtual machine with live migration on moves while it runs. Anything else stops briefly, then starts. */
   live: boolean;
+  /** The stateless module whose replicas share a member. */
   module: string;
+  /** The Incus project the instance is in. */
   project: string;
+  /** Why, in sentences: how many replicas are where, and whether it keeps running. */
   reason: string;
+  /** The member it moves to: Online, not held, same architecture, fewest of the replicas. */
   target: string;
 };
 

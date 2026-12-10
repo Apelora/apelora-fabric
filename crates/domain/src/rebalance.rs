@@ -16,14 +16,22 @@ use crate::{ClusterMember, Instance, InstanceKind};
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RebalanceMove {
+    /// The Incus project the instance is in.
     pub project: String,
+    /// The application the module belongs to.
     pub application: String,
+    /// The stateless module whose replicas share a member.
     pub module: String,
+    /// The replica that moves: the highest-named one on the crowded member.
     pub instance: String,
+    /// The member it runs on now, holding two or more of the module's replicas.
     pub from: String,
+    /// The member it moves to: Online, not held, same architecture, fewest of the replicas.
     pub target: String,
-    /// A virtual machine moves while it runs. A container stops briefly, then starts.
+    /// A virtual machine with live migration on moves while it runs. Anything else stops
+    /// briefly, then starts.
     pub live: bool,
+    /// Why, in sentences: how many replicas are where, and whether it keeps running.
     pub reason: String,
 }
 
@@ -100,9 +108,19 @@ pub fn plan(
         else {
             continue;
         };
-        let live = instance.kind == InstanceKind::VirtualMachine;
+        // Incus moves a running VM only with `migration.stateful` (the module's "Keep running
+        // when moved"); without it a live move is refused, so the VM stops like a container.
+        let vm = instance.kind == InstanceKind::VirtualMachine;
+        let live = vm
+            && m.module
+                .spec
+                .config
+                .get("migration.stateful")
+                .is_some_and(|v| v == "true");
         let how = if live {
             "It keeps running while it moves."
+        } else if vm {
+            "It stops while it moves (live migration is off for this module), then starts on the other server."
         } else {
             "It stops briefly while it moves, then starts on the other server."
         };
@@ -253,9 +271,14 @@ mod tests {
         assert!(plan(&members, &instances, &mods).is_empty());
     }
 
-    #[test]
-    fn a_virtual_machine_is_planned_to_move_while_it_runs() {
-        let web = module("web-01", 2);
+    fn vm_moves(live_migration: bool) -> Vec<RebalanceMove> {
+        let mut web = module("web-01", 2);
+        web.spec.kind = InstanceKind::VirtualMachine;
+        if live_migration {
+            web.spec
+                .config
+                .insert("migration.stateful".into(), "true".into());
+        }
         let mods = [SpreadModule {
             application: "shop",
             project: "apelora",
@@ -265,7 +288,23 @@ mod tests {
         let mut b = instance("shop-web-01-r2", "m1");
         a.kind = InstanceKind::VirtualMachine;
         b.kind = InstanceKind::VirtualMachine;
-        let moves = plan(&[member("m1"), member("m2")], &[a, b], &mods);
+        plan(&[member("m1"), member("m2")], &[a, b], &mods)
+    }
+
+    #[test]
+    fn a_virtual_machine_with_live_migration_is_planned_to_move_while_it_runs() {
+        let moves = vm_moves(true);
         assert!(moves[0].live);
+        assert!(moves[0].reason.contains("keeps running"));
+    }
+
+    /// Incus refuses a live move of a VM without `migration.stateful` (found on the lab,
+    /// 2026-12-10): such a VM stops for the move like a container.
+    #[test]
+    fn a_virtual_machine_without_live_migration_is_planned_to_stop_for_the_move() {
+        let moves = vm_moves(false);
+        assert_eq!(moves.len(), 1);
+        assert!(!moves[0].live);
+        assert!(moves[0].reason.contains("live migration is off"));
     }
 }

@@ -480,12 +480,30 @@ async fn replicas_spread_across_members_and_lost_ones_return(pool: Pool) {
     }
 }
 
-/// Two replicas of a stateless module on one member: one supervisor pass with rebalancing on
-/// queues one audited move of the highest-named replica to another member, the worker carries it
-/// out, and the next pass has nothing to do. Needs two members and member targeting allowed.
-#[ignore = "needs a disposable Incus with two members and member targeting allowed: scripts/test-cluster/up.sh"]
-#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
-async fn replicas_sharing_a_member_are_spread_by_the_rebalancer(pool: Pool) {
+/// Runs a probe command as root until the guest answers (a VM listed Running may not have its
+/// agent up yet; on the nested lab that took over three minutes), for at most ten minutes; returns
+/// its exit status.
+async fn exec_when_ready(provider: &Provider, project: &str, name: &str, script: &str) -> i32 {
+    let command = ["sh".to_owned(), "-c".to_owned(), script.to_owned()];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    loop {
+        match provider.run_probe(project, name, &command, 0, 15).await {
+            Ok(run) if run.exit.is_some() => return run.exit.unwrap_or(-1),
+            other => assert!(
+                std::time::Instant::now() < deadline,
+                "{name} did not answer `{script}` within ten minutes: {other:?}"
+            ),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+/// Two replicas of a stateless module (`module`, with `replicas: 2`) on one member: one
+/// supervisor pass with rebalancing on queues one audited move of the highest-named replica to
+/// another member, the worker carries it out, and the next pass has nothing to do. A VM with
+/// live migration on must keep running through the move (same boot, same memory); one without
+/// it is stopped and started on the new member. Needs two members and member targeting allowed.
+async fn replicas_sharing_a_member_are_spread(pool: Pool, prefix: &str, module: Value) {
     use apelora_deployment_worker::supervisor::Supervisor;
     use apelora_domain::plan::{DesiredModule, deploy_spec};
 
@@ -500,21 +518,21 @@ async fn replicas_sharing_a_member_are_spread_by_the_rebalancer(pool: Pool) {
         .map(|m| m.name)
         .collect();
     assert!(online.len() >= 2, "needs two online members");
-    let application = unique("apl-rb");
+    let application = unique(prefix);
     let app = apelora_persistence::ensure_application(&pool, &application)
         .await
         .expect("application");
-    let web: DesiredModule = serde_json::from_value(json!({
-        "module": "web-01",
-        "spec": { "project": "", "name": "", "kind": "container", "start": true,
-                  "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": "debian/13" } },
-        "replicas": 2,
-        "availability": "stateless",
-    }))
-    .expect("desired");
+    let web: DesiredModule = serde_json::from_value(module).expect("desired");
+    let vm = web.spec.kind == apelora_domain::InstanceKind::VirtualMachine;
+    let live = vm
+        && web
+            .spec
+            .config
+            .get("migration.stateful")
+            .is_some_and(|v| v == "true");
     let names = [
-        format!("{application}-web-01"),
-        format!("{application}-web-01-r2"),
+        format!("{application}-{}", web.module),
+        format!("{application}-{}-r2", web.module),
     ];
     for replica in 1..=2 {
         let spec = deploy_spec(&application, &project, &web, replica, None);
@@ -541,7 +559,7 @@ async fn replicas_sharing_a_member_are_spread_by_the_rebalancer(pool: Pool) {
             &provider,
             "instance.move",
             &json!({ "project": project, "name": names[1],
-            "application": application, "from": second, "target": shared, "live": false,
+            "application": application, "from": second, "target": shared, "live": live,
             "startAfter": true, "volumes": [] }),
         )
         .await;
@@ -551,6 +569,26 @@ async fn replicas_sharing_a_member_are_spread_by_the_rebalancer(pool: Pool) {
         shared,
         "both replicas share {shared}"
     );
+    // A VM's boot and memory, to compare after the move: its boot id, kept on a tmpfs. Not
+    // `cmp`: it compares sizes first, and a `/proc` file reports size 0.
+    const SAME_BOOT: &str =
+        r#"test "$(cat /run/apelora-boot-id)" = "$(cat /proc/sys/kernel/random/boot_id)""#;
+    if vm {
+        assert_eq!(
+            exec_when_ready(
+                &provider,
+                &project,
+                &names[1],
+                "cat /proc/sys/kernel/random/boot_id > /run/apelora-boot-id"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            exec_when_ready(&provider, &project, &names[1], SAME_BOOT).await,
+            0
+        );
+    }
     apelora_persistence::record_deployment(
         &pool,
         &apelora_persistence::NewDeployment {
@@ -575,26 +613,68 @@ async fn replicas_sharing_a_member_are_spread_by_the_rebalancer(pool: Pool) {
         vec![names[1].clone()],
         "one move, of the highest name"
     );
-    while run_once(&pool, &provider, "real-incus-test")
+    let jobs = apelora_persistence::recent_jobs(&pool, 50)
         .await
-        .expect("run")
-    {}
+        .expect("jobs");
+    let moves: Vec<_> = jobs.iter().filter(|j| j.kind == "instance.move").collect();
+    let job = moves
+        .iter()
+        .find(|j| j.payload["name"] == names[1].as_str() && j.payload["target"] != shared)
+        .expect("the rebalance move was queued");
+    assert_eq!(
+        job.payload["live"],
+        json!(live),
+        "planned live only for a VM with live migration on"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let done = loop {
+        while run_once(&pool, &provider, "real-incus-test")
+            .await
+            .expect("run")
+        {}
+        let j = get_job(&pool, job.id).await.expect("job");
+        if matches!(j.status.as_str(), "succeeded" | "failed") {
+            break j;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the move is still {} after ten minutes: {:?}",
+            j.status,
+            j.last_error
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    };
+    let took = started.elapsed().as_secs_f64();
+    assert_eq!(
+        (done.status.as_str(), done.attempts),
+        ("succeeded", 1),
+        "{:?}",
+        done.last_error
+    );
     let moved = status(&provider, &project, &names[1])
         .await
         .expect("exists");
-    eprintln!(
-        "{} moved {shared} → {} in {:.1} s, {}",
-        names[1],
-        moved.location,
-        started.elapsed().as_secs_f64(),
-        moved.status
-    );
     assert_ne!(moved.location, shared, "the replica left the shared member");
+    assert!(online.contains(&moved.location), "to an Online member");
     assert_eq!((moved.status.as_str(), moved.managed), ("Running", true));
     assert_eq!(
         location(&names[0]).await,
         shared,
         "the other replica stayed"
+    );
+    let kept_running = if vm {
+        let same = exec_when_ready(&provider, &project, &names[1], SAME_BOOT).await == 0;
+        assert_eq!(
+            same, live,
+            "a VM with live migration keeps its boot and memory; one without restarts"
+        );
+        if same { "kept running" } else { "restarted" }
+    } else {
+        "stopped and started"
+    };
+    eprintln!(
+        "{} ({:?}) moved {shared} → {} in {took:.1} s, {kept_running}, {}",
+        names[1], web.spec.kind, moved.location, moved.status
     );
     let audit = apelora_persistence::recent_audit(&pool, 50)
         .await
@@ -623,6 +703,52 @@ async fn replicas_sharing_a_member_are_spread_by_the_rebalancer(pool: Pool) {
         )
         .await;
     }
+}
+
+const DEBIAN_13: &str = "debian/13";
+
+#[ignore = "needs a disposable Incus with two members and member targeting allowed: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn replicas_sharing_a_member_are_spread_by_the_rebalancer(pool: Pool) {
+    replicas_sharing_a_member_are_spread(pool, "apl-rb", json!({
+        "module": "web-01",
+        "spec": { "project": "", "name": "", "kind": "container", "start": true,
+                  "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": DEBIAN_13 } },
+        "replicas": 2,
+        "availability": "stateless",
+    }))
+    .await;
+}
+
+/// The VM path with live migration on, as Studio's "Keep running when moved" deploys it (root
+/// disk on the profile's pool, `local` on the lab).
+#[ignore = "needs a disposable Incus with two members and member targeting allowed: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn vm_replicas_sharing_a_member_are_spread_live_by_the_rebalancer(pool: Pool) {
+    replicas_sharing_a_member_are_spread(pool, "apl-rbv", json!({
+        "module": "vm-01",
+        "spec": { "project": "", "name": "", "kind": "virtual-machine", "start": true,
+                  "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": DEBIAN_13 },
+                  "config": { "migration.stateful": "true", "cluster.evacuate": "live-migrate", "limits.memory": "1GiB" } },
+        "replicas": 2,
+        "availability": "stateless",
+    }))
+    .await;
+}
+
+/// The VM path without live migration: the spreader may not ask for a live move Incus refuses.
+#[ignore = "needs a disposable Incus with two members and member targeting allowed: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn vm_replicas_without_live_migration_are_spread_with_a_restart(pool: Pool) {
+    replicas_sharing_a_member_are_spread(pool, "apl-rbc", json!({
+        "module": "vm-01",
+        "spec": { "project": "", "name": "", "kind": "virtual-machine", "start": true,
+                  "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": DEBIAN_13 },
+                  "config": { "limits.memory": "1GiB" } },
+        "replicas": 2,
+        "availability": "stateless",
+    }))
+    .await;
 }
 
 /// A volume is created on the member Incus placed its instance on (Incus does not follow a

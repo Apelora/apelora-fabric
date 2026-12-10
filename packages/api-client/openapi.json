@@ -29336,29 +29336,36 @@
         ],
         "properties": {
           "application": {
-            "type": "string"
+            "type": "string",
+            "description": "The application the module belongs to."
           },
           "from": {
-            "type": "string"
+            "type": "string",
+            "description": "The member it runs on now, holding two or more of the module's replicas."
           },
           "instance": {
-            "type": "string"
+            "type": "string",
+            "description": "The replica that moves: the highest-named one on the crowded member."
           },
           "live": {
             "type": "boolean",
-            "description": "A virtual machine moves while it runs. A container stops briefly, then starts."
+            "description": "A virtual machine with live migration on moves while it runs. Anything else stops\nbriefly, then starts."
           },
           "module": {
-            "type": "string"
+            "type": "string",
+            "description": "The stateless module whose replicas share a member."
           },
           "project": {
-            "type": "string"
+            "type": "string",
+            "description": "The Incus project the instance is in."
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "description": "Why, in sentences: how many replicas are where, and whether it keeps running."
           },
           "target": {
-            "type": "string"
+            "type": "string",
+            "description": "The member it moves to: Online, not held, same architecture, fewest of the replicas."
           }
         }
       },
