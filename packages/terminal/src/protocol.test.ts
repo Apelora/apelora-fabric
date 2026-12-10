@@ -25,6 +25,7 @@ describe("session protocol", () => {
     expect(endedBecause("max-duration", 900, 3600)).toContain("60 minutes");
     expect(endedBecause("terminated", 900, 3600)).toContain("sessions list");
     expect(endedBecause("idle", 45, 3600)).toBe("Ended after 45 seconds without typing.");
+    expect(endedBecause("server-stopping", 900, 3600)).toContain("control plane is stopping");
     expect(endedBecause("something-new", 900, 3600)).toBe("The session ended.");
   });
 

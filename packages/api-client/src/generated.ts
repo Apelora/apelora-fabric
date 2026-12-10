@@ -1790,6 +1790,12 @@ export type HealthQueueCounts = {
   waiting: number;
 };
 
+/** The readiness answer: this control plane can take requests. */
+export type HealthReady = {
+  /** Always `ready`; a control plane that is not ready answers 503 with `not_ready`. */
+  status: string;
+};
+
 /** One state per component of this installation, with the reason and next step when it is not healthy. */
 export type HealthReport = {
   /** RFC 3339: when this report was made. */
@@ -5106,6 +5112,7 @@ export const operations = {
   maas_deploy: { method: "POST", path: "/api/v1/provisioners/maas/machines/{systemId}/deploy", params: ["systemId"], public: false },
   maas_release: { method: "POST", path: "/api/v1/provisioners/maas/machines/{systemId}/release", params: ["systemId"], public: false },
   maas_test: { method: "POST", path: "/api/v1/provisioners/maas/machines/{systemId}/test", params: ["systemId"], public: false },
+  readiness: { method: "GET", path: "/api/v1/ready", params: [], public: true },
   sectors: { method: "GET", path: "/api/v1/sectors", params: [], public: false },
   add_sector: { method: "POST", path: "/api/v1/sectors", params: [], public: false },
   change_sector: { method: "PATCH", path: "/api/v1/sectors/{name}", params: ["name"], public: false },
@@ -5473,6 +5480,8 @@ export type Responses = {
   maas_release: MaasAccepted;
   /** Starts a hardware test run (burn-in) through MAAS. Needs `hardware.commission` and the hostname typed again. Only a machine that is `Ready`, `Broken` or `Failed testing`: one that is allocated or deployed (an Incus member, for one) is refused, so tests never load a running server. Audited with the test names; MAAS is asked first. */
   maas_test: MaasAccepted;
+  /** Public readiness for load balancers and service managers: 200 while the database answers a trivial query within 2 s (asked at most every 2 s, whatever the request rate) and the process is not stopping; otherwise 503 `not_ready` with a short reason. Incus is not part of it, and the database's error is logged, never answered. `GET /api/v1/health` stays the answer for people (and a liveness check: it answers while the process runs). */
+  readiness: HealthReady;
   /** The sectors this control plane knows and whether each answers. Needs `cluster.view`. */
   sectors: SectorList;
   /** Registers another Incus cluster as a sector. Stores its name, site, address and the name of its credentials; the identity's files stay on the control plane. Needs `cluster.manage`. */
@@ -5690,6 +5699,7 @@ export type Bodies = {
   maas_deploy: MaasDeploy;
   maas_release: MaasRelease;
   maas_test: MaasTest;
+  readiness: never;
   sectors: never;
   add_sector: NewSector;
   change_sector: SectorChange;

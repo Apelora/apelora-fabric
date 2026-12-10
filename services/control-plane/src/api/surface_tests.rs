@@ -174,6 +174,47 @@ async fn health_and_system_report_the_build_version_not_the_workspace_placeholde
     }
 }
 
+/// Readiness (`/api/v1/ready`) is public, says only ready or not, and is not ready while the
+/// process stops. Without a database (development) there is nothing else to wait for.
+#[tokio::test]
+async fn readiness_answers_ready_until_the_control_plane_begins_to_stop() {
+    let state = AppState::new(unreachable_incus(), Auth::DisabledForDevelopment);
+    let (status, _, body) = send(&state, "GET", "/api/v1/ready", "192.0.2.1:5000", &[]).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!({ "status": "ready" }), "Incus is not asked");
+    state.begin_stopping();
+    let (status, h, body) = send(&state, "GET", "/api/v1/ready", "192.0.2.1:5000", &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "not_ready", "{body}");
+    assert_eq!(body["error"]["message"], "the control plane is stopping");
+    assert_eq!(h["cache-control"], "no-store");
+    // The liveness answer for people stays as it was.
+    let (status, _, body) = send(&state, "GET", "/api/v1/health", "192.0.2.1:5000", &[]).await;
+    assert_eq!((status, &body["status"]), (StatusCode::OK, &json!("ok")));
+}
+
+/// With a database, readiness asks it (a trivial query, at most every 2 s) and answers 503 when
+/// it does not answer, without the database's error text or any version.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn readiness_follows_the_database_and_names_no_internal_error(pool: Pool) {
+    let ready = || {
+        AppState::new(
+            Provider::Mock(MockIncus::default()),
+            Auth::Tokens(pool.clone()),
+        )
+    };
+    let (status, _, body) = send(&ready(), "GET", "/api/v1/ready", "192.0.2.1:5000", &[]).await;
+    assert_eq!(status, 200, "no sign-in needed: {body}");
+    assert_eq!(body, json!({ "status": "ready" }));
+    pool.close().await;
+    let (status, _, body) = send(&ready(), "GET", "/api/v1/ready", "192.0.2.1:5000", &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        json!({ "error": { "code": "not_ready", "message": "the database does not answer" } })
+    );
+}
+
 #[tokio::test]
 async fn public_routes_are_limited_per_address_with_retry_after() {
     let state = dev().with_rate_limits(limits((60, 3), (10, 5), (600, 200)));

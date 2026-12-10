@@ -87,6 +87,9 @@ pub struct AppState {
     headers: headers::HeaderPolicy,
     /// The public health summary, refreshed at most every 15 s.
     health: Arc<health_cache::HealthCache>,
+    /// The public readiness answer (`GET /api/v1/ready`): the database answers and the process
+    /// is not stopping.
+    readiness: Arc<health_cache::Readiness>,
     /// Where the database backup and restore-drill scripts leave their records
     /// (`APELORA_DB_BACKUP_DIR`); read-only, shown on the Administration page.
     db_backup_dir: Option<Arc<PathBuf>>,
@@ -158,6 +161,7 @@ impl AppState {
             rate_limits: Arc::default(),
             headers: headers::HeaderPolicy::default(),
             health: Arc::default(),
+            readiness: Arc::default(),
             db_backup_dir: None,
             image_mirrors: Arc::default(),
             prober: Arc::default(),
@@ -195,6 +199,32 @@ impl AppState {
     pub fn with_maas(mut self, maas: provisioners::Maas) -> Self {
         self.maas = maas;
         self
+    }
+
+    /// The process was asked to stop (SIGTERM or Ctrl-C): readiness answers 503 from now on,
+    /// running terminal and remote-desktop sessions are told to close (`server-stopping`) and no
+    /// new one starts. The HTTP drain itself is `axum::serve`'s graceful shutdown (`main`).
+    pub fn begin_stopping(&self) {
+        self.readiness.stop();
+        let told = self.sessions.close_all("server-stopping");
+        tracing::info!(
+            sessions = told,
+            "stopping: not ready; running sessions are told to close"
+        );
+    }
+
+    /// Waits up to `within` for the sessions told to close by [`Self::begin_stopping`] to end
+    /// (each sends its close reason and writes its `session.close` audit row). Returns how many
+    /// are still running when the time is up.
+    pub async fn sessions_closed(&self, within: std::time::Duration) -> usize {
+        let by = tokio::time::Instant::now() + within;
+        loop {
+            let running = self.sessions.running();
+            if running == 0 || tokio::time::Instant::now() >= by {
+                return running;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
     }
 
     pub fn with_drain_wait(mut self, wait: std::time::Duration) -> Self {
@@ -740,6 +770,7 @@ pub fn router(state: AppState) -> Router {
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let app = Router::new()
         .route("/api/v1/health", get(health))
+        .route("/api/v1/ready", get(ready))
         .route("/api/v1/sign-in", get(sign_in))
         // Public, limited per client address: how a person gets an Apelora session.
         .route(
@@ -1291,6 +1322,14 @@ pub struct Health {
     pub checked_at: String,
 }
 
+/// The readiness answer: this control plane can take requests.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthReady {
+    /// Always `ready`; a control plane that is not ready answers 503 with `not_ready`.
+    pub status: String,
+}
+
 /// Whether the control plane can reach Incus, and nothing else.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1546,6 +1585,30 @@ async fn health(State(state): State<AppState>) -> Json<Health> {
         },
         checked_at: snap.checked_at.to_string(),
     })
+}
+
+/// Public readiness for load balancers and service managers: 200 while the database answers a
+/// trivial query within 2 s (asked at most every 2 s, whatever the request rate) and the process
+/// is not stopping; otherwise 503 `not_ready` with a short reason. Incus is not part of it, and
+/// the database's error is logged, never answered. `GET /api/v1/health` stays the answer for
+/// people (and a liveness check: it answers while the process runs).
+#[utoipa::path(get, path = "/api/v1/ready", tag = "system", operation_id = "readiness", security(()),
+    responses((status = 200, body = HealthReady), (status = 503, body = ErrorBody), (status = 429, body = ErrorBody)))]
+async fn ready(State(state): State<AppState>) -> Result<Json<HealthReady>, ApiError> {
+    let pool = match &state.auth {
+        Auth::Tokens(pool) => Some(pool),
+        Auth::DisabledForDevelopment => None,
+    };
+    match state.readiness.check(pool).await {
+        Ok(()) => Ok(Json(HealthReady {
+            status: "ready".into(),
+        })),
+        Err(why) => Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_ready",
+            why.message(),
+        )),
+    }
 }
 
 /// What a browser needs to sign a person in with the identity provider: an OpenID Connect
@@ -1926,7 +1989,7 @@ impl Modify for ErrorResponses {
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Apelora control plane API", description = "Inventory, audit and identity for an Apelora fabric. Inventory responses name their source (mock or Incus) and when they were observed.\n\nConventions: a list answers `items`; a paged list also answers `next` while older entries remain, which the next request passes as `after`. Something created at once answers 201 with it, something queued answers 202 with how to follow it (a job or an operation), and a change or removal with nothing to return answers 204. A removal that needs a name typed again takes it as the `confirm` query parameter. A check that changes nothing has a noun path (`…/evacuation`, `…/migration`, `…/restoration`). `Idempotency-Key` makes a request that queues work safe to repeat; other requests ignore it. An error answers `error.code` and `error.message`; each code has one status.", license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")),
-    paths(health, sign_in, sessions_auth::sign_in_password, sessions_auth::complete_setup, sessions_auth::sign_out, sessions_auth::change_password,
+    paths(health, ready, sign_in, sessions_auth::sign_in_password, sessions_auth::complete_setup, sessions_auth::sign_out, sessions_auth::change_password,
         account::my_tokens, account::create_my_token, account::rotate_my_token, account::revoke_my_token,
         account::personal_tokens, account::revoke_personal_token, account::my_sign_ins, account::end_my_sign_in,
         account::all_sign_ins, account::end_any_sign_in, settings::effective_settings, support::bundle, whoami, cluster, instances, projects, networks, preflight, audit::list, audit::export,

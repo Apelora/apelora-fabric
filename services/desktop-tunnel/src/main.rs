@@ -175,6 +175,9 @@ fn describe(text: &str) -> Option<String> {
                 "rate-limited" => "the session ended because input arrived too fast",
                 "stalled" => "the session ended because the connection stopped accepting data",
                 "client-closed" => "you ended the session",
+                "server-stopping" => {
+                    "the control plane is stopping or restarting; open a new session when it is back"
+                }
                 _ => "the session ended",
             }
             .to_owned(),

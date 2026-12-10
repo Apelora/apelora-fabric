@@ -153,7 +153,14 @@ pub async fn trace(req: Request, next: Next) -> Response {
     let code = refusal.map_or("-", |c| c.code);
     let error = refusal.map_or("-", |c| c.detail.as_deref().unwrap_or(&c.message));
     let status_code = status.as_u16();
-    span.in_scope(|| match loudness(status) {
+    // A load balancer asks for readiness every few seconds: a 503 `not_ready` is expected while
+    // the database is down or the process stops, and readiness logs that once per episode.
+    let loud = if code == "not_ready" {
+        Loudness::Debug
+    } else {
+        loudness(status)
+    };
+    span.in_scope(|| match loud {
         Loudness::Error => {
             tracing::error!(
                 status = status_code,

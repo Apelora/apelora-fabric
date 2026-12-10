@@ -32,7 +32,7 @@ flowchart LR
   subgraph SITE["Inside the installation"]
     COL["Metrics collector"]
     CP["Control plane<br/>GET /metrics on the API address"]
-    W["Worker<br/>GET /metrics and /healthz<br/>127.0.0.1:9471"]
+    W["Worker<br/>GET /metrics, /healthz and /readyz<br/>127.0.0.1:9471"]
     INC["Every Incus server<br/>GET /1.0/metrics on port 8444"]
     PG["PostgreSQL<br/>statistics views"]
     NODE["Node agent on every member<br/>OVN, SAN paths, sanlock, watchdog"]
@@ -57,7 +57,10 @@ The collector opens every connection except traces. Apelora sends traces only to
 |---|---|---|---|
 | Control plane `GET /metrics` on the API address | always on | bearer token holding **`fabric.metrics.read`** | everything in §3 except the worker's own counters |
 | Control plane separate listener `GET /metrics` | off; `APELORA_METRICS_ADDR=host:port` turns it on | **none** | the same exposition |
-| Worker `GET /metrics` and `GET /healthz` | `127.0.0.1:9471` (`APELORA_WORKER_METRICS_ADDR`; `off` turns it off) | **none** | that worker's job runner, supervisor, schedules, Incus calls and pool |
+| Worker `GET /metrics`, `GET /healthz` and `GET /readyz` | `127.0.0.1:9471` (`APELORA_WORKER_METRICS_ADDR`; `off` turns it off) | **none** | that worker's job runner, supervisor, schedules, Incus calls and pool; liveness; readiness |
+| Control plane `GET /api/v1/health` and `GET /api/v1/ready` on the API address | always on | **none** (counted by the public rate limit) | `health`: the process answers, and whether Incus does, for people. `ready`: 200 while the database answers and the process is not stopping, otherwise 503 `not_ready` |
+
+**Liveness and readiness.** A load balancer or service manager checks readiness: the control plane's `GET /api/v1/ready` and the worker's `GET /readyz`. Each answers `200 {"status":"ready"}` while the database answers a trivial query within 2 s and the process is not stopping. Otherwise it answers 503 with `{"error":{"code":"not_ready","message":…}}`, where the message is only "the database does not answer" or "… is stopping". The database is asked at most every 2 s, however often readiness is probed, and its error goes to the log once (`readiness: the database does not answer; not ready`), never to the caller. Incus is not part of readiness: every control plane reaches the same Incus, so removing one from a load balancer would not help. For liveness, use `GET /api/v1/health` and the worker's `GET /healthz`: they answer while the process runs.
 
 **The safer default is the authenticated endpoint.** It uses the API's TLS and the route gate, and its refusals are audited like any other 403. The unauthenticated listeners exist only for collectors that cannot hold a token. They bind to loopback by default. A non-loopback address is logged as a warning at start-up. Put them on a management network only.
 
@@ -189,8 +192,25 @@ Apelora also raises a small set of **built-in alerts** itself ([design](../desig
 
 - **They do not replace the rows above.** They cannot see what only the lower layers measure: instance memory, OVN, SAN paths, PostgreSQL replication, the API's error ratio. They also stop when no worker runs. Alert on those in your collector.
 - **The overlap is intended.** Some rows above and some built-in rules watch the same thing: oldest runnable job, expired leases, member status, certificate expiry, backup age, outbox age. The built-in rule exists so that an installation without a collector still hears about it. With a collector you get both, which is harmless. To route a condition through your collector only, turn the built-in rule off (Console → Alerts → Rules).
-- **Watch the watcher from outside.** When no worker evaluates, `apelora_alert_evaluation_duration_seconds` stops growing and `apelora_alerts_firing` disappears. Alert in the collector when no worker reports `apelora_alerts_firing` for 5 min.
+- **Watch the watcher from outside.** When no worker evaluates, `apelora_alert_evaluation_duration_seconds` stops growing and `apelora_alerts_firing` disappears. Alert in the collector when no worker reports `apelora_alerts_firing`: the example rule `ApeloraNoAlertEvaluator` below does.
 - **Match the drill schedule.** The restore-drill rule defaults to 35 days, for the runbook's monthly drill. The row above asks for 8 days, for weekly drills. Set the rule's threshold to your drill schedule.
+
+### Example alert rules (`infra/observe/alerts.yml`)
+
+The example collector loads these rules. They watch what the built-in alerts cannot report about themselves. Copy them into your own collector and tune the thresholds. They show on the collector's Alerts page. To send them anywhere, add an Alertmanager or your collector's equivalent; the example does not run one.
+
+| Rule | Fires when | Severity | Start with |
+|---|---|---|---|
+| `ApeloraNoAlertEvaluator` | No worker reports `apelora_alerts_firing`, or no evaluation pass succeeded in 5 min, for 2 min. No worker runs, none holds the `alert-evaluator` lease, its passes fail, or `APELORA_ALERT_EVALUATE_SECS=0`. | critical | [alerts: check that alerts are evaluated](../runbooks/alerts.md#check-that-alerts-are-evaluated) |
+| `ApeloraControlPlaneNotReady` | The control plane does not answer its scrape, or `apelora_db_up` is 0 on it, for 2 min: the condition that makes `GET /api/v1/ready` answer 503. | critical | [API outage](../runbooks/api-outage.md#find-which-part-is-down) |
+| `ApeloraDatabaseUnreachable` | Any process's `apelora_db_up` is 0 for 2 min. | critical | [API outage: PostgreSQL is down](../runbooks/api-outage.md#postgresql-is-down) |
+| `ApeloraDatabasePoolExhausted` | Every connection of a process's pool is in use for 5 min. | warning | [troubleshooting: the database](../runbooks/troubleshooting.md#the-database) |
+| `ApeloraJobFailuresRising` | Three or more attempts of one job kind failed or were refused in 15 min. | warning | [alerts: jobs are failing](../runbooks/alerts.md#jobs-are-failing) |
+| `ApeloraJobsNotClaimed` | The oldest runnable job has waited over 5 min, for 2 min. | critical | [alerts: jobs are waiting too long](../runbooks/alerts.md#jobs-are-waiting-too-long) |
+| `ApeloraJobLeasesExpired` | A running job's lease has expired, for 2 min. | warning | [alerts: running jobs lost their worker](../runbooks/alerts.md#running-jobs-lost-their-worker) |
+| `ApeloraOutboxBacklog` | The oldest undelivered outbox message has waited over 10 min, for 5 min. | warning | [troubleshooting: the outbox backlog grows](../runbooks/troubleshooting.md#the-outbox-backlog-grows) |
+
+Every metric and label a rule names exists in `crates/metrics`: `crates/metrics/tests/alert_rules.rs` checks this in CI, and checks that each rule has a severity, a summary and a runbook section that exists. `up` is the collector's own scrape result. To check the file with Prometheus's own tool (this is not run in CI): `docker run --rm -v "$PWD/infra/observe:/r:ro" --entrypoint promtool prom/prometheus:v3.5.0 check rules /r/alerts.yml`.
 
 ## 6. At every size, and without internet access
 
@@ -247,7 +267,7 @@ Evidence:
 - API tests run against a real PostgreSQL with the mock provider. They check who may scrape, the expected families after a request and a job through the real worker loop, and that no token, name, email address, id or key text appears in the output.
 - A worker test covers the listener, and a Console Playwright test runs with a stubbed API.
 - `crates/telemetry` tests the OTLP JSON for `request` and `job` spans, including that the same `request_id` shares a trace id.
-- `scripts/ci/verify-observe-examples.sh` parses the compose file and the Grafana dashboard.
+- `scripts/ci/verify-observe-examples.sh` parses the compose file and the Grafana dashboard, and checks that the collector loads the alert rules. `crates/metrics/tests/alert_rules.rs` checks the rules against the registry. On 2026-12-10 Prometheus's `promtool` (v3.5.0) accepted the rule file (8 rules) and the configuration that loads it; the rules have not fired against a live installation.
 - On 2026-10-23, on the four-member lab, `scripts/test-cluster/metrics.sh` collected Incus's `/1.0/metrics` with a `type=metrics` certificate. `core.metrics_address` was `127.0.0.1:8444` on each member, because the lab's server certificates name only loopback. Every member returned 38 families. `/1.0/instances` answered 404 on the metrics listener and 403 on the API. Metrics authentication stayed on.
 - The same day, `observe.sh` scraped Apelora's `/metrics` into the example collector while Apelora talked to the lab. Prometheus showed its targets up, `apelora_incus_up=1` on the control plane and the worker, and four members Online. Loki held labels from the JSON logs, Tempo held request traces, and the Grafana dashboard `apelora-overview` loaded. Pyroscope runs and stays empty until a profiler is added.
 

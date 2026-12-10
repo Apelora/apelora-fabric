@@ -1369,6 +1369,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("503", &["database_not_configured"]),
         ],
     ),
+    ("readiness", &[("503", &["not_ready"])]),
     (
         "register_machine",
         &[

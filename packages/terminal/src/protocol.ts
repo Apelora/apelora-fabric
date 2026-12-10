@@ -48,6 +48,7 @@ export function endedBecause(reason: string, idleSecs: number, maxSecs: number):
     case "client-closed": return "You ended the session.";
     case "stalled": return "Ended because the connection stopped accepting data.";
     case "error": return "The session could not be kept open.";
+    case "server-stopping": return "Ended because the control plane is stopping or restarting. Open a new session when it is back.";
     default: return "The session ended.";
   }
 }

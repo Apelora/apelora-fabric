@@ -148,7 +148,10 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     apelora_incus_adapter::set_image_mirrors(mirrors.clone());
-    embedded_worker(&auth, &provider)?;
+    // Set when the process is asked to stop; the embedded worker (development) stops on it.
+    // Holds the moment the stop was asked for, which every stop step's time limit counts from.
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(None::<tokio::time::Instant>);
+    let worker = embedded_worker(&auth, &provider, stop_rx.clone())?;
     let admin = apelora_incus_adapter::config::admin_provider_from_env(
         |k| std::env::var(k).ok(),
         &provider,
@@ -340,39 +343,142 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    let stopping = state.clone();
     let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
-    let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    match tls {
-        Some(acceptor) => {
-            // `tap_io` only lends the listener axum's peer-address support.
-            let tls_listener = axum::serve::ListenerExt::tap_io(
-                serve::TlsListener::new(listener, acceptor)?,
-                |_| {},
+    // SIGTERM (systemd) or Ctrl-C: not ready, sessions told to close, no new connections, and
+    // the requests in progress may finish (axum's graceful shutdown).
+    let shutdown = {
+        let stopping = stopping.clone();
+        async move {
+            let signal = stop_signal().await;
+            tracing::info!(
+                signal,
+                drain_secs = DRAIN.as_secs(),
+                "stopping: no new connections; requests in progress may finish"
             );
-            axum::serve(tls_listener, app)
-                .with_graceful_shutdown(shutdown)
-                .await?
+            let _ = stop_tx.send(Some(tokio::time::Instant::now()));
+            stopping.begin_stopping();
         }
-        None => {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown)
-                .await?
+    };
+    let served = async move {
+        match tls {
+            Some(acceptor) => {
+                // `tap_io` only lends the listener axum's peer-address support.
+                let tls_listener = axum::serve::ListenerExt::tap_io(
+                    serve::TlsListener::new(listener, acceptor)?,
+                    |_| {},
+                );
+                axum::serve(tls_listener, app)
+                    .with_graceful_shutdown(shutdown)
+                    .await
+            }
+            None => {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(shutdown)
+                    .await
+            }
+        }
+    };
+    // The drain is bounded: requests still running when it is over are cut off.
+    let mut stop = stop_rx.clone();
+    let drain_over = async move {
+        let at = match stop.wait_for(Option::is_some).await {
+            Ok(at) => *at,
+            Err(_) => std::future::pending().await,
+        };
+        if let Some(at) = at {
+            tokio::time::sleep_until(at + DRAIN).await;
+        }
+    };
+    tokio::select! {
+        served = served => served?,
+        () = drain_over => tracing::warn!(
+            drain_secs = DRAIN.as_secs(),
+            "stopping: requests still running after the drain time are cut off"
+        ),
+    }
+    // Every later step ends by the stop budget, counted from the signal.
+    let stopped_at = (*stop_rx.borrow()).unwrap_or_else(tokio::time::Instant::now);
+    let budget_left =
+        (stopped_at + STOP_BUDGET).saturating_duration_since(tokio::time::Instant::now());
+    let left = stopping
+        .sessions_closed(SESSIONS_CLOSE.min(budget_left))
+        .await;
+    if left > 0 {
+        tracing::warn!(
+            sessions = left,
+            "stopping: sessions that did not close in time are cut off"
+        );
+    }
+    if let Some(worker) = worker {
+        // It began to stop at the signal, with its own drain for a running job.
+        match tokio::time::timeout_at(stopped_at + STOP_BUDGET, worker).await {
+            Ok(_) => tracing::info!("stopping: the embedded worker stopped"),
+            Err(_) => tracing::warn!(
+                budget_secs = STOP_BUDGET.as_secs(),
+                "stopping: the embedded worker did not stop in time; its job is taken over when its lease expires"
+            ),
         }
     }
+    tracing::info!("control plane stopped");
     Ok(())
+}
+
+/// How long requests in progress may run after a stop signal.
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long sessions told to close may take, after the requests, to send their reason and audit
+/// the close (they were told at the signal, so this is rarely waited for).
+const SESSIONS_CLOSE: std::time::Duration = std::time::Duration::from_secs(3);
+/// Everything is over this long after the signal: the embedded worker (development), which
+/// stops in parallel with its own drain, is waited for until then. It stays within
+/// `TimeoutStopSec=30` of the example unit (`infra/systemd/apelora-control-plane.service`), after
+/// which systemd kills the process.
+const STOP_BUDGET: std::time::Duration = std::time::Duration::from_secs(27);
+
+/// Resolves when the process is asked to stop: SIGTERM (how systemd and container runtimes stop
+/// a service) or SIGINT (Ctrl-C). Returns the signal's name for the log.
+async fn stop_signal() -> &'static str {
+    // A signal that cannot be watched must not look like one that arrived.
+    let interrupt = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::warn!(error = %e, "Ctrl-C cannot be watched");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => tokio::select! {
+                _ = term.recv() => "SIGTERM",
+                () = interrupt => "SIGINT",
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "SIGTERM cannot be watched; only Ctrl-C stops the control plane gracefully");
+                interrupt.await;
+                "SIGINT"
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        interrupt.await;
+        "SIGINT"
+    }
 }
 
 /// Development only (`APELORA_MOCK_WORKER=1`, built with `--features dev-worker`): runs the
 /// deployment worker in this process on the same mock cluster, so instances and volumes the
 /// worker creates are the ones the API lists. A worker against Incus is always its own process.
+/// It stops when `stop` holds the stop signal's time (or its sender is gone), through the
+/// worker's own shutdown; the returned task ends when it has.
 fn embedded_worker(
     auth: &api::Auth,
     provider: &apelora_incus_adapter::Provider,
-) -> Result<(), Box<dyn std::error::Error>> {
+    stop: tokio::sync::watch::Receiver<Option<tokio::time::Instant>>,
+) -> Result<Option<tokio::task::JoinHandle<()>>, Box<dyn std::error::Error>> {
     if std::env::var("APELORA_MOCK_WORKER").ok().as_deref() != Some("1") {
-        return Ok(());
+        return Ok(None);
     }
     #[cfg(feature = "dev-worker")]
     {
@@ -386,19 +492,20 @@ fn embedded_worker(
         let worker = std::env::var("APELORA_WORKER_ID")
             .unwrap_or_else(|_| format!("embedded-worker-{}", std::process::id()));
         tracing::warn!(%worker, "a deployment worker runs inside the control plane on the mock cluster (development only)");
-        tokio::spawn(async move {
-            if let Err(e) =
-                apelora_deployment_worker::serve(pool, provider, worker, std::future::pending())
-                    .await
+        let mut stop = stop;
+        let stopped = async move {
+            let _ = stop.wait_for(Option::is_some).await;
+        };
+        Ok(Some(tokio::spawn(async move {
+            if let Err(e) = apelora_deployment_worker::serve(pool, provider, worker, stopped).await
             {
                 tracing::error!(error = %e, "the embedded worker stopped");
             }
-        });
-        Ok(())
+        })))
     }
     #[cfg(not(feature = "dev-worker"))]
     {
-        let _ = (auth, provider);
+        let _ = (auth, provider, stop);
         Err("APELORA_MOCK_WORKER needs a control plane built with --features dev-worker".into())
     }
 }

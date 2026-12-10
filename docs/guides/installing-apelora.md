@@ -454,6 +454,15 @@ printf '[Service]\nInaccessiblePaths=/etc/apelora/admin.key\n' >/etc/systemd/sys
 
 If `systemctl is-active` says `activating` or `failed`, read `journalctl -u apelora-control-plane -n 20`, and see [if something goes wrong](#if-something-goes-wrong).
 
+Releases after `v0.1.0-alpha.13` also answer readiness, for a load balancer or a service manager:
+
+```sh
+curl -fsS http://127.0.0.1:8080/api/v1/ready; echo
+curl -fsS http://127.0.0.1:9471/readyz; echo
+```
+
+Good: `{"status":"ready"}` twice. Each answers `503` with `"code":"not_ready"` while its database does not answer or while it is stopping. `/api/v1/health` answers whenever the control plane runs: use it to see that the process is alive, and `/api/v1/ready` to decide whether to send it requests. On `v0.1.0-alpha.13` and earlier both readiness addresses answer `404`.
+
 You can run several workers at once (on this host or others): they share the job queue safely. On another host, a worker needs `apelora.env`, the deploy identity, `cluster.crt`, and `db-ca.crt` if PostgreSQL uses TLS. Never copy `control-plane.env` or the admin key to it.
 
 ## 7. Serve the Studio and the Console
@@ -713,7 +722,7 @@ Do this once. The bundle route needs it.
    systemctl stop apelora-control-plane
    ```
 
-   Running instances are not affected.
+   Running instances are not affected. From the first release after `v0.1.0-alpha.13`, the control plane stops cleanly on `systemctl stop`: it stops taking connections, ends open terminal sessions with the reason "the control plane is stopping", and gives requests in progress up to 20 seconds, within the unit's 30-second stop timeout.
 8. **Install the bundle under `PREFIX`:**
 
    ```sh

@@ -1014,6 +1014,42 @@ async fn sessions_end_when_idle_when_too_long_when_terminated_and_when_access_is
     );
 }
 
+/// SIGTERM: a running session is told why it ends (`server-stopping`) and its close is audited
+/// before the process exits; a ticket issued before the stop no longer opens a session.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_stopping_control_plane_closes_running_sessions_and_starts_no_new_one(pool: Pool) {
+    let r = rig(pool).await;
+    let state = r.l.state.clone().with_console(ConsoleSettings {
+        idle: Duration::from_secs(20),
+        max: Duration::from_secs(20),
+        max_per_user: 10,
+        ..ConsoleSettings::default()
+    });
+    let addr = serve(state.clone()).await;
+    let mut ws = connect_ws(addr, &protocols(&r.ticket(WEB).await), None)
+        .await
+        .unwrap();
+    read_until(&mut ws, "$ ").await;
+    let unused = r.ticket(WEB).await;
+    state.begin_stopping();
+    assert_eq!(closed_reason(&mut ws).await, "server-stopping");
+    assert_eq!(state.sessions_closed(Duration::from_secs(5)).await, 0);
+    let refused = connect_ws(addr, &protocols(&unused), None)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(&refused), Some(503));
+    let mut reasons = Vec::new();
+    for _ in 0..40 {
+        reasons = r.audit("session.close").await;
+        if !reasons.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(reasons.len(), 1);
+    assert_eq!(reasons[0]["reason"], json!("server-stopping"));
+}
+
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn a_person_cannot_hold_more_sessions_than_allowed_and_the_feature_can_be_switched_off(
     pool: Pool,

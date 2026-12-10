@@ -4,6 +4,10 @@
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+# Example alert rules (alerts.yml). They show on the collector's Alerts page; sending them on
+# needs an Alertmanager, which this example does not run.
+rule_files:
+  - /etc/prometheus/alerts.yml
 scrape_configs:
   - job_name: apelora-control-plane
     metrics_path: /metrics

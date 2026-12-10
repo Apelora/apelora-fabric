@@ -463,7 +463,8 @@ api /api/v1/alerts | jq '{counts, firing: [.alerts[] | {rule, severity, summary}
 
 | Request | What it answers |
 |---|---|
-| `GET /api/v1/health` | Whether the control plane runs and reaches Incus. It needs no token: use it for a load balancer's check |
+| `GET /api/v1/health` | Whether the control plane runs and reaches Incus. It needs no token. It answers while the process runs, so it is a liveness check |
+| `GET /api/v1/ready` | Whether this control plane should be sent requests: `200 {"status":"ready"}` while its database answers and it is not stopping, otherwise `503` with `not_ready`. It needs no token: use it for a load balancer's check. Releases after `v0.1.0-alpha.13` |
 | `GET /api/v1/health/components` | The Console's Health page ([the Health page](../runbooks/health-page.md)) |
 | `GET /metrics` | Metrics for a monitoring system. Scrape it with an identity that holds the *Metrics Reader* role ([monitoring](../architecture/MONITORING.md)) |
 

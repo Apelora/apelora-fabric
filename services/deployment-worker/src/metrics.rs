@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The worker's metrics listener: `GET /metrics` (text exposition format, OpenMetrics on
-//! request) and `GET /healthz` (the process is alive), and nothing else. It binds to
+//! request), `GET /healthz` (the process is alive) and `GET /readyz` (the database answers and
+//! the worker is not stopping), and nothing else. It binds to
 //! `127.0.0.1:9471` unless `APELORA_WORKER_METRICS_ADDR` says otherwise (`off` turns it off).
 //! It has no authentication, so it belongs on loopback or a management network; see
 //! `docs/architecture/MONITORING.md`.
@@ -10,6 +11,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use apelora_metrics as m;
@@ -36,10 +38,23 @@ pub fn listen_addr(get: impl Fn(&str) -> Option<String>) -> Result<Option<Socket
         .map_err(|e| format!("APELORA_WORKER_METRICS_ADDR={v:?}: {e}"))
 }
 
+/// Set once the worker has been asked to stop ([`begin_stopping`]): `/readyz` answers 503 from
+/// then on. One worker runs per process.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+
+/// The worker was asked to stop: `/readyz` is not ready any more.
+pub fn begin_stopping() {
+    STOPPING.store(true, Ordering::Release);
+}
+
 #[derive(Clone)]
 struct Listener {
     pool: Option<Pool>,
     sampled: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    /// The database is asked at most every 2 s, however often `/readyz` is.
+    database: Arc<apelora_persistence::monitoring::DatabaseProbe>,
+    unreachable: Arc<apelora_telemetry::Episode>,
+    stopping: &'static AtomicBool,
 }
 
 async fn sample_pool(l: &Listener) {
@@ -85,14 +100,67 @@ async fn metrics(State(l): State<Listener>, headers: HeaderMap) -> Response {
         .into_response()
 }
 
+/// `/readyz`: 200 `{"status":"ready"}`, or 503 with the error body the API uses
+/// (`not_ready`) and a short reason. The database's error goes to the log once per episode.
+async fn ready(State(l): State<Listener>) -> Response {
+    let json = |status: StatusCode, body: serde_json::Value| {
+        (
+            status,
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            body.to_string(),
+        )
+            .into_response()
+    };
+    let not_ready = |message: &str| {
+        json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({ "error": { "code": "not_ready", "message": message } }),
+        )
+    };
+    if l.stopping.load(Ordering::Acquire) {
+        return not_ready("the worker is stopping");
+    }
+    let Some(pool) = &l.pool else {
+        return not_ready("the worker has no database");
+    };
+    match l.database.check(pool).await {
+        Ok(()) => {
+            if l.unreachable.ends() {
+                tracing::info!("readiness: the database answers again; ready");
+            }
+            json(StatusCode::OK, serde_json::json!({ "status": "ready" }))
+        }
+        Err(e) => {
+            if l.unreachable.begins() {
+                tracing::warn!(error = %e, "readiness: the database does not answer; not ready");
+            } else {
+                tracing::debug!(error = %e, "readiness: the database still does not answer");
+            }
+            not_ready("the database does not answer")
+        }
+    }
+}
+
 /// The listener's routes. `pool` is sampled for the pool families when given.
 pub fn router(pool: Option<Pool>) -> Router {
+    router_with(pool, &STOPPING)
+}
+
+/// [`router`] with its own stop flag (tests).
+fn router_with(pool: Option<Pool>, stopping: &'static AtomicBool) -> Router {
     Router::new()
         .route("/metrics", get(metrics))
         .route("/healthz", get(|| async { "ok\n" }))
+        .route("/readyz", get(ready))
         .with_state(Listener {
             pool,
             sampled: Arc::default(),
+            database: Arc::default(),
+            unreachable: Arc::default(),
+            stopping,
         })
 }
 
@@ -194,5 +262,46 @@ mod tests {
         let (status, body) = get_text(addr, "/healthz").await;
         assert_eq!((status, body.ends_with("ok\n")), (200, true));
         assert_eq!(get_text(addr, "/api/v1/jobs").await.0, 404);
+    }
+
+    async fn listen(router: Router) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        addr
+    }
+
+    /// `/readyz`: ready while the database answers and the worker is not stopping; otherwise 503
+    /// with a short reason and no error text, while `/healthz` keeps saying the process is alive.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn readiness_needs_the_database_and_ends_when_the_worker_stops(pool: Pool) {
+        let stopping: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        let addr = listen(router_with(Some(pool.clone()), stopping)).await;
+        let (status, body) = get_text(addr, "/readyz").await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.ends_with(r#"{"status":"ready"}"#), "{body}");
+        assert!(body.contains("application/json"), "{body}");
+        stopping.store(true, Ordering::Release);
+        let (status, body) = get_text(addr, "/readyz").await;
+        assert_eq!(status, 503);
+        assert!(
+            body.ends_with(r#"{"error":{"code":"not_ready","message":"the worker is stopping"}}"#),
+            "{body}"
+        );
+        assert_eq!(get_text(addr, "/healthz").await.0, 200);
+
+        let fresh: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        pool.close().await;
+        let addr = listen(router_with(Some(pool), fresh)).await;
+        let (status, body) = get_text(addr, "/readyz").await;
+        assert_eq!(status, 503);
+        assert!(
+            body.ends_with(
+                r#"{"error":{"code":"not_ready","message":"the database does not answer"}}"#
+            ),
+            "{body}"
+        );
     }
 }

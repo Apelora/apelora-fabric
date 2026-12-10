@@ -264,6 +264,8 @@ pub async fn serve(
     tokio::select! {
         () = &mut jobs => {}
         () = shutdown => {
+            // Readiness (`/readyz`) turns 503 as soon as the worker is asked to stop.
+            crate::metrics::begin_stopping();
             stop_jobs.send_replace(true);
             tracing::info!(drain_secs = DRAIN.as_secs(), "worker stopping: no new jobs are claimed; a running job gets the drain time to finish");
             let tasks = [supervisor, Some(storage), relay, alerts, retention];
@@ -872,6 +874,33 @@ mod tests {
             err.unwrap_or_default()
                 .contains("no handler for job kind 'deploy-v99'")
         );
+    }
+
+    /// The stop request reaches readiness: `/readyz` of the process's listener answers 503 from
+    /// the moment the worker is asked to stop.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn asking_the_worker_to_stop_makes_it_not_ready(pool: Pool) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(crate::metrics::serve(listener, Some(pool.clone())));
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            serve(pool, mock(), "stop-test".into(), async {}),
+        )
+        .await
+        .expect("stops in time")
+        .expect("serve");
+        let mut s = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        s.write_all(b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("write");
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.expect("read");
+        assert!(out.starts_with("HTTP/1.1 503"), "{out}");
+        assert!(out.contains("the worker is stopping"), "{out}");
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

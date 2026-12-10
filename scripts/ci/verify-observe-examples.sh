@@ -32,7 +32,8 @@ print("observe compose loopback: ok")
 prom = (root / "infra/observe/prometheus.yml").read_text(encoding="utf-8")
 assert "host.docker.internal:9470" in prom
 assert "host.docker.internal:9471" in prom
-print("observe prometheus scrape: ok")
+assert "/etc/prometheus/alerts.yml" in prom and "./alerts.yml:/etc/prometheus/alerts.yml:ro" in compose
+print("observe prometheus scrape and alert rules: ok")
 
 ds = (root / "infra/observe/grafana/provisioning/datasources/datasources.yml").read_text(encoding="utf-8")
 for name in ("Prometheus", "Loki", "Tempo", "Pyroscope"):

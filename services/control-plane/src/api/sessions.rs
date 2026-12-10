@@ -229,6 +229,8 @@ struct Inner {
     tickets: HashMap<[u8; 32], Ticket>,
     running: HashMap<Uuid, Running>,
     issued: HashMap<String, VecDeque<Instant>>,
+    /// The control plane is stopping: no ticket starts a session any more.
+    closing: bool,
 }
 
 #[derive(Default)]
@@ -317,7 +319,7 @@ impl Sessions {
     ) -> Option<(Ticket, oneshot::Receiver<&'static str>)> {
         let mut g = self.lock();
         let t = g.tickets.remove(hash)?;
-        if t.expires <= Instant::now() {
+        if g.closing || t.expires <= Instant::now() {
             return None;
         }
         let (tx, rx) = oneshot::channel();
@@ -351,6 +353,30 @@ impl Sessions {
 
     fn finish(&self, id: Uuid) {
         self.lock().running.remove(&id);
+    }
+
+    /// The control plane is stopping: tells every running session to close with `reason`, and
+    /// refuses to start any other. Returns how many were told.
+    pub(super) fn close_all(&self, reason: &'static str) -> usize {
+        let mut g = self.lock();
+        g.closing = true;
+        g.tickets.clear();
+        g.running
+            .values_mut()
+            .filter_map(|r| r.stop.take())
+            .map(|stop| stop.send(reason).is_ok())
+            .filter(|told| *told)
+            .count()
+    }
+
+    /// True once [`Sessions::close_all`] has run.
+    fn closing(&self) -> bool {
+        self.lock().closing
+    }
+
+    /// Sessions running now (their slot is released when their task ends).
+    pub(super) fn running(&self) -> usize {
+        self.lock().running.len()
     }
 }
 
@@ -1001,6 +1027,13 @@ pub(super) async fn connect(
             StatusCode::FORBIDDEN,
             "origin_not_allowed",
             "this page may not open sessions on this control plane",
+        );
+    }
+    if state.sessions.closing() {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_ready",
+            "the control plane is stopping; open the session again in a moment",
         );
     }
     let Some(raw) = ticket_from(&headers) else {

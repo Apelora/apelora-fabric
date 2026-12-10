@@ -101,6 +101,73 @@ impl HealthCache {
     }
 }
 
+/// Why the control plane should not be sent requests now. The words are all a public caller
+/// sees; the database's error goes to the log, once per episode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotReady {
+    /// SIGTERM or Ctrl-C: the process is draining and will exit.
+    Stopping,
+    /// The database did not answer a trivial query within 2 s.
+    Database,
+}
+
+impl NotReady {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Stopping => "the control plane is stopping",
+            Self::Database => "the database does not answer",
+        }
+    }
+}
+
+/// The answer of the public `GET /api/v1/ready`, for load balancers and service managers:
+/// ready while the database answers (asked at most every 2 s, see
+/// [`apelora_persistence::monitoring::DatabaseProbe`]) and the process is not stopping. Incus is
+/// not part of it: every control plane reaches the same Incus, so taking one out of a load
+/// balancer for it would help nobody.
+#[derive(Debug, Default)]
+pub struct Readiness {
+    stopping: std::sync::atomic::AtomicBool,
+    database: apelora_persistence::monitoring::DatabaseProbe,
+    unreachable: apelora_telemetry::Episode,
+}
+
+impl Readiness {
+    /// From now on the control plane is not ready (it is draining before it exits).
+    pub fn stop(&self) {
+        self.stopping
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.stopping.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Ready, or why not. `pool` is `None` in development without a database.
+    pub async fn check(&self, pool: Option<&apelora_persistence::Pool>) -> Result<(), NotReady> {
+        if self.stopping() {
+            return Err(NotReady::Stopping);
+        }
+        let Some(pool) = pool else { return Ok(()) };
+        match self.database.check(pool).await {
+            Ok(()) => {
+                if self.unreachable.ends() {
+                    tracing::info!("readiness: the database answers again; ready");
+                }
+                Ok(())
+            }
+            Err(e) => {
+                if self.unreachable.begins() {
+                    tracing::warn!(error = %e, "readiness: the database does not answer; not ready");
+                } else {
+                    tracing::debug!(error = %e, "readiness: the database still does not answer");
+                }
+                Err(NotReady::Database)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

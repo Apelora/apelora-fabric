@@ -21,6 +21,15 @@ Running applications are not affected. Incus runs the instances, and Apelora is 
 
 The Studio and the Fabric Console show the error. They never fill in data they could not read.
 
+From a shell on the host, readiness says the same in one request each (releases after `v0.1.0-alpha.13`):
+
+```sh
+curl -s http://127.0.0.1:8080/api/v1/ready; echo   # the control plane
+curl -s http://127.0.0.1:9471/readyz; echo         # the worker
+```
+
+`{"status":"ready"}` means that part answers and reaches PostgreSQL. `"the database does not answer"` from both points at PostgreSQL. No answer at all means that process is not running. The example collector's rule `ApeloraControlPlaneNotReady` fires on the same condition ([monitoring](../architecture/MONITORING.md#example-alert-rules-infraobservealertsyml)).
+
 ## The control plane is down
 
 While it is down, nothing new can be deployed.

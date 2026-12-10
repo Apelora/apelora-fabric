@@ -10,7 +10,7 @@
 //! once that member is fenced (ADR 0013): `APELORA_FENCE_PROBE` (`off` or `ssh`) with
 //! `APELORA_FENCE_PROBE_KEY`, `APELORA_FENCE_PROBE_KNOWN_HOSTS`, `APELORA_FENCE_PROBE_USER`,
 //! `APELORA_FENCE_PROBE_TARGETS` and `APELORA_FENCE_LOCKSPACE` (see `fencing`).
-//! Metrics and a liveness probe are served on `APELORA_WORKER_METRICS_ADDR` (default
+//! Metrics, liveness and readiness probes are served on `APELORA_WORKER_METRICS_ADDR` (default
 //! `127.0.0.1:9471`, `off` turns it off; no authentication, so loopback or a management network).
 //! Alerts are evaluated every `APELORA_ALERT_EVALUATE_SECS` (default 30; 0 turns it off) by the
 //! worker holding the `alert-evaluator` lease; webhook secrets are read from the
@@ -132,7 +132,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tracing::warn!(%at, "worker metrics are served without authentication on a non-loopback address; keep it on a management network");
             }
             let l = tokio::net::TcpListener::bind(at).await?;
-            tracing::info!(%at, "worker metrics listener (GET /metrics, GET /healthz)");
+            tracing::info!(%at, "worker metrics listener (GET /metrics, GET /healthz, GET /readyz)");
             Some(tokio::spawn(apelora_deployment_worker::metrics::serve(
                 l,
                 Some(pool.clone()),

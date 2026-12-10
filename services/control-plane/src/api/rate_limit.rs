@@ -227,6 +227,7 @@ pub(super) fn bucket_key(ip: IpAddr) -> IpAddr {
 /// this with the OpenAPI document's routes that need no authentication).
 pub const PUBLIC_PATHS: &[&str] = &[
     "/api/v1/health",
+    "/api/v1/ready",
     "/api/v1/sign-in",
     "/api/v1/openapi.json",
     super::sessions::CONNECT_PATH,

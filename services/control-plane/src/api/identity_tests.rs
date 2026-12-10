@@ -476,6 +476,7 @@ async fn every_route_has_an_access_rule_so_a_new_route_is_denied_until_someone_d
         if matches!(
             path.as_str(),
             "/api/v1/health"
+                | "/api/v1/ready"
                 | "/api/v1/openapi.json"
                 | "/api/v1/sign-in"
                 | "/api/v1/sign-in/password"

@@ -3,6 +3,8 @@
 //! state and a few aggregate queries over the job queue and backups. They run when a collector
 //! scrapes, at most every 15 seconds per process, never per API request.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{Pool, Result};
@@ -35,6 +37,82 @@ pub async fn pool_sample(pool: &Pool, limit: Duration) -> PoolSample {
         idle,
         max,
         acquire_secs,
+    }
+}
+
+/// Whether the database answers a trivial query within `limit`. The error is for the server's
+/// log, never for an unauthenticated caller.
+pub async fn ping(pool: &Pool, limit: Duration) -> std::result::Result<(), String> {
+    match tokio::time::timeout(limit, sqlx::query("SELECT 1").execute(pool)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!(
+            "no answer within {} ms (or no free connection in the pool)",
+            limit.as_millis()
+        )),
+    }
+}
+
+/// [`ping`] for readiness checks: the database is asked at most once per `every`, however often
+/// load balancers or service managers ask, so an unauthenticated probe cannot become load on
+/// the database. While one probe runs, other callers get the previous answer.
+#[derive(Debug)]
+pub struct DatabaseProbe {
+    every: Duration,
+    limit: Duration,
+    last: Mutex<Option<(Instant, std::result::Result<(), String>)>>,
+    probing: AtomicBool,
+}
+
+/// Readiness asks the database at most every 2 s, and waits at most 2 s for it.
+impl Default for DatabaseProbe {
+    fn default() -> Self {
+        Self::new(Duration::from_secs(2), Duration::from_secs(2))
+    }
+}
+
+/// Clears the probing flag however the probe ends (a caller that went away drops it mid-way).
+struct Probing<'a>(&'a AtomicBool);
+
+impl Drop for Probing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl DatabaseProbe {
+    pub fn new(every: Duration, limit: Duration) -> Self {
+        Self {
+            every,
+            limit,
+            last: Mutex::new(None),
+            probing: AtomicBool::new(false),
+        }
+    }
+
+    fn cached(&self) -> Option<(Instant, std::result::Result<(), String>)> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// `Ok` when the database answered the last probe, made now if that one is older than the
+    /// interval.
+    pub async fn check(&self, pool: &Pool) -> std::result::Result<(), String> {
+        let previous = self.cached();
+        if let Some((at, answer)) = &previous
+            && at.elapsed() < self.every
+        {
+            return answer.clone();
+        }
+        if self.probing.swap(true, Ordering::AcqRel)
+            && let Some((_, answer)) = previous
+        {
+            return answer;
+        }
+        let _probing = Probing(&self.probing);
+        let answer = ping(pool, self.limit).await;
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now(), answer.clone()));
+        answer
     }
 }
 
@@ -111,5 +189,21 @@ mod tests {
         let sample = pool_sample(&pool, Duration::from_secs(2)).await;
         assert!(sample.acquire_secs.is_some());
         assert!(sample.max >= 1 && sample.in_use + sample.idle <= sample.max);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn the_readiness_probe_asks_the_database_at_most_once_per_interval(pool: Pool) {
+        assert_eq!(ping(&pool, Duration::from_secs(2)).await, Ok(()));
+        let cached = DatabaseProbe::new(Duration::from_secs(60), Duration::from_secs(2));
+        assert_eq!(cached.check(&pool).await, Ok(()));
+        let every_time = DatabaseProbe::new(Duration::ZERO, Duration::from_secs(2));
+        assert_eq!(every_time.check(&pool).await, Ok(()));
+        pool.close().await;
+        // The answer is reused within the interval, so probes cannot load the database...
+        assert_eq!(cached.check(&pool).await, Ok(()));
+        // ...and a database that stopped answering is seen at the next probe after it.
+        let down = every_time.check(&pool).await;
+        assert!(down.is_err(), "{down:?}");
+        assert!(ping(&pool, Duration::from_secs(2)).await.is_err());
     }
 }

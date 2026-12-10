@@ -19491,6 +19491,50 @@
         }
       }
     },
+    "/api/v1/ready": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Public readiness for load balancers and service managers: 200 while the database answers a\ntrivial query within 2 s (asked at most every 2 s, whatever the request rate) and the process\nis not stopping; otherwise 503 `not_ready` with a short reason. Incus is not part of it, and\nthe database's error is logged, never answered. `GET /api/v1/health` stays the answer for\npeople (and a liveness check: it answers while the process runs).",
+        "operationId": "readiness",
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReady"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `not_ready`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/sectors": {
       "get": {
         "tags": [
@@ -26447,6 +26491,19 @@
             "type": "integer",
             "format": "int64",
             "description": "Ready to run, waiting for a worker."
+          }
+        }
+      },
+      "HealthReady": {
+        "type": "object",
+        "description": "The readiness answer: this control plane can take requests.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Always `ready`; a control plane that is not ready answers 503 with `not_ready`."
           }
         }
       },

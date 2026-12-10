@@ -248,6 +248,7 @@ describe("api client", () => {
       "GET /api/v1/preflight",
       "GET /api/v1/projects",
       "GET /api/v1/provisioners/maas/machines",
+      "GET /api/v1/ready",
       "GET /api/v1/sectors",
       "GET /api/v1/sessions",
       "GET /api/v1/settings",

@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Example alert rules for the example collector (prometheus.yml loads this file).
+# Apelora's built-in alerts (docs/design/alerts.md) run inside the worker; these rules watch from
+# outside what those cannot report themselves: no worker evaluating alerts, a control plane that
+# is down or not ready, and the queues behind both. Thresholds are starting points: tune them to
+# the installation. Every metric named here exists in crates/metrics (a test checks it:
+# crates/metrics/tests/alert_rules.rs); `up` is the collector's own scrape result.
+# Runbooks: docs/architecture/MONITORING.md ("Example alert rules") and the pages it links.
+groups:
+  - name: apelora
+    rules:
+      - alert: ApeloraNoAlertEvaluator
+        # Only the worker holding the alert-evaluator lease reports apelora_alerts_firing; none
+        # does when no worker runs, none holds the lease, or evaluation is turned off.
+        expr: absent(apelora_alerts_firing) or sum(increase(apelora_alert_evaluation_duration_seconds_count{result="ok"}[5m])) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: No worker is evaluating Apelora's built-in alerts
+          description: No worker holds the alert-evaluator lease, or its passes fail. Built-in alerts are neither raised nor resolved, and no notification is sent.
+          runbook: docs/runbooks/alerts.md#check-that-alerts-are-evaluated
+
+      - alert: ApeloraControlPlaneNotReady
+        # The control plane does not answer its scrape, or cannot reach its database: the same
+        # condition that makes GET /api/v1/ready answer 503.
+        expr: up{job="apelora-control-plane"} == 0 or apelora_db_up{job="apelora-control-plane"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: A control plane is down or cannot reach its database
+          description: The control plane on {{ $labels.instance }} did not answer the collector, or could not get a database connection within 2 seconds.
+          runbook: docs/runbooks/api-outage.md#find-which-part-is-down
+
+      - alert: ApeloraDatabaseUnreachable
+        expr: apelora_db_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: An Apelora process cannot reach PostgreSQL
+          description: The {{ $labels.job }} process on {{ $labels.instance }} could not get a database connection within 2 seconds for 2 minutes.
+          runbook: docs/runbooks/api-outage.md#postgresql-is-down
+
+      - alert: ApeloraDatabasePoolExhausted
+        # Every connection of the process's pool is in use: requests and jobs wait for one.
+        expr: apelora_db_pool_connections{state="in_use"} >= ignoring(state) apelora_db_pool_connections{state="max"}
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: An Apelora process has used every database connection of its pool
+          description: The {{ $labels.job }} process on {{ $labels.instance }} has had all its database connections in use for 5 minutes.
+          runbook: docs/runbooks/troubleshooting.md#the-database
+
+      - alert: ApeloraJobFailuresRising
+        expr: sum by (kind) (increase(apelora_worker_job_attempts_total{outcome=~"failed|rejected"}[15m])) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: Jobs of one kind keep failing
+          description: '{{ $value }} attempts of {{ $labels.kind }} jobs failed or were refused in the last 15 minutes.'
+          runbook: docs/runbooks/alerts.md#jobs-are-failing
+
+      - alert: ApeloraJobsNotClaimed
+        # The control plane reads the queue from the database; with several, take the largest.
+        expr: max(apelora_jobs_oldest_runnable_age_seconds) > 300
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Queued jobs are not being picked up
+          description: The oldest job that could run has waited more than 5 minutes for a worker.
+          runbook: docs/runbooks/alerts.md#jobs-are-waiting-too-long
+
+      - alert: ApeloraJobLeasesExpired
+        expr: max(apelora_jobs_expired_leases) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Running jobs lost their worker
+          description: '{{ $value }} running jobs have an expired lease: their worker stopped without handing them back.'
+          runbook: docs/runbooks/alerts.md#running-jobs-lost-their-worker
+
+      - alert: ApeloraOutboxBacklog
+        # Reported only by the worker holding the outbox-relay lease.
+        expr: max(apelora_outbox_oldest_pending_age_seconds) > 600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Outbox messages are not being delivered
+          description: The oldest undelivered outbox message (audit events, alert notifications) has waited more than 10 minutes.
+          runbook: docs/runbooks/troubleshooting.md#the-outbox-backlog-grows
