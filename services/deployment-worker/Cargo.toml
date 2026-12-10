@@ -40,6 +40,7 @@ tracing = "0.1.44"
 uuid = "1.26.1"
 
 [dev-dependencies]
+apelora-telemetry = { version = "0.0.0", path = "../../crates/telemetry", features = ["test-util"] }
 # An unreachable Incus for the alert evaluator's tests (as the control plane's tests use it).
 apelora-incus-adapter = { path = "../../crates/incus-adapter", features = ["test-util"] }
 # A local HTTPS receiver for the webhook tests (the versions the control plane's tests use).

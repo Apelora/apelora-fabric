@@ -196,6 +196,11 @@ pub static HTTP_RATE_LIMITED: Counter = Counter::new(
     "API requests refused with 429 (a rate or quota limit), by route template.",
     &["route"],
 );
+pub static TLS_CONNECTIONS_DROPPED: Counter = Counter::new(
+    "apelora_tls_connections_dropped",
+    "Connections to the API's own TLS listener closed before a request, by outcome (too_many_handshakes, failed, timed_out).",
+    &["outcome"],
+);
 pub static AUTH_ATTEMPTS: Counter = Counter::new(
     "apelora_auth_attempts",
     "Credentials checked, by method (oidc, personal_token, service, api_token, none, development, unrecognised) and result (ok, refused, error).",
@@ -438,6 +443,7 @@ pub static FAMILIES: &[&dyn Family] = &[
     &HTTP_DURATION,
     &HTTP_IN_FLIGHT,
     &HTTP_RATE_LIMITED,
+    &TLS_CONNECTIONS_DROPPED,
     &AUTH_ATTEMPTS,
     &AUTHZ_DENIALS,
     &STORE_ERRORS,

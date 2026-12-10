@@ -16,16 +16,19 @@ loki.process "json" {
   stage.json {
     expressions = {
       level      = "level",
+      program    = "service",
       target     = "target",
-      request_id = "request_id",
-      job        = "job",
+      request_id = "span.request_id",
+      job        = "span.job",
       msg        = "fields.message",
     }
   }
+  // Labels only from small fixed sets; request ids and job ids stay in the line.
   stage.labels {
     values = {
-      level  = "level",
-      target = "target",
+      level   = "level",
+      program = "program",
+      target  = "target",
     }
   }
   forward_to = [loki.write.local.receiver]

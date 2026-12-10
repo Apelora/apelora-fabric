@@ -18,6 +18,10 @@ tokio = { version = "1.54.1", features = ["sync"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 
+[features]
+# Tests of other crates: `capture`, the log lines written on the test's thread, as JSON.
+test-util = []
+
 [lints]
 workspace = true
 
