@@ -170,6 +170,28 @@ scripts/test-cluster/site-b.sh down --apply    # stop the VM (kept); add --delet
 - Then, with the control plane and a worker both started with the lab's and site-b's `env`, register it (Servers → Sectors, or `POST /api/v1/sectors` with the URL and the credentials name `SITE_B`), admit `apelora` (*Projects…*, or `PATCH /api/v1/sectors/{name}`), and choose the sector in the Studio's deploy dialog (or send `sector` in the plan and deploy requests).
 - A worker started only for this needs no supervisor or alerts: `APELORA_SUPERVISE_SECS=0 APELORA_ALERT_EVALUATE_SECS=0`, with its own database and metrics address, so it never acts on the lab's other deployments.
 
+### Network card layouts
+
+`nic-layouts.sh` tries the two layouts of [servers and network](../guides/servers-and-network.md#make-the-uplink) on a two-member Incus cluster of its own, in two Lima VMs, `apelora-nic-1` and `apelora-nic-2` (4 CPUs, 4 GiB, 30 GiB each, from `incus-vm.yaml`). It never touches the test cluster, the SAN, site-b or the MAAS VM. Without `--apply` it only prints what it would do:
+
+```sh
+scripts/test-cluster/nic-layouts.sh networks --apply   # once: two Lima networks for the cards
+scripts/test-cluster/nic-layouts.sh up --apply         # the VMs with ONE card each; Incus and OVN packages
+scripts/test-cluster/nic-layouts.sh single --apply     # one card: br0 carries the address and is the uplink's parent
+scripts/test-cluster/nic-layouts.sh check --apply      # application network, service address, from the uplink network
+scripts/test-cluster/nic-layouts.sh restart --apply    # both VMs off and on: the layout must come back by itself
+scripts/test-cluster/nic-layouts.sh two --uplink physical --apply   # two cards: card two is the parent
+scripts/test-cluster/nic-layouts.sh two --uplink bridge --apply     # two cards: br-uplink on card two is the parent
+scripts/test-cluster/nic-layouts.sh down --apply       # stop the VMs (kept); add --delete to remove them
+```
+
+- **The cards.** Each card is on a Lima `user-v2` network of its own, added to `~/.lima/_config/networks.yaml` by `networks` (a backup is kept next to it): `apelora-nic-a` (192.168.110.0/24) for card one and `apelora-nic-b` (192.168.111.0/24) for card two. Such a network is a switch shared by the VMs on it, with a gateway on `.2` that answers DNS and reaches the internet, so it stands in for a server's physical network. Card one is also the network Lima reaches the VM through. The lab's own `user-v2` network and its saved addresses are not used. Other agents add networks to the same file: `networks` refuses a subnet that is already there.
+- **Address changes have a timed rollback.** The script copies the netplan files, arms a `systemd-run` timer that puts them back after 120 seconds, applies the new file, and cancels the timer only when the VM still answers and reaches its gateway. The rollback steps of the guide were checked on this lab with a deliberately wrong address: the old address came back on its own.
+- **Static addresses and Lima.** Lima finds a VM on a `user-v2` network by the address its card leased. The servers' addresses are static after `single`, so the VMs never ask again. Lima saved the leases itself in `~/.lima/_networks/apelora-nic-a/leases.json` when the VMs stopped; `restart` and `two` also write them there before a VM stops, so a restarted network hands out the same addresses.
+- **One card means one card.** `up` makes VMs with a single card. `two` stops them, adds card two (`limactl edit`), moves the address back from `br0` to `eth0`, and makes the uplink on card two. To try the one-card layout again afterwards, make new VMs: `down --apply --delete`, then `up --apply`.
+- **The check** creates, in the restricted project `apelora` (own networks, uplink `uplink`, service range `198.18.110.0/28`), an OVN network on the uplink, two Debian 13 containers on different members serving their names with NGINX (installed through the uplink), a client, and a load balancer on `198.18.110.1` with a health check. It reaches the address from the client, and from the uplink network on each member: from the member itself with one card, from a network namespace plugged into `br-uplink` or into Incus's Open vSwitch bridge with two cards. It prints which member holds the router, then deletes everything.
+- OVN runs with one database on `apelora-nic-1` and no TLS (the OVN page's trial shortcut). The layouts do not depend on it.
+
 Remove everything (the VMs and the credentials):
 
 ```sh
@@ -181,6 +203,7 @@ bash scripts/test-cluster/down.sh
 The guides and runbooks describe real servers and no longer name the lab's scripts; these are the lab's versions of their steps (what each one proved is in [current state](../architecture/current-state.md#evidence-behind-the-guides)).
 
 - **Install Incus** (`guides/install-incus.md`, `form-the-cluster.md`, `incus-storage.md`, `ovn-networking.md`, `apelora-project.md`): `incus-vm.yaml` holds the package-repository steps, with the signing-key check in code (it refuses a key whose fingerprint differs). `up.sh` is the first member's preseed and the project and identities; `add-member.sh` (through `scripts/enrol/enrol-member.sh`) the join preseed. The lab uses a file-backed pool and the managed NAT bridge `incusbr0` as the uplink, for convenience only (`ovn-networking.md` 8b). `up.sh` makes both client certificates (ECDSA P-384, client authentication only) with the exact `openssl` options. `ovn.sh` is the single-database shortcut without TLS; `ovn-ha.sh` (`APPLY=1`) the three-member TLS layout the OVN page describes. `shared-storage.sh` is the shared pool, `backup-pool.sh` the backup pool, `placement.sh` the placement scriptlet.
+- **Servers and network, make the uplink** (`guides/servers-and-network.md`): `nic-layouts.sh` (above). `single` is a bridge on the single card, `two --uplink physical|bridge` the uplink card, `check` the uplink check with the load balancer in the restricted project instead of the `default` project.
 - **Install Apelora Fabric:** `install-units.sh` (above) runs the page's units and NGINX example on one member.
 - **Rotate certificates:** `rotate-identity.sh client|admin` does steps 1–5 of the [certificates runbook](../runbooks/certificates.md), stopping before step 5 (removing the old certificate) if the check in step 3 fails.
 - **A server fails, fence probe:** when Servers → Members says no healthy server answered the probe, run `fence-probe.sh status`. A member VM restarted since the probe was set up has new SSH host keys: run `fence-probe.sh apply` again. `HA_DRILL_BMC=1 ha-drill.sh` uses the `lima` provider in place of a BMC mapping (`APELORA_BMC_MAP`).

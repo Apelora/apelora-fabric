@@ -323,7 +323,7 @@ netplan try
 ip -br link show br-uplink
 ```
 
-Good: `br-uplink` is `UP`. The bridge has no address: the servers do not need one on the uplink. With a **single card**, the bridge must carry the server's own address instead: move `addresses`, `routes` and `nameservers` from the card to the bridge in the netplan file of [install Incus, step 3.2](install-incus.md#32-a-static-address), and test it from the console, not over SSH.
+Good: `br-uplink` is `UP`. The bridge has no address: the servers do not need one on the uplink. The card itself, without a bridge, also works as the parent. With a **single card**, the bridge must carry the server's own address instead: [servers and network](servers-and-network.md#a-bridge-on-the-single-card) has the steps, with a rollback in case you lose the server.
 
 Then, on any member, create the uplink on every member with its parent, and once for the cluster with the values above:
 
@@ -348,7 +348,7 @@ incus network list -c ntmsu
 
 Each `--target` line prints `Network uplink pending on member srv1`; the last `Network uplink created`. Good: `uplink`, type `physical`, state `CREATED`.
 
-*A physical uplink has not been tried with Apelora: the lab uses the bridge below.*
+*Both parents, a bridge on the single card that carries the server's address, and `--target` lines like these have been tried on lab virtual machines, not on physical servers ([servers and network](servers-and-network.md#before-you-rely-on-it)). Apelora's main lab uses the bridge below.*
 
 ### 8b. The lab's bridge uplink (trials only)
 
@@ -422,4 +422,5 @@ Next: [the project and identities for Apelora](apelora-project.md).
 
 - The three-database OVN cluster with TLS (steps 2 to 7) is what the lab runs, with OVN 25.03: stopping the leader's databases elected another server, existing access rules were unchanged, and an instance kept reaching its router. The lab built it by converting the single-database layout (`scripts/test-cluster/ovn-ha.sh`). Step 9 was run on the lab as written.
 - Steps 1 to 9, with the bridge uplink of 8b, were also run as written on freshly installed packages on a two-server trial, with the certificates made by macOS's `openssl`. That trial had two database servers, not three: the second joined the first over TLS, both controllers registered, Incus connected to both databases, and step 9 passed. A third database server joining a fresh cluster has not been run.
-- Not tried: a physical uplink (8a), a bridge on a single physical card, BGP, replacing OVN's certificates, and IPv6 for the servers' own addresses. The lab's uplink is the managed bridge of 8b.
+- A physical uplink (8a) has been tried on lab virtual machines only: a second card as the parent, a bridge on it, and a bridge on a single card that carries the server's address ([servers and network](servers-and-network.md#before-you-rely-on-it)). Not on physical servers.
+- Not tried: BGP, replacing OVN's certificates, and IPv6 for the servers' own addresses. The main lab's uplink is the managed bridge of 8b.

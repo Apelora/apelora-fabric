@@ -49,14 +49,15 @@ Open these ports between the servers, and from the machine that runs Apelora to 
 Everything above shares the card. This is enough to try Apelora on real hardware.
 
 - **The cost:** a busy application can slow the cluster's own heartbeats, and the tunnels and the uplink share a network.
-- **The uplink:** it must be a network Incus can attach OVN routers to. With a single physical card, that means a **bridge** on that card that carries the server's own address: Incus requires the uplink's parent to be an unmanaged bridge or an unused physical interface. [OVN, the uplink network](ovn-networking.md#8-the-uplink-network) shows how.
+- **The uplink:** it must be a network Incus can attach OVN routers to. Incus requires the uplink's parent to be an unmanaged bridge or a card nothing else uses. With a single card, that means a **bridge** on that card, and the bridge carries the server's own address. [A bridge on the single card](#a-bridge-on-the-single-card) shows how.
+- **The uplink network is the servers' own network.** Application routers take addresses in the servers' subnet, so keep a free range in it for them.
 
 ### Two network cards
 
 The layout we recommend for a first real installation:
 
 1. **Card one:** management and cluster: the servers' addresses, Incus's API and database, OVN's databases and tunnels, backups, the fence probe.
-2. **Card two:** the uplink. Give it to Incus as an unused physical interface, or put it in a bridge, and use it as the OVN uplink ([how](ovn-networking.md#8a-a-physical-uplink-real-servers)).
+2. **Card two:** the uplink. It has no address. Give it to Incus as the uplink's parent itself, or put a bridge on it and give Incus the bridge ([the uplink card](#the-uplink-card)).
 
 ### Three or more
 
@@ -91,6 +92,320 @@ The Incus pages use this plan in their examples. Replace it with yours.
 
 **Without the uplink**, Apelora still deploys, but it cannot enforce the connections you draw: instances then share the project's network, and the deploy dialog says so. Set `APELORA_NETWORK_UPLINK` and the service range to turn enforcement on.
 
+## Make the uplink
+
+The uplink is an Incus network of type `physical`. On each server it has a **parent**: the bridge or the card that is plugged into the uplink network. This section prepares the parent for your layout, creates the uplink, and checks it with an application network and a service address across two servers.
+
+When to do each part:
+
+- **The bridge on a single card**, or **the uplink card**: while you prepare each server ([install Incus, step 3.2](install-incus.md#32-a-static-address)), before Incus is installed. Doing it later also works: the server keeps its address, so the cluster is not disturbed.
+- **Create the uplink** and **check the uplink**: after OVN is connected, in place of the commands in [OVN, step 8](ovn-networking.md#8-the-uplink-network).
+
+### Before you start
+
+- A root shell on each server. Use its console if you can: a screen and keyboard, or the remote console of its management controller. Over SSH, the steps below arm a rollback first.
+- A server that configures its network with **netplan** and **systemd-networkd**: `ls /etc/netplan/` lists a file, and `systemctl is-active systemd-networkd` prints `active`. Debian 13 cloud images and Ubuntu do. For `/etc/network/interfaces`, see [Details](#details).
+- The values of [install Incus](install-incus.md#values-used-on-these-pages).
+
+### A bridge on the single card
+
+With one card, the card joins a bridge named `br0`, and the bridge carries the server's address, route and DNS. The card keeps no address of its own. Do this on each server, one server at a time.
+
+1. **Set the values for this server.** Use your own.
+
+   ```sh
+   MGMT_IF=eno1
+   SERVER_IP=10.0.10.11
+   MGMT_PREFIX=24
+   MGMT_GATEWAY=10.0.10.1
+   DNS_SERVER=10.0.10.53
+   ```
+
+2. **Stop cloud-init from writing the network at boot**, if the server came from a cloud image:
+
+   ```sh
+   echo 'network: {config: disabled}' >/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+   ```
+
+3. **Keep a copy of the current network files.**
+
+   ```sh
+   mkdir -p /root/netplan.before
+   cp -a /etc/netplan/. /root/netplan.before/
+   ```
+
+4. **Arm the rollback.** If you lose the server in the next steps, this puts the copy back after five minutes:
+
+   ```sh
+   systemd-run --unit=netplan-rollback --on-active=300 /bin/sh -c \
+     'ip link del br0; rm -f /etc/netplan/*.yaml; cp -a /root/netplan.before/. /etc/netplan/; netplan apply'
+   ```
+
+   You should see `Running timer as unit: netplan-rollback.timer`.
+
+5. **Replace the network files with one that puts the address on the bridge.** Warning: the first line deletes the current files. Their copy is in `/root/netplan.before`.
+
+   ```sh
+   rm -f /etc/netplan/*.yaml
+   cat >/etc/netplan/60-apelora-bridge.yaml <<EOF
+   network:
+     version: 2
+     renderer: networkd
+     ethernets:
+       $MGMT_IF:
+         dhcp4: false
+         dhcp6: false
+     bridges:
+       br0:
+         interfaces: [$MGMT_IF]
+         addresses: [$SERVER_IP/$MGMT_PREFIX]
+         routes:
+           - to: default
+             via: $MGMT_GATEWAY
+         nameservers:
+           addresses: [$DNS_SERVER]
+         dhcp4: false
+         dhcp6: false
+   EOF
+   chmod 0600 /etc/netplan/60-apelora-bridge.yaml
+   ```
+
+   Do not give the bridge the card's MAC address (`macaddress`) if the card is matched by its MAC address (`match: macaddress`): netplan then finds two interfaces with that address and refuses.
+
+6. **Apply it:** `netplan apply`. Over SSH, the session can stop for a few seconds while the card joins the bridge. If it does not come back within a minute, connect again. If you cannot connect, wait five minutes for the rollback, then check the values.
+7. **Check the bridge.**
+
+   ```sh
+   ip -br addr show br0
+   bridge link
+   ip route show default
+   ping -c 2 "$MGMT_GATEWAY"
+   ```
+
+   Good: `br0 UP 10.0.10.11/24`, `eno1 … master br0 state forwarding`, `default via 10.0.10.1 dev br0`, and the pings answer. `ip -br addr show "$MGMT_IF"` shows no address. Also ping every other server.
+8. **Cancel the rollback:** `systemctl stop netplan-rollback.timer`.
+9. **Restart the server once**, then run step 7 again. The bridge comes back with the address.
+
+From now on the server's address is on `br0`, not on the card. Where a later page uses `MGMT_IF`, for example in the firewall rules, use `br0`.
+
+The uplink values for this layout come from the servers' own network:
+
+```sh
+UPLINK=uplink
+UPLINK_PARENT=br0
+UPLINK_GATEWAY=10.0.10.1/24            # the servers' router, with its prefix length
+ROUTER_RANGE=10.0.10.100-10.0.10.149   # free addresses in the servers' subnet, outside any DHCP range
+SERVICE_RANGE=10.0.30.0/28             # routed to this network by your router
+UPLINK_DNS=10.0.10.53
+```
+
+### The uplink card
+
+With two cards, card one carries the server's address as in [install Incus, step 3.2](install-incus.md#32-a-static-address), and card two carries only the uplink. Card two has no address. Choose its parent:
+
+| Parent | Choose it when | What Incus does with it |
+|---|---|---|
+| **The card itself** | Nothing else on the server uses card two | When the first application network is created, Incus moves the card into an Open vSwitch bridge of its own (`incusovn` and a number). The server cannot use the card for anything else. |
+| **A bridge on the card** (`br-uplink`) | You want to plug something else into the uplink network on the server too | Incus connects its own Open vSwitch bridge to `br-uplink`. The card stays in `br-uplink`. |
+
+Both use the same uplink settings. Only `UPLINK_PARENT` differs. Card one is not touched, so SSH stays up. On each server:
+
+1. **Find card two.** `ip -br link` lists the cards. Card two is the one with no address, cabled to the uplink network.
+
+   ```sh
+   UPLINK_IF=eno2
+   ```
+
+2. **Bring card two up without an address.** For **the card itself** as the parent:
+
+   ```sh
+   cat >/etc/netplan/61-apelora-uplink.yaml <<EOF
+   network:
+     version: 2
+     renderer: networkd
+     ethernets:
+       $UPLINK_IF:
+         dhcp4: false
+         dhcp6: false
+         link-local: []
+   EOF
+   UPLINK_PARENT=$UPLINK_IF
+   ```
+
+   For **a bridge on the card** as the parent:
+
+   ```sh
+   cat >/etc/netplan/61-apelora-uplink.yaml <<EOF
+   network:
+     version: 2
+     renderer: networkd
+     ethernets:
+       $UPLINK_IF:
+         dhcp4: false
+         dhcp6: false
+         link-local: []
+     bridges:
+       br-uplink:
+         interfaces: [$UPLINK_IF]
+         dhcp4: false
+         dhcp6: false
+         link-local: []
+   EOF
+   UPLINK_PARENT=br-uplink
+   ```
+
+3. **Apply it.**
+
+   ```sh
+   chmod 0600 /etc/netplan/61-apelora-uplink.yaml
+   netplan apply
+   ip -br addr show "$UPLINK_PARENT"
+   ```
+
+   Good: the parent is `UP` and has no address. With the bridge, `bridge link` shows `eno2 … master br-uplink state forwarding`.
+
+The uplink values for this layout come from the uplink network: `UPLINK_GATEWAY=10.0.20.1/24`, `ROUTER_RANGE=10.0.20.100-10.0.20.149`, `SERVICE_RANGE=10.0.30.0/28` and `UPLINK_DNS=10.0.10.53`, as in [the example plan](#an-example-plan).
+
+### Create the uplink
+
+On any one member, with the values of your layout set:
+
+1. **Give the uplink its parent on every member.**
+
+   ```sh
+   for m in $(incus cluster list -f csv -c n); do
+     incus network create "$UPLINK" --type=physical parent="$UPLINK_PARENT" --target="$m"
+   done
+   ```
+
+   Each line prints `Network uplink pending on member srv1`. If card two has another name on some servers, run the `incus network create` line once per server, with that server's card name and `--target`.
+2. **Create it for the cluster.**
+
+   ```sh
+   incus network create "$UPLINK" --type=physical \
+     ipv4.gateway="$UPLINK_GATEWAY" \
+     ipv4.ovn.ranges="$ROUTER_RANGE" \
+     ipv4.routes="$SERVICE_RANGE" \
+     dns.nameservers="$UPLINK_DNS"
+   incus network list -c ntmsu
+   ```
+
+   Good: `Network uplink created`, then `uplink`, type `physical`, state `CREATED`.
+3. **Then the project.** [The project for Apelora](apelora-project.md) limits it to this uplink and this service range (`restricted.networks.uplinks`, `restricted.networks.subnets`). Create the uplink first: Incus refuses a project setting that names an uplink that does not exist yet.
+
+### Check the uplink
+
+This makes a throwaway application network, two web servers on different members behind a service address, and a client. Then it reaches the service address from inside, and from the uplink network. Run it on any member, in the `default` project.
+
+1. **Set the values.** `SRV_A` and `SRV_B` are two members. `CHECK_ADDRESS` is the first address of `SERVICE_RANGE`.
+
+   ```sh
+   SRV_A=srv1
+   SRV_B=srv2
+   CHECK_ADDRESS=10.0.30.1
+   ```
+
+2. **Create the network and three containers.**
+
+   ```sh
+   incus network create uplink-check --type=ovn network="$UPLINK"
+   incus launch images:debian/13 uplink-check-1 --network uplink-check --profile default --target "$SRV_A"
+   incus launch images:debian/13 uplink-check-2 --network uplink-check --profile default --target "$SRV_B"
+   incus launch images:debian/13 uplink-check-3 --network uplink-check --profile default --target "$SRV_A"
+   incus list uplink-check -c ns4L
+   ```
+
+   Good: three containers `RUNNING`, each with an address from the network, two on `SRV_A` and one on `SRV_B`.
+3. **Install a web server on the first two and a client on the third.** The packages come through the uplink, so this also checks the way out.
+
+   ```sh
+   for c in uplink-check-1 uplink-check-2; do
+     incus exec "$c" -- sh -c 'apt-get update -q && apt-get install -yq nginx >/dev/null && hostname >/var/www/html/index.html'
+   done
+   incus exec uplink-check-3 -- sh -c 'apt-get update -q && apt-get install -yq curl >/dev/null'
+   ```
+
+4. **Put the service address in front of the two web servers**, with a health check:
+
+   ```sh
+   ip1=$(incus list uplink-check-1 -f csv -c 4 | cut -d' ' -f1)
+   ip2=$(incus list uplink-check-2 -f csv -c 4 | cut -d' ' -f1)
+   incus network load-balancer create uplink-check "$CHECK_ADDRESS"
+   incus network load-balancer backend add uplink-check "$CHECK_ADDRESS" web1 "$ip1" 80
+   incus network load-balancer backend add uplink-check "$CHECK_ADDRESS" web2 "$ip2" 80
+   incus network load-balancer port add uplink-check "$CHECK_ADDRESS" tcp 80 web1,web2
+   incus network load-balancer set uplink-check "$CHECK_ADDRESS" healthcheck=true
+   incus network load-balancer info uplink-check "$CHECK_ADDRESS"
+   ```
+
+   Good, within about 30 seconds: both backends `tcp/80: online`.
+5. **Reach the service address from inside.**
+
+   ```sh
+   incus exec uplink-check-3 -- sh -c "for i in \$(seq 1 20); do curl -s http://$CHECK_ADDRESS/; done | sort | uniq -c"
+   ```
+
+   Good: both names, for example `10 uplink-check-1` and `10 uplink-check-2`. One of them answers from the other member.
+6. **Reach it from the uplink network.** On a machine on the uplink network, send the service address to the network's router, ask, and remove the route. With one card, every server is such a machine. With two cards, use a machine on the uplink network, such as its router.
+
+   ```sh
+   ROUTER=$(incus network get uplink-check volatile.network.ipv4.address)   # on a member
+   ip route add "$CHECK_ADDRESS/32" via "$ROUTER"
+   curl -s "http://$CHECK_ADDRESS/"
+   ip route del "$CHECK_ADDRESS/32" via "$ROUTER"
+   ```
+
+   Good: a container's name. With one card, run it on every server: the answer comes whichever server holds the router.
+7. **Delete the check.**
+
+   ```sh
+   incus delete --force uplink-check-1 uplink-check-2 uplink-check-3
+   incus network load-balancer delete uplink-check "$CHECK_ADDRESS"
+   incus network delete uplink-check
+   ```
+
+### If something goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| The server does not answer after `netplan apply` | A value in the file is wrong, or another file still gives the card an address | Wait five minutes: the rollback restores the old files. Then check the values and that `/etc/netplan` holds only the new file. |
+| `Cannot find unique matching interface for eno1` | The bridge has the card's MAC address, and the card is matched by its MAC address | Remove `macaddress` from the bridge. |
+| After a restart, the card has its old address again | cloud-init wrote its own network file at boot | Do step 2 of [a bridge on the single card](#a-bridge-on-the-single-card), and remove `/etc/netplan/50-cloud-init.yaml`. |
+| `Invalid uplink network "uplink": Network not found` when setting the project | The uplink does not exist yet | Create the uplink first, then set the project. |
+| A backend stays `tcp/80: unknown` | The health check was turned on when the load balancer was created, before its backends were added (seen once on the lab) | Turn it off and on: `healthcheck=false`, then `healthcheck=true`. Apelora does this itself. |
+| The service address does not answer from the uplink network | Nothing routes it to the application network's router | Add the route of step 6 on that machine, or on the uplink network's router. |
+
+### Details
+
+**The uplink settings**, the same for every layout:
+
+| Setting | Where | Value |
+|---|---|---|
+| `type` | the network | `physical` |
+| `parent` | each member (`--target`) | `br0` with one card. `eno2` or `br-uplink` with two cards. |
+| `ipv4.gateway` | the cluster | The uplink network's router, with its prefix length |
+| `ipv4.ovn.ranges` | the cluster | Free addresses in the uplink's subnet, one per application router |
+| `ipv4.routes` | the cluster | The service range |
+| `dns.nameservers` | the cluster | The resolver the application networks use |
+| `restricted.networks.uplinks`, `restricted.networks.subnets` | the project | The uplink, and `uplink:<service range>` |
+
+**The bridge's MAC address.** systemd-networkd gives a bridge a MAC address of its own, which stays the same across restarts. It is not the card's. If a DHCP reservation or a switch's port security is tied to the card's MAC address, update it.
+
+**With `/etc/network/interfaces`** (not tried with Apelora), the bridge on a single card needs the `bridge-utils` package and looks like this. Use the console: `systemctl restart networking` has no rollback.
+
+```text
+auto eno1
+iface eno1 inet manual
+
+auto br0
+iface br0 inet static
+    bridge_ports eno1
+    bridge_stp off
+    address 10.0.10.11/24
+    gateway 10.0.10.1
+    dns-nameservers 10.0.10.53
+```
+
 ## Checklist
 
 - [ ] Three or more servers, a kernel that meets the host minimums, clocks synchronised.
@@ -104,7 +419,10 @@ Next: [install Incus on each server](install-incus.md).
 
 ## Before you rely on it
 
-- Apelora has run on a lab of virtual machines with one network card each, a private network between them, and a network bridge that Incus manages as the uplink. Physical servers, a bridge on a single physical card, separate management and storage networks, and physical uplinks have not been tried yet. The two-card layout is a recommendation. Plan a trial on your own servers before production.
+- Apelora's own lab is virtual machines with one network card each, a private network between them, and a network bridge that Incus manages as the uplink. Physical servers have not been tried. Plan a trial on your own servers before production.
+- **One card, with the server's address on a bridge as the uplink's parent:** REAL INCUS TESTED on 2026-12-10, on two lab virtual machines whose single virtual card sits on a shared virtual switch with a router (Debian 13, Incus 7.7, OVN 25.03 with one database and no TLS). An application network spanned both servers, its containers reached the internet through the uplink, a service address with a health check answered from both web servers, and it answered from the uplink network on both servers, whichever server held the router. The bridge and the cluster came back after both servers restarted, and the rollback put the old address back after a wrong one.
+- **Two cards, with card two or a bridge on it as the uplink's parent:** both worked the same way on the same two virtual machines with a second virtual card on a second switch (REAL INCUS TESTED, lab virtual machines, 2026-12-10). This layout has not been tried on physical servers, so it stays a recommendation.
+- These checks used Incus commands that create the objects Apelora creates (an application network on the uplink and a load balancer from the service range, in a project restricted to both). Deploying through Apelora on these layouts, a separate storage network, VLANs, bonds, jumbo frames, an IPv6 uplink, the three-database OVN cluster with TLS, and `/etc/network/interfaces` have not been tried with them.
 - IPv6 addresses and DNS names for the servers themselves have not been tried. IPv6 inside application networks and for service addresses works.
 - Clusters that mix x86-64 and ARM64 servers have not been tried.
 - Shared storage has been tried with an iSCSI target only. Fencing through a BMC has been tried against test servers only, not real hardware.

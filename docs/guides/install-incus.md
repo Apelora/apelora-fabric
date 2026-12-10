@@ -226,7 +226,7 @@ ip route show default
 
 Good: `eno1 UP 10.0.10.11/24`, and `default via 10.0.10.1 dev eno1`. Then `ping -c 2` every other server's address.
 
-If you will use a **bridge as the uplink** on the same card or on a second card, set it up now; [OVN, step 8](ovn-networking.md#8-the-uplink-network) shows the netplan for it.
+If the server has **one card**, the uplink needs a bridge on it that carries this address: follow [a bridge on the single card](servers-and-network.md#a-bridge-on-the-single-card) instead of the file above. With a **second card** for the uplink, prepare it now too ([the uplink card](servers-and-network.md#the-uplink-card)).
 
 ### 3.3 Time
 
