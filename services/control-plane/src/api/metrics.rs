@@ -284,6 +284,7 @@ pub struct MetricsEndpoint {
     pub component: String,
     /// `host:port` for listeners; absent for the API's own address (the one the caller used).
     pub address: Option<String>,
+    /// The path to scrape, `/metrics`.
     pub path: String,
     /// `bearer` (a token with `fabric.metrics.read`) or `none` (keep it off public networks).
     pub authentication: String,
@@ -296,6 +297,7 @@ pub struct MonitoringInfo {
     pub region: String,
     pub site: String,
     pub sector: String,
+    /// Whether the cluster is real Incus or the development mock.
     pub provider: ProviderMode,
     /// The caller holds `fabric.metrics.read` and could scrape `GET /metrics` with its credential.
     pub may_scrape: bool,
@@ -303,6 +305,7 @@ pub struct MonitoringInfo {
     pub permission: String,
     /// The built-in role that holds only that permission.
     pub role: String,
+    /// Where each component's metrics are scraped.
     pub endpoints: Vec<MetricsEndpoint>,
     /// Media types `GET /metrics` can answer with.
     pub formats: Vec<String>,

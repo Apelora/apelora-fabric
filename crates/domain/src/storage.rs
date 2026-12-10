@@ -107,9 +107,13 @@ pub fn restarts_elsewhere(volumes: &[VolumeMount]) -> bool {
 pub struct VolumeMount {
     /// Name in the design, e.g. `data`: lowercase letters, digits and `-`, at most 16.
     pub name: String,
+    /// The volume's size in MiB.
     pub size_mib: u32,
+    /// `filesystem` (mounted at `path`; the default) or `block` (a raw disk, for virtual machines).
     #[serde(default)]
     pub content: VolumeContent,
+    /// `data-local` (on its server's own disks; the default) or `data-replicated` (on the shared
+    /// pool, so the module can restart on another server after a failure).
     #[serde(default)]
     pub class: VolumeClass,
     /// Where a filesystem volume is mounted inside the instance; none for a block volume.
@@ -307,12 +311,17 @@ pub fn backup_name(volume: &str, at: time::OffsetDateTime) -> String {
 pub struct RestorePlan {
     /// The volume to overwrite (Incus name): what to type to confirm.
     pub volume: String,
+    /// The pool the volume is in.
     pub pool: String,
     /// Member of a member-local pool; empty on a standalone server.
     pub member: String,
+    /// The volume's size in MiB.
     pub size_mib: u32,
+    /// The backup's Incus name.
     pub backup: String,
+    /// The pool the backup is in.
     pub backup_pool: String,
+    /// The member that holds the backup, for a member-local pool.
     pub backup_member: String,
     /// When the backup was taken (RFC 3339): everything written after it is replaced.
     pub backup_taken_at: String,

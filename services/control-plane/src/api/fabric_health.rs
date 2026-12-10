@@ -36,25 +36,37 @@ fn ms(since: Instant) -> f64 {
 
 // --- Components -------------------------------------------------------------------------------
 
+/// The control plane that answered this request.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthControlPlane {
+    /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
+    /// observed), `degraded` or `down`.
     pub state: HealthCondition,
+    /// Apelora's version.
     pub version: String,
+    /// The API's version, `v1`.
     pub api_version: String,
     /// RFC 3339.
     pub started_at: String,
+    /// Seconds since it started.
     pub uptime_secs: i64,
+    /// Whether callers must sign in.
     pub auth: AuthMode,
     /// Where inventory comes from: a real Incus server or labelled mock data.
     pub provider: ProviderMode,
+    /// Why it is not healthy, in a sentence; absent when it is.
     pub reason: Option<String>,
+    /// What to do about it; absent when nothing needs doing.
     pub next_step: Option<String>,
 }
 
+/// Apelora's PostgreSQL database.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthDatabase {
+    /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
+    /// observed), `degraded` or `down`.
     pub state: HealthCondition,
     /// Round trip of `SELECT 1` in milliseconds.
     pub round_trip_ms: Option<f64>,
@@ -62,41 +74,59 @@ pub struct HealthDatabase {
     pub schema_version: Option<i64>,
     /// The newest migration this build carries.
     pub expected_schema_version: i64,
+    /// Why it is not healthy, in a sentence; absent when it is.
     pub reason: Option<String>,
+    /// What to do about it; absent when nothing needs doing.
     pub next_step: Option<String>,
 }
 
+/// One deployment worker, from its heartbeats.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthWorker {
+    /// The worker's id.
     pub id: String,
+    /// The host it runs on.
     pub host: String,
+    /// Its version.
     pub version: String,
     /// RFC 3339.
     pub started_at: String,
     /// RFC 3339: the last heartbeat (written every 15 s).
     pub last_seen: String,
+    /// Seconds since its last heartbeat.
     pub seconds_since_seen: i64,
+    /// `running`, `stopped` (it shut down cleanly) or `lost` (its heartbeats stopped).
     pub state: HealthWorkerState,
 }
 
+/// The deployment workers.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthWorkers {
+    /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
+    /// observed), `degraded` or `down`.
     pub state: HealthCondition,
     /// Workers seen in the last day, most recently seen first.
     pub items: Vec<HealthWorker>,
+    /// Why it is not healthy, in a sentence; absent when it is.
     pub reason: Option<String>,
+    /// What to do about it; absent when nothing needs doing.
     pub next_step: Option<String>,
 }
 
+/// The job queue the workers take work from.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthJobQueue {
+    /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
+    /// observed), `degraded` or `down`.
     pub state: HealthCondition,
     /// `null` when the database could not be read.
     pub counts: Option<HealthQueueCounts>,
+    /// Why it is not healthy, in a sentence; absent when it is.
     pub reason: Option<String>,
+    /// What to do about it; absent when nothing needs doing.
     pub next_step: Option<String>,
 }
 
@@ -104,27 +134,40 @@ pub struct HealthJobQueue {
 #[derive(Serialize, ToSchema, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthMemberCounts {
+    /// All members.
     pub total: usize,
+    /// Members with the status `Online`.
     pub online: usize,
+    /// Members evacuated for maintenance.
     pub evacuated: usize,
+    /// Members Incus cannot reach.
     pub offline: usize,
     /// Any other status (for example Blocked).
     pub other: usize,
 }
 
+/// The Incus server or cluster, as the control plane reaches it.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthIncus {
+    /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
+    /// observed), `degraded` or `down`.
     pub state: HealthCondition,
+    /// `incus`, or `mock` in development.
     pub provider: ProviderMode,
+    /// The Incus API version; absent when Incus did not answer.
     pub api_version: Option<String>,
+    /// The Incus release the server reports; absent when unknown.
     pub server_version: Option<String>,
+    /// True when the server is part of a cluster; absent when Incus did not answer.
     pub clustered: Option<bool>,
     /// Round trip of `GET /1.0` in milliseconds.
     pub round_trip_ms: Option<f64>,
     /// `null` when Incus could not be read or is not clustered.
     pub members: Option<HealthMemberCounts>,
+    /// Why it is not healthy, in a sentence; absent when it is.
     pub reason: Option<String>,
+    /// What to do about it; absent when nothing needs doing.
     pub next_step: Option<String>,
 }
 
@@ -132,35 +175,49 @@ pub struct HealthIncus {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthInventory {
+    /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
+    /// observed), `degraded` or `down`.
     pub state: HealthCondition,
     /// `null` when Incus could not be read.
     pub total: Option<usize>,
     /// One line per problem, e.g. `br0: Errored` or `local: missing on node-3`.
     pub problems: Vec<String>,
+    /// Why it is not healthy, in a sentence; absent when it is.
     pub reason: Option<String>,
+    /// What to do about it; absent when nothing needs doing.
     pub next_step: Option<String>,
 }
 
+/// One identity provider people sign in with.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthIdentityProvider {
+    /// Its name on the sign-in page.
     pub name: String,
     /// `environment` (set by the control plane's environment) or `console` (saved in the Console).
     pub source: String,
+    /// True when it is offered on the sign-in page.
     pub enabled: bool,
     /// Its keys could be fetched at the last check (unreachable ones are retried every minute).
     pub reachable: bool,
+    /// Why its keys could not be fetched; absent when they could.
     pub error: Option<String>,
 }
 
+/// The identity providers and whether API tokens are accepted.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthIdentityProviders {
+    /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
+    /// observed), `degraded` or `down`.
     pub state: HealthCondition,
+    /// One entry per provider.
     pub items: Vec<HealthIdentityProvider>,
     /// Whether API tokens are accepted.
     pub api_tokens: bool,
+    /// Why it is not healthy, in a sentence; absent when it is.
     pub reason: Option<String>,
+    /// What to do about it; absent when nothing needs doing.
     pub next_step: Option<String>,
 }
 
@@ -173,13 +230,21 @@ pub struct HealthReport {
     pub checked_at: String,
     /// The worst component state (`not-set-up` counts as healthy).
     pub overall: HealthCondition,
+    /// The control plane that answered.
     pub control_plane: HealthControlPlane,
+    /// Apelora's database.
     pub database: HealthDatabase,
+    /// The deployment workers.
     pub workers: HealthWorkers,
+    /// The job queue.
     pub job_queue: HealthJobQueue,
+    /// The Incus server or cluster.
     pub incus: HealthIncus,
+    /// Incus networks: how many, and which are not created everywhere.
     pub networks: HealthInventory,
+    /// Incus storage pools: how many, and which are not created everywhere.
     pub storage_pools: HealthInventory,
+    /// The identity providers.
     pub identity_providers: HealthIdentityProviders,
 }
 
@@ -754,12 +819,17 @@ pub(super) async fn components(
 
 // --- Servers ----------------------------------------------------------------------------------
 
+/// An instance on a server.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthServerInstance {
+    /// The instance's name.
     pub name: String,
+    /// The Incus project it is in.
     pub project: String,
+    /// `container` or `virtual-machine`.
     pub kind: InstanceKind,
+    /// Its status as Incus reports it.
     pub status: String,
     /// Created and owned by Apelora.
     pub managed: bool,
@@ -769,30 +839,42 @@ pub struct HealthServerInstance {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthServer {
+    /// The server's name.
     pub name: String,
     /// Incus status: Online, Evacuated, Offline, Blocked, …
     pub status: String,
     /// Incus's message for the status.
     pub message: String,
+    /// The server's health: `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown`
+    /// (could not be observed), `degraded` or `down`.
     pub state: HealthCondition,
+    /// Its roles in the cluster, as Incus reports them.
     pub roles: Vec<String>,
+    /// Its architecture, as Incus names it.
     pub architecture: String,
+    /// The failure domain it is in; `default` unless set.
     pub failure_domain: String,
     /// Kept out of automatic placement (`scheduler.instance=manual`).
     pub held: bool,
     /// `null` when they could not be read (see `resourcesError`).
     pub resources: Option<HealthServerResources>,
+    /// Why its resources could not be read; absent when they could.
     pub resources_error: Option<String>,
+    /// The instances on it that Apelora's Incus identity can see.
     pub instances: Vec<HealthServerInstance>,
     /// Warnings decided by the server (memory above 90 %, a pool above 85 %, CPU busy, …).
     pub warnings: Vec<String>,
 }
 
+/// Every server with its status, resources and instances.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthServers {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// True when the Incus server is part of a cluster.
     pub clustered: bool,
+    /// One entry per server.
     pub items: Vec<HealthServer>,
 }
 
@@ -927,22 +1009,29 @@ pub struct CapacityServer {
     pub accepts_modules: bool,
     /// Why it does not accept new modules.
     pub reason: Option<String>,
+    /// Its architecture, as Incus names it.
     pub architecture: String,
+    /// CPU threads; absent when not reported.
     pub cpu_threads: Option<u64>,
     /// 1-minute load average (clustered servers only).
     pub load: Option<f64>,
+    /// Memory used and total, in bytes; absent when not reported.
     pub memory: Option<HealthUsage>,
     /// Space in the pool volumes are created in (`APELORA_VOLUME_POOL`), on this server.
     pub volume_pool: Option<HealthUsage>,
 }
 
+/// Free capacity summed over the servers that accept new modules.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CapacityTotals {
     /// Servers that accept new modules; the sums below are over these.
     pub servers_accepting: usize,
+    /// CPU threads.
     pub cpu_threads: u64,
+    /// Free memory, in bytes.
     pub memory_free_bytes: u64,
+    /// Total memory, in bytes.
     pub memory_total_bytes: u64,
     /// `null` when no volume pool is configured. A shared pool (one pool every server uses)
     /// is counted once.
@@ -953,6 +1042,7 @@ pub struct CapacityTotals {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CapacityReport {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// Server names are shown (the caller holds `cluster.view`); otherwise servers are numbered.
     pub named: bool,
@@ -961,7 +1051,9 @@ pub struct CapacityReport {
     /// The volume pool is one pool all servers share (its free space is one budget, not one
     /// per server).
     pub volume_pool_shared: bool,
+    /// One entry per server.
     pub servers: Vec<CapacityServer>,
+    /// Sums over the servers that accept new modules.
     pub totals: CapacityTotals,
 }
 

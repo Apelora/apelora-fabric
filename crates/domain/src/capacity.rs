@@ -54,7 +54,9 @@ pub const DATABASE_SLOW_MS: f64 = 500.0;
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HealthUsage {
+    /// Bytes in use.
     pub used_bytes: u64,
+    /// Bytes in total.
     pub total_bytes: u64,
 }
 
@@ -74,8 +76,11 @@ impl HealthUsage {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HealthPoolUsage {
+    /// The pool's name.
     pub name: String,
+    /// Bytes in use on this server.
     pub used_bytes: u64,
+    /// The pool's size on this server, in bytes.
     pub total_bytes: u64,
 }
 
@@ -89,8 +94,11 @@ pub struct HealthServerResources {
     pub cpu_threads: Option<u64>,
     /// 1, 5 and 15-minute load averages (clustered servers only).
     pub load_averages: Vec<f64>,
+    /// Memory used and total; absent when not reported.
     pub memory: Option<HealthUsage>,
+    /// Each storage pool's space on this server.
     pub pools: Vec<HealthPoolUsage>,
+    /// Seconds since the server started; absent when not reported.
     pub uptime_secs: Option<u64>,
 }
 
@@ -233,9 +241,11 @@ pub struct HealthQueueCounts {
     pub waiting: i64,
     /// Waiting for a retry or a scheduled time.
     pub retrying: i64,
+    /// Jobs a worker is running now.
     pub running: i64,
     /// Running, but the worker's lease expired (the worker died or hangs); claimed again soon.
     pub stalled: i64,
+    /// Jobs that failed for good in the last hour.
     pub failed_last_hour: i64,
     /// Age of the oldest job ready to run.
     pub oldest_waiting_secs: Option<i64>,

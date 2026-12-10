@@ -11,10 +11,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ClusterMember, Instance};
 
+/// Dry run of removing a member for good: what is still on it and whether the cluster keeps running
+/// without it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RemovalPlan {
+    /// The member to remove.
     pub member: String,
     /// The member's status now (`Evacuated`, `Online`, `Offline`…).
     pub status: String,

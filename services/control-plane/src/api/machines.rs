@@ -26,39 +26,56 @@ use super::{ApiError, AppState, ErrorBody, Principal, Source, require, source};
 /// Where the enrolment script lives in the source tree and release archives.
 const ENROL_SCRIPT: &str = "scripts/enrol/enrol-member.sh";
 
+/// A server on its way into the cluster: registered, approved, joined and admitted.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Machine {
+    /// The name it has, or will have, as a cluster member.
     pub name: String,
+    /// How its operating system gets installed: `manual` or `maas`.
     pub provider: ProvisionerKind,
     /// The provisioner's own identifier (a MAAS system id); absent for manual machines.
     pub provider_ref: Option<String>,
     /// What the provider can do without someone at the server.
     pub capabilities: Capabilities,
+    /// A free-text description.
     pub description: String,
+    /// Where it is in enrolment, derived from Apelora's record and what Incus reports.
     pub state: MachineState,
     /// The cluster member's status (`Online`, `Offline`, `Evacuated`…) once it has joined.
     pub member_status: Option<String>,
+    /// Its architecture once it has joined, as Incus names it; absent before.
     pub architecture: Option<String>,
     /// What the administrator does next.
     pub next_step: String,
+    /// What to know, in sentences.
     pub warnings: Vec<String>,
+    /// Who registered it.
     pub registered_by: String,
+    /// When it was registered (RFC 3339).
     pub registered_at: String,
+    /// Who approved it; absent until approved.
     pub approved_by: Option<String>,
+    /// When it was approved (RFC 3339); absent until approved.
     pub approved_at: Option<String>,
     /// When the approval's join token stops working, as Incus reported it.
     pub approval_expires_at: Option<String>,
+    /// Who admitted it; absent until admitted.
     pub admitted_by: Option<String>,
+    /// When it was admitted (RFC 3339); absent until admitted.
     pub admitted_at: Option<String>,
 }
 
+/// Machines Apelora knows, with where each is in enrolment.
 #[derive(Serialize, ToSchema)]
 pub struct MachineList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// One entry per machine.
     pub items: Vec<Machine>,
 }
 
+/// A machine to register. Registering changes nothing in the cluster.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterMachine {
@@ -70,13 +87,17 @@ pub struct RegisterMachine {
     /// For a `maas` machine: its MAAS system id (from `GET /api/v1/provisioners/maas/machines`).
     #[serde(default)]
     pub system_id: Option<String>,
+    /// A free-text description.
     #[serde(default)]
     pub description: String,
 }
 
+/// The approval: a single-use join token and the command to run on the server. The token is shown
+/// only here.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineApproved {
+    /// The machine's name.
     pub name: String,
     /// RFC 3339, as Incus reports it.
     pub expires_at: String,
@@ -84,16 +105,21 @@ pub struct MachineApproved {
     pub token: String,
     /// What to run on the server; it asks for the token without echoing it.
     pub enrol_command: String,
+    /// What to know, in sentences (for example a token that lives longer than recommended).
     pub warnings: Vec<String>,
 }
 
+/// The checks a joined machine must pass before Incus places instances on it.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Admission {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// The machine's name.
     pub name: String,
     /// No check failed: the machine can be admitted.
     pub admissible: bool,
+    /// Each check with its status and what it found.
     pub checks: Vec<Check>,
 }
 

@@ -116,6 +116,8 @@ pub struct DesiredModule {
     /// How many instances (1–9); more than one only for stateless modules.
     #[serde(default = "one")]
     pub replicas: u8,
+    /// `stateless` (interchangeable replicas, recreated when lost), `singleton` (exactly one
+    /// instance; the default) or `stateful` (holds data, one writer).
     #[serde(default)]
     pub availability: Availability,
     /// What it may reach outside the application (enforced with the connections).
@@ -162,6 +164,8 @@ impl DesiredModule {
     }
 }
 
+/// What applying the plan does to one instance: `create`, `keep`, `resize`, `replace`, `rebuild`,
+/// `remove` or `conflict`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -188,6 +192,7 @@ pub enum PlanAction {
     Conflict,
 }
 
+/// One instance of the plan and what applying it would do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -197,7 +202,9 @@ pub struct PlanItem {
     pub module: String,
     /// 1-based replica number.
     pub replica: u8,
+    /// The instance's name in Incus: the application, the module and the replica number.
     pub instance: String,
+    /// What applying would do to it.
     pub action: PlanAction,
     /// Why, in a sentence (e.g. what the conflicting instance is).
     pub reason: String,
@@ -219,6 +226,7 @@ pub const RESIZABLE_KEYS: [&str; 3] = ["limits.cpu", "limits.cpu.allowance", "li
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct LimitChange {
+    /// The Incus limit that changes: `limits.cpu`, `limits.cpu.allowance` or `limits.memory`.
     pub key: String,
     /// The value now; absent when no limit is set.
     pub from: Option<String>,
@@ -299,9 +307,12 @@ fn describe(changes: &[LimitChange]) -> String {
         .join(", ")
 }
 
+/// What deploying the design would change, instance by instance. Computed without changing
+/// anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Plan {
+    /// One entry per instance, in the design's order, then the instances to remove.
     pub items: Vec<PlanItem>,
     /// Facts the designer should know before applying, e.g. single points of failure.
     pub warnings: Vec<String>,

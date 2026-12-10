@@ -3,32 +3,43 @@
 
 export const API_VERSION = "v1";
 
+/** What the caller may open on each instance of the application now. */
 export type AccessList = {
+  /** A session ends after this many seconds without input. */
   idleSecs: number;
+  /** One entry per instance. */
   items: InstanceAccess[];
+  /** A session ends this many seconds after it opened, whatever happens. */
   maxSecs: number;
   /** Incus could be read just now. When false, `items` is empty and nothing may be opened. */
   observed: boolean;
+  /** `incus`, or `mock` when sessions reach a labelled fake shell. */
   provider: ProviderMode;
 };
 
+/** Whether the caller may take an action now, and why not. */
 export type ActionState = {
+  /** True when the action would be accepted now, from the caller's permissions and the current state. */
   allowed: boolean;
   /** Why not, in a sentence the interface can show. */
   reason?: string | null;
 };
 
+/** The lifecycle actions the caller may take on the application now, each with the reason when not. */
 export type Actions = {
   /** Move every instance to another server. */
   migrate: ActionState;
+  /** Stop and start again in dependency order; offered when something is wrong. */
   restart: ActionState;
   /** Graceful: each guest is asked to shut down and given time to. */
   shutdown: ActionState;
+  /** Start every instance, providers first. */
   start: ActionState;
   /** Immediate power-off: nothing waits for the guests to shut down. */
   stop: ActionState;
 };
 
+/** A sign-in session Apelora holds (after a password or directory sign-in). */
 export type ActiveSignIn = {
   /** RFC 3339. */
   createdAt: string;
@@ -40,13 +51,17 @@ export type ActiveSignIn = {
   expiresAt: string;
   /** The session id (never its token). */
   id: string;
+  /** When it was last used (RFC 3339). */
   lastUsedAt: string;
   /** `password` (local account) or `directory`. */
   method: string;
+  /** The person: their username, email address or, failing both, their subject. */
   person: string;
+  /** The person's id. */
   userId: string;
 };
 
+/** Sign-in sessions and how long a session lasts. */
 export type ActiveSignInList = {
   /** A session ends this many seconds after sign-in, however busy. */
   absoluteSecs: number;
@@ -54,17 +69,23 @@ export type ActiveSignInList = {
   credential: string;
   /** A session ends after this many seconds without use. */
   idleSecs: number;
+  /** One entry per live session. */
   items: ActiveSignIn[];
 };
 
+/** The checks a joined machine must pass before Incus places instances on it. */
 export type Admission = {
   /** No check failed: the machine can be admitted. */
   admissible: boolean;
+  /** Each check with its status and what it found. */
   checks: Check[];
+  /** The machine's name. */
   name: string;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** Acknowledges a firing alert. The body may be empty (`{}`). */
 export type AlertAcknowledgeRequest = {
   /** What is being done about it (at most 500 characters). */
   note?: string | null;
@@ -76,7 +97,9 @@ export type AlertAcknowledgement = {
   at: string;
   /** `user:<id>`, `service:<id>` or `token:<name>`. */
   by: string;
+  /** Their name when they acknowledged it; absent when unknown. */
   byName?: string | null;
+  /** What they said is being done; absent when they gave no note. */
   note?: string | null;
 };
 
@@ -90,19 +113,27 @@ export type AlertActions = {
 
 /** A webhook channel. */
 export type AlertChannel = {
+  /** When it was added (RFC 3339). */
   createdAt: string;
+  /** Who added it. */
   createdBy: string;
+  /** How its deliveries are going. */
   delivery: AlertChannelDelivery;
+  /** Whether alerts are sent to it. */
   enabled: boolean;
   /** The host it posts to. */
   host: string;
+  /** The channel's id. */
   id: string;
   /** `webhook`. */
   kind: string;
+  /** Alerts of this severity and above are sent: `info`, `warning` or `critical`. */
   minSeverity: AlertSeverity;
+  /** Its name, unique. */
   name: string;
   /** The name of the environment variable on the worker that holds the signing secret. */
   secretRef: string;
+  /** When it was last changed (RFC 3339). */
   updatedAt: string;
   /** The full URL, only for callers who may configure channels (it may carry a token). */
   url?: string | null;
@@ -110,22 +141,29 @@ export type AlertChannel = {
 
 /** A channel's deliveries, from its outbox messages (kept a week after delivery). */
 export type AlertChannelDelivery = {
+  /** Messages whose delivery has failed and is being retried. */
   failing: number;
   /** RFC 3339. */
   lastDeliveredAt?: string | null;
   /** Why the newest still-failing message failed. */
   lastError?: string | null;
+  /** Messages waiting to be delivered. */
   pending: number;
 };
 
+/** The webhook channels alerts are sent to. */
 export type AlertChannelList = {
+  /** What the caller may do here. */
   actions: AlertActions;
+  /** One entry per channel. */
   items: AlertChannel[];
   /** What a secret reference must start with. */
   secretPrefix: string;
 };
 
+/** A webhook channel to add or change. */
 export type AlertChannelRequest = {
+  /** Whether alerts are sent to it; true when omitted. */
   enabled?: boolean;
   minSeverity?: AlertSeverity | null;
   /** 1 to 80 characters, unique. */
@@ -147,16 +185,21 @@ export type AlertComparison = "at-least" | "at-most";
 
 /** Firing alerts by severity, and those nobody has acknowledged or silenced. */
 export type AlertCounts = {
+  /** Firing alerts of severity `critical`. */
   critical: number;
+  /** Firing alerts of severity `info`. */
   info: number;
   /** Firing, not acknowledged and not silenced: what needs attention. */
   needsAttention: number;
+  /** Firing alerts of severity `warning`. */
   warning: number;
 };
 
 /** Whether the worker's evaluator is running. */
 export type AlertEvaluator = {
+  /** How long the last pass took, in seconds; absent before the first. */
   durationSecs?: number | null;
+  /** Seconds between two passes; absent before the first. */
   everySecs?: number | null;
   /** RFC 3339; `None` when no worker has evaluated alerts yet. */
   lastPassAt?: string | null;
@@ -164,11 +207,13 @@ export type AlertEvaluator = {
   message: string;
   /** No pass for more than three intervals (or none ever): alerts may be out of date. */
   stale: boolean;
+  /** The worker that made the last pass; absent before the first. */
   worker?: string | null;
 };
 
 /** Resolved alerts, newest first. */
 export type AlertHistory = {
+  /** At most `limit` resolved alerts. */
   items: AlertItem[];
   /** Pass this as `after` for the next, older page; absent on the last page. */
   next?: string | null;
@@ -179,14 +224,21 @@ export type AlertItem = {
   acknowledged?: AlertAcknowledgement | null;
   /** Firing, but the condition has been clear since this time (it resolves once it stays clear for the rule's duration). */
   clearingSince?: string | null;
+  /** `at-least` (fires when the value is at or above the threshold) or `at-most`. */
   comparison: AlertComparison;
+  /** When it fired (RFC 3339); absent while the condition has not yet held long enough. */
   firedAt?: string | null;
+  /** The alert's number. */
   id: number;
+  /** When the condition was last seen holding (RFC 3339). */
   lastSeenAt: string;
+  /** When it resolved (RFC 3339); absent while it fires. */
   resolvedAt?: string | null;
+  /** The id of the built-in rule that raised it. */
   rule: string;
   /** Where the operator runbooks explain this alert: a page and section, e.g. `alerts.md#jobs-are-failing`. */
   runbook: string;
+  /** `info`, `warning` or `critical`. */
   severity: AlertSeverity;
   silencedBy?: AlertSilencedBy | null;
   /** RFC 3339: when the condition was first seen, when it fired, last seen holding, resolved. */
@@ -195,30 +247,47 @@ export type AlertItem = {
   state: string;
   /** What it is about: a job kind, a worker, a member, `project/instance`, … */
   subject: string;
+  /** What is wrong, in a sentence. */
   summary: string;
+  /** The threshold it is compared with, in `unit`. */
   threshold: number;
+  /** The rule's title. */
   title: string;
+  /** The unit of `value` and `threshold`, for example `jobs` or `seconds`. */
   unit: string;
+  /** The value the rule last measured, in `unit`. */
   value: number;
 };
 
 /** Open alerts (firing; pending ones are not shown), silences in force, counts and the evaluator's state. */
 export type AlertList = {
+  /** What the caller may do here. */
   actions: AlertActions;
+  /** Firing alerts, most severe and oldest first. */
   alerts: AlertItem[];
+  /** Firing alerts by severity. */
   counts: AlertCounts;
+  /** Whether the evaluator is running, so the list is current. */
   evaluator: AlertEvaluator;
+  /** Silences in force. */
   silences: AlertSilence[];
 };
 
 /** A built-in rule with its parameters in force. */
 export type AlertRuleItem = {
+  /** `at-least` or `at-most`. */
   comparison: AlertComparison;
+  /** The rule's built-in parameters. */
   defaults: AlertRuleParams;
+  /** What the rule watches, in a sentence. */
   description: string;
+  /** How many alerts of this rule fire now. */
   firing: number;
+  /** The rule's id. */
   id: string;
+  /** The parameters in force. */
   params: AlertRuleParams;
+  /** Where the operator runbooks explain this alert: a page and section. */
   runbook: string;
   /** Where its facts come from. */
   source: string;
@@ -226,39 +295,58 @@ export type AlertRuleItem = {
   sourceState: string;
   /** `false`: the rule fires while a state lasts; only its duration and severity are tuned. */
   thresholdEditable: boolean;
+  /** The highest threshold that may be set. */
   thresholdMax: number;
+  /** The lowest threshold that may be set. */
   thresholdMin: number;
+  /** The rule's title. */
   title: string;
+  /** The unit of the threshold. */
   unit: string;
   /** RFC 3339 and who, when an operator changed it. */
   updatedAt?: string | null;
+  /** Who last changed it; absent while the defaults apply. */
   updatedBy?: string | null;
 };
 
+/** The built-in alert rules with their parameters in force. */
 export type AlertRuleList = {
+  /** What the caller may do here. */
   actions: AlertActions;
+  /** One entry per rule. */
   items: AlertRuleItem[];
 };
 
 /** A rule's parameters. */
 export type AlertRuleParams = {
+  /** Whether the rule is evaluated. */
   enabled: boolean;
   /** Seconds the condition must hold before firing, and stay clear before resolving. */
   forSecs: number;
+  /** `info`, `warning` or `critical`. */
   severity: AlertSeverity;
+  /** The value the measurement is compared with, in the rule's unit. */
   threshold: number;
 };
 
+/** How serious an alert is: `info`, `warning` or `critical`. */
 export type AlertSeverity = "info" | "warning" | "critical";
 
 /** A silence in force. */
 export type AlertSilence = {
+  /** Who set it, as `user:…`, `service:…` or `token:…`. */
   createdBy: string;
+  /** Their name when they set it; absent when unknown. */
   createdByName?: string | null;
+  /** When it ends (RFC 3339). */
   endsAt: string;
+  /** The silence's id. */
   id: string;
+  /** Why it was set; empty when no note was given. */
   note: string;
+  /** The rule it silences. */
   rule: string;
+  /** The rule's title. */
   ruleTitle: string;
   /** RFC 3339. */
   startsAt: string;
@@ -266,10 +354,13 @@ export type AlertSilence = {
   subject?: string | null;
 };
 
+/** Silences a rule for a while: no notifications are sent for it, and it is not counted as needing attention. */
 export type AlertSilenceRequest = {
   /** 1 to 10080 (a week). */
   minutes: number;
+  /** Why; at most 500 characters. */
   note?: string | null;
+  /** The rule's id. */
   rule: string;
   /** One subject; absent: every subject of the rule. */
   subject?: string | null;
@@ -277,105 +368,161 @@ export type AlertSilenceRequest = {
 
 /** The silence that holds back an alert's notifications. */
 export type AlertSilencedBy = {
+  /** The silence's id. */
   id: string;
   /** RFC 3339. */
   until: string;
 };
 
+/** Whether legacy API tokens are accepted. */
 export type ApiTokenSetting = {
+  /** Legacy API tokens are accepted. */
   enabled: boolean;
   /** Turned off by `APELORA_LEGACY_TOKENS=disabled`: it cannot be turned on here. */
   lockedByEnvironment: boolean;
 };
 
+/** Turns legacy API tokens on or off. */
 export type ApiTokensRequest = {
+  /** Accept legacy API tokens. */
   enabled: boolean;
 };
 
+/** One application with its modules, versions and recent operations. */
 export type ApplicationDetail = {
+  /** The application, as the list shows it. */
   application: ApplicationInfo;
+  /** The modules of the deployed version and their instances; empty before the first deployment. */
   modules: ModuleDetail[];
+  /** The five most recent operations, newest first. */
   operations: OperationDto[];
+  /** Every stored revision, newest first. */
   versions: VersionInfo[];
 };
 
+/** An application: its project and environment, the state of its design and what is running. */
 export type ApplicationInfo = {
   /** What the caller may do now, from their permissions and the application's state. */
   actions: Actions;
+  /** True once archived: it is left out of the default list and cannot be deployed until restored. */
   archived: boolean;
   /** RFC 3339. */
   createdAt: string;
+  /** What is running, as observed now. */
   deployment: DeploymentInfo;
+  /** A free-text description, at most 200 characters; empty when none was given. */
   description: string;
+  /** The state of the design. */
   design: DesignInfo;
   environment?: EnvironmentRef | null;
   /** Key of the icon (a catalog icon such as `nginx`, or a generic one such as `generic-box`). */
   icon: string;
+  /** The highest revision number stored for the application, published or saved by a deployment; absent before the first. */
   latestRevision?: number | null;
+  /** The application's name: lowercase letters, digits and hyphens. Fixed for its life, because its instances are named after it. */
   name: string;
+  /** The Apelora project that owns the application. */
   project: ProjectRef;
+  /** When the application record last changed (RFC 3339). */
   updatedAt: string;
 };
 
+/** Applications the caller may see, sorted by name. */
 export type ApplicationList = {
+  /** One entry per application. */
   items: ApplicationInfo[];
   /** When Incus was observed for these statuses (RFC 3339), and whether that failed. */
   observedAt: string;
+  /** True when Incus could not be read: every deployed application then reads `unknown`. */
   stale: boolean;
 };
 
+/** The application's instances and service addresses, as Incus reports them now. */
 export type ApplicationStatus = {
+  /** One entry per instance, by module. */
   items: ModuleStatus[];
   /** Allocated service addresses (empty without a database or service range). */
   services: ServiceStatus[];
+  /** Where the instances were read from: `incus`, or `mock` in development. */
   source: Source;
   /** Present while the application's service addresses cannot move traffic to replacement replicas because Incus refuses load balancer changes (a cluster member is unreachable): what happens, which member, and what to do. */
   trafficBlocked?: string | null;
 };
 
+/** The volumes Apelora recorded for an application. */
 export type ApplicationVolumes = {
+  /** One entry per volume. */
   items: VolumeItem[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** A request for another person's approval of one action on one target. */
 export type ApprovalDto = {
+  /** The permission to be used, for example `instance.console`. */
   action: string;
+  /** Who approved or rejected it; absent while pending. */
   approver?: string | null;
+  /** When it was asked for (RFC 3339). */
   createdAt: string;
+  /** When a pending request lapses, or until when an approved one can be used (RFC 3339). */
   expiresAt: string;
+  /** The request's id. Send it as the `Apelora-Approval` header with the approved action. */
   id: string;
+  /** Why it was asked for. */
   reason: string;
+  /** Who asked. */
   requester: string;
   /** `pending`, `approved`, `rejected`, `cancelled` or `consumed`. */
   state: string;
+  /** What it will be used on. */
   target: string;
 };
 
+/** Approval requests, newest first. */
 export type ApprovalList = {
+  /** One entry per request. */
   items: ApprovalDto[];
 };
 
+/** A role granted to a person, group or automation identity at a scope. */
 export type AssignmentDto = {
+  /** Extra conditions that must hold for the grant to count. */
   conditions: Conditions;
+  /** When it was granted (RFC 3339). */
   createdAt: string;
+  /** Who did it, as `user:…`, `service:…` or `token:…`. */
   createdBy: string;
+  /** When it stops counting (RFC 3339); absent when it does not expire. */
   expiresAt?: string | null;
+  /** The assignment's id. */
   id: string;
+  /** `standard`, or `emergency` for time-limited break-glass access. */
   kind: AssignmentKind;
+  /** Who holds it: a person, a group or a service identity. */
   principal: PrincipalRef;
+  /** Why it was granted, when a reason was given. */
   reason?: string | null;
+  /** When it was revoked (RFC 3339); absent while it is in force. */
   revokedAt?: string | null;
+  /** The role granted. */
   role: RoleRef;
+  /** The role's display name. */
   roleName: string;
+  /** Where it applies: the platform, an organisation, a project, an application or a machine pool. A grant reaches everything below its scope. */
   scope: Scope;
 };
 
+/** `standard`, or `emergency` for time-limited break-glass access with a recorded reason. */
 export type AssignmentKind = "standard" | "emergency";
 
+/** Role assignments in the caller's scopes. */
 export type AssignmentList = {
+  /** One entry per assignment. */
   items: AssignmentDto[];
 };
 
+/** What an assignment would change, before it is saved. */
 export type AssignmentPreview = {
   /** Permissions the assignment adds. */
   added: string[];
@@ -389,10 +536,13 @@ export type AssignmentPreview = {
   error?: string | null;
   /** Permissions in the role that do nothing at this scope. */
   inert: string[];
+  /** What to know before saving it, in sentences (for example a broad scope). */
   warnings: string[];
 };
 
+/** One audit event: who did what to what, and whether it succeeded or was refused. */
 export type AuditItem = {
+  /** What was done, for example `application.deploy` or `token.create`. */
   action: string;
   /** Stable id of who acted, e.g. `user:<uuid>`, `service:<uuid>`, `token:<name>`. */
   actor: string;
@@ -404,14 +554,18 @@ export type AuditItem = {
   at: string;
   /** What the action changed or was refused, in fields that depend on the action. */
   detail: Record<string, unknown>;
+  /** The event's number; events are numbered in the order they were recorded. */
   id: number;
   /** `success`, `denied` or `failed`. */
   outcome: string;
   scope?: AuditScope | null;
+  /** What it was done to: an application, an instance (`project/name`), a member, a token and so on. */
   target: string;
 };
 
+/** A page of audit events, newest first. */
 export type AuditList = {
+  /** At most `limit` events. */
   items: AuditItem[];
   /** Pass this as `after` for the next, older page; absent on the last page. */
   next?: string | null;
@@ -419,48 +573,68 @@ export type AuditList = {
 
 /** The ids of the organisation, project and application an audit event concerns. */
 export type AuditScope = {
+  /** The application's id, when the event concerns one. */
   application?: string | null;
+  /** The organisation's id, when the event concerns one. */
   organization?: string | null;
+  /** The Apelora project's id, when the event concerns one. */
   project?: string | null;
 };
 
+/** `tokens` when callers must sign in; `disabled-development` when the control plane runs without a database and accepts everyone on the loopback address (development only). */
 export type AuthMode = "tokens" | "disabled-development";
 
 /** How a module may be run and recovered (from its catalog class). */
 export type Availability = "stateless" | "singleton" | "stateful";
 
+/** The judgement on the backups. Among its rules: a backup older than 26 hours warns and older than 72 fails; a verified restore older than 35 days warns and older than 70 fails; a failed drill newer than the last pass fails. */
 export type BackupAssessment = {
+  /** The newest backup's age in whole hours; absent without a readable backup. */
   backupAgeHours?: number | null;
+  /** The last verified restore's age in whole days; absent without one. */
   drillAgeDays?: number | null;
   /** Every reason the state is not `ok`, worst first; one line saying so when it is. */
   findings: BackupFinding[];
+  /** The worst level among the findings; `ok` when there are none. */
   state: BackupState;
 };
 
+/** One reason for the state. */
 export type BackupFinding = {
+  /** How serious it is. */
   level: BackupState;
+  /** The finding, in a sentence. */
   text: string;
 };
 
 /** The manifest next to a dump (`apelora-db-backup/1`), as far as the Console shows it. */
 export type BackupInfo = {
+  /** RFC 3339: when the dump was written. */
   createdAt: string;
+  /** How long the dump took, in seconds. */
   durationSeconds: number;
   /** `none`, or how the dump is encrypted (`age`, `cms`). */
   encryption: string;
+  /** The dump's file name. */
   file: string;
   /** Migrations the database had when it was dumped. */
   migrations?: number | null;
+  /** The version of the PostgreSQL dump tool that wrote it. */
   pgDumpVersion: string;
+  /** The dump's size in bytes. */
   sizeBytes: number;
 };
 
+/** How healthy the database backups are: `ok`, `warning` or `failing`. */
 export type BackupState = "ok" | "warning" | "failing";
 
 /** What a provisioner can do to a machine without someone at the server. */
 export type Capabilities = {
+  /** It finds new machines by itself. */
   discovers: boolean;
+  /** It installs the operating system. */
   installs: boolean;
+  /** It switches the machine on and off. */
   powers: boolean;
 };
 
@@ -468,8 +642,11 @@ export type Capabilities = {
 export type CapacityReport = {
   /** Server names are shown (the caller holds `cluster.view`); otherwise servers are numbered. */
   named: boolean;
+  /** One entry per server. */
   servers: CapacityServer[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
+  /** Sums over the servers that accept new modules. */
   totals: CapacityTotals;
   /** The pool volumes are created in; `null`: designs with volumes cannot be deployed. */
   volumePool?: string | null;
@@ -481,7 +658,9 @@ export type CapacityReport = {
 export type CapacityServer = {
   /** Online, not held out of placement, and its resources could be read. */
   acceptsModules: boolean;
+  /** Its architecture, as Incus names it. */
   architecture: string;
+  /** CPU threads; absent when not reported. */
   cpuThreads?: number | null;
   /** The server's name for callers with `cluster.view`; otherwise `Server 1`, `Server 2`, … */
   label: string;
@@ -493,9 +672,13 @@ export type CapacityServer = {
   volumePool?: HealthUsage | null;
 };
 
+/** Free capacity summed over the servers that accept new modules. */
 export type CapacityTotals = {
+  /** CPU threads. */
   cpuThreads: number;
+  /** Free memory, in bytes. */
   memoryFreeBytes: number;
+  /** Total memory, in bytes. */
   memoryTotalBytes: number;
   /** Servers that accept new modules; the sums below are over these. */
   serversAccepting: number;
@@ -503,6 +686,7 @@ export type CapacityTotals = {
   volumePoolFreeBytes?: number | null;
 };
 
+/** One certificate Apelora uses to reach Incus, and when it expires. */
 export type CertificateStatus = {
   /** `deploy` (restricted client identity), `admin` (unrestricted client identity) or `server` (the pinned Incus server certificate). */
   certificate: string;
@@ -516,29 +700,40 @@ export type CertificateStatus = {
 
 /** A change to cluster settings: each key is one of the listed settings; an empty or null value removes it so Incus's default applies again. */
 export type ChangeSettings = {
+  /** The settings to change, by key; an empty or null value removes the setting so Incus's default applies. */
   changes: Record<string, unknown>;
   /** Only report what would change and what to watch for; nothing is changed and no approval is needed. */
   dryRun?: boolean;
 };
 
+/** One check and its outcome. */
 export type Check = {
+  /** What was found. */
   detail: string;
   /** Stable identifier, e.g. `kernel-version`. */
   id: string;
+  /** `pass`, `not-checked`, `warn` or `fail`. */
   status: CheckStatus;
+  /** What is checked, in words. */
   title: string;
 };
 
+/** A provider to check. */
 export type CheckRequest = {
+  /** Its issuer URL: `https://`, or plain `http://` only to this computer. */
   issuer: string;
 };
 
+/** A check's outcome, from best to worst. */
 export type CheckStatus = "pass" | "not-checked" | "warn" | "fail";
 
 /** What the check found for the test person. */
 export type CheckedEntry = {
+  /** The display name, when the entry has one. */
   displayName?: string | null;
+  /** The entry's distinguished name. */
   dn: string;
+  /** The email address, when the entry has one. */
   email?: string | null;
   /** The person's groups: each group's full DN (normalized), or a value that is not a DN. */
   groups: string[];
@@ -546,6 +741,7 @@ export type CheckedEntry = {
   mappedGroups: string[];
   /** The stable id Apelora would identify the person by. */
   subject: string;
+  /** The username Apelora would show. */
   username: string;
 };
 
@@ -558,6 +754,7 @@ export type ClassImage = {
   alias: string;
   /** Class id, e.g. `nginx`. */
   class: string;
+  /** The class's display name. */
   displayName: string;
   /** The image-selecting setting, e.g. `channel = stable`. */
   setting?: string | null;
@@ -568,40 +765,59 @@ export type ClusterDatabaseRole = "voter" | "standby" | "spare";
 
 /** A cluster group (Incus `/1.0/cluster/groups`): a named set of members that instances and projects can be placed on. */
 export type ClusterGroupInfo = {
+  /** Its description in Incus. */
   description: string;
+  /** The members in it. */
   members: string[];
+  /** The group's name. */
   name: string;
 };
 
+/** Cluster groups and their members. */
 export type ClusterGroupList = {
+  /** One entry per group; empty on a standalone server. */
   items: ClusterGroupInfo[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
 /** Observed state of an Incus cluster member (a server in the UI). */
 export type ClusterMember = {
+  /** Its architecture, as Incus names it. */
   architecture: string;
+  /** True when it holds a copy of the cluster database. */
   database: boolean;
+  /** The failure domain it is in (for example a rack); `default` unless set. */
   failureDomain: string;
+  /** The cluster groups it belongs to. */
   groups: string[];
+  /** What Incus says about its status, for example `Fully operational`. */
   message: string;
+  /** The member's name. */
   name: string;
+  /** Its roles in the cluster, for example `database` or `database-standby`. */
   roles: string[];
   /** Incus's `scheduler.instance` for this member: `all` (the default), `manual` (only instances targeted at it are placed there) or `group`. */
   scheduler?: string;
+  /** Its status as Incus reports it: `Online`, `Offline`, `Evacuated` or `Blocked`. */
   status: string;
+  /** The address Incus uses to reach the member. */
   url: string;
 };
 
 /** One member with its roles spelled out. */
 export type ClusterMemberDetail = {
+  /** Its architecture, as Incus names it. */
   architecture: string;
   /** Kept out of the cluster database on purpose (`database-client`). */
   databaseExcluded: boolean;
+  /** Its place in the cluster database: `voter`, `standby` or `spare`. */
   databaseRole: ClusterDatabaseRole;
   /** Relays events between members (`event-hub`). */
   eventHub: boolean;
+  /** The failure domain it is in (for example a rack); `default` unless set. */
   failureDomain: string;
+  /** The cluster groups it belongs to. */
   groups: string[];
   /** Kept out of automatic placement (`scheduler.instance=manual`). */
   held: boolean;
@@ -609,7 +825,9 @@ export type ClusterMemberDetail = {
   incusVersion: string | null;
   /** Leads the cluster database now. */
   leader: boolean;
+  /** What Incus says about its status. */
   message: string;
+  /** The member's name. */
   name: string;
   /** Runs OVN's chassis role (`ovn-chassis`). Incus lists it only when it was assigned. */
   ovnChassis: boolean;
@@ -625,15 +843,18 @@ export type ClusterMemberDetail = {
 
 /** Members with their roles, the database majority and the Incus release each runs. */
 export type ClusterMembersReport = {
+  /** True when the Incus server is part of a cluster. */
   clustered: boolean;
   /** Empty on a standalone server. */
   members: ClusterMemberDetail[];
   /** Recent BMC power-offs, newest first. Empty when none have been recorded. */
   powerOffs?: PowerOff[];
+  /** The cluster database's majority now. */
   quorum: ClusterQuorum;
   /** Stateless replicas that share a server. The supervisor moves one only when `APELORA_REBALANCE=1`; this list is the dry run. */
   rebalance?: RebalanceMove[];
   sites: SiteReport;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
   upgrade?: UpgradeView | null;
   /** Version skew against the pinned Incus release, and whether an upgrade could start. */
@@ -644,28 +865,40 @@ export type ClusterMembersReport = {
 export type ClusterQuorum = {
   /** Voters that can be lost at once, now, before changes stop. Incus promotes a stand-by when a voter goes offline, which raises this again afterwards. */
   canLose: number;
+  /** The member that leads the cluster database; `null` when none was reported. */
   leader: string | null;
   /** Voters that must answer for the cluster to accept changes (a majority). */
   needed: number;
+  /** What to do now, when something needs doing; `null` otherwise. */
   nextStep: string | null;
   /** Members holding no copy of the cluster database. */
   spares: number;
+  /** Stand-by members, ready to become voters. */
   standbys: number;
+  /** Stand-by members that answer now. */
   standbysUp: number;
+  /** How safe the majority is. */
   state: ClusterQuorumState;
   /** One sentence for the page. */
   summary: string;
+  /** Members that vote in the cluster database. */
   voters: number;
+  /** Voters that answer now. */
   votersUp: number;
+  /** What to know, in sentences. */
   warnings: string[];
 };
 
+/** Whether the cluster database can still accept changes: `healthy`, `at-risk`, `lost`, `not-clustered` or `unknown`. */
 export type ClusterQuorumState = "healthy" | "at-risk" | "lost" | "not-clustered" | "unknown";
 
+/** The Incus server Apelora talks to and, when clustered, its members. */
 export type ClusterResponse = {
   /** Empty when the Incus server is not clustered. */
   members: ClusterMember[];
+  /** What the server reports about itself. */
   server: ServerInfo;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
@@ -673,8 +906,11 @@ export type ClusterResponse = {
 export type ClusterSetting = {
   /** Incus's default as the server describes it; `null` when it did not say. */
   default: string | null;
+  /** The Incus setting's key, for example `cluster.offline_threshold`. */
   key: string;
+  /** The setting's name on the page. */
   label: string;
+  /** What it does, in a sentence. */
   meaning: string;
   /** Not set, so Incus's default applies. */
   usesDefault: boolean;
@@ -682,10 +918,13 @@ export type ClusterSetting = {
   value: string | null;
 };
 
+/** The cluster-wide settings Apelora shows, with Incus's defaults. */
 export type ClusterSettingsReport = {
   /** The Incus identity the values were read with (`admin`: Incus shows its configuration only to an unrestricted identity). */
   identity: string;
+  /** One entry per setting. */
   items: ClusterSetting[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
@@ -694,18 +933,22 @@ export type ClusterVersionComparison = "same" | "older" | "newer" | "unknown";
 
 /** The members running one release. */
 export type ClusterVersionGroup = {
+  /** How the release compares with the one Apelora is pinned to. */
   againstPin: ClusterVersionComparison;
+  /** The members running this release. */
   members: string[];
   /** `null`: the members whose version could not be read. */
   version: string | null;
 };
 
+/** How the members' Incus releases compare with the pinned one: `matches-pin`, `behind-pin`, `ahead-of-pin`, `mixed` or `unknown`. */
 export type ClusterVersionState = "matches-pin" | "behind-pin" | "ahead-of-pin" | "mixed" | "unknown";
 
 /** Version skew across members and whether a rolling upgrade could start now. */
 export type ClusterVersions = {
   /** What must be fixed before a member is upgraded. */
   blockers: string[];
+  /** The members, grouped by the release they run. */
   groups: ClusterVersionGroup[];
   /** Facts worth knowing during an upgrade (members in maintenance, blocked members). */
   notes: string[];
@@ -713,10 +956,13 @@ export type ClusterVersions = {
   pinned: string;
   /** Nothing stands in the way of upgrading the next member. */
   ready: boolean;
+  /** How the releases compare with the pin. */
   state: ClusterVersionState;
+  /** The comparison, in a sentence. */
   summary: string;
 };
 
+/** Conditions that must hold for an assignment to count. Both are off by default. */
 export type Conditions = {
   /** The grant counts only for resources in environments of these kinds. */
   environments?: EnvKind[] | null;
@@ -724,6 +970,7 @@ export type Conditions = {
   requireMfa?: boolean;
 };
 
+/** Confirms an action on a member by typing its name again. */
 export type ConfirmMember = {
   /** The member's name again, typed by the administrator. */
   confirm: string;
@@ -731,6 +978,7 @@ export type ConfirmMember = {
   force?: boolean;
 };
 
+/** Confirms restoring a snapshot by typing its name again. */
 export type ConfirmSnapshot = {
   /** The snapshot's name again, typed by the person restoring it. */
   confirm: string;
@@ -738,9 +986,11 @@ export type ConfirmSnapshot = {
 
 /** One connection of the design: `from` may reach `to` (module ids). */
 export type Connection = {
+  /** The module that opens the connection (the cable's output side). */
   from: string;
   /** `None`: any port of the transport (the protocol has no well-known port). */
   port?: number | null;
+  /** The module it may reach. */
   to: string;
   /** `tcp` or `udp`. */
   transport: string;
@@ -749,7 +999,9 @@ export type Connection = {
 /** What happens to images from a server here. */
 export type CoverageKind = "mirrored" | "upstream" | "refused";
 
+/** A new application. */
 export type CreateApplication = {
+  /** A free-text description, at most 200 characters. */
   description?: string;
   /** The first draft (a Studio document), if any. */
   document?: Record<string, unknown> | null;
@@ -761,11 +1013,13 @@ export type CreateApplication = {
   name: string;
 };
 
+/** Approves a new member: Incus issues a single-use join token for this name. */
 export type CreateJoinToken = {
   /** Name the new member will join with. */
   memberName: string;
 };
 
+/** A new personal token. It acts as you and never holds more than you do. */
 export type CreatePersonalToken = {
   /** 1–365 days; required. */
   expiresInDays?: number | null;
@@ -773,14 +1027,17 @@ export type CreatePersonalToken = {
   name: string;
 };
 
+/** A new API token. It never holds more than its creator, and a `fabric-admin` token needs another person's approval first. */
 export type CreateToken = {
   /** 1–365 days; 90 when omitted. */
   expiresInDays?: number | null;
   /** Who or what uses it, e.g. "ci" or a person's name. */
   name: string;
+  /** `fabric-admin` (platform administration), `operator` (deploy and operate), `studio-designer` (design only) or `auditor` (read only). */
   role: Role;
 };
 
+/** Whether Apelora's own database is being backed up and a restore has been proven, from the records the backup and restore-drill scripts leave. Apelora never runs the scripts or reads a backup. */
 export type DatabaseBackupReport = {
   assessment?: BackupAssessment | null;
   /** How many backup manifests the directory holds. */
@@ -794,6 +1051,7 @@ export type DatabaseBackupReport = {
   newestBackup?: BackupInfo | null;
 };
 
+/** A design to deploy. The same plan is computed again when it is applied, and only its changes are queued. */
 export type DeployRequest = {
   /** Required when the plan rebuilds a singleton or stateful module (`rebuild`): it acknowledges that the module is stopped while it is rebuilt. Data on volumes is kept. */
   confirmDisruption?: boolean;
@@ -801,7 +1059,9 @@ export type DeployRequest = {
   connections?: Connection[] | null;
   /** The Studio document, saved as an immutable revision. Ignored when `version` is given. */
   document: Record<string, unknown>;
+  /** The modules to run, each with its instance specification and replicas. */
   modules: DesiredModule[];
+  /** The Incus project to deploy into. It must be on the control plane's allow-list. */
   project: string;
   /** Ports reachable from outside the application (needs connections to be enforced). */
   published?: Published[];
@@ -811,8 +1071,11 @@ export type DeployRequest = {
   version?: number | null;
 };
 
+/** What the deployment saved and queued. The changes run asynchronously: follow each job, and the operation when there is one. */
 export type DeployResponse = {
+  /** The application's name. */
   application: string;
+  /** One job per change, in the order they were queued. Empty when nothing needed changing. */
   jobs: QueuedChange[];
   /** The job that applies the connections to the application's network, when enforced. */
   networkJob?: string | null;
@@ -820,41 +1083,56 @@ export type DeployResponse = {
   operation?: string | null;
   /** The plan that was applied (recomputed when applying). */
   plan: Plan;
+  /** The revision the deployment saved, or the published version it deployed. */
   revision: number;
 };
 
+/** What is running for the application, derived from the recorded deployment, what Incus reports now, health checks and the latest operation. Never stored or guessed. */
 export type DeploymentInfo = {
   /** The published version the application was last deployed from. */
   deployedVersion?: number | null;
+  /** When the application was last deployed or an operation on it last finished (RFC 3339); absent when neither has happened. */
   lastActivityAt?: string | null;
   /** Modules in the deployed version; 0 until a version is deployed. */
   modules: number;
   /** When the control plane last observed Incus for this answer (RFC 3339). */
   observedAt: string;
   operation?: OperationSummary | null;
+  /** Instance counts across all modules. */
   replicas: ReplicaSummary;
+  /** Where the instances were read from: `incus`, or `mock` in development. */
   source: ProviderMode;
   /** The answer could not be refreshed (Incus unreachable); the status is `unknown`. */
   stale: boolean;
+  /** The derived runtime status. `unknown` when Incus could not be read. */
   status: DeploymentStatus;
 };
 
+/** An application's runtime status, derived from what Incus reports, health checks and the latest operation. */
 export type DeploymentStatus = "not-deployed" | "starting" | "running" | "degraded" | "stopping" | "migrating" | "updating" | "stopped" | "failed" | "unknown";
 
+/** The state of the application's design: its draft and its newest published version. */
 export type DesignInfo = {
+  /** The number of the newest saved draft; absent when no draft was ever saved. */
   draftVersion?: number | null;
   /** The draft has changes that no published version contains. */
   hasUnpublishedChanges: boolean;
+  /** The newest published version's number; absent until a version is published. */
   publishedVersion?: number | null;
+  /** `draft` (being edited, or invalid), `validated` (the draft passes the server's checks) or `published` (the newest version was released from the current draft). */
   status: DesignStatus;
+  /** When the draft was last saved (RFC 3339); absent without a draft. */
   updatedAt?: string | null;
+  /** How many problems the server's checks found in the current draft; 0 when it is valid. */
   validationErrors: number;
 };
 
+/** Where the application's design stands: `draft`, `validated` or `published`. */
 export type DesignStatus = "draft" | "validated" | "published";
 
 /** One module of the design, turned into the instances it should run as. */
 export type DesiredModule = {
+  /** `stateless` (interchangeable replicas, recreated when lost), `singleton` (exactly one instance; the default) or `stateful` (holds data, one writer). */
   availability?: Availability;
   /** This module answers service names for the application. Absent means it does not: a resolver is never added unless the design asks for one. */
   dnsResolver?: boolean;
@@ -871,9 +1149,12 @@ export type DesiredModule = {
   spec: InstanceSpec;
 };
 
+/** The result of a test sign-in against a directory. */
 export type DirectoryCheck = {
   entry?: CheckedEntry | null;
+  /** What happened, in a sentence. */
   message: string;
+  /** The bind worked and the entry was read. */
   ok: boolean;
   problem?: DirectoryProblem | null;
 };
@@ -882,8 +1163,11 @@ export type DirectoryCheck = {
 export type DirectoryCheckRequest = {
   /** The saved directory these settings are for, if any: only its group mappings are shown. */
   directory?: string | null;
+  /** The test person's password, used for this check only. */
   password: string;
+  /** The settings to try. */
   settings: DirectoryInput;
+  /** The test person's username. */
   username: string;
 };
 
@@ -897,6 +1181,7 @@ export type DirectoryInput = {
   caPem?: string | null;
   /** Default `mail`. */
   emailAttribute?: string | null;
+  /** Whether the sign-in form offers it. Default true. */
   enabled?: boolean;
   /** An attribute of the person's entry that lists their groups, e.g. `memberOf`. */
   groupAttribute?: string | null;
@@ -912,6 +1197,7 @@ export type DirectoryInput = {
   name: string;
   /** Default `cn`. */
   nameAttribute?: string | null;
+  /** Upgrade an `ldap://` connection to TLS before binding. Default false; needed for an `ldap://` address. */
   startTls?: boolean;
   /** `ldaps://host[:port]`, or `ldap://host[:port]` with `startTls`. Plain LDAP is refused. */
   url: string;
@@ -921,13 +1207,17 @@ export type DirectoryInput = {
   usernameAttribute?: string | null;
 };
 
+/** Every saved directory. */
 export type DirectoryList = {
+  /** Each directory, checked with a TLS connection now. */
   items: DirectoryView[];
 };
 
 /** A directory people can choose on the sign-in page. */
 export type DirectoryOption = {
+  /** Give it as `directory` when signing in with a password. */
   id: string;
+  /** What the sign-in form calls it. */
   name: string;
 };
 
@@ -936,36 +1226,60 @@ export type DirectoryProblem = "unreachable" | "timeout" | "tls" | "certificate-
 
 /** A saved directory, with whether it answered a TLS connect check just now. */
 export type DirectoryView = {
+  /** Where the person's entry is searched for; absent: the entry is the bind DN itself. */
   baseDn?: string | null;
+  /** The bind name, with `{username}`. */
   bindTemplate: string;
+  /** The certificate authority trusted for it (PEM); absent: the system's trusted roots. */
   caPem?: string | null;
+  /** The attribute read as the email address. */
   emailAttribute: string;
+  /** Whether the sign-in form offers it. */
   enabled: boolean;
+  /** The reason in words; absent when it could be reached. */
   error?: string | null;
+  /** The entry attribute that lists the person's groups; absent when not used. */
   groupAttribute?: string | null;
+  /** Where groups that name the person are searched for; absent when groups are not searched. */
   groupBaseDn?: string | null;
+  /** The group search; absent when groups are not searched. */
   groupFilter?: string | null;
+  /** The group attribute read as the group's name. */
   groupNameAttribute: string;
+  /** The directory's id. */
   id: string;
+  /** The attribute that holds the entry's stable id. */
   idAttribute: string;
+  /** What the sign-in form calls it. */
   name: string;
+  /** The attribute read as the display name. */
   nameAttribute: string;
   problem?: DirectoryProblem | null;
   /** Whether a TLS connection (with certificate and host-name checks) worked just now; false for a directory that is turned off. */
   reachable: boolean;
+  /** Whether an `ldap://` connection is upgraded to TLS before binding. */
   startTls: boolean;
+  /** Who saved it last: `user:<id>`, `service:<id>` or `token:<name>`. */
   updatedBy: string;
+  /** Its address, `ldaps://…` or `ldap://…`. */
   url: string;
+  /** The search that finds the person's entry under `baseDn`; absent when not searched. */
   userFilter?: string | null;
+  /** The attribute read as the username. */
   usernameAttribute: string;
 };
 
+/** The application's working document, saved as a numbered draft version. */
 export type DraftDto = {
   /** A Studio document (the application assembly format the Studio imports and exports). */
   document: Record<string, unknown>;
+  /** When it was saved (RFC 3339). */
   updatedAt: string;
+  /** Who saved it (`user:…`, `service:…` or `token:…`). */
   updatedBy: string;
+  /** What the server's checks found wrong with the document, in sentences; empty when it is valid. A draft with errors cannot be published. */
   validationErrors: string[];
+  /** The draft's version number. Send it back as `baseVersion` with the next save. */
   version: number;
 };
 
@@ -973,23 +1287,33 @@ export type DraftDto = {
 export type DrillInfo = {
   /** The backup file the drill restored. */
   backup: string;
+  /** RFC 3339: when the drill ran. */
   drilledAt: string;
+  /** How long the drill took, in seconds. */
   durationSeconds: number;
+  /** Whether the restore succeeded. */
   passed: boolean;
+  /** Why it failed; may be empty. */
   reason: string;
 };
 
+/** A permission someone holds at a scope, with where it comes from. */
 export type EffectivePermission = {
+  /** `tenant`, `infrastructure` or `security`. */
   class: Class;
+  /** What it allows, in a sentence. */
   description: string;
   /** Where each part of this permission comes from. */
   grants: Grant[];
+  /** The permission's id. */
   permission: string;
 };
 
+/** One setting and the value in use. Secrets are never shown. */
 export type EffectiveSetting = {
   /** What applies when it is not set; absent when the feature is then off. */
   default?: string | null;
+  /** What the setting does. */
   description: string;
   /** Why the value is not shown: `secret` (a secret or a key or certificate file), `looks like a credential`, `unknown setting`; absent when shown or not set. */
   hidden?: string | null;
@@ -997,6 +1321,7 @@ export type EffectiveSetting = {
   isDefault: boolean;
   /** A setting this version reads; `false` for an `APELORA_*` variable it ignores (a typo?). */
   known: boolean;
+  /** The setting's name: an environment variable, or the key of a setting saved in the Console. */
   name: string;
   /** Which processes read it: `control-plane`, `worker`, `web-dev-server`. */
   readBy: string[];
@@ -1008,6 +1333,7 @@ export type EffectiveSetting = {
   value?: string | null;
 };
 
+/** The settings this control plane runs with, and the workers it has seen. */
 export type EffectiveSettings = {
   /** Environment settings of this control plane, in name order, then unknown `APELORA_*` variables. */
   items: EffectiveSetting[];
@@ -1019,6 +1345,7 @@ export type EffectiveSettings = {
   workers: SettingsWorker[];
 };
 
+/** A time-limited emergency grant of a platform role (break-glass), with a recorded reason. */
 export type EmergencyAccess = {
   /** 5–240 minutes. */
   minutes: number;
@@ -1026,13 +1353,16 @@ export type EmergencyAccess = {
   reason: string;
   /** A predefined role key, e.g. `fabric-administrator`. */
   role: string;
+  /** The person who receives it. */
   userId: string;
 };
 
 /** Kind of environment; policies such as "production needs MFA" refer to it. */
 export type EnvKind = "production" | "staging" | "development" | "other";
 
+/** An environment of a project, such as production or staging. Each has its own restricted Incus project. */
 export type EnvironmentDto = {
+  /** The environment's id. */
   id: string;
   /** Why it is still pending, or what preparing it found. */
   incusDetail: string;
@@ -1042,22 +1372,35 @@ export type EnvironmentDto = {
   incusProjectConfig: Record<string, unknown>;
   /** Apelora created or adopted the Incus project (`incusState` is not `pending`). */
   incusProvisioned: boolean;
+  /** Where preparing its Incus project stands; `pending` until Apelora has created or adopted it. */
   incusState: TenancyIncusState;
+  /** `production`, `staging`, `development` or `other`. Policies and role conditions can name a kind. */
   kind: EnvKind;
+  /** The environment's display name. */
   name: string;
+  /** The id of the Apelora project it belongs to. */
   projectId: string;
+  /** The environment's short name, unique in its project. */
   slug: string;
 };
 
+/** The environments of a project. */
 export type EnvironmentList = {
+  /** One entry per environment. */
   items: EnvironmentDto[];
 };
 
+/** The environment an application lives in. */
 export type EnvironmentRef = {
+  /** The environment's id. */
   id: string;
+  /** The Incus project the environment's instances run in; absent until it has been prepared. */
   incusProject?: string | null;
+  /** `production`, `staging`, `development` or `other`. Multi-factor policies name environment kinds, and a terminal into a `production` instance needs another person's approval. */
   kind: EnvKind;
+  /** The environment's display name. */
   name: string;
+  /** The environment's short name, unique in its project. */
   slug: string;
 };
 
@@ -1065,34 +1408,45 @@ export type EnvironmentRef = {
 export type ErrorBody = {
   /** With `draft_conflict` only: the version someone else saved, to start again from. */
   currentVersion?: number | null;
+  /** The error: a stable code for programs and a message for people. */
   error: ErrorDetail;
 };
 
+/** What went wrong. Each code always comes with the same HTTP status. */
 export type ErrorDetail = {
   /** Stable machine-readable code, e.g. `incus_unreachable`, `unauthenticated`, `forbidden`. */
   code: string;
+  /** What went wrong, in a sentence for people. It may change between versions; match on `code` instead. */
   message: string;
 };
 
 /** One instance on the member being evacuated. */
 export type EvacuationItem = {
+  /** The application it belongs to; absent for instances Apelora did not create. */
   application?: string | null;
   /** What it means for the application while the member is evacuated. */
   impact: string;
+  /** The instance's name. */
   instance: string;
   /** Effective `cluster.evacuate` mode (`auto` when unset). */
   mode: string;
+  /** The module it belongs to; absent for instances Apelora did not create. */
   module?: string | null;
   /** What Incus will do with it. */
   outcome: string;
+  /** The Incus project it is in. */
   project: string;
+  /** Its status as Incus reports it. */
   status: string;
 };
 
+/** Dry run of evacuating a member: what Incus will do with each instance and what it means for its application. */
 export type EvacuationPlan = {
   /** Why evacuating now is refused; empty when it may proceed. */
   blocked: string[];
+  /** One entry per instance on the member. */
   items: EvacuationItem[];
+  /** The member to evacuate. */
   member: string;
   /** Members that can take instances (online, other than this one). */
   targets: string[];
@@ -1100,11 +1454,15 @@ export type EvacuationPlan = {
   warnings: string[];
 };
 
+/** Dry run of evacuating a member. Nothing was changed. */
 export type EvacuationPreview = {
+  /** What would happen to each instance, and what blocks it. */
   plan: EvacuationPlan;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** `waiting` until the failed member is proven stopped, then `fenced`. */
 export type FenceCondition = "waiting" | "fenced";
 
 /** A person's confirmation that a failed server is powered off. */
@@ -1121,14 +1479,19 @@ export type FenceEvidence = {
   at: number;
   /** Who confirmed (confirmation). */
   confirmedBy?: string | null;
+  /** The lease's generation when it was read (storage lease only). */
   generation?: number | null;
+  /** The failed member's host id in the lockspace (storage lease only). */
   hostId?: number | null;
+  /** What the decision rests on: the storage lease, a person's confirmation, or a power-off read back from the server's management controller. */
   kind: FenceKind;
+  /** The storage lease's lockspace (storage lease only). */
   lockspace?: string | null;
   /** The member whose sanlock reported the lease (storage lease). */
   observedBy?: string | null;
   /** Which fence provider read the power state (power-off): `redfish`, `lima`. */
   provider?: string | null;
+  /** The evidence, in a sentence. */
   summary: string;
 };
 
@@ -1140,32 +1503,47 @@ export type FenceLeaseState = "free" | "live" | "fail" | "dead" | "unknown";
 
 /** A failed member's fencing state, with the reason and what a person can do. */
 export type FenceView = {
+  /** `waiting` or `fenced`. */
   condition: FenceCondition;
   evidence?: FenceEvidence | null;
   leaseState?: FenceLeaseState | null;
+  /** What a person can do now, when anything; absent otherwise. */
   nextStep?: string | null;
+  /** When the lease was read (Unix seconds). */
   observedAt?: number | null;
+  /** The member that read the lease, when one was read. */
   observedBy?: string | null;
+  /** Why, in a sentence. */
   reason: string;
 };
 
+/** One assignment that contributes a permission. */
 export type Grant = {
+  /** The assignment's id (the nil id for an assignment that is only being previewed). */
   assignment: string;
+  /** True for an emergency grant. */
   emergency: boolean;
+  /** The role it grants. */
   role: RoleRef;
+  /** The role's display name. */
   roleName: string;
+  /** Where the assignment applies. */
   scope: Scope;
   /** Set when the grant reaches the caller through a group. */
   viaGroup?: string | null;
 };
 
+/** A group of people. Roles assigned to a group reach its members. */
 export type GroupDto = {
+  /** A free-text description; empty when none was given. */
   description: string;
   /** The group's name in its source's tokens (a directory group's full DN), when members come from there. */
   externalName?: string | null;
   /** Who may assert membership: an identity provider's issuer, or `directory:<id>`. */
   externalSource?: string | null;
+  /** The group's id. */
   id: string;
+  /** The group's name. */
   name: string;
   /** Mapped before sources were recorded: it matches nobody until a platform administrator sets its source (`PUT /api/v1/identity/groups/{group}/external`). */
   needsSource: boolean;
@@ -1181,7 +1559,9 @@ export type GroupExternal = {
   source: string;
 };
 
+/** Groups the caller may see, and the sources a group can be mapped to. */
 export type GroupList = {
+  /** One entry per group. */
   items: GroupDto[];
   /** The sources a group can be mapped to. */
   sources: GroupSource[];
@@ -1191,13 +1571,16 @@ export type GroupList = {
 export type GroupSource = {
   /** What a mapping records: the provider's issuer, or `directory:<id>`. */
   id: string;
+  /** `identity-provider` or `directory`. */
   kind: GroupSourceKind;
+  /** The source's display name. */
   name: string;
 };
 
 /** The kind of a source of external groups. */
 export type GroupSourceKind = "identity-provider" | "directory";
 
+/** A new, larger size for a volume. Volumes only grow. */
 export type GrowVolume = {
   /** The new size in MiB; at least the current one (volumes only grow). */
   sizeMib: number;
@@ -1208,12 +1591,17 @@ export type GuestOs = "linux" | "windows";
 
 /** The public health answer: coarse status and Apelora's version (shown at the foot of the sign-in page). Incus versions and error text are on the authenticated `GET /api/v1/system`. */
 export type Health = {
+  /** The API's version, `v1`. */
   apiVersion: string;
+  /** Whether callers must sign in. */
   auth: AuthMode;
   /** When Incus was last asked (RFC 3339, UTC); answers are reused for up to 15 s. */
   checkedAt: string;
+  /** Whether a real Incus server answers. */
   incus: IncusSummary;
+  /** `incus`, or `mock` when the control plane runs on development data. */
   provider: ProviderMode;
+  /** Always `control-plane`. */
   service: string;
   /** `ok`: the control plane answers. */
   status: string;
@@ -1224,35 +1612,51 @@ export type Health = {
 /** A component's or server's state, worst last. */
 export type HealthCondition = "healthy" | "not-set-up" | "unknown" | "degraded" | "down";
 
+/** The control plane that answered this request. */
 export type HealthControlPlane = {
+  /** The API's version, `v1`. */
   apiVersion: string;
+  /** Whether callers must sign in. */
   auth: AuthMode;
+  /** What to do about it; absent when nothing needs doing. */
   nextStep?: string | null;
   /** Where inventory comes from: a real Incus server or labelled mock data. */
   provider: ProviderMode;
+  /** Why it is not healthy, in a sentence; absent when it is. */
   reason?: string | null;
   /** RFC 3339. */
   startedAt: string;
+  /** `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
+  /** Seconds since it started. */
   uptimeSecs: number;
+  /** Apelora's version. */
   version: string;
 };
 
+/** Apelora's PostgreSQL database. */
 export type HealthDatabase = {
   /** The newest migration this build carries. */
   expectedSchemaVersion: number;
+  /** What to do about it; absent when nothing needs doing. */
   nextStep?: string | null;
+  /** Why it is not healthy, in a sentence; absent when it is. */
   reason?: string | null;
   /** Round trip of `SELECT 1` in milliseconds. */
   roundTripMs?: number | null;
   /** The newest migration applied. */
   schemaVersion?: number | null;
+  /** `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
 };
 
+/** One identity provider people sign in with. */
 export type HealthIdentityProvider = {
+  /** True when it is offered on the sign-in page. */
   enabled: boolean;
+  /** Why its keys could not be fetched; absent when they could. */
   error?: string | null;
+  /** Its name on the sign-in page. */
   name: string;
   /** Its keys could be fetched at the last check (unreachable ones are retried every minute). */
   reachable: boolean;
@@ -1260,70 +1664,99 @@ export type HealthIdentityProvider = {
   source: string;
 };
 
+/** The identity providers and whether API tokens are accepted. */
 export type HealthIdentityProviders = {
   /** Whether API tokens are accepted. */
   apiTokens: boolean;
+  /** One entry per provider. */
   items: HealthIdentityProvider[];
+  /** What to do about it; absent when nothing needs doing. */
   nextStep?: string | null;
+  /** Why it is not healthy, in a sentence; absent when it is. */
   reason?: string | null;
+  /** `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
 };
 
+/** The Incus server or cluster, as the control plane reaches it. */
 export type HealthIncus = {
+  /** The Incus API version; absent when Incus did not answer. */
   apiVersion?: string | null;
+  /** True when the server is part of a cluster; absent when Incus did not answer. */
   clustered?: boolean | null;
   members?: HealthMemberCounts | null;
+  /** What to do about it; absent when nothing needs doing. */
   nextStep?: string | null;
+  /** `incus`, or `mock` in development. */
   provider: ProviderMode;
+  /** Why it is not healthy, in a sentence; absent when it is. */
   reason?: string | null;
   /** Round trip of `GET /1.0` in milliseconds. */
   roundTripMs?: number | null;
+  /** The Incus release the server reports; absent when unknown. */
   serverVersion?: string | null;
+  /** `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
 };
 
 /** Networks or storage pools: how many, and which are not created everywhere they should be. */
 export type HealthInventory = {
+  /** What to do about it; absent when nothing needs doing. */
   nextStep?: string | null;
   /** One line per problem, e.g. `br0: Errored` or `local: missing on node-3`. */
   problems: string[];
+  /** Why it is not healthy, in a sentence; absent when it is. */
   reason?: string | null;
+  /** `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
   /** `null` when Incus could not be read. */
   total?: number | null;
 };
 
+/** The job queue the workers take work from. */
 export type HealthJobQueue = {
   counts?: HealthQueueCounts | null;
+  /** What to do about it; absent when nothing needs doing. */
   nextStep?: string | null;
+  /** Why it is not healthy, in a sentence; absent when it is. */
   reason?: string | null;
+  /** `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
 };
 
 /** Cluster members by Incus status. */
 export type HealthMemberCounts = {
+  /** Members evacuated for maintenance. */
   evacuated: number;
+  /** Members Incus cannot reach. */
   offline: number;
+  /** Members with the status `Online`. */
   online: number;
   /** Any other status (for example Blocked). */
   other: number;
+  /** All members. */
   total: number;
 };
 
 /** One storage pool's space on one server. */
 export type HealthPoolUsage = {
+  /** The pool's name. */
   name: string;
+  /** The pool's size on this server, in bytes. */
   totalBytes: number;
+  /** Bytes in use on this server. */
   usedBytes: number;
 };
 
 /** Counts of the job queue. */
 export type HealthQueueCounts = {
+  /** Jobs that failed for good in the last hour. */
   failedLastHour: number;
   /** Age of the oldest job ready to run. */
   oldestWaitingSecs?: number | null;
   /** Waiting for a retry or a scheduled time. */
   retrying: number;
+  /** Jobs a worker is running now. */
   running: number;
   /** Running, but the worker's lease expired (the worker died or hangs); claimed again soon. */
   stalled: number;
@@ -1335,31 +1768,46 @@ export type HealthQueueCounts = {
 export type HealthReport = {
   /** RFC 3339: when this report was made. */
   checkedAt: string;
+  /** The control plane that answered. */
   controlPlane: HealthControlPlane;
+  /** Apelora's database. */
   database: HealthDatabase;
+  /** The identity providers. */
   identityProviders: HealthIdentityProviders;
+  /** The Incus server or cluster. */
   incus: HealthIncus;
+  /** The job queue. */
   jobQueue: HealthJobQueue;
+  /** Incus networks: how many, and which are not created everywhere. */
   networks: HealthInventory;
   /** The worst component state (`not-set-up` counts as healthy). */
   overall: HealthCondition;
+  /** Incus storage pools: how many, and which are not created everywhere. */
   storagePools: HealthInventory;
+  /** The deployment workers. */
   workers: HealthWorkers;
 };
 
 /** One server ("minion"): an Incus cluster member, or the standalone Incus server. */
 export type HealthServer = {
+  /** Its architecture, as Incus names it. */
   architecture: string;
+  /** The failure domain it is in; `default` unless set. */
   failureDomain: string;
   /** Kept out of automatic placement (`scheduler.instance=manual`). */
   held: boolean;
+  /** The instances on it that Apelora's Incus identity can see. */
   instances: HealthServerInstance[];
   /** Incus's message for the status. */
   message: string;
+  /** The server's name. */
   name: string;
   resources?: HealthServerResources | null;
+  /** Why its resources could not be read; absent when they could. */
   resourcesError?: string | null;
+  /** Its roles in the cluster, as Incus reports them. */
   roles: string[];
+  /** The server's health: `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
   /** Incus status: Online, Evacuated, Offline, Blocked, … */
   status: string;
@@ -1367,12 +1815,17 @@ export type HealthServer = {
   warnings: string[];
 };
 
+/** An instance on a server. */
 export type HealthServerInstance = {
+  /** `container` or `virtual-machine`. */
   kind: InstanceKind;
   /** Created and owned by Apelora. */
   managed: boolean;
+  /** The instance's name. */
   name: string;
+  /** The Incus project it is in. */
   project: string;
+  /** Its status as Incus reports it. */
   status: string;
 };
 
@@ -1383,13 +1836,19 @@ export type HealthServerResources = {
   /** 1, 5 and 15-minute load averages (clustered servers only). */
   loadAverages: number[];
   memory?: HealthUsage | null;
+  /** Each storage pool's space on this server. */
   pools: HealthPoolUsage[];
+  /** Seconds since the server started; absent when not reported. */
   uptimeSecs?: number | null;
 };
 
+/** Every server with its status, resources and instances. */
 export type HealthServers = {
+  /** True when the Incus server is part of a cluster. */
   clustered: boolean;
+  /** One entry per server. */
   items: HealthServer[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
@@ -1398,38 +1857,52 @@ export type HealthState = "unknown" | "healthy" | "unhealthy";
 
 /** Used of total for one resource, in bytes. */
 export type HealthUsage = {
+  /** Bytes in total. */
   totalBytes: number;
+  /** Bytes in use. */
   usedBytes: number;
 };
 
+/** One deployment worker, from its heartbeats. */
 export type HealthWorker = {
+  /** The host it runs on. */
   host: string;
+  /** The worker's id. */
   id: string;
   /** RFC 3339: the last heartbeat (written every 15 s). */
   lastSeen: string;
+  /** Seconds since its last heartbeat. */
   secondsSinceSeen: number;
   /** RFC 3339. */
   startedAt: string;
+  /** `running`, `stopped` (it shut down cleanly) or `lost` (its heartbeats stopped). */
   state: HealthWorkerState;
+  /** Its version. */
   version: string;
 };
 
 /** A worker's state from the age of its last heartbeat. */
 export type HealthWorkerState = "running" | "stopped" | "lost";
 
+/** The deployment workers. */
 export type HealthWorkers = {
   /** Workers seen in the last day, most recently seen first. */
   items: HealthWorker[];
+  /** What to do about it; absent when nothing needs doing. */
   nextStep?: string | null;
+  /** Why it is not healthy, in a sentence; absent when it is. */
   reason?: string | null;
+  /** `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be observed), `degraded` or `down`. */
   state: HealthCondition;
 };
 
 /** Identity projects (`/api/v1/identity/projects`); not the Incus projects of `/api/v1/projects`, whose schema is `ProjectList`. */
 export type IdentityProjectList = {
+  /** One entry per project. */
   items: ProjectDto[];
 };
 
+/** The image mirrors this installation is set up with, whether they answer, and which image servers the catalog needs. */
 export type ImageMirrorsReport = {
   /** The same checks Preflight shows. */
   checks: Check[];
@@ -1439,6 +1912,7 @@ export type ImageMirrorsReport = {
   mode: ImageServerMode;
   /** The worst status among the checks. */
   overall: CheckStatus;
+  /** Every image server the catalog's deployable classes use. */
   servers: ImageServerUse[];
 };
 
@@ -1450,11 +1924,15 @@ export type ImageServerMode = "any" | "mirrors-only";
 
 /** An image server the catalog's deployable classes use, and how this installation covers it. */
 export type ImageServerUse = {
+  /** Whether a mirror serves it, it is used directly, or it is refused. */
   coverage: CoverageKind;
+  /** The images the catalog's classes take from it. */
   images: ClassImage[];
   /** The mirror that serves it, when mirrored. */
   mirror?: string | null;
+  /** How images are fetched from it. */
   protocol: ImageProtocol;
+  /** The image server's URL. */
   server: string;
 };
 
@@ -1464,6 +1942,7 @@ export type ImageSource = {
   alias: string;
   /** Pins a simplestreams image: the full SHA-256 fingerprint Incus gives it. The instance must then be built from exactly this image. */
   fingerprint?: string | null;
+  /** `simplestreams` for system-container and virtual-machine images, `oci` for application containers. */
   protocol: ImageProtocol;
   /** Image server URL, e.g. a simplestreams server or an OCI registry. */
   server: string;
@@ -1471,21 +1950,30 @@ export type ImageSource = {
 
 /** The result of preparing an environment's Incus project. */
 export type IncusProjectPrepared = {
+  /** What was done, or why it is still pending. */
   detail: string;
+  /** The environment's id. */
   environmentId: string;
+  /** What preparing the project found, for example a restriction an adopted project relaxes. */
   findings: TenancyFinding[];
+  /** The Incus project's name; absent while it stays pending. */
   incusProject?: string | null;
   limits?: TenancyLimitOutcome | null;
+  /** `pending`, `created` or `adopted`. */
   state: TenancyIncusState;
 };
 
 /** What the control plane knows about its Incus connection. */
 export type IncusStatus = {
+  /** The Incus API version, for example `1.0`; absent when Incus did not answer. */
   apiVersion?: string;
+  /** True when the server is part of a cluster; absent when Incus did not answer. */
   clustered?: boolean;
   /** True only when talking to a real Incus server (never for mock data). */
   connected: boolean;
+  /** Why Incus could not be read; absent when it answered. */
   error?: string;
+  /** The Incus release the server reports, for example `7.7`; `null` when unknown. */
   serverVersion: string | null;
 };
 
@@ -1497,45 +1985,65 @@ export type IncusSummary = {
 
 /** Observed state of one Incus instance. */
 export type Instance = {
+  /** Its architecture, as Incus names it. */
   architecture: string;
+  /** Its description in Incus. */
   description: string;
   /** What Incus does with it when its member is evacuated (`cluster.evacuate`, with profiles applied); `None`: Incus's default, `auto`. */
   evacuate?: string | null;
+  /** `container`, `virtual-machine`, or `unknown`. */
   kind: InstanceKind;
   /** The resource limits set on the instance itself (`limits.cpu`, `limits.cpu.allowance`, `limits.memory`), as Incus reports them; no other keys. */
   limits?: Record<string, unknown>;
+  /** The member it runs on; empty on a standalone server. */
   location: string;
   /** Carries Apelora's ownership marker: only these can be stopped or deleted through Apelora. */
   managed?: boolean;
+  /** The instance's name. */
   name: string;
   owner?: Owner | null;
+  /** The Incus project it is in. */
   project: string;
+  /** Its status as Incus reports it, for example `Running`, `Stopped` or `Error`. */
   status: string;
   /** Incus cannot report its configuration because its member is unreachable, so its labels (and `managed`, `owner`) are unknown, not absent. */
   unreachable?: boolean;
 };
 
+/** What the caller may open on one instance of the application. */
 export type InstanceAccess = {
+  /** `linux` or `windows`: decides which kinds of session it offers. */
   guestOs: GuestOs;
+  /** The instance's name in Incus. */
   instance: string;
+  /** Each kind of session, with whether it may be opened now. */
   kinds: KindAccess[];
+  /** The module it belongs to. */
   module: string;
+  /** Its status as Incus reports it; sessions open only into a `Running` instance. */
   status: string;
 };
 
 /** A state change Apelora can request for one of its instances. */
 export type InstanceAction = "start" | "stop" | "restart";
 
+/** One instance of a module, as Incus reports it now. */
 export type InstanceDetail = {
+  /** The instance's name in Incus. */
   instance: string;
+  /** The cluster member it runs on. */
   location: string;
+  /** Incus status, for example `Running` or `Stopped`. */
   status: string;
+  /** True when it runs but the worker has marked it unhealthy. */
   unhealthy: boolean;
 };
 
+/** The worker's health decision for one instance. */
 export type InstanceHealth = {
   /** What the decision rests on, e.g. `port check failing`. */
   detail: string;
+  /** `healthy`, `unhealthy` or `unknown`. */
   health: HealthState;
   /** RFC 3339: when the worker last restarted it for failing its check. */
   restartedAt?: string | null;
@@ -1546,8 +2054,11 @@ export type InstanceHealth = {
 /** Kind of Incus instance as reported by the cluster. */
 export type InstanceKind = "container" | "virtual-machine" | "unknown";
 
+/** Instances in the projects Apelora may see, as Incus reports them. */
 export type InstanceList = {
+  /** One entry per item, as Incus reports it. */
   items: Instance[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
@@ -1555,6 +2066,7 @@ export type InstanceList = {
 export type InstanceLogList = {
   /** File names as Incus lists them (e.g. `lxc.log`, `qemu.log`). */
   files: string[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
@@ -1562,7 +2074,9 @@ export type InstanceLogList = {
 export type InstanceLogText = {
   /** The file name, or `console` for the console log. */
   file: string;
+  /** The text read from the end of the log. */
   log: LogTail;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
   /** How much of the end was asked for, in KiB. */
   tailKib: number;
@@ -1570,22 +2084,31 @@ export type InstanceLogText = {
 
 /** One instance as Incus reports it, with the application it belongs to and its recent jobs. */
 export type InstancePage = {
+  /** What the caller may do with it now. */
   actions: InstancePageActions;
   /** The application it belongs to (its Apelora labels). */
   application?: string | null;
+  /** The instance in detail, as Incus reports it. */
   instance: InstanceView;
   /** The latest jobs for it, newest first (at most 10). */
   jobs: Job[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
 /** What the caller may do with the instance, each with the reason when not. */
 export type InstancePageActions = {
+  /** Delete the instance. */
   delete: ActionState;
+  /** Read its log files and console log. */
   logs: ActionState;
+  /** Move the instance to another cluster member. */
   move: ActionState;
+  /** Restart the instance. */
   restart: ActionState;
+  /** Start the instance. */
   start: ActionState;
+  /** Stop the instance. */
   stop: ActionState;
 };
 
@@ -1597,14 +2120,17 @@ export type InstanceSpec = {
   config?: Record<string, unknown>;
   /** `container` (system or OCI) or `virtual-machine`. */
   kind: InstanceKind;
+  /** The instance's name: 1 to 63 letters, digits and hyphens, starting with a letter. */
   name: string;
   network?: NetworkAttachment | null;
   owner?: Owner | null;
   /** Profiles to apply, in order; empty applies the project's `default` profile. */
   profiles?: string[];
+  /** The Incus project to create it in. */
   project: string;
   /** The pool of the root disk when it is not the one the project's profile gives: the shared pool for a module that restarts on another member after a failure. Set by the control plane from the module's volume classes, never by a caller. */
   rootPool?: string | null;
+  /** The image it is built from. */
   source: ImageSource;
   /** Start the instance once created. */
   start?: boolean;
@@ -1614,24 +2140,36 @@ export type InstanceSpec = {
 
 /** An instance in detail (`/1.0/instances/{name}`, its `state` and its `snapshots`). */
 export type InstanceView = {
+  /** Its addresses, while it runs. */
   addresses: InstanceViewAddress[];
+  /** The architecture it runs on, as Incus names it (for example `x86_64` or `aarch64`). */
   architecture: string;
   /** RFC 3339, as Incus reports them. */
   createdAt?: string | null;
+  /** Its description in Incus. */
   description: string;
+  /** Its disks, profiles applied. */
   disks: InstanceViewDisk[];
+  /** The image it was built from. */
   image: InstanceViewImage;
+  /** `container` or `virtual-machine`. */
   kind: InstanceKind;
+  /** When it was last started or used, as Incus reports it (RFC 3339). */
   lastUsedAt?: string | null;
+  /** Its CPU, memory and root disk limits. */
   limits: InstanceViewLimits;
   /** The member it runs on; empty on a standalone server. */
   location: string;
   /** Carries Apelora's ownership marker. */
   managed: boolean;
+  /** The instance's name. */
   name: string;
   owner?: Owner | null;
+  /** The profiles applied to it, in order. */
   profiles: string[];
+  /** The Incus project it is in. */
   project: string;
+  /** Its instance snapshots, oldest first. */
   snapshots: InstanceViewSnapshot[];
   /** When the running instance started (`instance_state_started_at`). */
   startedAt?: string | null;
@@ -1642,10 +2180,13 @@ export type InstanceView = {
 
 /** One address on one interface, as the instance reports it. */
 export type InstanceViewAddress = {
+  /** The address. */
   address: string;
   /** `inet` or `inet6`. */
   family: string;
+  /** The network interface, for example `eth0`. */
   interface: string;
+  /** The prefix length, for example `24` or `64`. */
   netmask: string;
   /** `global`, `link` or `local`. */
   scope: string;
@@ -1653,10 +2194,13 @@ export type InstanceViewAddress = {
 
 /** A disk device (expanded devices: profiles applied). */
 export type InstanceViewDisk = {
+  /** The device's name, for example `root`. */
   device: string;
   /** Mount path in the instance; `/` for the root disk; `None` for a block device. */
   path?: string | null;
+  /** The storage pool it is in; absent for disks that are not on a pool. */
   pool?: string | null;
+  /** Its size as written (for example `10GiB`); absent when none is set. */
   size?: string | null;
   /** The custom volume, for disks backed by one. */
   volume?: string | null;
@@ -1664,9 +2208,13 @@ export type InstanceViewDisk = {
 
 /** The image it was built from (`image.*` and `volatile.base_image` config). */
 export type InstanceViewImage = {
+  /** The image's description. */
   description?: string | null;
+  /** The SHA-256 fingerprint of the image it was built from. */
   fingerprint?: string | null;
+  /** The operating system, for example `Debian`. */
   os?: string | null;
+  /** The operating system release, for example `trixie`. */
   release?: string | null;
 };
 
@@ -1680,9 +2228,13 @@ export type InstanceViewLimits = {
   rootDisk?: string | null;
 };
 
+/** An instance snapshot, as Incus reports it. */
 export type InstanceViewSnapshot = {
+  /** When it was taken (RFC 3339). */
   createdAt?: string | null;
+  /** When Incus deletes it (RFC 3339); absent when it does not expire. */
   expiresAt?: string | null;
+  /** The snapshot's name. */
   name: string;
   /** Includes the running state (memory). */
   stateful: boolean;
@@ -1692,10 +2244,13 @@ export type InstanceViewSnapshot = {
 export type InstanceViewUsage = {
   /** CPU time used since start, in nanoseconds. */
   cpuNs?: number | null;
+  /** Memory in use, in bytes. */
   memoryBytes?: number | null;
+  /** The highest memory use since it started, in bytes. */
   memoryPeakBytes?: number | null;
   /** Memory available to it, when Incus reports it (`instances_state_total`). */
   memoryTotalBytes?: number | null;
+  /** Processes running in it. */
   processes?: number | null;
   /** Root disk use in bytes. */
   rootDiskBytes?: number | null;
@@ -1704,15 +2259,19 @@ export type InstanceViewUsage = {
 /** What a module may reach outside the application (the internet, through the uplink). Inside the application only connections count, whatever this says. */
 export type Internet = "none" | "web" | "any";
 
+/** A unit of work the deployment worker carries out, retried with backoff until it succeeds or runs out of attempts. */
 export type Job = {
   /** What the caller may do with it, each with the reason when not. */
   actions: JobActions;
+  /** How many times a worker has tried it so far. */
   attempts: number;
   /** RFC 3339; set once someone asked to cancel it. */
   cancelRequestedAt?: string | null;
+  /** Who asked to cancel it; absent unless someone did. */
   cancelRequestedBy?: string | null;
   /** RFC 3339. */
   createdAt: string;
+  /** The job's id. */
   id: string;
   /** The Incus operation the current attempt is waiting on, if any. */
   incusOperation?: string | null;
@@ -1720,7 +2279,9 @@ export type Job = {
   incusOperations: string[];
   /** `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`, `instance.recover`, `volume.backup`, `volume.restore`, `network.sync`, `network.resync` or `application.operation`. */
   kind: string;
+  /** The error of the most recent failed attempt; absent when none failed. */
   lastError?: string | null;
+  /** After this many failed attempts the job is marked `failed` and not tried again. */
   maxAttempts: number;
   /** Who asked for it (`user:…`, `service:…`, `token:…`); absent for jobs the supervisor or the scheduler queued, and for jobs queued before this was recorded. */
   queuedBy?: string | null;
@@ -1738,22 +2299,29 @@ export type Job = {
   updatedAt: string;
 };
 
+/** The job a request queued. Follow it with `GET /api/v1/jobs/{id}` until its status is `succeeded`, `failed` or `cancelled`. */
 export type JobAccepted = {
   /** False when an earlier request with the same idempotency key already created the job. */
   created: boolean;
+  /** The job's id. */
   jobId: string;
 };
 
 /** What the caller may do with a job. */
 export type JobActions = {
+  /** Cancel this waiting or running job. */
   cancel: ActionState;
+  /** Queue a new job that repeats this failed one. */
   retry: ActionState;
 };
 
 /** One attempt of a job. */
 export type JobAttempt = {
+  /** The attempt's number, from 1. */
   attempt: number;
+  /** When it ended (RFC 3339); absent while it runs. */
   endedAt?: string | null;
+  /** Why it failed; absent unless it failed. */
   error?: string | null;
   /** Incus operations this attempt started, oldest first. */
   incusOperations: string[];
@@ -1767,6 +2335,7 @@ export type JobAttempt = {
 
 /** The answer to a cancellation request. */
 export type JobCancellation = {
+  /** The job as it stands after the request. */
   job: Job;
   /** `cancelled` (it had not started: done) or `requested` (the worker stops at the next safe point). */
   outcome: string;
@@ -1776,9 +2345,13 @@ export type JobCancellation = {
 export type JobDetail = {
   /** The application it belongs to, if any. */
   application?: string | null;
+  /** Every attempt, oldest first. */
   attempts: JobAttempt[];
+  /** When it reached a final status (RFC 3339); absent until then. */
   finishedAt?: string | null;
+  /** The job itself. */
   job: Job;
+  /** Jobs that retry this one, that it retries, or that the same request queued. */
   linked: LinkedJob[];
   /** Where a cancelled job of this kind stops. */
   safePoints: string;
@@ -1788,15 +2361,19 @@ export type JobDetail = {
   target: string;
 };
 
+/** A page of jobs, newest first. */
 export type JobList = {
+  /** At most `limit` jobs. */
   items: Job[];
   /** Pass this as `after` for the next, older page; absent on the last page. */
   next?: string | null;
 };
 
+/** The join token. It is shown only here and works once. */
 export type JoinTokenCreated = {
   /** RFC 3339, as Incus reports it. */
   expiresAt: string;
+  /** The name the new member joins with. */
   memberName: string;
   /** Single-use secret for `incus admin init` on the new server. Shown only in this response. */
   token: string;
@@ -1804,16 +2381,21 @@ export type JoinTokenCreated = {
   warnings: string[];
 };
 
+/** Join tokens waiting to be used. The secrets are never listed. */
 export type JoinTokenList = {
+  /** One entry per waiting token. */
   items: PendingJoin[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
 /** What a person may open on one instance, with the reason when not. */
 export type KindAccess = {
+  /** True when the caller may open this kind of session now. */
   allowed: boolean;
   /** Another person must approve first (production). The request goes through `/approvals`. */
   approvalRequired: boolean;
+  /** `terminal`, `powershell` or `rdp`. */
   kind: SessionKind;
   /** Why it is not available (permission, state, set-up). Absent when allowed. */
   reason?: string | null;
@@ -1826,6 +2408,7 @@ export type Level = "platform" | "organization" | "project" | "application" | "p
 export type LimitChange = {
   /** The value now; absent when no limit is set. */
   from?: string | null;
+  /** The Incus limit that changes: `limits.cpu`, `limits.cpu.allowance` or `limits.memory`. */
   key: string;
   /** The value after; absent when the limit is removed. */
   to?: string | null;
@@ -1835,30 +2418,39 @@ export type LimitChange = {
 export type LinkedJob = {
   /** RFC 3339. */
   createdAt: string;
+  /** The linked job's id. */
   id: string;
+  /** Its kind, as on `Job`. */
   kind: string;
   /** `retry-of` (the failed job this one repeats), `retried-by`, or `same-request` (queued by the same API request, e.g. an application operation's instance jobs). */
   relation: string;
+  /** Its status, as on `Job`. */
   status: string;
   /** `project/name` or the application. */
   target: string;
 };
 
+/** A new local account and its one-time setup link. */
 export type LocalAccountCreated = {
   /** RFC 3339. */
   setupExpiresAt: string;
   /** The one-time setup token; put it in the link `#/set-password?token=…`. Shown only here. */
   setupToken: string;
+  /** The account. */
   user: UserDto;
 };
 
+/** A local account to create. It has no password until the person uses the setup link. */
 export type LocalAccountInput = {
+  /** Up to 80 characters; optional. */
   displayName?: string | null;
+  /** One email address, up to 254 characters; optional. */
   email?: string | null;
   /** 2 to 64 of `a-z 0-9 . _ -` (stored lowercase). */
   username: string;
 };
 
+/** Whether people may sign in with a local account, and how many accounts are ready. */
 export type LocalAccountSetting = {
   /** Whether people may sign in with a local account (default off). */
   enabled: boolean;
@@ -1868,6 +2460,7 @@ export type LocalAccountSetting = {
   ready: number;
 };
 
+/** A new one-time setup link for a local account. */
 export type LocalAccountSetupLink = {
   /** RFC 3339. */
   setupExpiresAt: string;
@@ -1875,7 +2468,9 @@ export type LocalAccountSetupLink = {
   setupToken: string;
 };
 
+/** Turns sign-in with local accounts on or off. */
 export type LocalAccountsRequest = {
+  /** Allow sign-in with local accounts. */
   enabled: boolean;
 };
 
@@ -1889,18 +2484,25 @@ export type LogTail = {
   truncated: boolean;
 };
 
+/** The provisioner accepted the action and runs it; the call does not wait for it to finish. */
 export type MaasAccepted = {
+  /** `commission`, `test`, `deploy` or `release`. */
   action: string;
+  /** The machine's host name. */
   hostname: string;
+  /** The machine's identifier at the provisioner. */
   systemId: string;
 };
 
+/** Confirms an action on one machine. */
 export type MaasConfirm = {
   /** The machine's hostname, typed again. */
   confirm: string;
 };
 
+/** Installs an operating system on a machine. */
 export type MaasDeploy = {
+  /** The machine's hostname, typed again. */
   confirm: string;
   /** MAAS's series name, such as `noble`. */
   distroSeries: string;
@@ -1908,17 +2510,25 @@ export type MaasDeploy = {
   userData: string;
 };
 
+/** A machine the hardware provisioner manages, with what it became in Apelora. */
 export type MaasMachineView = {
+  /** Its IP addresses. */
   addresses: string[];
+  /** Its CPU architecture, as the provisioner reports it. */
   architecture: string;
+  /** Its CPU count. */
   cpuCount: number;
   /** The server's hardware UUID (needed for the BMC fence mapping); absent until commissioned. */
   hardwareUuid?: string | null;
+  /** The machine's host name at the provisioner. */
   hostname: string;
   /** The Incus member status of that machine, once it has joined. */
   memberStatus?: string | null;
+  /** Its memory in MiB. */
   memoryMib: number;
+  /** The operating system, as the provisioner reports it. */
   os: string;
+  /** The provisioner's resource pool for it. */
   pool: string;
   /** `on`, `off`, `unknown` or `error`, as MAAS last read it from the BMC. */
   powerState: string;
@@ -1932,75 +2542,104 @@ export type MaasMachineView = {
   systemId: string;
   /** The last hardware test run (burn-in): `Passed`, `Failed`, `Running`, `Pending`, `None`, … */
   testingStatus: string;
+  /** The provisioner's zone for it. */
   zone: string;
 };
 
+/** The machines the hardware provisioner manages. */
 export type MaasMachines = {
   /** `false` when `APELORA_MAAS_URL` is not set: nothing to list, and what to do about it. */
   configured: boolean;
+  /** Each machine. */
   items: MaasMachineView[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** Releases a machine at the provisioner. */
 export type MaasRelease = {
+  /** The machine's hostname, typed again. */
   confirm: string;
   /** Wipe the installed system. Off unless the caller sets it. A secure wipe is not offered. */
   eraseDisks?: boolean;
 };
 
+/** Runs hardware tests on a machine. */
 export type MaasTest = {
+  /** The machine's hostname, typed again. */
   confirm: string;
   /** MAAS test script or tag names (up to 16). Empty runs MAAS's default tests. */
   scripts?: string[];
 };
 
+/** A server on its way into the cluster: registered, approved, joined and admitted. */
 export type Machine = {
+  /** When it was admitted (RFC 3339); absent until admitted. */
   admittedAt?: string | null;
+  /** Who admitted it; absent until admitted. */
   admittedBy?: string | null;
   /** When the approval's join token stops working, as Incus reported it. */
   approvalExpiresAt?: string | null;
+  /** When it was approved (RFC 3339); absent until approved. */
   approvedAt?: string | null;
+  /** Who approved it; absent until approved. */
   approvedBy?: string | null;
+  /** Its architecture once it has joined, as Incus names it; absent before. */
   architecture?: string | null;
   /** What the provider can do without someone at the server. */
   capabilities: Capabilities;
+  /** A free-text description. */
   description: string;
   /** The cluster member's status (`Online`, `Offline`, `Evacuated`…) once it has joined. */
   memberStatus?: string | null;
+  /** The name it has, or will have, as a cluster member. */
   name: string;
   /** What the administrator does next. */
   nextStep: string;
+  /** How its operating system gets installed: `manual` or `maas`. */
   provider: ProvisionerKind;
   /** The provisioner's own identifier (a MAAS system id); absent for manual machines. */
   providerRef?: string | null;
+  /** When it was registered (RFC 3339). */
   registeredAt: string;
+  /** Who registered it. */
   registeredBy: string;
+  /** Where it is in enrolment, derived from Apelora's record and what Incus reports. */
   state: MachineState;
+  /** What to know, in sentences. */
   warnings: string[];
 };
 
+/** The approval: a single-use join token and the command to run on the server. The token is shown only here. */
 export type MachineApproved = {
   /** What to run on the server; it asks for the token without echoing it. */
   enrolCommand: string;
   /** RFC 3339, as Incus reports it. */
   expiresAt: string;
+  /** The machine's name. */
   name: string;
   /** Single-use join token for the enrolment script. Shown only in this response. */
   token: string;
+  /** What to know, in sentences (for example a token that lives longer than recommended). */
   warnings: string[];
 };
 
+/** Machines Apelora knows, with where each is in enrolment. */
 export type MachineList = {
+  /** One entry per machine. */
   items: Machine[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
 /** Where a machine is in enrolment. Derived from the record and from Incus, never stored. */
 export type MachineState = "registered" | "approved" | "approval-expired" | "held" | "eligible" | "left";
 
+/** The evacuation or restore Incus has started. */
 export type MemberStateStarted = {
   /** What was done first so no request goes to a replica Incus is about to move: the replicas taken out of their service addresses, and whether that finished in time. */
   drain: string;
+  /** The member's name. */
   member: string;
   /** Incus operation carrying out the evacuation or restore. */
   operation: string;
@@ -2014,32 +2653,43 @@ export type MetricsEndpoint = {
   authentication: string;
   /** `control-plane`, `control-plane-listener` (separate, unauthenticated) or `worker`. */
   component: string;
+  /** The path to scrape, `/metrics`. */
   path: string;
 };
 
+/** What migrating would do to one instance. */
 export type MigrationItemDto = {
   /** Already on the target: nothing to move. */
   alreadyThere: boolean;
   /** Why this instance cannot move; empty when it can. */
   blocked: string[];
+  /** How much data is copied to the target, in MiB (its volumes and, for a stopped move, its root disk); 0 when nothing is copied. */
   copyMib: number;
+  /** The cluster member it runs on now. */
   from: string;
+  /** The instance's name in Incus. */
   instance: string;
   /** Moves while running. */
   live: boolean;
+  /** The module the instance belongs to. */
   module: string;
+  /** What else to know about this move, in sentences. */
   notes: string[];
   /** Stops for the move and starts again on the target. */
   stops: boolean;
 };
 
+/** Dry run of migrating the application to one server. Nothing changed. */
 export type MigrationPreview = {
+  /** One entry per instance of the application. */
   items: MigrationItemDto[];
   /** Whether a migration to the target can start (nothing blocks it and something moves). */
   possible: boolean;
+  /** Where the instances were read from: `incus`, or `mock` in development. */
   source: Source;
   /** The instances that stop while they move: starting the migration then needs a confirmation. */
   stops: string[];
+  /** The server the application would move to. */
   target: string;
 };
 
@@ -2047,24 +2697,36 @@ export type MigrationPreview = {
 export type MirrorStatus = {
   /** RFC 3339: when the probe ran (results are reused for a minute). */
   checkedAt?: string | null;
+  /** The mirror's URL. */
   mirror: string;
+  /** Whether it answered. */
   probe: Probe;
   /** The upstream image server it stands in for. */
   upstream: string;
 };
 
+/** A module of the deployed version, with the instances it runs as. */
 export type ModuleDetail = {
+  /** `stateless` (interchangeable replicas), `singleton` or `stateful`. */
   availability: Availability;
+  /** The instances Incus reports for this module now; empty when Incus could not be read or nothing runs yet. */
   instances: InstanceDetail[];
+  /** The module's id in the design, for example `web-01`. */
   module: string;
+  /** How many instances the design asks for (1 to 9). */
   replicas: number;
 };
 
+/** One instance of the application, as Incus reports it now. */
 export type ModuleStatus = {
   health?: InstanceHealth | null;
+  /** The instance's name in Incus. */
   instance: string;
+  /** The cluster member it runs on. */
   location: string;
+  /** The module it belongs to. */
   module: string;
+  /** The Incus project it runs in. */
   project: string;
   /** Incus status, e.g. `Running`. */
   status: string;
@@ -2072,6 +2734,7 @@ export type ModuleStatus = {
 
 /** How monitoring is set up, for the Console's Monitoring panel. */
 export type MonitoringInfo = {
+  /** Where each component's metrics are scraped. */
   endpoints: MetricsEndpoint[];
   /** Media types `GET /metrics` can answer with. */
   formats: string[];
@@ -2081,6 +2744,7 @@ export type MonitoringInfo = {
   mayScrape: boolean;
   /** The permission a collector needs (`fabric.metrics.read`). */
   permission: string;
+  /** Whether the cluster is real Incus or the development mock. */
   provider: ProviderMode;
   region: string;
   /** The built-in role that holds only that permission. */
@@ -2095,7 +2759,9 @@ export type MovePlan = {
   blocked: string[];
   /** How much data is copied while it is stopped, in MiB. */
   copyMib: number;
+  /** The member it runs on now. */
   from: string;
+  /** The instance's name. */
   instance: string;
   /** Moves while running. */
   live: boolean;
@@ -2103,24 +2769,33 @@ export type MovePlan = {
   notes: string[];
   /** Stops for the move (and starts again on the new member if it was running). */
   stops: boolean;
+  /** The member it moves to. */
   to: string;
   /** Volumes copied to the new member, then deleted on the old one once it runs there. */
   volumes: string[];
 };
 
+/** Dry run of moving one instance to another member. Nothing was changed. */
 export type MovePreview = {
+  /** What the move would do, and what blocks it. */
   plan: MovePlan;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** Moves one instance to another member. */
 export type MoveRequest = {
+  /** Accept a short stop when it cannot move while running. */
   allowStop?: boolean;
   /** The instance's name again, typed by the person moving it. */
   confirm: string;
+  /** The member to move it to. */
   target: string;
 };
 
+/** One application's network: the rules compiled from its design next to what Incus holds. */
 export type NetApplication = {
+  /** The application's name. */
   application: string;
   /** Which module may reach which, on what transport and port (from the design). */
   connections: Connection[];
@@ -2128,39 +2803,54 @@ export type NetApplication = {
   drift: string[];
   /** Connections are enforced on the application's own OVN network. */
   enforced: boolean;
+  /** Each module's rules. */
   modules: NetModule[];
+  /** The application's own network in Incus. */
   network: string;
   networkObserved?: NetObservedNetwork | null;
+  /** The Incus project it runs in. */
   project: string;
+  /** The ports reachable from outside the application. */
   published: Published[];
   /** The deployed revision these settings come from. */
   revision: number;
+  /** The range service addresses come from; absent without one. */
   serviceRange?: string | null;
+  /** Each service address. */
   services: NetService[];
+  /** The uplink the network is created on; absent when connections are not enforced. */
   uplink?: string | null;
 };
 
+/** Every deployed application's network. */
 export type NetApplications = {
   /** Why Incus could not be read; the intended side is still shown. */
   incusError?: string | null;
+  /** One entry per deployed application. */
   items: NetApplication[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** One backend of a load balancer. */
 export type NetBackend = {
+  /** The replica's address. */
   address: string;
   /** The instance behind it (from the backend's description). */
   instance: string;
+  /** The backend's name in Incus. */
   name: string;
 };
 
 /** Something about the settings worth knowing, from comparing them with Incus. */
 export type NetFinding = {
+  /** What was found, in a sentence. */
   message: string;
   /** `warn`: Incus will refuse or traffic will not flow; `info`: a fact. */
   severity: string;
 };
 
+/** One module's network rules: intended, and as found in Incus. */
 export type NetModule = {
   /** The module's ACL and address set. */
   acl: string;
@@ -2168,23 +2858,35 @@ export type NetModule = {
   aclPresent?: boolean | null;
   /** The module's instances' addresses (its address set); `None` when not read. */
   addresses?: string[] | null;
+  /** Differences between what Apelora intends and what Incus holds, in sentences. */
   drift: string[];
+  /** Rules for traffic from the module. */
   egress: NetRule[];
+  /** Rules for traffic to the module. */
   ingress: NetRule[];
+  /** What the module may reach outside the application. */
   internet: Internet;
+  /** The module's id in the design. */
   module: string;
 };
 
+/** The application's network as Incus reports it. */
 export type NetObservedNetwork = {
+  /** Its IPv4 address and prefix inside the application. */
   ipv4Address?: string | null;
+  /** Its type, `ovn`. */
   kind: string;
   /** The network's address on the uplink (`volatile.network.ipv4.address`): outside traffic to published addresses is routed here. */
   routerAddress?: string | null;
+  /** Its status as Incus reports it. */
   status: string;
 };
 
+/** A port a service address forwards. */
 export type NetPort = {
+  /** The port number. */
   port: number;
+  /** `tcp` or `udp`. */
   transport: string;
 };
 
@@ -2194,7 +2896,9 @@ export type NetProjectLimits = {
   found: boolean;
   /** `features.networks`: the project has its own networks (needed for per-application OVN networks). */
   ownNetworks: boolean;
+  /** The Incus project's name. */
   project: string;
+  /** True when the project is restricted. */
   restricted: boolean;
   /** `restricted.networks.subnets`: `<uplink>:<range>` its load balancers and forwards may listen on. */
   subnets: string[];
@@ -2204,11 +2908,15 @@ export type NetProjectLimits = {
 
 /** One ACL rule, intended or found in Incus, with how the two compare. */
 export type NetRule = {
+  /** `allow` for every rule Apelora writes; a rule found only in Incus may say `reject` or `drop`. */
   action: string;
+  /** What the rule is for, in words. */
   description: string;
+  /** Where the traffic goes, in the same notation as `source`. */
   destination: string;
   /** Empty: any port. */
   port: string;
+  /** The transport, `tcp` or `udp` for the rules Apelora writes. */
   protocol: string;
   /** `$<address set>` (a module's instances), `@external` (outside), or empty (any). */
   source: string;
@@ -2222,15 +2930,21 @@ export type NetService = {
   address?: string | null;
   /** The load balancer's backends in Incus; `None` when it is missing or Incus was not read. */
   backends?: NetBackend[] | null;
+  /** Differences between what Apelora intends and what Incus holds, in sentences. */
   drift: string[];
+  /** The module it serves. */
   module: string;
+  /** The ports it forwards. */
   ports: NetPort[];
   /** Reachable from outside the application. */
   published: boolean;
 };
 
+/** The network settings Apelora runs with, compared with what Incus reports. */
 export type NetSettings = {
+  /** What comparing the settings with Incus found. */
   findings: NetFinding[];
+  /** Each deploy project's network limits. */
   projects: NetProjectLimits[];
   /** Addresses the range holds; `None` without a range. */
   serviceAddressesTotal?: number | null;
@@ -2238,6 +2952,7 @@ export type NetSettings = {
   serviceAddressesUsed: number;
   /** `APELORA_SERVICE_ADDRESSES`; `None`: no service addresses. */
   serviceRange?: string | null;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
   /** `APELORA_NETWORK_UPLINK`; `None`: connections are not enforced. */
   uplink?: string | null;
@@ -2248,91 +2963,133 @@ export type NetSettings = {
 
 /** The uplink network, as Incus reports it (read with the administrator identity). */
 export type NetUplink = {
+  /** Its IPv4 address and prefix; absent when it has none. */
   ipv4Address?: string | null;
   /** `ipv4.routes`: IPv4 ranges routed to the uplink (IPv4 service addresses must be in one). */
   ipv4Routes: string[];
   /** `ipv6.routes`: IPv6 ranges routed to the uplink (IPv6 service addresses must be in one). */
   ipv6Routes: string[];
+  /** Its type, for example `bridge` or `physical`. */
   kind: string;
+  /** The uplink network's name. */
   name: string;
   /** `ipv4.ovn.ranges`: addresses OVN networks take on the uplink. */
   ovnRanges: string[];
+  /** Its status as Incus reports it. */
   status: string;
 };
 
+/** A network as Incus reports it. */
 export type Network = {
+  /** Its description in Incus. */
   description: string;
+  /** Its type, for example `bridge`, `ovn` or `physical`. */
   kind: string;
   /** Cluster members it is created on; empty when not per member (or unknown). */
   locations?: string[];
+  /** True when Incus manages it; false for a host interface Incus only lists. */
   managed: boolean;
+  /** The network's name. */
   name: string;
+  /** The Incus project it is in. */
   project: string;
+  /** Its status as Incus reports it, for example `Created`. */
   status: string;
 };
 
 /** Where an instance's NIC is attached: the application's network, with its own ACL. */
 export type NetworkAttachment = {
+  /** The module's network ACL. */
   acl: string;
+  /** The application's network. */
   network: string;
   /** Uplink network the application network is created on. */
   uplink: string;
 };
 
+/** Networks in the projects Apelora may see, as Incus reports them. */
 export type NetworkList = {
+  /** One entry per item, as Incus reports it. */
   items: Network[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** A request for approval. Another person who may grant it then approves or rejects it. */
 export type NewApproval = {
   /** The permission to be exercised, e.g. `hardware.delete`. */
   action: string;
+  /** Why you need it; shown to the people who may approve. */
   reason?: string;
   /** What it will be done to, e.g. `machine:rack1-07`. */
   target: string;
 };
 
+/** A role to grant. You can grant only what you hold yourself, and only at scopes you administer. */
 export type NewAssignment = {
+  /** Extra conditions for the grant to count; none by default. */
   conditions?: Conditions;
   /** RFC 3339. Assignments may expire; emergency grants must. */
   expiresAt?: string | null;
+  /** Who receives it: `{"type": "user", "id": …}`, `group` or `service`. */
   principal: PrincipalRef;
+  /** Why it is granted; recorded in the audit trail. */
   reason?: string | null;
+  /** The role: `{"type": "builtin", "key": …}` or `{"type": "custom", "id": …}`. */
   role: RoleRef;
+  /** Where it applies: `{"type": "platform"}`, or `organization`, `project` or `application` with an `id`, or `pool` with a `name`. */
   scope: Scope;
 };
 
+/** A new environment. Its Incus project name is derived from the organisation, project and environment unless `incusProject` names one. */
 export type NewEnvironment = {
   /** Platform administrators only: map an existing Incus project instead of the derived name. Only a project named here can be adopted; one that carries another environment's marker never is. */
   incusProject?: string | null;
+  /** `production`, `staging`, `development` or `other`. */
   kind: EnvKind;
+  /** Display name: 1 to 80 characters. */
   name: string;
+  /** Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen. */
   slug: string;
 };
 
+/** A new group. */
 export type NewGroup = {
+  /** A free-text description, at most 200 characters. */
   description?: string;
   /** The group's name in the source's tokens; for a directory, the group's full DN. */
   externalName?: string | null;
   /** Required with `externalName`: one of the `sources` the group list names. */
   externalSource?: string | null;
+  /** Display name: 1 to 80 characters. */
   name: string;
+  /** The organisation the group belongs to; omit for a platform group, which needs `group.manage` on the platform. */
   organizationId?: string | null;
 };
 
+/** A new organisation. */
 export type NewOrganization = {
+  /** Display name: 1 to 80 characters. */
   name: string;
+  /** Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen. */
   slug: string;
 };
 
+/** A new project in an organisation. */
 export type NewProject = {
+  /** Display name: 1 to 80 characters. */
   name: string;
+  /** Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen. */
   slug: string;
 };
 
+/** A new custom role. */
 export type NewRole = {
+  /** What the role is for. */
   description?: string;
+  /** Display name: 1 to 80 characters. */
   name: string;
+  /** The permission ids it grants (see `GET /api/v1/identity/permissions`). */
   permissions: string[];
 };
 
@@ -2345,19 +3102,27 @@ export type NewSector = {
   url: string;
 };
 
+/** A service identity to register. */
 export type NewServiceIdentity = {
+  /** The name of its credential in the backend's secret store (letters, digits and `. _ - /`, at most 80), never the secret itself. Not allowed for `automation`, which authenticates with an API token. */
   credentialRef?: string | null;
   /** Automation identities only: days until their token expires (1–365, default 90). */
   expiresInDays?: number | null;
+  /** `workload`, `network`, `storage`, `provisioning` or `automation`. Only `automation` identities get an API token. */
   kind: ServiceKind;
+  /** Display name: 1 to 80 characters. */
   name: string;
   /** Limits recorded with the identity, such as `{"projects": ["acme-prod"]}`. Recorded and shown, not yet enforced. */
   restrictions?: Record<string, unknown>;
 };
 
+/** A session to open into a running instance. */
 export type NewSession = {
+  /** The terminal's width in characters; 80 when omitted. */
   cols?: number;
+  /** `terminal` (Linux), `powershell` (Windows) or `rdp` (Windows, when the remote desktop gateway is on). */
   kind: SessionKind;
+  /** The terminal's height in lines; 24 when omitted. */
   rows?: number;
 };
 
@@ -2369,10 +3134,13 @@ export type OidcSignIn = {
   issuer: string;
   /** What the button says after "Sign in with", e.g. the organisation's name. */
   label: string;
+  /** The scopes the browser asks the provider for. */
   scopes: string[];
 };
 
+/** A lifecycle action for the whole application. */
 export type OperateRequest = {
+  /** `start`, `shutdown` (graceful), `stop` (immediate power-off), `restart` or `migrate`. `update` is started by a deployment and cannot be asked for here. */
   action: OperationKind;
   /** Required to stop or restart an application that has single-instance or stateful modules: it acknowledges that their clients lose service meanwhile. */
   confirmDisruption?: boolean;
@@ -2380,105 +3148,159 @@ export type OperateRequest = {
   target?: string | null;
 };
 
+/** The operation the request created or, for a repeated `Idempotency-Key`, the one it created the first time. Follow it with `GET /api/v1/applications/{name}/operations/{id}`. */
 export type OperationAccepted = {
   /** False when the same `Idempotency-Key` had already created it. */
   created: boolean;
+  /** The operation as it stands now. */
   operation: OperationDto;
 };
 
+/** An application operation: what was asked, by whom, and the progress of each phase and instance. Phases run in order (providers before the modules that depend on them when starting, the reverse when stopping). */
 export type OperationDto = {
+  /** When it was requested (RFC 3339). */
   createdAt: string;
+  /** Why it failed; absent unless it failed. */
   error?: string | null;
+  /** When it reached its final state (RFC 3339); absent until then. */
   finishedAt?: string | null;
+  /** The operation's id. */
   id: string;
+  /** What was asked: `start`, `stop`, `shutdown`, `restart`, `migrate` or `update` (a rolling update a deployment started). */
   kind: OperationKind;
+  /** The phases in the order they run. */
   phases: PhaseDto[];
+  /** Who asked for it (`user:…`, `service:…` or `token:…`). */
   requestedBy: string;
+  /** When the worker started it (RFC 3339); absent while it waits. */
   startedAt?: string | null;
+  /** `pending` and `running` while it is under way; `succeeded`, `failed` or `cancelled` when it is over. */
   state: OperationState;
+  /** Steps that have succeeded, over all phases. */
   stepsDone: number;
+  /** Steps in all phases. */
   stepsTotal: number;
 };
 
+/** What an application operation does to every instance. */
 export type OperationKind = "start" | "stop" | "shutdown" | "restart" | "migrate" | "update";
 
+/** Recent operations of the application. */
 export type OperationList = {
+  /** Newest first. */
   items: OperationDto[];
 };
 
+/** Where an application operation stands. */
 export type OperationState = "pending" | "running" | "succeeded" | "failed" | "cancelled";
 
+/** The application's most recent operation, in short. */
 export type OperationSummary = {
+  /** When it was requested (RFC 3339). */
   createdAt: string;
+  /** Why it failed; absent unless it failed. */
   error?: string | null;
+  /** The operation's id; read it in full with `GET /api/v1/applications/{name}/operations/{id}`. */
   id: string;
+  /** What was asked: `start`, `stop`, `shutdown`, `restart`, `migrate` or `update`. */
   kind: OperationKind;
+  /** `pending`, `running`, `succeeded`, `failed` or `cancelled`. */
   state: OperationState;
 };
 
+/** An organisation: the top of the tenancy tree. It owns projects. */
 export type OrganizationDto = {
+  /** When it was created (RFC 3339). */
   createdAt: string;
+  /** True when the organisation has been disabled. */
   disabled: boolean;
+  /** The organisation's id. */
   id: string;
+  /** The organisation's display name. */
   name: string;
+  /** The organisation's short name, unique on the platform. */
   slug: string;
 };
 
+/** Organisations the caller may see. */
 export type OrganizationList = {
+  /** One entry per organisation. */
   items: OrganizationDto[];
 };
 
+/** Volumes in Apelora's projects that no application uses. */
 export type OrphanList = {
+  /** One entry per volume. */
   items: OrphanVolume[];
   /** The projects looked at (Apelora's deploy projects). */
   projects: string[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** A volume in one of Apelora's projects that no application uses. */
 export type OrphanVolume = {
   /** `user.apelora.application`, when Apelora created it. */
   application?: string | null;
   /** `user.apelora.backup-of`, for a backup copy. */
   backupOf?: string | null;
+  /** `filesystem` or `block`. */
   content: string;
+  /** When Incus created it (RFC 3339). */
   createdAt: string;
   /** Member of a member-local pool; empty otherwise. */
   member: string;
+  /** Its name in Incus. */
   name: string;
+  /** The Incus storage pool it is in. */
   pool: string;
+  /** The Incus project it is in. */
   project: string;
   /** Why it is listed, in words. */
   reason: string;
   /** Size as configured, `None` when Incus reports none in a unit Apelora reads. */
   sizeMib?: number | null;
+  /** What Incus says uses it. */
   usedBy: string[];
 };
 
 /** The application and module an instance belongs to. */
 export type Owner = {
+  /** The application's name. */
   application: string;
+  /** The module's id in the design. */
   module: string;
+  /** The replica number, from 1. */
   replica?: number;
 };
 
+/** Changes the caller's own password. */
 export type PasswordChangeRequest = {
+  /** The current password. */
   current: string;
+  /** The new password: 12 to 128 characters. */
   new: string;
 };
 
+/** Chooses a local account's password with its setup link. */
 export type PasswordSetupRequest = {
+  /** The new password: 12 to 128 characters. */
   password: string;
   /** The token from the setup link. */
   token: string;
 };
 
+/** A sign-in with a username and password. */
 export type PasswordSignInRequest = {
   /** Sign in against this directory instead of a local account. */
   directory?: string | null;
+  /** The password. */
   password: string;
+  /** The local account's or the directory's username. */
   username: string;
 };
 
+/** A new Apelora session. */
 export type PasswordSignInResult = {
   /** RFC 3339; the session also ends after an hour without use. */
   expiresAt: string;
@@ -2492,34 +3314,50 @@ export type PasswordSignInResult = {
 export type PendingJoin = {
   /** RFC 3339, as Incus reports it. */
   expiresAt: string;
+  /** The name the new member will join under. */
   memberName: string;
 };
 
+/** A coarse permission of the older role model, kept for API tokens created with a role. */
 export type Permission = "read-inventory" | "read-audit" | "manage-tokens" | "manage-infrastructure" | "design-applications" | "deploy";
 
+/** One permission: what it allows, its class and how it can be granted. */
 export type PermissionDto = {
+  /** `tenant` (applications, projects, organisations), `infrastructure` (cluster, networks, storage, hardware) or `security` (identity, credentials, policy). */
   class: Class;
+  /** What it allows, in a sentence. */
   description: string;
   /** The narrowest scope level at which a grant takes effect. */
   floor: Level;
+  /** The permission's id, for example `application.deploy`. */
   id: string;
+  /** True when using it needs another person's approval first. */
   needsApproval: boolean;
 };
 
+/** Every permission Apelora knows. */
 export type PermissionList = {
+  /** One entry per permission. */
   items: PermissionDto[];
 };
 
+/** A personal API token (`apt_…`). It acts as its person, with their roles as they are at each request; the secret itself is never shown again. */
 export type PersonalToken = {
   /** RFC 3339. */
   createdAt: string;
   /** The request was made with this token. */
   current: boolean;
+  /** When it stops working (RFC 3339). */
   expiresAt: string;
+  /** The token's id. */
   id: string;
+  /** When it was last used (RFC 3339); absent if never. */
   lastUsedAt?: string | null;
+  /** What it is for, as its person named it. */
   name: string;
+  /** The person: their username, email address or, failing both, their subject at the identity provider. */
   owner: string;
+  /** When it was revoked (RFC 3339); absent unless revoked. */
   revokedAt?: string | null;
   /** Who revoked it (`user:…`), or `disabled` when its person was disabled. */
   revokedBy?: string | null;
@@ -2533,19 +3371,25 @@ export type PersonalToken = {
   userId: string;
 };
 
+/** The new token. Store it now: it is never shown again. */
 export type PersonalTokenCreated = {
+  /** The token's record. */
   info: PersonalToken;
   /** The token itself, shown only in this response. */
   token: string;
 };
 
+/** Personal tokens, live ones and those that ended. */
 export type PersonalTokenList = {
+  /** One entry per token. */
   items: PersonalToken[];
   /** Live tokens a person may have at once. */
   limit: number;
 };
 
+/** The successor token, and the old one with its new end. Store the new token now: it is never shown again. */
 export type PersonalTokenRotated = {
+  /** The successor's record. */
   info: PersonalToken;
   /** The old token, now expiring at the end of the overlap. */
   previous: PersonalToken;
@@ -2553,26 +3397,35 @@ export type PersonalTokenRotated = {
   token: string;
 };
 
+/** One phase of an operation: steps that run together once the phase before has finished. */
 export type PhaseDto = {
   /** `start` or `stop`. */
   action: string;
+  /** `pending`, `running`, `succeeded`, `failed` or `skipped`. */
   state: string;
+  /** One step per instance in this phase. */
   steps: StepDto[];
 };
 
+/** What deploying the design would change, instance by instance. Computed without changing anything. */
 export type Plan = {
+  /** One entry per instance, in the design's order, then the instances to remove. */
   items: PlanItem[];
   quota?: QuotaCheck | null;
   /** Facts the designer should know before applying, e.g. single points of failure. */
   warnings: string[];
 };
 
+/** What applying the plan does to one instance: `create`, `keep`, `resize`, `replace`, `rebuild`, `remove` or `conflict`. */
 export type PlanAction = "create" | "keep" | "resize" | "replace" | "rebuild" | "remove" | "conflict";
 
+/** One instance of the plan and what applying it would do. */
 export type PlanItem = {
+  /** What applying would do to it. */
   action: PlanAction;
   /** For `resize`: each limit that changes. */
   changes?: LimitChange[];
+  /** The instance's name in Incus: the application, the module and the replica number. */
   instance: string;
   /** The module in the design (for `remove`: the label of the instance being removed). */
   module: string;
@@ -2584,55 +3437,75 @@ export type PlanItem = {
   replica: number;
 };
 
+/** The design to plan against what exists now. Nothing is saved or changed. */
 export type PlanRequest = {
   /** The design's connections; enforced when the control plane has a network uplink. */
   connections?: Connection[] | null;
+  /** The modules to run, each with its instance specification and replicas. */
   modules: DesiredModule[];
+  /** The Incus project to deploy into. It must be on the control plane's allow-list. */
   project: string;
   /** Ports reachable from outside the application (needs connections to be enforced). */
   published?: Published[];
 };
 
+/** An access policy: a rule that applies to everyone, such as multi-factor sign-in for production or approval for an action. */
 export type PolicyDto = {
+  /** True while it applies. */
   enabled: boolean;
+  /** The policy's id. */
   id: string;
   /** `mfa` or `approval`. */
   kind: string;
+  /** Its name, unique. */
   name: string;
   /** For `mfa`: `environments` (a list of `production`, `staging`, `development`, `other`) and/or `infrastructure` (`true` or `false`). For `approval`: `actions`, the permission ids that need an approval. */
   parameters: Record<string, unknown>;
+  /** When it was last saved (RFC 3339). */
   updatedAt: string;
+  /** Who did it, as `user:…`, `service:…` or `token:…`. */
   updatedBy: string;
 };
 
+/** Every access policy. */
 export type PolicyList = {
+  /** One entry per policy. */
   items: PolicyDto[];
 };
 
 /** One recorded power-off of a failed server through its baseboard management controller (BMC). The BMC's address is not included. */
 export type PowerOff = {
+  /** When it happened (RFC 3339). */
   at: string;
+  /** The member that was switched off. */
   member: string;
   /** `success`, `failed` or `denied`. */
   outcome: string;
+  /** What happened, in a sentence. */
   summary: string;
 };
 
+/** Read-only readiness checks. Nothing was changed. */
 export type PreflightReport = {
+  /** Each check with its status and what it found. */
   checks: Check[];
   /** The worst status among the checks. */
   overall: CheckStatus;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
-/** Who an assignment is for. */
+/** Who an assignment is for, chosen by `type`: a person, a group or a service identity. */
 export type PrincipalRef = {
+  /** The person's id. */
   id: string;
   type: "user";
 } | {
+  /** The group's id. */
   id: string;
   type: "group";
 } | {
+  /** The service identity's id. */
   id: string;
   type: "service";
 };
@@ -2641,93 +3514,145 @@ export type PrincipalRef = {
 export type Probe = {
   /** e.g. `HTTP 200`, `no answer within 3 s`. */
   detail: string;
+  /** Whether it answered. */
   state: ProbeState;
 };
 
 /** Whether a mirror answered its probe. */
 export type ProbeState = "answers" | "fails" | "not-checked";
 
+/** An Incus project. */
 export type Project = {
+  /** Its description in Incus. */
   description: string;
+  /** The project's name in Incus. */
   name: string;
   /** `restricted=true`: the project limits what its instances may do. */
   restricted: boolean;
 };
 
+/** An Apelora project: it owns applications and is divided into environments. Not an Incus project. */
 export type ProjectDto = {
+  /** When it was created (RFC 3339). */
   createdAt: string;
+  /** The project's id. */
   id: string;
+  /** The project's display name. */
   name: string;
+  /** The id of the organisation that owns it. */
   organizationId: string;
+  /** The short name of that organisation. */
   organizationSlug: string;
+  /** The project's short name, unique in its organisation. */
   slug: string;
 };
 
+/** Incus projects (not Apelora's projects, which are under `/api/v1/identity/projects`). */
 export type ProjectList = {
+  /** One entry per item, as Incus reports it. */
   items: Project[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** The Apelora project an application belongs to, with its organisation. */
 export type ProjectRef = {
+  /** The project's id. */
   id: string;
+  /** The project's display name. */
   name: string;
+  /** The id of the organisation that owns the project. */
   organizationId: string;
+  /** The short name of that organisation. */
   organizationSlug: string;
+  /** The project's short name, unique in its organisation. */
   slug: string;
 };
 
+/** What a provider's discovery document says, read without saving anything. */
 export type ProviderCheck = {
+  /** Where the browser signs in. */
   authorizationEndpoint: string;
+  /** Where its signing keys are published. */
   jwksUri: string;
   /** Signing keys the provider publishes now. */
   keys: number;
+  /** Where codes are exchanged for tokens. */
   tokenEndpoint: string;
 };
 
 /** The editable fields of a provider. Lists default to the provider defaults when left empty. */
 export type ProviderInput = {
+  /** The API's identifiers at the provider (at least one); a token must name one in `aud`. */
   audiences: string[];
+  /** When not empty, a token's `azp` (the client it was issued to) must be one of these. */
   authorizedParties?: string[];
+  /** The client the browser signs in with. Leave it out to accept the provider's tokens without offering it on the sign-in page. */
   clientId?: string | null;
+  /** Whether tokens from it are accepted. Default true. */
   enabled?: boolean;
+  /** The claim that lists the person's groups. Default `groups`. */
   groupsClaim?: string | null;
+  /** Its issuer URL: `https://`, or plain `http://` only to this computer. A trailing `/` is removed. */
   issuer: string;
+  /** `acr` values that count as multi-factor sign-in. Default none. */
   mfaAcr?: string[];
+  /** `amr` values that count as multi-factor sign-in. Left out: `mfa`, `otp`, `hwk`; an empty list counts none. */
   mfaAmr?: string[] | null;
+  /** What the sign-in page calls it (1 to 60 characters). */
   name: string;
+  /** Scopes the browser sign-in asks for; must include `openid`. Empty: `openid`, `profile`, `email`. */
   scopes?: string[];
+  /** The claim read as the username. Default `preferred_username`. */
   usernameClaim?: string | null;
 };
 
 /** Where the backend's view of the infrastructure comes from. */
 export type ProviderMode = "mock" | "incus";
 
+/** Where an identity provider's settings come from. */
 export type ProviderSource = "console" | "environment";
 
+/** An identity provider whose tokens the API accepts, and whether its signing keys could be read. */
 export type ProviderView = {
+  /** The API's identifiers at the provider; a token must name at least one in `aud`. */
   audiences: string[];
+  /** When not empty, a token's `azp` (the client it was issued to) must be one of these. */
   authorizedParties: string[];
+  /** The client the browser signs in with; absent when the provider is accepted for tokens only and is not offered on the sign-in page. */
   clientId?: string | null;
+  /** Whether tokens from it are accepted. */
   enabled: boolean;
+  /** Why the key set could not be read; absent when it could. */
   error?: string | null;
+  /** The claim that lists the person's groups. */
   groupsClaim: string;
-  /** None for the environment's provider. */
+  /** The provider's id; absent for the provider set in the environment. */
   id?: string | null;
+  /** The exact issuer its tokens carry (`iss`). */
   issuer: string;
+  /** `acr` values that count as multi-factor sign-in. */
   mfaAcr: string[];
+  /** `amr` values that count as multi-factor sign-in. */
   mfaAmr: string[];
+  /** What the sign-in page calls it. */
   name: string;
   /** Whether its key set could be read at the last reload; the reason when not. */
   reachable: boolean;
+  /** Scopes the browser sign-in asks for. */
   scopes: string[];
+  /** Where its settings come from: `console` (editable) or `environment`. */
   source: ProviderSource;
+  /** Who saved it last; absent for the provider set in the environment. */
   updatedBy?: string | null;
+  /** The claim read as the username. */
   usernameClaim: string;
 };
 
 /** What installs and powers a machine. Every provisioner enrols the same way. */
 export type ProvisionerKind = "manual" | "maas";
 
+/** Publishes the current draft as the next version. The body may be empty (`{}`). */
 export type PublishRequest = {
   /** A short name for the version, e.g. `after load test`. */
   label?: string | null;
@@ -2735,16 +3660,23 @@ export type PublishRequest = {
 
 /** A port of a module reachable from outside the application (in the Studio: connected from a gateway). Only ports with a number can be published. */
 export type Published = {
+  /** The module whose port is published. */
   module: string;
+  /** The port number. */
   port: number;
   /** `tcp` or `udp`. */
   transport: string;
 };
 
+/** One change the deployment queued as a job. */
 export type QueuedChange = {
+  /** What the job does: `create`, `resize`, or `remove` (only with `removeMissing`). Replaced and rebuilt instances are handled by the deployment's operation instead. */
   action: PlanAction;
+  /** The instance the change applies to. */
   instance: string;
+  /** The job carrying the change out; follow it with `GET /api/v1/jobs/{id}`. */
   jobId: string;
+  /** The module in the design. */
   module: string;
 };
 
@@ -2761,17 +3693,22 @@ export type QuotaCheck = {
   adding: QuotaUsage;
   /** False when any limited dimension would be exceeded: the deployment is refused. */
   allowed: boolean;
+  /** Each scope above the environment that sets a quota. */
   scopes: QuotaScopeCheck[];
 };
 
 /** One quota dimension. */
 export type QuotaDimension = "instances" | "cpu" | "memory" | "disk";
 
+/** One limited dimension of a quota, against what a deployment adds. */
 export type QuotaDimensionCheck = {
   /** What the deployment adds. */
   adding: number;
+  /** `instances`, `cpu`, `memory` or `disk`. */
   dimension: QuotaDimension;
+  /** True when use plus what the deployment adds is above the limit. */
   exceeded: boolean;
+  /** The quota's limit, in the same unit. */
   limit: number;
   /** In use now (instances, CPUs or bytes). */
   used: number;
@@ -2779,17 +3716,25 @@ export type QuotaDimensionCheck = {
 
 /** A quota: one limit per dimension, `None` meaning no limit. */
 export type QuotaLimits = {
+  /** At most this many CPUs, summed over instances' CPU limits (0 to 100000); `null` for no limit. */
   cpu?: number | null;
+  /** At most this much disk in GiB, root disks plus volumes; `null` for no limit. */
   diskGib?: number | null;
+  /** At most this many instances (0 to 100000); `null` for no limit. */
   instances?: number | null;
+  /** At most this much memory in GiB, summed over instances' memory limits; `null` for no limit. */
   memoryGib?: number | null;
 };
 
+/** One scope above the environment, with the dimensions it limits. */
 export type QuotaScopeCheck = {
   /** Only the dimensions this scope limits. */
   dimensions: QuotaDimensionCheck[];
+  /** The scope's id. */
   id: string;
+  /** `organization`, `project` or `environment`. */
   kind: QuotaScopeKind;
+  /** The scope's name. */
   name: string;
 };
 
@@ -2798,9 +3743,13 @@ export type QuotaScopeKind = "organization" | "project" | "environment";
 
 /** Resources in use or asked for, in Incus's units. */
 export type QuotaUsage = {
+  /** CPUs, summed over instances' CPU limits. */
   cpu: number;
+  /** Disk in bytes: root disks plus volumes. */
   diskBytes: number;
+  /** Instances. */
   instances: number;
+  /** Memory in bytes, summed over instances' memory limits. */
   memoryBytes: number;
 };
 
@@ -2810,13 +3759,19 @@ export type QuotaView = {
   bound: QuotaLimits;
   /** The caller may change it. */
   canSet: boolean;
+  /** The scope's id. */
   id: string;
+  /** `organization`, `project` or `environment`. */
   kind: QuotaScopeKind;
+  /** The scope's name. */
   name: string;
   quota?: QuotaLimits | null;
+  /** When the quota was last set (RFC 3339); absent without one. */
   updatedAt?: string | null;
+  /** Who last set the quota; absent without one. */
   updatedBy?: string | null;
   usage?: QuotaUsage | null;
+  /** Why the use could not be read; absent when it could. */
   usageError?: string | null;
 };
 
@@ -2844,12 +3799,19 @@ export type RebalanceMove = {
 /** What becomes of one instance of a failed member. */
 export type RecoveryAction = "restart" | "after-fencing" | "substitute" | "wait";
 
+/** What becomes of one instance of a failed member. */
 export type RecoveryItem = {
+  /** `restart` (on another member, now that its member is fenced), `after-fencing`, `substitute` (a stateless replica replaced elsewhere) or `wait` (for its member to return). */
   action: RecoveryAction;
+  /** The application it belongs to; absent for instances Apelora did not create. */
   application?: string | null;
+  /** The instance's name. */
   instance: string;
+  /** The module it belongs to; absent for instances Apelora did not create. */
   module?: string | null;
+  /** The Incus project it is in. */
   project: string;
+  /** Why, in a sentence. */
   reason: string;
   /** The member it restarts on (as chosen now; the job chooses again when it runs). */
   target?: string | null;
@@ -2866,23 +3828,31 @@ export type RecoveryMember = {
   evidence?: FenceEvidence | null;
   /** The failure record; `None` until the supervisor has seen it. */
   failure?: string | null;
+  /** When it was fenced (RFC 3339); absent until then. */
   fencedAt?: string | null;
+  /** Whether it is fenced, and why not yet. */
   fencing: FenceView;
+  /** What becomes of each of its instances. */
   items: RecoveryItem[];
   /** Incus's last heartbeat from it (RFC 3339), when its message gives one. */
   lastHeartbeat?: string | null;
+  /** The failed member's name. */
   member: string;
   /** Incus's status (`Offline` while it is failed). */
   status: string;
 };
 
+/** Failed members, their fencing and what happens to their instances. */
 export type RecoveryReport = {
   /** Failed members, by name. */
   items: RecoveryMember[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** A machine to register. Registering changes nothing in the cluster. */
 export type RegisterMachine = {
+  /** A free-text description. */
   description?: string;
   /** The name it will have as a cluster member. */
   name: string;
@@ -2891,11 +3861,13 @@ export type RegisterMachine = {
   systemId?: string | null;
 };
 
+/** Dry run of removing a member for good: what is still on it and whether the cluster keeps running without it. */
 export type RemovalPlan = {
   /** Why removing it now is refused; empty when it may proceed. */
   blocked: string[];
   /** Instances still on it (`project/name`). */
   instances: string[];
+  /** The member to remove. */
   member: string;
   /** The member's status now (`Evacuated`, `Online`, `Offline`…). */
   status: string;
@@ -2905,22 +3877,33 @@ export type RemovalPlan = {
   warnings: string[];
 };
 
+/** Dry run of removing a member. Nothing was changed. */
 export type RemovalPreview = {
+  /** What is still on the member, and what blocks removing it. */
   plan: RemovalPlan;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** How many instances the deployed design asks for and how many answer, summed over its modules. */
 export type ReplicaSummary = {
+  /** Instances the deployed version asks for (each module's replicas, added up). */
   desired: number;
+  /** Running instances that are not failing their health check. */
   healthy: number;
+  /** Instances Incus reports as `Running`. */
   running: number;
+  /** Running instances the worker has marked unhealthy (failing their port or readiness check). */
   unhealthy: number;
 };
 
 /** What restoring a volume from one of its backups would do (the dry run of a restore). The restore copies the backup over the volume (an Incus `refresh` copy): everything written since the backup is replaced and the volume's own snapshots are deleted, so a safety backup of the current data is taken first unless the person says otherwise. */
 export type RestorePlan = {
+  /** The backup's Incus name. */
   backup: string;
+  /** The member that holds the backup, for a member-local pool. */
   backupMember: string;
+  /** The pool the backup is in. */
   backupPool: string;
   /** When the backup was taken (RFC 3339): everything written after it is replaced. */
   backupTakenAt: string;
@@ -2928,11 +3911,13 @@ export type RestorePlan = {
   blocked: string[];
   /** Member of a member-local pool; empty on a standalone server. */
   member: string;
+  /** The pool the volume is in. */
   pool: string;
   /** Of those, the ones running now: they must be stopped first. */
   running: string[];
   /** The pool a safety backup of the current data goes to; `None` when none is taken. */
   safetyBackupPool?: string | null;
+  /** The volume's size in MiB. */
   sizeMib: number;
   /** The volume's own snapshots, which the restore deletes. */
   snapshotsDeleted: string[];
@@ -2944,11 +3929,15 @@ export type RestorePlan = {
   volume: string;
 };
 
+/** Dry run of restoring a volume from a backup. Nothing was changed. */
 export type RestorePreview = {
+  /** What the restore would do, and what blocks it. */
   plan: RestorePlan;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** Confirms restoring a volume from one of its backups. */
 export type RestoreVolumeRequest = {
   /** The volume's Incus name again, typed by the person restoring it. */
   confirm: string;
@@ -2959,12 +3948,17 @@ export type RestoreVolumeRequest = {
 /** Who may do what. Every API route names the permission it needs; roles map to permissions here and nowhere else. */
 export type Role = "fabric-admin" | "operator" | "studio-designer" | "auditor";
 
+/** A role: a named set of permissions, either predefined or defined by an administrator. */
 export type RoleDto = {
+  /** True for a predefined role, which cannot be changed or deleted. */
   builtin: boolean;
+  /** What the role is for. */
   description: string;
   /** Unique among roles (`builtin:<key>` or `custom:<uuid>`), for keeping lists and links apart. Assignments and the other role operations take `reference` (a custom role's bare id), never this key. */
   key: string;
+  /** The role's display name. */
   name: string;
+  /** The permission ids the role grants. */
   permissions: string[];
   /** The role to name in assignments, grants and deletion. */
   reference: RoleRef;
@@ -2972,27 +3966,38 @@ export type RoleDto = {
   scopes: Level[];
 };
 
+/** A role assignment in force for the caller. */
 export type RoleGrant = {
+  /** True for a time-limited emergency grant. */
   emergency: boolean;
   /** RFC 3339. */
   expiresAt?: string | null;
+  /** The role's display name. */
   role: string;
+  /** Where the assignment applies. */
   scope: Scope;
+  /** True when the caller holds it through a group. */
   viaGroup: boolean;
 };
 
+/** The predefined and custom roles. */
 export type RoleList = {
+  /** One entry per role. */
   items: RoleDto[];
 };
 
+/** A role, chosen by `type`: a predefined role by its key, or a custom role by its id. */
 export type RoleRef = {
+  /** The role's key, for example `application-operator`. */
   key: string;
   type: "builtin";
 } | {
+  /** The custom role's id. */
   id: string;
   type: "custom";
 };
 
+/** Replaces a personal token with a new one. The old one keeps working for the overlap, so scripts can switch over. The body may be empty (`{}`). */
 export type RotatePersonalToken = {
   /** The successor's lifetime, 1–365 days; the old token's lifetime when omitted. */
   expiresInDays?: number | null;
@@ -3000,6 +4005,7 @@ export type RotatePersonalToken = {
   overlapMinutes?: number | null;
 };
 
+/** A new draft of the application's design. The document is at most 2 MB. */
 export type SaveDraft = {
   /** The draft version this edit started from; omit only for the first save. */
   baseVersion?: number | null;
@@ -3007,9 +4013,13 @@ export type SaveDraft = {
   document: Record<string, unknown>;
 };
 
+/** A policy to create, or to replace when one with this name exists. */
 export type SavePolicy = {
+  /** Whether it applies; true when omitted. */
   enabled?: boolean;
+  /** `mfa` or `approval`. */
   kind: string;
+  /** The policy's name; saving under an existing name replaces that policy. */
   name: string;
   /** For `mfa`: `environments` (a list of `production`, `staging`, `development`, `other`) and/or `infrastructure` (`true` or `false`). For `approval`: `actions`, the permission ids that need an approval. */
   parameters: Record<string, unknown>;
@@ -3027,24 +4037,31 @@ export type Schedule = {
 export type ScheduleState = {
   /** Why the last run failed; cleared by the next success. */
   error?: string | null;
+  /** How often it runs, in minutes. */
   everyMinutes: number;
+  /** How many of its copies are kept; older scheduled ones are deleted. */
   keep: number;
   /** When it last ran successfully (RFC 3339). */
   lastRunAt?: string | null;
 };
 
+/** Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below it: the platform covers every organisation, an organisation its projects, a project its applications. */
 export type Scope = {
   type: "platform";
 } | {
+  /** The organisation's id. */
   id: string;
   type: "organization";
 } | {
+  /** The project's id. */
   id: string;
   type: "project";
 } | {
+  /** The application's id. */
   id: string;
   type: "application";
 } | {
+  /** The pool's name. */
   name: string;
   type: "pool";
 };
@@ -3082,11 +4099,15 @@ export type SectorState = "connected" | "unreachable" | "not-configured";
 
 /** Facts about the Incus server the adapter is talking to. */
 export type ServerInfo = {
+  /** The API extensions the server supports. */
   apiExtensions: string[];
+  /** The Incus API version, for example `1.0`. */
   apiVersion: string;
   /** Architectures this server can run (`environment.architectures`); empty when unknown. */
   architectures?: string[];
+  /** How Apelora is authenticated, as Incus reports it: `trusted` when its certificate is accepted. */
   auth: string;
+  /** True when the server is part of a cluster. */
   clustered: boolean;
   /** `None` when unknown (e.g. the mock provider). */
   kernelVersion: string | null;
@@ -3094,26 +4115,37 @@ export type ServerInfo = {
   serverVersion: string | null;
 };
 
+/** The identity that was registered, and for an automation identity its token. */
 export type ServiceIdentityCreated = {
+  /** The identity as stored. */
   identity: ServiceIdentityDto;
   /** The API token of an automation identity, shown only here. */
   token?: string | null;
 };
 
+/** A credential Apelora itself uses (towards Incus, the network, storage or MAAS), or an automation identity that calls the Apelora API. */
 export type ServiceIdentityDto = {
   /** Can call the Apelora API (automation identities only). */
   apiAccess: boolean;
   /** The system it authenticates to. */
   backend: string;
+  /** When it was registered (RFC 3339). */
   createdAt: string;
+  /** Who did it, as `user:…`, `service:…` or `token:…`. */
   createdBy: string;
   /** Name of the credential in the backend's secret store (never the secret). */
   credentialRef?: string | null;
+  /** True when disabled: it is refused until re-enabled. */
   disabled: boolean;
+  /** When its credential expires (RFC 3339); absent when it does not. */
   expiresAt?: string | null;
+  /** The identity's id. */
   id: string;
+  /** `workload`, `network`, `storage`, `provisioning` or `automation`. */
   kind: ServiceKind;
+  /** When it was last used (RFC 3339); absent if never. */
   lastUsedAt?: string | null;
+  /** Its name. */
   name: string;
   /** The operation families this kind may perform. */
   operations: string[];
@@ -3121,52 +4153,75 @@ export type ServiceIdentityDto = {
   restrictions: Record<string, unknown>;
 };
 
+/** Registered service identities. */
 export type ServiceIdentityList = {
+  /** One entry per identity. */
   items: ServiceIdentityDto[];
 };
 
+/** What a service identity is for. Each kind may do one family of things with its own credential, so a leak of one does not open the others. */
 export type ServiceKind = "workload" | "network" | "storage" | "provisioning" | "automation";
 
 /** A stateless module's service address: a load balancer over its healthy replicas. */
 export type ServiceStatus = {
+  /** The service address clients use (IPv4 or IPv6). */
   address: string;
+  /** The module the address serves. */
   module: string;
+  /** The Incus project the module runs in. */
   project: string;
 };
 
+/** An open session. */
 export type SessionInfo = {
+  /** The application the instance belongs to. */
   application: string;
   /** The absolute limit: the session ends then whatever happens. */
   endsBy: string;
+  /** The session's id. */
   id: string;
   /** When the session ends unless the person types before then. */
   idleEndsAt: string;
+  /** The instance it runs in. */
   instance: string;
+  /** `terminal`, `powershell` or `rdp`. */
   kind: SessionKind;
   /** When the person last typed (the start until they do). */
   lastActivityAt: string;
   /** The caller's own session. */
   mine: boolean;
+  /** Who opened it. */
   person: string;
+  /** When it opened (RFC 3339). */
   startedAt: string;
 };
 
 /** What a person can open on a module. */
 export type SessionKind = "terminal" | "powershell" | "rdp";
 
+/** Open sessions the caller may see: their own, and those on applications they operate. */
 export type SessionList = {
+  /** One entry per session. */
   items: SessionInfo[];
 };
 
+/** A single-use ticket that opens the session. It works once, from the page that asked for it, until `expiresAt`. */
 export type SessionTicket = {
   /** Path of the websocket, relative to the API. */
   connectPath: string;
+  /** When the unused ticket stops working (RFC 3339), about a minute after it was issued. */
   expiresAt: string;
+  /** The session's id. */
   id: string;
+  /** The session ends after this many seconds without input. */
   idleSecs: number;
+  /** The instance it opens into. */
   instance: string;
+  /** The kind of session. */
   kind: SessionKind;
+  /** The session ends this many seconds after it opened, whatever happens. */
   maxSecs: number;
+  /** The websocket sub-protocol to ask for, beside the ticket: `apelora.session.v1`. */
   protocol: string;
   /** Where the instance lives: a `mock` provider's sessions talk to a labelled fake shell. */
   provider: ProviderMode;
@@ -3174,6 +4229,7 @@ export type SessionTicket = {
   ticket: string;
 };
 
+/** The volume's snapshot and backup schedules. Each one is replaced, or turned off with `null`. */
 export type SetVolumeSchedules = {
   backups?: Schedule | null;
   snapshots?: Schedule | null;
@@ -3183,29 +4239,39 @@ export type SetVolumeSchedules = {
 export type SettingChange = {
   /** The value set now; absent when Incus's default applies. */
   from?: string | null;
+  /** The Incus setting's key. */
   key: string;
+  /** The setting's name on the page. */
   label: string;
   /** The value after the change; absent when the setting is removed. */
   to?: string | null;
+  /** What to know before changing it, in sentences. */
   warnings: string[];
 };
 
+/** What a change to cluster settings does (or did), and the approval it needs. */
 export type SettingsChangeReport = {
   /** False for a dry run. */
   applied: boolean;
   /** The approval target to ask for (`POST /approvals`, action `cluster.sensitive_change`). */
   approvalTarget: string;
+  /** One entry per setting that changes. */
   changes: SettingChange[];
 };
 
+/** A deployment worker that reported in. */
 export type SettingsWorker = {
+  /** The host it runs on, as it reported. */
   host: string;
+  /** The worker's identifier. */
   id: string;
-  /** RFC 3339. */
+  /** RFC 3339: when it last reported. */
   lastSeen: string;
+  /** The Apelora version it reported. */
   version: string;
 };
 
+/** How people can sign in to this control plane. Public: nothing here is secret. */
 export type SignInOptions = {
   /** Whether API tokens are accepted (legacy platform-wide tokens). */
   apiTokens: boolean;
@@ -3217,11 +4283,15 @@ export type SignInOptions = {
   providers: OidcSignIn[];
 };
 
+/** Every way people and automation sign in, as saved and as set in the environment. Secrets are never included. */
 export type SignInSettings = {
+  /** Whether legacy API tokens are accepted. */
   apiTokens: ApiTokenSetting;
   /** Directories (LDAP with TLS), each checked with a TLS connection now. */
   directories: DirectoryView[];
+  /** Whether sign-in with local accounts is on, and how many accounts are ready. */
   localAccounts: LocalAccountSetting;
+  /** Identity providers, each with whether its key set could be read. */
   providers: ProviderView[];
 };
 
@@ -3238,21 +4308,27 @@ export type SiteReport = {
   warning?: string | null;
 };
 
+/** A snapshot of a volume. */
 export type SnapshotItem = {
   /** When Incus took it (RFC 3339). */
   createdAt: string;
+  /** The snapshot's name: `snap-…` when taken on request, `auto-…` when taken by the schedule. */
   name: string;
 };
 
+/** A volume's snapshots. */
 export type SnapshotList = {
   /** Oldest first. */
   items: SnapshotItem[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** The snapshot that was taken. */
 export type SnapshotTaken = {
   /** `crash-consistent` when an instance was running, else `stopped`: a snapshot of a running database is what a power cut would leave behind. */
   consistency: string;
+  /** The snapshot's name, from the time it was taken. */
   name: string;
 };
 
@@ -3260,16 +4336,23 @@ export type SnapshotTaken = {
 export type Source = {
   /** RFC 3339 timestamp (UTC). */
   observedAt: string;
+  /** `incus` for a real Incus server, `mock` for development data that never reaches a cluster. */
   provider: ProviderMode;
 };
 
+/** A state change for one instance. */
 export type StateChange = {
+  /** `start`, `stop` or `restart`. */
   action: InstanceAction;
 };
 
+/** What an operation does to one instance. */
 export type StepDto = {
+  /** Why the step failed; absent unless it failed. */
   error?: string | null;
+  /** The instance's name in Incus. */
   instance: string;
+  /** The module it belongs to. */
   module: string;
   /** `pending`, `running`, `succeeded`, `failed` or `skipped`. */
   state: string;
@@ -3277,65 +4360,93 @@ export type StepDto = {
 
 /** One member's share of a pool. */
 export type StorageMemberUsage = {
+  /** The cluster member. */
   member: string;
+  /** The pool's size on that member, in bytes. */
   totalBytes: number;
+  /** Space used on that member, in bytes. */
   usedBytes: number;
 };
 
+/** Every storage pool with how full it is, and which ones Apelora uses. */
 export type StoragePoolReport = {
+  /** The pool backups are copied into; absent when backups are not configured. */
   backupPool?: string | null;
+  /** One entry per pool. */
   items: StoragePoolUsage[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
+  /** The pool new member-local volumes go to; absent when none is configured. */
   volumePool?: string | null;
 };
 
+/** A storage pool, with how full it is. */
 export type StoragePoolUsage = {
+  /** The pool's description in Incus. */
   description: string;
+  /** The Incus storage driver, for example `zfs`, `btrfs`, `lvm` or `dir`. */
   driver: string;
   /** Use per member as Incus reports it; a shared pool lists the first member that reported it. */
   members: StorageMemberUsage[];
+  /** The pool's name in Incus. */
   name: string;
   /** What Apelora uses it for: `volumes` (`APELORA_VOLUME_POOL`), `backups` (`APELORA_BACKUP_POOL`), or nothing. */
   role?: string | null;
   /** One pool every member reaches (clustered LVM, Ceph): its space is counted once. */
   shared: boolean;
+  /** The pool's status as Incus reports it, for example `Created`. */
   status: string;
   total?: HealthUsage | null;
   /** Members whose use could not be read, with the reason. */
   unreadable: string[];
 };
 
+/** A volume Apelora created for an application, with its schedules and backups. */
 export type StorageVolume = {
+  /** The application it belongs to. */
   application: string;
   /** Backups recorded for it. */
   backups: number;
+  /** `data-local` or `data-replicated`. */
   class: string;
   /** The Incus volume (`<instance>-<name>`). */
   incusName: string;
+  /** The instance it was created for. */
   instance: string;
+  /** When its newest backup was taken (RFC 3339); absent without a backup. */
   lastBackupAt?: string | null;
+  /** The member of a member-local pool; empty for a shared pool or a standalone server. */
   member: string;
+  /** The module it belongs to. */
   module: string;
   /** The design's name (`data`). */
   name: string;
+  /** The Incus storage pool it lives in. */
   pool: string;
+  /** Its snapshot and backup schedules. */
   schedules: VolumeSchedules;
+  /** Its size in MiB. */
   sizeMib: number;
   state?: VolumeUse | null;
+  /** Instances using it now. */
   usedBy: string[];
 };
 
+/** Every volume Apelora created for an application. */
 export type StorageVolumeList = {
   /** Where backups go; `None`: backups cannot be taken (`APELORA_BACKUP_POOL` is unset). */
   backupPool?: string | null;
   /** Why Incus could not be read (the list still shows Apelora's records). */
   incusError?: string | null;
+  /** One entry per volume. */
   items: StorageVolume[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
 /** Facts about this control plane and the Incus release it is pinned to. */
 export type SystemInfo = {
+  /** The API's version, `v1`. */
   apiVersion: string;
   /** The certificates Apelora uses to reach Incus and when they expire (empty with the mock). */
   certificates: CertificateStatus[];
@@ -3349,28 +4460,41 @@ export type SystemInfo = {
   incusSeries: string;
   /** The Incus release this version of Apelora was last tested with, e.g. "7.0.2"; empty when none is recorded. */
   incusTestedRelease: string;
+  /** Apelora's version. */
   version: string;
 };
 
+/** An environment with its quota and its Incus project. */
 export type TenancyEnvironment = {
   /** The limit keys Apelora last wrote to the Incus project. */
   apeloraLimits: Record<string, unknown>;
   /** The caller may create or adopt the Incus project now. */
   canPrepare: boolean;
+  /** The caller may change this environment's quota. */
   canSetQuota: boolean;
+  /** When the project was last checked (RFC 3339); absent if never. */
   checkedAt?: string | null;
   /** The tightest of its own, its project's and its organisation's quota: what Incus gets. */
   effective: QuotaLimits;
+  /** What the project's configuration permits that a project Apelora creates would not. */
   findings: TenancyFinding[];
+  /** The environment's id. */
   id: string;
   incus?: TenancyIncusView | null;
+  /** What was done to its Incus project, or why it is still pending. */
   incusDetail: string;
+  /** Why the project could not be read; absent when it could. */
   incusError?: string | null;
+  /** Its Incus project; absent before it is prepared. */
   incusProject?: string | null;
+  /** `pending`, `created` or `adopted`. */
   incusState: TenancyIncusState;
+  /** `production`, `staging`, `development` or `other`. */
   kind: EnvKind;
+  /** Its display name. */
   name: string;
   quota?: QuotaLimits | null;
+  /** Its short name. */
   slug: string;
 };
 
@@ -3378,10 +4502,13 @@ export type TenancyEnvironment = {
 export type TenancyFinding = {
   /** The configuration key it is about, if any. */
   key?: string | null;
+  /** What was found, in a sentence. */
   message: string;
+  /** `info`, `warning` or `error` (an unrestricted project is an error). */
   severity: TenancyFindingSeverity;
 };
 
+/** How much a finding matters: `info`, `warning` or `error`. */
 export type TenancyFindingSeverity = "info" | "warning" | "error";
 
 /** What Apelora knows about an environment's Incus project. */
@@ -3393,56 +4520,82 @@ export type TenancyIncusView = {
   limits: Record<string, unknown>;
   /** `restricted*` and `features.*` keys as set. */
   restrictions: Record<string, unknown>;
+  /** Use and limits per dimension, as Incus counts them. */
   usage: TenancyProjectUse;
 };
 
 /** What mirroring the quotas did to one environment's Incus project. */
 export type TenancyLimitOutcome = {
+  /** What happened, in a sentence (Incus's message when it refused). */
   detail: string;
+  /** The environment's name. */
   environment: string;
+  /** The environment's id. */
   environmentId: string;
+  /** Its Incus project; absent before it is prepared. */
   incusProject?: string | null;
   /** The limit keys asked for (`limits.cpu` = `8`, …). */
   limits: Record<string, unknown>;
+  /** What happened. */
   result: TenancyLimitResult;
 };
 
+/** What happened when the quotas were written to an Incus project: `applied`, `unchanged`, `skipped` or `failed`. */
 export type TenancyLimitResult = "applied" | "unchanged" | "skipped" | "failed";
 
+/** An organisation with its quota and projects. */
 export type TenancyOrganization = {
+  /** The caller may change this organisation's quota. */
   canSetQuota: boolean;
+  /** The organisation's id. */
   id: string;
+  /** Its display name. */
   name: string;
+  /** Its projects the caller can see. */
   projects: TenancyProject[];
   quota?: QuotaLimits | null;
+  /** Its short name. */
   slug: string;
   usage?: QuotaUsage | null;
 };
 
+/** Organisations, projects and environments with their quotas, use and Incus projects. */
 export type TenancyOverview = {
   /** An admin identity is configured: Apelora can prepare Incus projects and set limits. */
   adminConfigured: boolean;
   /** The configuration of a project Apelora would create now (restrictions and features). */
   baseline: Record<string, unknown>;
+  /** The organisations the caller can see. */
   organizations: TenancyOrganization[];
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
+/** An Apelora project with its quota and environments. */
 export type TenancyProject = {
+  /** The caller may change this project's quota. */
   canSetQuota: boolean;
+  /** Its environments. */
   environments: TenancyEnvironment[];
+  /** The project's id. */
   id: string;
+  /** Its display name. */
   name: string;
   quota?: QuotaLimits | null;
+  /** Its short name. */
   slug: string;
   usage?: QuotaUsage | null;
 };
 
 /** An Incus project's use and limits (Incus's own aggregate of instance limits, root disk sizes and volume sizes). */
 export type TenancyProjectUse = {
+  /** CPUs: used and limit. */
   cpu: TenancyResource;
+  /** Disk in bytes: used and limit. */
   disk: TenancyResource;
+  /** Instances: used and limit. */
   instances: TenancyResource;
+  /** Memory in bytes: used and limit. */
   memory: TenancyResource;
 };
 
@@ -3454,32 +4607,47 @@ export type TenancyResource = {
   used: number;
 };
 
+/** The new token. Store it now: it is never shown again. */
 export type TokenCreated = {
+  /** The token's record. */
   info: TokenInfo;
   /** The token itself, shown only in this response. */
   token: string;
 };
 
+/** An API token created with a role (`apl_…`), for scripts and automation. The secret is never shown again. */
 export type TokenInfo = {
   /** RFC 3339. */
   createdAt: string;
+  /** When it stops working (RFC 3339); absent for a token created before every token had to expire. */
   expiresAt?: string | null;
+  /** The token's id. */
   id: string;
+  /** When it was last used (RFC 3339); absent if never. */
   lastUsedAt?: string | null;
+  /** Who or what uses it. */
   name: string;
+  /** When it was revoked (RFC 3339); absent unless revoked. */
   revokedAt?: string | null;
+  /** `fabric-admin`, `operator`, `studio-designer` or `auditor`. */
   role: Role;
 };
 
+/** API tokens, oldest first. */
 export type TokenList = {
+  /** One entry per token. */
   items: TokenInfo[];
 };
 
+/** Changes to an application's description or icon. Omitted fields are left as they are. */
 export type UpdateApplication = {
+  /** A new description, at most 200 characters. */
   description?: string | null;
+  /** A new icon key: 1 to 40 lowercase letters, digits and hyphens. */
   icon?: string | null;
 };
 
+/** One step of the rolling upgrade: start, evacuate a member, record that it was upgraded, restore it, or abandon the upgrade. */
 export type UpgradeCommand = {
   /** `start`, `evacuate`, `upgraded`, `restore` or `abandon`. */
   action: string;
@@ -3497,65 +4665,97 @@ export type UpgradeView = {
   next: string;
   /** Spares, then stand-bys, then voters, the database leader last. */
   order: string[];
+  /** A rolling upgrade is in progress. */
   running: boolean;
+  /** Where the run stands and what happens next, in sentences. */
   summary: string;
 };
 
+/** A person known to Apelora: created at their first sign-in through an identity provider or a directory, or as a local account. */
 export type UserDto = {
+  /** When the account was created (RFC 3339). */
   createdAt: string;
+  /** True when the account is disabled: it can neither sign in nor use its tokens. */
   disabled: boolean;
+  /** Their display name, when the source provides one. */
   displayName?: string | null;
+  /** Their email address, when the source provides one. */
   email?: string | null;
+  /** The person's id; use it in assignments and group membership. */
   id: string;
+  /** Where they sign in: an identity provider's issuer URL, `apelora:local` for a local account, or the directory they were found in. */
   issuer: string;
+  /** When they last signed in or were last seen with a valid token (RFC 3339); absent if never. */
   lastSeenAt?: string | null;
+  /** Their username, when the source provides one. */
   username?: string | null;
 };
 
+/** People the caller may see. */
 export type UserList = {
+  /** One entry per person. */
   items: UserDto[];
 };
 
+/** The design stored with one revision. */
 export type VersionDocument = {
   /** A Studio document (the application assembly format the Studio imports and exports). */
   document: Record<string, unknown>;
+  /** True when the revision is a published version. */
   published: boolean;
 };
 
+/** A stored revision of the application's design. Published versions can be deployed; other revisions were saved by a deployment. */
 export type VersionInfo = {
+  /** When it was created (RFC 3339). */
   createdAt: string;
+  /** Who created it (`user:…`, `service:…` or `token:…`). */
   createdBy: string;
+  /** The draft version it was published from; absent for a revision a deployment saved. */
   draftVersion?: number | null;
+  /** A short name given when it was published; absent when none was given. */
   label?: string | null;
+  /** True for a version released with `POST …/versions`; only those can be deployed by number. */
   published: boolean;
+  /** The revision number, counting up from 1 for each application. */
   revision: number;
 };
 
+/** The application's stored revisions. */
 export type VersionList = {
+  /** Newest first. */
   items: VersionInfo[];
 };
 
+/** One backup copy of a volume. */
 export type VolumeBackupItem = {
   /** The restore job that took it just before overwriting the volume. */
   beforeRestore?: string | null;
+  /** The member that holds the copy, for a member-local pool. */
   member: string;
   /** The backup's Incus name. */
   name: string;
+  /** The pool the copy is in. */
   pool: string;
   /** It exists in Incus; `None` when Incus could not be read. */
   present?: boolean | null;
   /** Made by the schedule (pruned to what the schedule keeps), not on request. */
   scheduled: boolean;
+  /** The volume's size in MiB when it was backed up. */
   sizeMib: number;
   /** When it was taken (RFC 3339): a restore brings back the data as it was then. */
   takenAt: string;
 };
 
+/** A volume's backups and schedules. */
 export type VolumeBackupList = {
+  /** Where backups go; absent when backups cannot be taken. */
   backupPool?: string | null;
   /** Oldest first. */
   items: VolumeBackupItem[];
+  /** The volume's snapshot and backup schedules. */
   schedules: VolumeSchedules;
+  /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
 };
 
@@ -3565,20 +4765,29 @@ export type VolumeClass = "data-local" | "data-replicated";
 /** What the volume holds: a mounted filesystem or a raw disk (virtual machines only). */
 export type VolumeContent = "filesystem" | "block";
 
+/** One of the application's volumes: Apelora's record, with what Incus reports now. */
 export type VolumeItem = {
+  /** `data-local` (on its server's own disks) or `data-replicated` (on the shared pool). */
   class: string;
+  /** `filesystem` (mounted at a path) or `block` (a raw disk, for virtual machines). */
   content: string;
+  /** When Apelora recorded it (RFC 3339). */
   createdAt: string;
   /** The Incus volume (`<instance>-<name>`): what to type to delete it. */
   incusName: string;
+  /** The instance it was created for. */
   instance: string;
   /** Member of a member-local pool; empty on a standalone server. */
   member: string;
+  /** The module it belongs to. */
   module: string;
   /** The design's name (`data`). */
   name: string;
+  /** The Incus storage pool it lives in. */
   pool: string;
+  /** Its size in MiB. */
   sizeMib: number;
+  /** `attached`, `retained` (kept with no instance using it) or `missing` (Incus has no such volume). */
   state: VolumeUse;
   /** Instances using it. */
   usedBy: string[];
@@ -3586,7 +4795,9 @@ export type VolumeItem = {
 
 /** A volume a module asks for. */
 export type VolumeMount = {
+  /** `data-local` (on its server's own disks; the default) or `data-replicated` (on the shared pool, so the module can restart on another server after a failure). */
   class?: VolumeClass;
+  /** `filesystem` (mounted at `path`; the default) or `block` (a raw disk, for virtual machines). */
   content?: VolumeContent;
   /** Name in the design, e.g. `data`: lowercase letters, digits and `-`, at most 16. */
   name: string;
@@ -3594,9 +4805,11 @@ export type VolumeMount = {
   path?: string | null;
   /** The pool the class resolves to. Set by the control plane, never by a caller. */
   pool?: string | null;
+  /** The volume's size in MiB. */
   sizeMib: number;
 };
 
+/** A volume's snapshot and backup schedules. */
 export type VolumeSchedules = {
   backups?: ScheduleState | null;
   snapshots?: ScheduleState | null;
@@ -3605,6 +4818,7 @@ export type VolumeSchedules = {
 /** What Incus reports about a recorded volume now. */
 export type VolumeUse = "attached" | "retained" | "missing";
 
+/** Who the caller is and what they may do, as the server sees this request. */
 export type WhoAmI = {
   /** Permission ids held at some scope (what the UI may offer; the server decides each request). */
   capabilities: string[];
@@ -3618,6 +4832,7 @@ export type WhoAmI = {
   kind: string;
   /** Signed in with a local account (username and password): may change their password here. */
   localAccount: boolean;
+  /** The caller's display name: a person's username or name, or a token's or identity's name. */
   name: string;
   /** What the older, coarse permissions amount to for this caller at platform level. */
   permissions: Permission[];

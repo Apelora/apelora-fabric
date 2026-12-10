@@ -30,18 +30,24 @@ pub(super) struct MoveQuery {
     allow_stop: bool,
 }
 
+/// Dry run of moving one instance to another member. Nothing was changed.
 #[derive(Serialize, ToSchema)]
 pub struct MovePreview {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// What the move would do, and what blocks it.
     pub plan: MovePlan,
 }
 
+/// Moves one instance to another member.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveRequest {
+    /// The member to move it to.
     pub target: String,
     /// The instance's name again, typed by the person moving it.
     pub confirm: String,
+    /// Accept a short stop when it cannot move while running.
     #[serde(default)]
     pub allow_stop: bool,
 }

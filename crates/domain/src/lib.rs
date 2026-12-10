@@ -86,14 +86,23 @@ pub enum InstanceKind {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterMember {
+    /// The member's name.
     pub name: String,
+    /// The address Incus uses to reach the member.
     pub url: String,
+    /// Its roles in the cluster, for example `database` or `database-standby`.
     pub roles: Vec<String>,
+    /// Its status as Incus reports it: `Online`, `Offline`, `Evacuated` or `Blocked`.
     pub status: String,
+    /// What Incus says about its status, for example `Fully operational`.
     pub message: String,
+    /// Its architecture, as Incus names it.
     pub architecture: String,
+    /// The failure domain it is in (for example a rack); `default` unless set.
     pub failure_domain: String,
+    /// True when it holds a copy of the cluster database.
     pub database: bool,
+    /// The cluster groups it belongs to.
     pub groups: Vec<String>,
     /// Incus's `scheduler.instance` for this member: `all` (the default), `manual` (only
     /// instances targeted at it are placed there) or `group`.
@@ -110,12 +119,19 @@ fn default_scheduler() -> String {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Instance {
+    /// The instance's name.
     pub name: String,
+    /// The Incus project it is in.
     pub project: String,
+    /// `container`, `virtual-machine`, or `unknown`.
     pub kind: InstanceKind,
+    /// Its status as Incus reports it, for example `Running`, `Stopped` or `Error`.
     pub status: String,
+    /// The member it runs on; empty on a standalone server.
     pub location: String,
+    /// Its architecture, as Incus names it.
     pub architecture: String,
+    /// Its description in Incus.
     pub description: String,
     /// Carries Apelora's ownership marker: only these can be stopped or deleted through Apelora.
     #[serde(default)]
@@ -174,9 +190,12 @@ fn first_replica() -> u8 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Owner {
+    /// The application's name.
     pub application: String,
+    /// The module's id in the design.
     #[serde(alias = "appliance")]
     pub module: String,
+    /// The replica number, from 1.
     #[serde(default = "first_replica")]
     pub replica: u8,
 }
@@ -195,25 +214,35 @@ impl Owner {
     }
 }
 
+/// An Incus project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
+    /// The project's name in Incus.
     pub name: String,
+    /// Its description in Incus.
     pub description: String,
     /// `restricted=true`: the project limits what its instances may do.
     pub restricted: bool,
 }
 
+/// A network as Incus reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Network {
+    /// The network's name.
     pub name: String,
+    /// The Incus project it is in.
     pub project: String,
+    /// Its type, for example `bridge`, `ovn` or `physical`.
     pub kind: String,
+    /// True when Incus manages it; false for a host interface Incus only lists.
     pub managed: bool,
+    /// Its status as Incus reports it, for example `Created`.
     pub status: String,
+    /// Its description in Incus.
     pub description: String,
     /// Cluster members it is created on; empty when not per member (or unknown).
     #[serde(default)]
@@ -238,6 +267,7 @@ pub struct StoragePool {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
+    /// The Incus API version, for example `1.0`.
     pub api_version: String,
     /// `None` when unknown (e.g. the mock provider).
     #[cfg_attr(feature = "utoipa", schema(required = true))]
@@ -245,11 +275,15 @@ pub struct ServerInfo {
     /// `None` when unknown (e.g. the mock provider).
     #[cfg_attr(feature = "utoipa", schema(required = true))]
     pub kernel_version: Option<String>,
+    /// The API extensions the server supports.
     pub api_extensions: Vec<String>,
     /// Architectures this server can run (`environment.architectures`); empty when unknown.
     #[serde(default)]
     pub architectures: Vec<String>,
+    /// True when the server is part of a cluster.
     pub clustered: bool,
+    /// How Apelora is authenticated, as Incus reports it: `trusted` when its certificate is
+    /// accepted.
     pub auth: String,
 }
 
@@ -284,6 +318,8 @@ pub enum ImageProtocol {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImageSource {
+    /// `simplestreams` for system-container and virtual-machine images, `oci` for application
+    /// containers.
     pub protocol: ImageProtocol,
     /// Image server URL, e.g. a simplestreams server or an OCI registry.
     pub server: String,
@@ -326,10 +362,13 @@ fn is_sha256_hex(s: &str) -> bool {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceSpec {
+    /// The Incus project to create it in.
     pub project: String,
+    /// The instance's name: 1 to 63 letters, digits and hyphens, starting with a letter.
     pub name: String,
     /// `container` (system or OCI) or `virtual-machine`.
     pub kind: InstanceKind,
+    /// The image it is built from.
     pub source: ImageSource,
     /// Profiles to apply, in order; empty applies the project's `default` profile.
     #[serde(default)]
@@ -574,6 +613,7 @@ impl std::fmt::Debug for JoinToken {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PendingJoin {
+    /// The name the new member will join under.
     pub member_name: String,
     /// RFC 3339, as Incus reports it.
     pub expires_at: String,
@@ -624,6 +664,7 @@ pub enum Role {
     Auditor,
 }
 
+/// A coarse permission of the older role model, kept for API tokens created with a role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]

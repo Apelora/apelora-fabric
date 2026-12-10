@@ -463,15 +463,19 @@ async fn directory_sign_in(
 
 // ---- POST /sign-in/password ---------------------------------------------------------------------
 
+/// A sign-in with a username and password.
 #[derive(Deserialize, ToSchema)]
 pub struct PasswordSignInRequest {
+    /// The local account's or the directory's username.
     pub username: String,
+    /// The password.
     pub password: String,
     /// Sign in against this directory instead of a local account.
     #[serde(default)]
     pub directory: Option<Uuid>,
 }
 
+/// A new Apelora session.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordSignInResult {
@@ -607,10 +611,12 @@ async fn password_sign_in(
 
 // ---- POST /sign-in/setup ------------------------------------------------------------------------
 
+/// Chooses a local account's password with its setup link.
 #[derive(Deserialize, ToSchema)]
 pub struct PasswordSetupRequest {
     /// The token from the setup link.
     pub token: String,
+    /// The new password: 12 to 128 characters.
     pub password: String,
 }
 
@@ -696,9 +702,12 @@ pub(super) async fn sign_out(
 
 // ---- PUT /me/password -----------------------------------------------------------------------------
 
+/// Changes the caller's own password.
 #[derive(Deserialize, ToSchema)]
 pub struct PasswordChangeRequest {
+    /// The current password.
     pub current: String,
+    /// The new password: 12 to 128 characters.
     pub new: String,
 }
 
@@ -814,20 +823,25 @@ async fn change(
 
 // ---- local accounts (administration) ---------------------------------------------------------
 
+/// A local account to create. It has no password until the person uses the setup link.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAccountInput {
     /// 2 to 64 of `a-z 0-9 . _ -` (stored lowercase).
     pub username: String,
+    /// Up to 80 characters; optional.
     #[serde(default)]
     pub display_name: Option<String>,
+    /// One email address, up to 254 characters; optional.
     #[serde(default)]
     pub email: Option<String>,
 }
 
+/// A new local account and its one-time setup link.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAccountCreated {
+    /// The account.
     pub user: UserDto,
     /// The one-time setup token; put it in the link `#/set-password?token=…`. Shown only here.
     pub setup_token: String,
@@ -835,6 +849,7 @@ pub struct LocalAccountCreated {
     pub setup_expires_at: String,
 }
 
+/// A new one-time setup link for a local account.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAccountSetupLink {
@@ -985,6 +1000,7 @@ pub(super) async fn reset_local_account(
 
 // ---- the local-accounts setting -----------------------------------------------------------------
 
+/// Whether people may sign in with a local account, and how many accounts are ready.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAccountSetting {
@@ -996,8 +1012,10 @@ pub struct LocalAccountSetting {
     pub pending: i64,
 }
 
+/// Turns sign-in with local accounts on or off.
 #[derive(Deserialize, ToSchema)]
 pub struct LocalAccountsRequest {
+    /// Allow sign-in with local accounts.
     pub enabled: bool,
 }
 

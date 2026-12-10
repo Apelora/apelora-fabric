@@ -12,14 +12,19 @@ use crate::{InstanceKind, Owner};
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceView {
+    /// The instance's name.
     pub name: String,
+    /// The Incus project it is in.
     pub project: String,
+    /// `container` or `virtual-machine`.
     pub kind: InstanceKind,
     /// `Running`, `Stopped`, `Frozen`, `Error`, …
     pub status: String,
     /// The member it runs on; empty on a standalone server.
     pub location: String,
+    /// The architecture it runs on, as Incus names it (for example `x86_64` or `aarch64`).
     pub architecture: String,
+    /// Its description in Incus.
     pub description: String,
     /// Carries Apelora's ownership marker.
     pub managed: bool,
@@ -28,16 +33,23 @@ pub struct InstanceView {
     pub owner: Option<Owner>,
     /// RFC 3339, as Incus reports them.
     pub created_at: Option<String>,
+    /// When it was last started or used, as Incus reports it (RFC 3339).
     pub last_used_at: Option<String>,
     /// When the running instance started (`instance_state_started_at`).
     pub started_at: Option<String>,
+    /// The profiles applied to it, in order.
     pub profiles: Vec<String>,
+    /// The image it was built from.
     pub image: InstanceViewImage,
+    /// Its CPU, memory and root disk limits.
     pub limits: InstanceViewLimits,
     /// `None` while stopped (Incus reports no usage then).
     pub usage: Option<InstanceViewUsage>,
+    /// Its addresses, while it runs.
     pub addresses: Vec<InstanceViewAddress>,
+    /// Its disks, profiles applied.
     pub disks: Vec<InstanceViewDisk>,
+    /// Its instance snapshots, oldest first.
     pub snapshots: Vec<InstanceViewSnapshot>,
 }
 
@@ -46,9 +58,13 @@ pub struct InstanceView {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceViewImage {
+    /// The image's description.
     pub description: Option<String>,
+    /// The operating system, for example `Debian`.
     pub os: Option<String>,
+    /// The operating system release, for example `trixie`.
     pub release: Option<String>,
+    /// The SHA-256 fingerprint of the image it was built from.
     pub fingerprint: Option<String>,
 }
 
@@ -72,10 +88,13 @@ pub struct InstanceViewLimits {
 pub struct InstanceViewUsage {
     /// CPU time used since start, in nanoseconds.
     pub cpu_ns: Option<i64>,
+    /// Memory in use, in bytes.
     pub memory_bytes: Option<i64>,
+    /// The highest memory use since it started, in bytes.
     pub memory_peak_bytes: Option<i64>,
     /// Memory available to it, when Incus reports it (`instances_state_total`).
     pub memory_total_bytes: Option<i64>,
+    /// Processes running in it.
     pub processes: Option<i64>,
     /// Root disk use in bytes.
     pub root_disk_bytes: Option<i64>,
@@ -86,10 +105,13 @@ pub struct InstanceViewUsage {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceViewAddress {
+    /// The network interface, for example `eth0`.
     pub interface: String,
     /// `inet` or `inet6`.
     pub family: String,
+    /// The address.
     pub address: String,
+    /// The prefix length, for example `24` or `64`.
     pub netmask: String,
     /// `global`, `link` or `local`.
     pub scope: String,
@@ -100,21 +122,28 @@ pub struct InstanceViewAddress {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceViewDisk {
+    /// The device's name, for example `root`.
     pub device: String,
     /// Mount path in the instance; `/` for the root disk; `None` for a block device.
     pub path: Option<String>,
+    /// The storage pool it is in; absent for disks that are not on a pool.
     pub pool: Option<String>,
     /// The custom volume, for disks backed by one.
     pub volume: Option<String>,
+    /// Its size as written (for example `10GiB`); absent when none is set.
     pub size: Option<String>,
 }
 
+/// An instance snapshot, as Incus reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceViewSnapshot {
+    /// The snapshot's name.
     pub name: String,
+    /// When it was taken (RFC 3339).
     pub created_at: Option<String>,
+    /// When Incus deletes it (RFC 3339); absent when it does not expire.
     pub expires_at: Option<String>,
     /// Includes the running state (memory).
     pub stateful: bool,

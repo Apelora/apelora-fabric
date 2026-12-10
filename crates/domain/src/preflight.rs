@@ -30,23 +30,32 @@ pub const REQUIRED_EXTENSIONS: [&str; 2] = ["instance_create_start", "operation_
 /// Needed only for OCI application containers.
 pub const OCI_EXTENSION: &str = "instance_oci";
 
+/// A check's outcome, from best to worst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CheckStatus {
+    /// Meets the requirement.
     Pass,
+    /// Not checked.
     NotChecked,
+    /// Works, but needs attention.
     Warn,
+    /// Does not meet the requirement.
     Fail,
 }
 
+/// One check and its outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Check {
     /// Stable identifier, e.g. `kernel-version`.
     pub id: String,
+    /// What is checked, in words.
     pub title: String,
+    /// `pass`, `not-checked`, `warn` or `fail`.
     pub status: CheckStatus,
+    /// What was found.
     pub detail: String,
 }
 

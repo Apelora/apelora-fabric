@@ -17,15 +17,20 @@ use crate::{ClusterMember, Instance};
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EvacuationItem {
+    /// The Incus project it is in.
     pub project: String,
+    /// The instance's name.
     pub instance: String,
+    /// Its status as Incus reports it.
     pub status: String,
     /// Effective `cluster.evacuate` mode (`auto` when unset).
     pub mode: String,
     /// What Incus will do with it.
     pub outcome: String,
+    /// The application it belongs to; absent for instances Apelora did not create.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub application: Option<String>,
+    /// The module it belongs to; absent for instances Apelora did not create.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(alias = "appliance")]
     pub module: Option<String>,
@@ -33,13 +38,17 @@ pub struct EvacuationItem {
     pub impact: String,
 }
 
+/// Dry run of evacuating a member: what Incus will do with each instance and what it means for its
+/// application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EvacuationPlan {
+    /// The member to evacuate.
     pub member: String,
     /// Members that can take instances (online, other than this one).
     pub targets: Vec<String>,
+    /// One entry per instance on the member.
     pub items: Vec<EvacuationItem>,
     /// Why evacuating now is refused; empty when it may proceed.
     pub blocked: Vec<String>,

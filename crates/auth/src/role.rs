@@ -242,12 +242,21 @@ pub struct CustomRole {
     pub permissions: BTreeSet<String>,
 }
 
+/// A role, chosen by `type`: a predefined role by its key, or a custom role by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum RoleRef {
-    Builtin { key: String },
-    Custom { id: Uuid },
+    /// A predefined role.
+    Builtin {
+        /// The role's key, for example `application-operator`.
+        key: String,
+    },
+    /// A role an administrator defined.
+    Custom {
+        /// The custom role's id.
+        id: Uuid,
+    },
 }
 
 /// A role with its permissions resolved, whatever its origin.

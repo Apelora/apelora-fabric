@@ -110,12 +110,17 @@ pub fn show_bytes(v: i64) -> String {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaLimits {
+    /// At most this many instances (0 to 100000); `null` for no limit.
     #[serde(default)]
     pub instances: Option<i64>,
+    /// At most this many CPUs, summed over instances' CPU limits (0 to 100000); `null` for no
+    /// limit.
     #[serde(default)]
     pub cpu: Option<i64>,
+    /// At most this much memory in GiB, summed over instances' memory limits; `null` for no limit.
     #[serde(default)]
     pub memory_gib: Option<i64>,
+    /// At most this much disk in GiB, root disks plus volumes; `null` for no limit.
     #[serde(default)]
     pub disk_gib: Option<i64>,
 }
@@ -186,9 +191,13 @@ impl QuotaLimits {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaUsage {
+    /// Instances.
     pub instances: i64,
+    /// CPUs, summed over instances' CPU limits.
     pub cpu: i64,
+    /// Memory in bytes, summed over instances' memory limits.
     pub memory_bytes: i64,
+    /// Disk in bytes: root disks plus volumes.
     pub disk_bytes: i64,
 }
 
@@ -363,25 +372,33 @@ pub struct QuotaScopeInput {
     pub used: QuotaUsage,
 }
 
+/// One limited dimension of a quota, against what a deployment adds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaDimensionCheck {
+    /// `instances`, `cpu`, `memory` or `disk`.
     pub dimension: QuotaDimension,
     /// In use now (instances, CPUs or bytes).
     pub used: i64,
     /// What the deployment adds.
     pub adding: i64,
+    /// The quota's limit, in the same unit.
     pub limit: i64,
+    /// True when use plus what the deployment adds is above the limit.
     pub exceeded: bool,
 }
 
+/// One scope above the environment, with the dimensions it limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaScopeCheck {
+    /// `organization`, `project` or `environment`.
     pub kind: QuotaScopeKind,
+    /// The scope's id.
     pub id: String,
+    /// The scope's name.
     pub name: String,
     /// Only the dimensions this scope limits.
     pub dimensions: Vec<QuotaDimensionCheck>,
@@ -396,6 +413,7 @@ pub struct QuotaCheck {
     pub allowed: bool,
     /// What it adds (instances to create; removals are not credited before they happen).
     pub adding: QuotaUsage,
+    /// Each scope above the environment that sets a quota.
     pub scopes: Vec<QuotaScopeCheck>,
 }
 
@@ -651,6 +669,7 @@ pub fn default_profile(
     })
 }
 
+/// How much a finding matters: `info`, `warning` or `error`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -665,9 +684,11 @@ pub enum TenancyFindingSeverity {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TenancyFinding {
+    /// `info`, `warning` or `error` (an unrestricted project is an error).
     pub severity: TenancyFindingSeverity,
     /// The configuration key it is about, if any.
     pub key: Option<String>,
+    /// What was found, in a sentence.
     pub message: String,
 }
 
@@ -777,9 +798,13 @@ pub struct TenancyResource {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TenancyProjectUse {
+    /// Instances: used and limit.
     pub instances: TenancyResource,
+    /// CPUs: used and limit.
     pub cpu: TenancyResource,
+    /// Memory in bytes: used and limit.
     pub memory: TenancyResource,
+    /// Disk in bytes: used and limit.
     pub disk: TenancyResource,
 }
 

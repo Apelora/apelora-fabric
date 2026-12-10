@@ -21,22 +21,33 @@ pub enum Level {
     Pool,
 }
 
+/// Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below
+/// it: the platform covers every organisation, an organisation its projects, a project its
+/// applications.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Scope {
+    /// The whole installation.
     Platform,
+    /// One organisation and everything in it.
     Organization {
+        /// The organisation's id.
         id: Uuid,
     },
+    /// One Apelora project and its applications.
     Project {
+        /// The project's id.
         id: Uuid,
     },
+    /// One application.
     Application {
+        /// The application's id.
         id: Uuid,
     },
     /// A named group of physical machines (a MAAS resource pool, if MAAS is adopted).
     Pool {
+        /// The pool's name.
         name: String,
     },
 }

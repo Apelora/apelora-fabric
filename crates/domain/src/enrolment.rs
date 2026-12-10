@@ -24,7 +24,7 @@ pub const HELD: &str = "manual";
 pub enum ProvisionerKind {
     /// The operating system is installed by hand; the administrator runs the enrolment script.
     Manual,
-    /// Machines discovered, installed and powered through MAAS (not available yet).
+    /// Machines discovered, installed and powered through MAAS.
     Maas,
 }
 
@@ -65,8 +65,11 @@ impl ProvisionerKind {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
+    /// It finds new machines by itself.
     pub discovers: bool,
+    /// It installs the operating system.
     pub installs: bool,
+    /// It switches the machine on and off.
     pub powers: bool,
 }
 

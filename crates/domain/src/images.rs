@@ -138,8 +138,11 @@ pub fn probe_path(protocol: ImageProtocol) -> &'static str {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum ProbeState {
+    /// It answered.
     Answers,
+    /// It did not answer as a mirror should.
     Fails,
+    /// Not probed.
     NotChecked,
 }
 
@@ -147,6 +150,7 @@ pub enum ProbeState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Probe {
+    /// Whether it answered.
     pub state: ProbeState,
     /// e.g. `HTTP 200`, `no answer within 3 s`.
     pub detail: String,

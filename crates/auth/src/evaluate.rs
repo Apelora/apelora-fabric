@@ -19,16 +19,29 @@ use crate::permission::{Class, PERMISSIONS, PermissionDef, permission};
 use crate::role::{Builtin, CustomRole, ResolvedRole, RoleRef};
 use crate::scope::{EnvKind, Level, Resource, Scope, covers};
 
-/// Who an assignment is for.
+/// Who an assignment is for, chosen by `type`: a person, a group or a service identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PrincipalRef {
-    User { id: Uuid },
-    Group { id: Uuid },
-    Service { id: Uuid },
+    /// A person.
+    User {
+        /// The person's id.
+        id: Uuid,
+    },
+    /// A group: everyone in it holds the assignment.
+    Group {
+        /// The group's id.
+        id: Uuid,
+    },
+    /// A service identity, such as an automation identity.
+    Service {
+        /// The service identity's id.
+        id: Uuid,
+    },
 }
 
+/// Conditions that must hold for an assignment to count. Both are off by default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +54,7 @@ pub struct Conditions {
     pub environments: Option<Vec<EnvKind>>,
 }
 
+/// `standard`, or `emergency` for time-limited break-glass access with a recorded reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -93,16 +107,22 @@ pub struct Policies {
     pub extra_approval: BTreeSet<String>,
 }
 
+/// One assignment that contributes a permission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Grant {
+    /// The assignment's id (the nil id for an assignment that is only being previewed).
     pub assignment: Uuid,
+    /// The role it grants.
     pub role: RoleRef,
+    /// The role's display name.
     pub role_name: String,
+    /// Where the assignment applies.
     pub scope: Scope,
     /// Set when the grant reaches the caller through a group.
     pub via_group: Option<Uuid>,
+    /// True for an emergency grant.
     pub emergency: bool,
 }
 

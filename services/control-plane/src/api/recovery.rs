@@ -29,6 +29,7 @@ use super::{ApiError, AppState, Auth, ErrorBody, Principal, Source, require, sou
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryMember {
+    /// The failed member's name.
     pub member: String,
     /// Incus's status (`Offline` while it is failed).
     pub status: String,
@@ -38,18 +39,24 @@ pub struct RecoveryMember {
     pub detected_at: Option<String>,
     /// Incus's last heartbeat from it (RFC 3339), when its message gives one.
     pub last_heartbeat: Option<String>,
+    /// Whether it is fenced, and why not yet.
     pub fencing: FenceView,
+    /// When it was fenced (RFC 3339); absent until then.
     pub fenced_at: Option<String>,
+    /// What fencing rests on; absent until fenced.
     pub evidence: Option<FenceEvidence>,
     /// Who confirmed the server is powered off, when someone did.
     pub confirmed_by: Option<String>,
     /// When the recovery decision was recorded (once per failure).
     pub decided_at: Option<String>,
+    /// What becomes of each of its instances.
     pub items: Vec<RecoveryItem>,
 }
 
+/// Failed members, their fencing and what happens to their instances.
 #[derive(Serialize, ToSchema)]
 pub struct RecoveryReport {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// Failed members, by name.
     pub items: Vec<RecoveryMember>,

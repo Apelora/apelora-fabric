@@ -21,12 +21,17 @@ pub const DRILL_ERROR_DAYS: i64 = 70;
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupInfo {
+    /// The dump's file name.
     pub file: String,
+    /// RFC 3339: when the dump was written.
     pub created_at: String,
+    /// The dump's size in bytes.
     pub size_bytes: u64,
     /// `none`, or how the dump is encrypted (`age`, `cms`).
     pub encryption: String,
+    /// The version of the PostgreSQL dump tool that wrote it.
     pub pg_dump_version: String,
+    /// How long the dump took, in seconds.
     pub duration_seconds: u64,
     /// Migrations the database had when it was dumped.
     pub migrations: Option<u64>,
@@ -37,14 +42,19 @@ pub struct BackupInfo {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrillInfo {
+    /// RFC 3339: when the drill ran.
     pub drilled_at: String,
     /// The backup file the drill restored.
     pub backup: String,
+    /// Whether the restore succeeded.
     pub passed: bool,
+    /// Why it failed; may be empty.
     pub reason: String,
+    /// How long the drill took, in seconds.
     pub duration_seconds: u64,
 }
 
+/// How healthy the database backups are: `ok`, `warning` or `failing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -54,20 +64,29 @@ pub enum BackupState {
     Failing,
 }
 
+/// One reason for the state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupFinding {
+    /// How serious it is.
     pub level: BackupState,
+    /// The finding, in a sentence.
     pub text: String,
 }
 
+/// The judgement on the backups. Among its rules: a backup older than 26 hours warns and older than
+/// 72 fails; a verified restore older than 35 days warns and older than 70 fails; a failed drill
+/// newer than the last pass fails.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAssessment {
+    /// The worst level among the findings; `ok` when there are none.
     pub state: BackupState,
+    /// The newest backup's age in whole hours; absent without a readable backup.
     pub backup_age_hours: Option<i64>,
+    /// The last verified restore's age in whole days; absent without one.
     pub drill_age_days: Option<i64>,
     /// Every reason the state is not `ok`, worst first; one line saying so when it is.
     pub findings: Vec<BackupFinding>,

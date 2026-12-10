@@ -27,12 +27,18 @@ use super::{ApiError, AppState, ErrorBody, Principal, Source, require, source};
 /// What the caller may do with the instance, each with the reason when not.
 #[derive(Serialize, ToSchema)]
 pub struct InstancePageActions {
+    /// Start the instance.
     pub start: ActionState,
+    /// Stop the instance.
     pub stop: ActionState,
+    /// Restart the instance.
     pub restart: ActionState,
+    /// Move the instance to another cluster member.
     #[serde(rename = "move")]
     pub move_: ActionState,
+    /// Delete the instance.
     pub delete: ActionState,
+    /// Read its log files and console log.
     pub logs: ActionState,
 }
 
@@ -40,12 +46,15 @@ pub struct InstancePageActions {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstancePage {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// The instance in detail, as Incus reports it.
     pub instance: InstanceView,
     /// The application it belongs to (its Apelora labels).
     pub application: Option<String>,
     /// The latest jobs for it, newest first (at most 10).
     pub jobs: Vec<Job>,
+    /// What the caller may do with it now.
     pub actions: InstancePageActions,
 }
 
@@ -53,6 +62,7 @@ pub struct InstancePage {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceLogList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// File names as Incus lists them (e.g. `lxc.log`, `qemu.log`).
     pub files: Vec<String>,
@@ -62,11 +72,13 @@ pub struct InstanceLogList {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceLogText {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// The file name, or `console` for the console log.
     pub file: String,
     /// How much of the end was asked for, in KiB.
     pub tail_kib: u32,
+    /// The text read from the end of the log.
     pub log: LogTail,
 }
 

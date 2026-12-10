@@ -43,38 +43,55 @@ pub(crate) fn token_lifetime_days(requested: Option<i64>) -> Result<i64, String>
 const CREATE_ADMIN: &str = "token.create_admin";
 const CREATE_ADMIN_TARGET: &str = "token:fabric-admin";
 
+/// An API token created with a role (`apl_…`), for scripts and automation. The secret is never
+/// shown again.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenInfo {
+    /// The token's id.
     pub id: Uuid,
+    /// Who or what uses it.
     pub name: String,
+    /// `fabric-admin`, `operator`, `studio-designer` or `auditor`.
     pub role: Role,
     /// RFC 3339.
     pub created_at: String,
+    /// When it stops working (RFC 3339); absent for a token created before every token had to
+    /// expire.
     pub expires_at: Option<String>,
+    /// When it was revoked (RFC 3339); absent unless revoked.
     pub revoked_at: Option<String>,
+    /// When it was last used (RFC 3339); absent if never.
     pub last_used_at: Option<String>,
 }
 
+/// API tokens, oldest first.
 #[derive(Serialize, ToSchema)]
 pub struct TokenList {
+    /// One entry per token.
     pub items: Vec<TokenInfo>,
 }
 
+/// A new API token. It never holds more than its creator, and a `fabric-admin` token needs another
+/// person's approval first.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateToken {
     /// Who or what uses it, e.g. "ci" or a person's name.
     pub name: String,
+    /// `fabric-admin` (platform administration), `operator` (deploy and operate), `studio-designer`
+    /// (design only) or `auditor` (read only).
     pub role: Role,
     /// 1–365 days; 90 when omitted.
     pub expires_in_days: Option<i64>,
 }
 
+/// The new token. Store it now: it is never shown again.
 #[derive(Serialize, ToSchema)]
 pub struct TokenCreated {
     /// The token itself, shown only in this response.
     pub token: String,
+    /// The token's record.
     pub info: TokenInfo,
 }
 
@@ -82,7 +99,9 @@ pub struct TokenCreated {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemInfo {
+    /// Apelora's version.
     pub version: String,
+    /// The API's version, `v1`.
     pub api_version: String,
     /// Incus release Apelora is tested against (`upstream.lock.yaml`).
     pub incus_pinned: String,
@@ -105,6 +124,7 @@ pub struct SystemInfo {
 /// Certificates expiring sooner than this get a warning.
 const CERTIFICATE_WARNING_DAYS: i64 = 30;
 
+/// One certificate Apelora uses to reach Incus, and when it expires.
 #[derive(Serialize, ToSchema, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CertificateStatus {

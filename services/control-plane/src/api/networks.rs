@@ -35,9 +35,11 @@ type Res<T> = Result<T, ApiError>;
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetProjectLimits {
+    /// The Incus project's name.
     pub project: String,
     /// Incus reports the project (the deploy identity can read it).
     pub found: bool,
+    /// True when the project is restricted.
     pub restricted: bool,
     /// `features.networks`: the project has its own networks (needed for per-application OVN
     /// networks).
@@ -53,9 +55,13 @@ pub struct NetProjectLimits {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetUplink {
+    /// The uplink network's name.
     pub name: String,
+    /// Its type, for example `bridge` or `physical`.
     pub kind: String,
+    /// Its status as Incus reports it.
     pub status: String,
+    /// Its IPv4 address and prefix; absent when it has none.
     pub ipv4_address: Option<String>,
     /// `ipv4.routes`: IPv4 ranges routed to the uplink (IPv4 service addresses must be in one).
     pub ipv4_routes: Vec<String>,
@@ -71,12 +77,15 @@ pub struct NetUplink {
 pub struct NetFinding {
     /// `warn`: Incus will refuse or traffic will not flow; `info`: a fact.
     pub severity: String,
+    /// What was found, in a sentence.
     pub message: String,
 }
 
+/// The network settings Apelora runs with, compared with what Incus reports.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetSettings {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// `APELORA_NETWORK_UPLINK`; `None`: connections are not enforced.
     pub uplink: Option<String>,
@@ -86,10 +95,13 @@ pub struct NetSettings {
     pub service_addresses_used: i64,
     /// Addresses the range holds; `None` without a range.
     pub service_addresses_total: Option<u32>,
+    /// Each deploy project's network limits.
     pub projects: Vec<NetProjectLimits>,
+    /// The uplink as Incus reports it; absent when it could not be read (see `uplinkNote`).
     pub uplink_observed: Option<NetUplink>,
     /// Why the uplink is not shown (identity, error).
     pub uplink_note: Option<String>,
+    /// What comparing the settings with Incus found.
     pub findings: Vec<NetFinding>,
 }
 
@@ -278,46 +290,63 @@ pub(super) async fn settings(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetRule {
+    /// `allow` for every rule Apelora writes; a rule found only in Incus may say `reject` or
+    /// `drop`.
     pub action: String,
     /// `$<address set>` (a module's instances), `@external` (outside), or empty (any).
     pub source: String,
+    /// Where the traffic goes, in the same notation as `source`.
     pub destination: String,
+    /// The transport, `tcp` or `udp` for the rules Apelora writes.
     pub protocol: String,
     /// Empty: any port.
     pub port: String,
+    /// What the rule is for, in words.
     pub description: String,
     /// `applied` (intended and in Incus), `missing` (intended, not in Incus), `unexpected` (in
     /// Incus, not intended) or `unknown` (Incus could not be read).
     pub state: String,
 }
 
+/// One module's network rules: intended, and as found in Incus.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetModule {
+    /// The module's id in the design.
     pub module: String,
     /// The module's ACL and address set.
     pub acl: String,
+    /// What the module may reach outside the application.
     pub internet: Internet,
+    /// Rules for traffic to the module.
     pub ingress: Vec<NetRule>,
+    /// Rules for traffic from the module.
     pub egress: Vec<NetRule>,
     /// The ACL exists in Incus; `None` when Incus could not be read.
     pub acl_present: Option<bool>,
     /// The module's instances' addresses (its address set); `None` when not read.
     pub addresses: Option<Vec<String>>,
+    /// Differences between what Apelora intends and what Incus holds, in sentences.
     pub drift: Vec<String>,
 }
 
+/// A port a service address forwards.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetPort {
+    /// `tcp` or `udp`.
     pub transport: String,
+    /// The port number.
     pub port: u16,
 }
 
+/// One backend of a load balancer.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetBackend {
+    /// The backend's name in Incus.
     pub name: String,
+    /// The replica's address.
     pub address: String,
     /// The instance behind it (from the backend's description).
     pub instance: String,
@@ -327,57 +356,76 @@ pub struct NetBackend {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetService {
+    /// The module it serves.
     pub module: String,
     /// Allocated by Apelora; `None` while none is free (or before the first sync).
     pub address: Option<String>,
+    /// The ports it forwards.
     pub ports: Vec<NetPort>,
     /// Reachable from outside the application.
     pub published: bool,
     /// The load balancer's backends in Incus; `None` when it is missing or Incus was not read.
     pub backends: Option<Vec<NetBackend>>,
+    /// Differences between what Apelora intends and what Incus holds, in sentences.
     pub drift: Vec<String>,
 }
 
+/// The application's network as Incus reports it.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetObservedNetwork {
+    /// Its type, `ovn`.
     pub kind: String,
+    /// Its status as Incus reports it.
     pub status: String,
+    /// Its IPv4 address and prefix inside the application.
     pub ipv4_address: Option<String>,
     /// The network's address on the uplink (`volatile.network.ipv4.address`): outside traffic
     /// to published addresses is routed here.
     pub router_address: Option<String>,
 }
 
+/// One application's network: the rules compiled from its design next to what Incus holds.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetApplication {
+    /// The application's name.
     pub application: String,
+    /// The Incus project it runs in.
     pub project: String,
     /// The deployed revision these settings come from.
     pub revision: i32,
     /// Connections are enforced on the application's own OVN network.
     pub enforced: bool,
+    /// The application's own network in Incus.
     pub network: String,
+    /// The uplink the network is created on; absent when connections are not enforced.
     pub uplink: Option<String>,
+    /// The range service addresses come from; absent without one.
     pub service_range: Option<String>,
     /// `None`: missing in Incus, not enforced, or Incus could not be read (see `incusError`).
     pub network_observed: Option<NetObservedNetwork>,
     /// Which module may reach which, on what transport and port (from the design).
     pub connections: Vec<Connection>,
+    /// The ports reachable from outside the application.
     pub published: Vec<Published>,
+    /// Each module's rules.
     pub modules: Vec<NetModule>,
+    /// Each service address.
     pub services: Vec<NetService>,
     /// Differences between what Apelora intends and what Incus holds, for the whole application.
     pub drift: Vec<String>,
 }
 
+/// Every deployed application's network.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NetApplications {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// Why Incus could not be read; the intended side is still shown.
     pub incus_error: Option<String>,
+    /// One entry per deployed application.
     pub items: Vec<NetApplication>,
 }
 

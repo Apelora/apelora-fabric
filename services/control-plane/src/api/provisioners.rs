@@ -147,11 +147,13 @@ pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Result<Maas, String> {
     Ok(Maas::Client(Arc::new(client)))
 }
 
+/// A machine the hardware provisioner manages, with what it became in Apelora.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MaasMachineView {
     /// MAAS's identifier; give it when registering the machine.
     pub system_id: String,
+    /// The machine's host name at the provisioner.
     pub hostname: String,
     /// `New`, `Commissioning`, `Ready`, `Allocated`, `Deploying`, `Deployed`, `Failed …`.
     pub status: String,
@@ -161,14 +163,21 @@ pub struct MaasMachineView {
     pub power_state: String,
     /// How MAAS switches it: `ipmi`, `redfish`, `manual`, `virsh`…
     pub power_type: String,
+    /// Its CPU architecture, as the provisioner reports it.
     pub architecture: String,
+    /// Its CPU count.
     pub cpu_count: u32,
+    /// Its memory in MiB.
     pub memory_mib: u64,
+    /// The operating system, as the provisioner reports it.
     pub os: String,
+    /// Its IP addresses.
     pub addresses: Vec<String>,
     /// The server's hardware UUID (needed for the BMC fence mapping); absent until commissioned.
     pub hardware_uuid: Option<String>,
+    /// The provisioner's zone for it.
     pub zone: String,
+    /// The provisioner's resource pool for it.
     pub pool: String,
     /// The Apelora machine registered for it, when there is one.
     pub registered_as: Option<String>,
@@ -176,12 +185,15 @@ pub struct MaasMachineView {
     pub member_status: Option<String>,
 }
 
+/// The machines the hardware provisioner manages.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MaasMachines {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// `false` when `APELORA_MAAS_URL` is not set: nothing to list, and what to do about it.
     pub configured: bool,
+    /// Each machine.
     pub items: Vec<MaasMachineView>,
 }
 
@@ -301,6 +313,7 @@ pub(super) async fn check_registration(
     }
 }
 
+/// Confirms an action on one machine.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MaasConfirm {
@@ -308,9 +321,11 @@ pub(super) struct MaasConfirm {
     pub confirm: String,
 }
 
+/// Installs an operating system on a machine.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MaasDeploy {
+    /// The machine's hostname, typed again.
     pub confirm: String,
     /// MAAS's series name, such as `noble`.
     pub distro_series: String,
@@ -318,29 +333,37 @@ pub(super) struct MaasDeploy {
     pub user_data: String,
 }
 
+/// Releases a machine at the provisioner.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MaasRelease {
+    /// The machine's hostname, typed again.
     pub confirm: String,
     /// Wipe the installed system. Off unless the caller sets it. A secure wipe is not offered.
     #[serde(default)]
     pub erase_disks: bool,
 }
 
+/// Runs hardware tests on a machine.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MaasTest {
+    /// The machine's hostname, typed again.
     pub confirm: String,
     /// MAAS test script or tag names (up to 16). Empty runs MAAS's default tests.
     #[serde(default)]
     pub scripts: Vec<String>,
 }
 
+/// The provisioner accepted the action and runs it; the call does not wait for it to finish.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MaasAccepted {
+    /// The machine's identifier at the provisioner.
     pub system_id: String,
+    /// The machine's host name.
     pub hostname: String,
+    /// `commission`, `test`, `deploy` or `release`.
     pub action: String,
 }
 

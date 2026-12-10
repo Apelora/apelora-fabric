@@ -15,8 +15,11 @@ use crate::{ClusterMember, InstanceKind};
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MovePlan {
+    /// The instance's name.
     pub instance: String,
+    /// The member it runs on now.
     pub from: String,
+    /// The member it moves to.
     pub to: String,
     /// Moves while running.
     pub live: bool,

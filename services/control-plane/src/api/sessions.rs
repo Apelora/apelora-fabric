@@ -377,7 +377,9 @@ fn rfc3339(t: time::OffsetDateTime) -> String {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct KindAccess {
+    /// `terminal`, `powershell` or `rdp`.
     pub kind: SessionKind,
+    /// True when the caller may open this kind of session now.
     pub allowed: bool,
     /// Why it is not available (permission, state, set-up). Absent when allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -386,33 +388,49 @@ pub struct KindAccess {
     pub approval_required: bool,
 }
 
+/// What the caller may open on one instance of the application.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceAccess {
+    /// The instance's name in Incus.
     pub instance: String,
+    /// The module it belongs to.
     pub module: String,
+    /// `linux` or `windows`: decides which kinds of session it offers.
     pub guest_os: GuestOs,
+    /// Its status as Incus reports it; sessions open only into a `Running` instance.
     pub status: String,
+    /// Each kind of session, with whether it may be opened now.
     pub kinds: Vec<KindAccess>,
 }
 
+/// What the caller may open on each instance of the application now.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessList {
+    /// One entry per instance.
     pub items: Vec<InstanceAccess>,
     /// Incus could be read just now. When false, `items` is empty and nothing may be opened.
     pub observed: bool,
+    /// `incus`, or `mock` when sessions reach a labelled fake shell.
     pub provider: ProviderMode,
+    /// A session ends after this many seconds without input.
     pub idle_secs: u64,
+    /// A session ends this many seconds after it opened, whatever happens.
     pub max_secs: u64,
 }
 
+/// A session to open into a running instance.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewSession {
+    /// `terminal` (Linux), `powershell` (Windows) or `rdp` (Windows, when the remote desktop
+    /// gateway is on).
     pub kind: SessionKind,
+    /// The terminal's width in characters; 80 when omitted.
     #[serde(default = "default_cols")]
     pub cols: u16,
+    /// The terminal's height in lines; 24 when omitted.
     #[serde(default = "default_rows")]
     pub rows: u16,
 }
@@ -424,33 +442,49 @@ fn default_rows() -> u16 {
     24
 }
 
+/// A single-use ticket that opens the session. It works once, from the page that asked for it,
+/// until `expiresAt`.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTicket {
+    /// The session's id.
     pub id: Uuid,
     /// Shown once. Present it as the `ticket.<value>` sub-protocol when opening the websocket;
     /// never put it in a URL.
     pub ticket: String,
+    /// When the unused ticket stops working (RFC 3339), about a minute after it was issued.
     pub expires_at: String,
     /// Path of the websocket, relative to the API.
     pub connect_path: String,
+    /// The websocket sub-protocol to ask for, beside the ticket: `apelora.session.v1`.
     pub protocol: String,
+    /// The kind of session.
     pub kind: SessionKind,
+    /// The instance it opens into.
     pub instance: String,
+    /// The session ends after this many seconds without input.
     pub idle_secs: u64,
+    /// The session ends this many seconds after it opened, whatever happens.
     pub max_secs: u64,
     /// Where the instance lives: a `mock` provider's sessions talk to a labelled fake shell.
     pub provider: ProviderMode,
 }
 
+/// An open session.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
+    /// The session's id.
     pub id: Uuid,
+    /// The application the instance belongs to.
     pub application: String,
+    /// The instance it runs in.
     pub instance: String,
+    /// `terminal`, `powershell` or `rdp`.
     pub kind: SessionKind,
+    /// Who opened it.
     pub person: String,
+    /// When it opened (RFC 3339).
     pub started_at: String,
     /// The absolute limit: the session ends then whatever happens.
     pub ends_by: String,
@@ -462,8 +496,10 @@ pub struct SessionInfo {
     pub mine: bool,
 }
 
+/// Open sessions the caller may see: their own, and those on applications they operate.
 #[derive(Serialize, ToSchema)]
 pub struct SessionList {
+    /// One entry per session.
     pub items: Vec<SessionInfo>,
 }
 

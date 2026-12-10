@@ -176,20 +176,29 @@ pub(super) fn overlap_minutes(requested: Option<i64>) -> Result<i64, String> {
     }
 }
 
+/// A personal API token (`apt_…`). It acts as its person, with their roles as they are at each
+/// request; the secret itself is never shown again.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalToken {
+    /// The token's id.
     pub id: Uuid,
+    /// What it is for, as its person named it.
     pub name: String,
     /// The person it acts as.
     pub user_id: Uuid,
+    /// The person: their username, email address or, failing both, their subject at the identity
+    /// provider.
     pub owner: String,
     /// `active`, `rotating` (replaced, working until `expiresAt`), `expired` or `revoked`.
     pub state: String,
     /// RFC 3339.
     pub created_at: String,
+    /// When it stops working (RFC 3339).
     pub expires_at: String,
+    /// When it was last used (RFC 3339); absent if never.
     pub last_used_at: Option<String>,
+    /// When it was revoked (RFC 3339); absent unless revoked.
     pub revoked_at: Option<String>,
     /// Who revoked it (`user:…`), or `disabled` when its person was disabled.
     pub revoked_by: Option<String>,
@@ -201,14 +210,17 @@ pub struct PersonalToken {
     pub current: bool,
 }
 
+/// Personal tokens, live ones and those that ended.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalTokenList {
+    /// One entry per token.
     pub items: Vec<PersonalToken>,
     /// Live tokens a person may have at once.
     pub limit: i64,
 }
 
+/// A new personal token. It acts as you and never holds more than you do.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePersonalToken {
@@ -218,14 +230,18 @@ pub struct CreatePersonalToken {
     pub expires_in_days: Option<i64>,
 }
 
+/// The new token. Store it now: it is never shown again.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalTokenCreated {
     /// The token itself, shown only in this response.
     pub token: String,
+    /// The token's record.
     pub info: PersonalToken,
 }
 
+/// Replaces a personal token with a new one. The old one keeps working for the overlap, so scripts
+/// can switch over. The body may be empty (`{}`).
 #[derive(Deserialize, ToSchema, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RotatePersonalToken {
@@ -235,11 +251,14 @@ pub struct RotatePersonalToken {
     pub expires_in_days: Option<i64>,
 }
 
+/// The successor token, and the old one with its new end. Store the new token now: it is never
+/// shown again.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalTokenRotated {
     /// The successor's token, shown only in this response.
     pub token: String,
+    /// The successor's record.
     pub info: PersonalToken,
     /// The old token, now expiring at the end of the overlap.
     pub previous: PersonalToken,
@@ -487,17 +506,21 @@ pub(super) async fn revoke_personal_token(
 
 // ---- sign-ins -----------------------------------------------------------------------------------
 
+/// A sign-in session Apelora holds (after a password or directory sign-in).
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveSignIn {
     /// The session id (never its token).
     pub id: Uuid,
+    /// The person's id.
     pub user_id: Uuid,
+    /// The person: their username, email address or, failing both, their subject.
     pub person: String,
     /// `password` (local account) or `directory`.
     pub method: String,
     /// RFC 3339.
     pub created_at: String,
+    /// When it was last used (RFC 3339).
     pub last_used_at: String,
     /// The absolute limit (eight hours after sign-in).
     pub expires_at: String,
@@ -507,9 +530,11 @@ pub struct ActiveSignIn {
     pub current: bool,
 }
 
+/// Sign-in sessions and how long a session lasts.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveSignInList {
+    /// One entry per live session.
     pub items: Vec<ActiveSignIn>,
     /// How this request was made (see `WhoAmI::credential`). With `identity-provider`, the
     /// current sign-in is not in the list: the provider's token is not a session Apelora holds.

@@ -21,6 +21,9 @@ const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 /// More files than this in the directory and the newest-first scan stops looking further back.
 const MAX_ENTRIES: usize = 20_000;
 
+/// Whether Apelora's own database is being backed up and a restore has been proven, from the
+/// records the backup and restore-drill scripts leave. Apelora never runs the scripts or reads a
+/// backup.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseBackupReport {
@@ -31,11 +34,13 @@ pub struct DatabaseBackupReport {
     pub directory: Option<String>,
     /// How many backup manifests the directory holds.
     pub backups: usize,
+    /// The newest backup's manifest; absent when there is none or it cannot be read.
     pub newest_backup: Option<BackupInfo>,
     /// The latest restore drill, whether it passed or failed.
     pub last_drill: Option<DrillInfo>,
     /// The latest drill that passed.
     pub last_verified: Option<DrillInfo>,
+    /// The judgement; absent when no backup directory is configured.
     pub assessment: Option<BackupAssessment>,
 }
 

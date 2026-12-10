@@ -232,6 +232,7 @@ pub async fn retry_unreachable(state: AppState) {
 
 // ---- API --------------------------------------------------------------------------------
 
+/// Where an identity provider's settings come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderSource {
@@ -241,42 +242,65 @@ pub enum ProviderSource {
     Environment,
 }
 
+/// An identity provider whose tokens the API accepts, and whether its signing keys could be read.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderView {
-    /// None for the environment's provider.
+    /// The provider's id; absent for the provider set in the environment.
     pub id: Option<Uuid>,
+    /// Where its settings come from: `console` (editable) or `environment`.
     pub source: ProviderSource,
+    /// What the sign-in page calls it.
     pub name: String,
+    /// The exact issuer its tokens carry (`iss`).
     pub issuer: String,
+    /// The API's identifiers at the provider; a token must name at least one in `aud`.
     pub audiences: Vec<String>,
+    /// The client the browser signs in with; absent when the provider is accepted for tokens only
+    /// and is not offered on the sign-in page.
     pub client_id: Option<String>,
+    /// Scopes the browser sign-in asks for.
     pub scopes: Vec<String>,
+    /// The claim that lists the person's groups.
     pub groups_claim: String,
+    /// The claim read as the username.
     pub username_claim: String,
+    /// `amr` values that count as multi-factor sign-in.
     pub mfa_amr: Vec<String>,
+    /// `acr` values that count as multi-factor sign-in.
     pub mfa_acr: Vec<String>,
+    /// When not empty, a token's `azp` (the client it was issued to) must be one of these.
     pub authorized_parties: Vec<String>,
+    /// Whether tokens from it are accepted.
     pub enabled: bool,
     /// Whether its key set could be read at the last reload; the reason when not.
     pub reachable: bool,
+    /// Why the key set could not be read; absent when it could.
     pub error: Option<String>,
+    /// Who saved it last; absent for the provider set in the environment.
     pub updated_by: Option<String>,
 }
 
+/// Whether legacy API tokens are accepted.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiTokenSetting {
+    /// Legacy API tokens are accepted.
     pub enabled: bool,
     /// Turned off by `APELORA_LEGACY_TOKENS=disabled`: it cannot be turned on here.
     pub locked_by_environment: bool,
 }
 
+/// Every way people and automation sign in, as saved and as set in the environment. Secrets are
+/// never included.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SignInSettings {
+    /// Identity providers, each with whether its key set could be read.
     pub providers: Vec<ProviderView>,
+    /// Whether legacy API tokens are accepted.
     pub api_tokens: ApiTokenSetting,
+    /// Whether sign-in with local accounts is on, and how many accounts are ready.
     pub local_accounts: super::sessions_auth::LocalAccountSetting,
     /// Directories (LDAP with TLS), each checked with a TLS connection now.
     pub directories: Vec<super::directories::DirectoryView>,
@@ -286,23 +310,38 @@ pub struct SignInSettings {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInput {
+    /// What the sign-in page calls it (1 to 60 characters).
     pub name: String,
+    /// Its issuer URL: `https://`, or plain `http://` only to this computer. A trailing `/` is
+    /// removed.
     pub issuer: String,
+    /// The API's identifiers at the provider (at least one); a token must name one in `aud`.
     pub audiences: Vec<String>,
+    /// The client the browser signs in with. Leave it out to accept the provider's tokens without
+    /// offering it on the sign-in page.
     #[serde(default)]
     pub client_id: Option<String>,
+    /// Scopes the browser sign-in asks for; must include `openid`. Empty: `openid`, `profile`,
+    /// `email`.
     #[serde(default)]
     pub scopes: Vec<String>,
+    /// The claim that lists the person's groups. Default `groups`.
     #[serde(default)]
     pub groups_claim: Option<String>,
+    /// The claim read as the username. Default `preferred_username`.
     #[serde(default)]
     pub username_claim: Option<String>,
+    /// `amr` values that count as multi-factor sign-in. Left out: `mfa`, `otp`, `hwk`; an empty
+    /// list counts none.
     #[serde(default)]
     pub mfa_amr: Option<Vec<String>>,
+    /// `acr` values that count as multi-factor sign-in. Default none.
     #[serde(default)]
     pub mfa_acr: Vec<String>,
+    /// When not empty, a token's `azp` (the client it was issued to) must be one of these.
     #[serde(default)]
     pub authorized_parties: Vec<String>,
+    /// Whether tokens from it are accepted. Default true.
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -479,18 +518,24 @@ pub(super) async fn get_settings(
     Ok(Json(s))
 }
 
+/// What a provider's discovery document says, read without saving anything.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
+    /// Where the browser signs in.
     pub authorization_endpoint: String,
+    /// Where codes are exchanged for tokens.
     pub token_endpoint: String,
+    /// Where its signing keys are published.
     pub jwks_uri: String,
     /// Signing keys the provider publishes now.
     pub keys: usize,
 }
 
+/// A provider to check.
 #[derive(Deserialize, ToSchema)]
 pub struct CheckRequest {
+    /// Its issuer URL: `https://`, or plain `http://` only to this computer.
     pub issuer: String,
 }
 
@@ -729,8 +774,10 @@ pub(super) fn guard_leaving_local_accounts(state: &AppState) -> Result<(), ApiEr
     ))
 }
 
+/// Turns legacy API tokens on or off.
 #[derive(Deserialize, ToSchema)]
 pub struct ApiTokensRequest {
+    /// Accept legacy API tokens.
     pub enabled: bool,
 }
 

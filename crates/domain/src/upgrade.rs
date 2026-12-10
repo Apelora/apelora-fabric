@@ -26,6 +26,7 @@ pub struct UpgradeStep {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UpgradeView {
+    /// A rolling upgrade is in progress.
     pub running: bool,
     /// Spares, then stand-bys, then voters, the database leader last.
     pub order: Vec<String>,
@@ -34,6 +35,7 @@ pub struct UpgradeView {
     pub member: Option<String>,
     /// `start`, `evacuate`, `upgraded`, `restore` or `none`.
     pub next: String,
+    /// Where the run stands and what happens next, in sentences.
     pub summary: String,
 }
 

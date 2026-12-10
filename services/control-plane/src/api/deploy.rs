@@ -22,16 +22,21 @@ use super::{ApiError, AppState, Auth, ErrorBody, Principal, require};
 /// job created the first time.
 pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
+/// The job a request queued. Follow it with `GET /api/v1/jobs/{id}` until its status is
+/// `succeeded`, `failed` or `cancelled`.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobAccepted {
+    /// The job's id.
     pub job_id: Uuid,
     /// False when an earlier request with the same idempotency key already created the job.
     pub created: bool,
 }
 
+/// A state change for one instance.
 #[derive(Deserialize, ToSchema)]
 pub struct StateChange {
+    /// `start`, `stop` or `restart`.
     pub action: InstanceAction,
 }
 
@@ -43,9 +48,12 @@ pub struct InstancePath {
     pub name: String,
 }
 
+/// A unit of work the deployment worker carries out, retried with backoff until it succeeds or runs
+/// out of attempts.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
+    /// The job's id.
     pub id: Uuid,
     /// `instance.create`, `instance.start`, `instance.stop`, `instance.restart`,
     /// `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`,
@@ -54,8 +62,11 @@ pub struct Job {
     pub kind: String,
     /// `pending`, `running`, `succeeded`, `failed` or `cancelled`.
     pub status: String,
+    /// How many times a worker has tried it so far.
     pub attempts: i32,
+    /// After this many failed attempts the job is marked `failed` and not tried again.
     pub max_attempts: i32,
+    /// The error of the most recent failed attempt; absent when none failed.
     pub last_error: Option<String>,
     /// The Incus operation the current attempt is waiting on, if any.
     pub incus_operation: Option<String>,
@@ -81,6 +92,7 @@ pub struct Job {
     pub retried_by: Option<Uuid>,
     /// RFC 3339; set once someone asked to cancel it.
     pub cancel_requested_at: Option<String>,
+    /// Who asked to cancel it; absent unless someone did.
     pub cancel_requested_by: Option<String>,
     /// What the caller may do with it, each with the reason when not.
     pub actions: super::jobs::JobActions,
@@ -371,9 +383,11 @@ pub(super) async fn delete_instance(
     queue(&state, &p, &headers, "instance.delete", &target, payload).await
 }
 
+/// A page of jobs, newest first.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobList {
+    /// At most `limit` jobs.
     pub items: Vec<Job>,
     /// Pass this as `after` for the next, older page; absent on the last page.
     pub next: Option<String>,

@@ -33,7 +33,9 @@ use super::{ApiError, AppState, ErrorBody, Principal};
 /// What the caller may do with a job.
 #[derive(Serialize, ToSchema)]
 pub struct JobActions {
+    /// Queue a new job that repeats this failed one.
     pub retry: ActionState,
+    /// Cancel this waiting or running job.
     pub cancel: ActionState,
 }
 
@@ -55,15 +57,18 @@ impl JobActions {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobAttempt {
+    /// The attempt's number, from 1.
     pub attempt: i32,
     /// The worker that ran it.
     pub worker: String,
     /// RFC 3339.
     pub started_at: String,
+    /// When it ended (RFC 3339); absent while it runs.
     pub ended_at: Option<String>,
     /// `succeeded`, `failed`, `rejected`, `waiting`, `cancelled` or `lost` (its worker stopped
     /// renewing the lease and another worker took the job over); absent while it runs.
     pub outcome: Option<String>,
+    /// Why it failed; absent unless it failed.
     pub error: Option<String>,
     /// Incus operations this attempt started, oldest first.
     pub incus_operations: Vec<String>,
@@ -87,8 +92,11 @@ impl From<AttemptView> for JobAttempt {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedJob {
+    /// The linked job's id.
     pub id: Uuid,
+    /// Its kind, as on `Job`.
     pub kind: String,
+    /// Its status, as on `Job`.
     pub status: String,
     /// `retry-of` (the failed job this one repeats), `retried-by`, or `same-request` (queued
     /// by the same API request, e.g. an application operation's instance jobs).
@@ -103,6 +111,7 @@ pub struct LinkedJob {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobDetail {
+    /// The job itself.
     pub job: Job,
     /// The application it belongs to, if any.
     pub application: Option<String>,
@@ -110,8 +119,11 @@ pub struct JobDetail {
     pub target: String,
     /// RFC 3339: when the first attempt started, and when it reached a final status.
     pub started_at: Option<String>,
+    /// When it reached a final status (RFC 3339); absent until then.
     pub finished_at: Option<String>,
+    /// Every attempt, oldest first.
     pub attempts: Vec<JobAttempt>,
+    /// Jobs that retry this one, that it retries, or that the same request queued.
     pub linked: Vec<LinkedJob>,
     /// Where a cancelled job of this kind stops.
     pub safe_points: String,
@@ -124,6 +136,7 @@ pub struct JobCancellation {
     /// `cancelled` (it had not started: done) or `requested` (the worker stops at the next
     /// safe point).
     pub outcome: String,
+    /// The job as it stands after the request.
     pub job: Job,
 }
 

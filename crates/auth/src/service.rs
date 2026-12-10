@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+/// What a service identity is for. Each kind may do one family of things with its own credential,
+/// so a leak of one does not open the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]

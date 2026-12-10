@@ -34,12 +34,15 @@ pub enum ClusterDatabaseRole {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterMemberDetail {
+    /// The member's name.
     pub name: String,
     /// Incus status: Online, Evacuating, Evacuated, Restoring, Offline or Blocked.
     pub status: String,
+    /// What Incus says about its status.
     pub message: String,
     /// The roles exactly as Incus reports them.
     pub roles: Vec<String>,
+    /// Its place in the cluster database: `voter`, `standby` or `spare`.
     pub database_role: ClusterDatabaseRole,
     /// Leads the cluster database now.
     pub leader: bool,
@@ -51,8 +54,11 @@ pub struct ClusterMemberDetail {
     pub database_excluded: bool,
     /// Counts towards the database majority: its daemon answers (not Offline or Blocked).
     pub up_for_database: bool,
+    /// The failure domain it is in (for example a rack); `default` unless set.
     pub failure_domain: String,
+    /// The cluster groups it belongs to.
     pub groups: Vec<String>,
+    /// Its architecture, as Incus names it.
     pub architecture: String,
     /// Kept out of automatic placement (`scheduler.instance=manual`).
     pub held: bool,
@@ -114,6 +120,8 @@ pub fn member_detail(
     }
 }
 
+/// Whether the cluster database can still accept changes: `healthy`, `at-risk`, `lost`,
+/// `not-clustered` or `unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -135,15 +143,21 @@ pub enum ClusterQuorumState {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterQuorum {
+    /// How safe the majority is.
     pub state: ClusterQuorumState,
+    /// Members that vote in the cluster database.
     pub voters: u32,
+    /// Voters that answer now.
     pub voters_up: u32,
     /// Voters that must answer for the cluster to accept changes (a majority).
     pub needed: u32,
+    /// Stand-by members, ready to become voters.
     pub standbys: u32,
+    /// Stand-by members that answer now.
     pub standbys_up: u32,
     /// Members holding no copy of the cluster database.
     pub spares: u32,
+    /// The member that leads the cluster database; `null` when none was reported.
     #[cfg_attr(feature = "utoipa", schema(required = true))]
     pub leader: Option<String>,
     /// Voters that can be lost at once, now, before changes stop. Incus promotes a stand-by
@@ -151,8 +165,10 @@ pub struct ClusterQuorum {
     pub can_lose: u32,
     /// One sentence for the page.
     pub summary: String,
+    /// What to do now, when something needs doing; `null` otherwise.
     #[cfg_attr(feature = "utoipa", schema(required = true))]
     pub next_step: Option<String>,
+    /// What to know, in sentences.
     pub warnings: Vec<String>,
 }
 
@@ -281,10 +297,14 @@ pub struct ClusterVersionGroup {
     /// `null`: the members whose version could not be read.
     #[cfg_attr(feature = "utoipa", schema(required = true))]
     pub version: Option<String>,
+    /// The members running this release.
     pub members: Vec<String>,
+    /// How the release compares with the one Apelora is pinned to.
     pub against_pin: ClusterVersionComparison,
 }
 
+/// How the members' Incus releases compare with the pinned one: `matches-pin`, `behind-pin`,
+/// `ahead-of-pin`, `mixed` or `unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -308,8 +328,11 @@ pub enum ClusterVersionState {
 pub struct ClusterVersions {
     /// The Incus release Apelora is pinned to (`upstream.lock.yaml`), without the `v`.
     pub pinned: String,
+    /// The members, grouped by the release they run.
     pub groups: Vec<ClusterVersionGroup>,
+    /// How the releases compare with the pin.
     pub state: ClusterVersionState,
+    /// The comparison, in a sentence.
     pub summary: String,
     /// Nothing stands in the way of upgrading the next member.
     pub ready: bool,
@@ -470,8 +493,11 @@ pub fn versions(
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterGroupInfo {
+    /// The group's name.
     pub name: String,
+    /// Its description in Incus.
     pub description: String,
+    /// The members in it.
     pub members: Vec<String>,
 }
 
@@ -530,8 +556,11 @@ pub const CLUSTER_SETTINGS: &[(&str, &str, &str)] = &[
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterSetting {
+    /// The Incus setting's key, for example `cluster.offline_threshold`.
     pub key: String,
+    /// The setting's name on the page.
     pub label: String,
+    /// What it does, in a sentence.
     pub meaning: String,
     /// The value set in the cluster's configuration; `null` when it is not set.
     #[cfg_attr(feature = "utoipa", schema(required = true))]

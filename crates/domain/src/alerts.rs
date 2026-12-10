@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+/// How serious an alert is: `info`, `warning` or `critical`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]

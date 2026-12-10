@@ -150,33 +150,52 @@ async fn resource_of(pool: &apelora_persistence::Pool, scope: &Scope) -> Res<Res
 
 // ---- DTOs -------------------------------------------------------------------------------------
 
+/// An organisation: the top of the tenancy tree. It owns projects.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OrganizationDto {
+    /// The organisation's id.
     pub id: Uuid,
+    /// The organisation's short name, unique on the platform.
     pub slug: String,
+    /// The organisation's display name.
     pub name: String,
+    /// When it was created (RFC 3339).
     pub created_at: String,
+    /// True when the organisation has been disabled.
     pub disabled: bool,
 }
+/// Organisations the caller may see.
 #[derive(Serialize, ToSchema)]
 pub struct OrganizationList {
+    /// One entry per organisation.
     pub items: Vec<OrganizationDto>,
 }
+/// A new organisation.
 #[derive(Deserialize, ToSchema)]
 pub struct NewOrganization {
+    /// Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a
+    /// letter and not ending with a hyphen.
     pub slug: String,
+    /// Display name: 1 to 80 characters.
     pub name: String,
 }
 
+/// An Apelora project: it owns applications and is divided into environments. Not an Incus project.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDto {
+    /// The project's id.
     pub id: Uuid,
+    /// The id of the organisation that owns it.
     pub organization_id: Uuid,
+    /// The short name of that organisation.
     pub organization_slug: String,
+    /// The project's short name, unique in its organisation.
     pub slug: String,
+    /// The project's display name.
     pub name: String,
+    /// When it was created (RFC 3339).
     pub created_at: String,
 }
 /// Identity projects (`/api/v1/identity/projects`); not the Incus projects of
@@ -184,21 +203,34 @@ pub struct ProjectDto {
 #[derive(Serialize, ToSchema)]
 #[schema(as = IdentityProjectList)]
 pub struct ProjectList {
+    /// One entry per project.
     pub items: Vec<ProjectDto>,
 }
+/// A new project in an organisation.
 #[derive(Deserialize, ToSchema)]
 pub struct NewProject {
+    /// Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a
+    /// letter and not ending with a hyphen.
     pub slug: String,
+    /// Display name: 1 to 80 characters.
     pub name: String,
 }
 
+/// An environment of a project, such as production or staging. Each has its own restricted Incus
+/// project.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentDto {
+    /// The environment's id.
     pub id: Uuid,
+    /// The id of the Apelora project it belongs to.
     pub project_id: Uuid,
+    /// The environment's short name, unique in its project.
     pub slug: String,
+    /// The environment's display name.
     pub name: String,
+    /// `production`, `staging`, `development` or `other`. Policies and role conditions can name a
+    /// kind.
     pub kind: EnvKind,
     /// The restricted Incus project this environment deploys into.
     pub incus_project: Option<String>,
@@ -207,19 +239,28 @@ pub struct EnvironmentDto {
     pub incus_project_config: BTreeMap<String, String>,
     /// Apelora created or adopted the Incus project (`incusState` is not `pending`).
     pub incus_provisioned: bool,
+    /// Where preparing its Incus project stands; `pending` until Apelora has created or adopted it.
     pub incus_state: apelora_domain::tenancy::TenancyIncusState,
     /// Why it is still pending, or what preparing it found.
     pub incus_detail: String,
 }
+/// The environments of a project.
 #[derive(Serialize, ToSchema)]
 pub struct EnvironmentList {
+    /// One entry per environment.
     pub items: Vec<EnvironmentDto>,
 }
+/// A new environment. Its Incus project name is derived from the organisation, project and
+/// environment unless `incusProject` names one.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewEnvironment {
+    /// Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a
+    /// letter and not ending with a hyphen.
     pub slug: String,
+    /// Display name: 1 to 80 characters.
     pub name: String,
+    /// `production`, `staging`, `development` or `other`.
     pub kind: EnvKind,
     /// Platform administrators only: map an existing Incus project instead of the derived name.
     /// Only a project named here can be adopted; one that carries another environment's marker
@@ -227,20 +268,33 @@ pub struct NewEnvironment {
     pub incus_project: Option<String>,
 }
 
+/// A person known to Apelora: created at their first sign-in through an identity provider or a
+/// directory, or as a local account.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserDto {
+    /// The person's id; use it in assignments and group membership.
     pub id: Uuid,
+    /// Their username, when the source provides one.
     pub username: Option<String>,
+    /// Their email address, when the source provides one.
     pub email: Option<String>,
+    /// Their display name, when the source provides one.
     pub display_name: Option<String>,
+    /// Where they sign in: an identity provider's issuer URL, `apelora:local` for a local account,
+    /// or the directory they were found in.
     pub issuer: String,
+    /// When the account was created (RFC 3339).
     pub created_at: String,
+    /// When they last signed in or were last seen with a valid token (RFC 3339); absent if never.
     pub last_seen_at: Option<String>,
+    /// True when the account is disabled: it can neither sign in nor use its tokens.
     pub disabled: bool,
 }
+/// People the caller may see.
 #[derive(Serialize, ToSchema)]
 pub struct UserList {
+    /// One entry per person.
     pub items: Vec<UserDto>,
 }
 pub(super) fn user_dto(u: db::UserRow) -> UserDto {
@@ -256,12 +310,15 @@ pub(super) fn user_dto(u: db::UserRow) -> UserDto {
     }
 }
 
+/// A group of people. Roles assigned to a group reach its members.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupDto {
+    /// The group's id.
     pub id: Uuid,
     /// `null` = a platform group.
     pub organization_id: Option<Uuid>,
+    /// The group's name.
     pub name: String,
     /// The group's name in its source's tokens (a directory group's full DN), when members come
     /// from there.
@@ -271,6 +328,7 @@ pub struct GroupDto {
     /// Mapped before sources were recorded: it matches nobody until a platform administrator
     /// sets its source (`PUT /api/v1/identity/groups/{group}/external`).
     pub needs_source: bool,
+    /// A free-text description; empty when none was given.
     pub description: String,
 }
 
@@ -289,26 +347,35 @@ pub enum GroupSourceKind {
 pub struct GroupSource {
     /// What a mapping records: the provider's issuer, or `directory:<id>`.
     pub id: String,
+    /// `identity-provider` or `directory`.
     pub kind: GroupSourceKind,
+    /// The source's display name.
     pub name: String,
 }
 
+/// Groups the caller may see, and the sources a group can be mapped to.
 #[derive(Serialize, ToSchema)]
 pub struct GroupList {
+    /// One entry per group.
     pub items: Vec<GroupDto>,
     /// The sources a group can be mapped to.
     pub sources: Vec<GroupSource>,
 }
+/// A new group.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewGroup {
+    /// The organisation the group belongs to; omit for a platform group, which needs `group.manage`
+    /// on the platform.
     pub organization_id: Option<Uuid>,
+    /// Display name: 1 to 80 characters.
     pub name: String,
     /// The group's name in the source's tokens; for a directory, the group's full DN.
     pub external_name: Option<String>,
     /// Required with `externalName`: one of the `sources` the group list names.
     #[serde(default)]
     pub external_source: Option<String>,
+    /// A free-text description, at most 200 characters.
     #[serde(default)]
     pub description: String,
 }
@@ -323,6 +390,7 @@ pub struct GroupExternal {
     pub name: String,
 }
 
+/// A role: a named set of permissions, either predefined or defined by an administrator.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleDto {
@@ -332,58 +400,92 @@ pub struct RoleDto {
     pub key: String,
     /// The role to name in assignments, grants and deletion.
     pub reference: RoleRef,
+    /// The role's display name.
     pub name: String,
+    /// What the role is for.
     pub description: String,
+    /// True for a predefined role, which cannot be changed or deleted.
     pub builtin: bool,
+    /// The permission ids the role grants.
     pub permissions: Vec<String>,
     /// Scope levels it can be assigned at.
     pub scopes: Vec<Level>,
 }
+/// The predefined and custom roles.
 #[derive(Serialize, ToSchema)]
 pub struct RoleList {
+    /// One entry per role.
     pub items: Vec<RoleDto>,
 }
+/// A new custom role.
 #[derive(Deserialize, ToSchema)]
 pub struct NewRole {
+    /// Display name: 1 to 80 characters.
     pub name: String,
+    /// What the role is for.
     #[serde(default)]
     pub description: String,
+    /// The permission ids it grants (see `GET /api/v1/identity/permissions`).
     pub permissions: Vec<String>,
 }
 
+/// One permission: what it allows, its class and how it can be granted.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionDto {
+    /// The permission's id, for example `application.deploy`.
     pub id: String,
+    /// `tenant` (applications, projects, organisations), `infrastructure` (cluster, networks,
+    /// storage, hardware) or `security` (identity, credentials, policy).
     pub class: Class,
     /// The narrowest scope level at which a grant takes effect.
     pub floor: Level,
+    /// True when using it needs another person's approval first.
     pub needs_approval: bool,
+    /// What it allows, in a sentence.
     pub description: String,
 }
+/// Every permission Apelora knows.
 #[derive(Serialize, ToSchema)]
 pub struct PermissionList {
+    /// One entry per permission.
     pub items: Vec<PermissionDto>,
 }
 
+/// A role granted to a person, group or automation identity at a scope.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AssignmentDto {
+    /// The assignment's id.
     pub id: Uuid,
+    /// Who holds it: a person, a group or a service identity.
     pub principal: PrincipalRef,
+    /// The role granted.
     pub role: RoleRef,
+    /// The role's display name.
     pub role_name: String,
+    /// Where it applies: the platform, an organisation, a project, an application or a machine
+    /// pool. A grant reaches everything below its scope.
     pub scope: Scope,
+    /// Extra conditions that must hold for the grant to count.
     pub conditions: Conditions,
+    /// `standard`, or `emergency` for time-limited break-glass access.
     pub kind: AssignmentKind,
+    /// When it stops counting (RFC 3339); absent when it does not expire.
     pub expires_at: Option<String>,
+    /// Why it was granted, when a reason was given.
     pub reason: Option<String>,
+    /// Who did it, as `user:…`, `service:…` or `token:…`.
     pub created_by: String,
+    /// When it was granted (RFC 3339).
     pub created_at: String,
+    /// When it was revoked (RFC 3339); absent while it is in force.
     pub revoked_at: Option<String>,
 }
+/// Role assignments in the caller's scopes.
 #[derive(Serialize, ToSchema)]
 pub struct AssignmentList {
+    /// One entry per assignment.
     pub items: Vec<AssignmentDto>,
 }
 
@@ -440,29 +542,41 @@ fn assignment_dto(r: db::AssignmentRow, customs: &[CustomRole]) -> AssignmentDto
     }
 }
 
+/// A role to grant. You can grant only what you hold yourself, and only at scopes you administer.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAssignment {
+    /// Who receives it: `{"type": "user", "id": …}`, `group` or `service`.
     pub principal: PrincipalRef,
+    /// The role: `{"type": "builtin", "key": …}` or `{"type": "custom", "id": …}`.
     pub role: RoleRef,
+    /// Where it applies: `{"type": "platform"}`, or `organization`, `project` or `application` with
+    /// an `id`, or `pool` with a `name`.
     pub scope: Scope,
+    /// Extra conditions for the grant to count; none by default.
     #[serde(default)]
     pub conditions: Conditions,
     /// RFC 3339. Assignments may expire; emergency grants must.
     pub expires_at: Option<String>,
+    /// Why it is granted; recorded in the audit trail.
     pub reason: Option<String>,
 }
 
+/// A permission someone holds at a scope, with where it comes from.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectivePermission {
+    /// The permission's id.
     pub permission: String,
+    /// `tenant`, `infrastructure` or `security`.
     pub class: Class,
+    /// What it allows, in a sentence.
     pub description: String,
     /// Where each part of this permission comes from.
     pub grants: Vec<Grant>,
 }
 
+/// What an assignment would change, before it is saved.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AssignmentPreview {
@@ -478,14 +592,20 @@ pub struct AssignmentPreview {
     pub added: Vec<String>,
     /// Permissions in the role that do nothing at this scope.
     pub inert: Vec<String>,
+    /// What to know before saving it, in sentences (for example a broad scope).
     pub warnings: Vec<String>,
 }
 
+/// A credential Apelora itself uses (towards Incus, the network, storage or MAAS), or an automation
+/// identity that calls the Apelora API.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceIdentityDto {
+    /// The identity's id.
     pub id: Uuid,
+    /// Its name.
     pub name: String,
+    /// `workload`, `network`, `storage`, `provisioning` or `automation`.
     pub kind: ServiceKind,
     /// The system it authenticates to.
     pub backend: String,
@@ -497,23 +617,37 @@ pub struct ServiceIdentityDto {
     /// shown, not yet enforced.
     #[schema(value_type = Object)]
     pub restrictions: Value,
+    /// Who did it, as `user:…`, `service:…` or `token:…`.
     pub created_by: String,
+    /// When it was registered (RFC 3339).
     pub created_at: String,
+    /// When its credential expires (RFC 3339); absent when it does not.
     pub expires_at: Option<String>,
+    /// True when disabled: it is refused until re-enabled.
     pub disabled: bool,
+    /// When it was last used (RFC 3339); absent if never.
     pub last_used_at: Option<String>,
     /// Can call the Apelora API (automation identities only).
     pub api_access: bool,
 }
+/// Registered service identities.
 #[derive(Serialize, ToSchema)]
 pub struct ServiceIdentityList {
+    /// One entry per identity.
     pub items: Vec<ServiceIdentityDto>,
 }
+/// A service identity to register.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewServiceIdentity {
+    /// Display name: 1 to 80 characters.
     pub name: String,
+    /// `workload`, `network`, `storage`, `provisioning` or `automation`. Only `automation`
+    /// identities get an API token.
     pub kind: ServiceKind,
+    /// The name of its credential in the backend's secret store (letters, digits and `. _ - /`, at
+    /// most 80), never the secret itself. Not allowed for `automation`, which authenticates with an
+    /// API token.
     pub credential_ref: Option<String>,
     /// Limits recorded with the identity, such as `{"projects": ["acme-prod"]}`. Recorded and
     /// shown, not yet enforced.
@@ -523,10 +657,12 @@ pub struct NewServiceIdentity {
     /// Automation identities only: days until their token expires (1–365, default 90).
     pub expires_in_days: Option<i64>,
 }
+/// The identity that was registered, and for an automation identity its token.
 #[derive(Serialize, ToSchema)]
 pub struct ServiceIdentityCreated {
     /// The API token of an automation identity, shown only here.
     pub token: Option<String>,
+    /// The identity as stored.
     pub identity: ServiceIdentityDto,
 }
 fn service_dto(r: db::ServiceIdentityRow) -> ServiceIdentityDto {
@@ -548,10 +684,14 @@ fn service_dto(r: db::ServiceIdentityRow) -> ServiceIdentityDto {
     }
 }
 
+/// An access policy: a rule that applies to everyone, such as multi-factor sign-in for production
+/// or approval for an action.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyDto {
+    /// The policy's id.
     pub id: Uuid,
+    /// Its name, unique.
     pub name: String,
     /// `mfa` or `approval`.
     pub kind: String,
@@ -560,23 +700,32 @@ pub struct PolicyDto {
     /// that need an approval.
     #[schema(value_type = Object)]
     pub parameters: Value,
+    /// True while it applies.
     pub enabled: bool,
+    /// Who did it, as `user:…`, `service:…` or `token:…`.
     pub updated_by: String,
+    /// When it was last saved (RFC 3339).
     pub updated_at: String,
 }
+/// Every access policy.
 #[derive(Serialize, ToSchema)]
 pub struct PolicyList {
+    /// One entry per policy.
     pub items: Vec<PolicyDto>,
 }
+/// A policy to create, or to replace when one with this name exists.
 #[derive(Deserialize, ToSchema)]
 pub struct SavePolicy {
+    /// The policy's name; saving under an existing name replaces that policy.
     pub name: String,
+    /// `mfa` or `approval`.
     pub kind: String,
     /// For `mfa`: `environments` (a list of `production`, `staging`, `development`, `other`)
     /// and/or `infrastructure` (`true` or `false`). For `approval`: `actions`, the permission ids
     /// that need an approval.
     #[schema(value_type = Object)]
     pub parameters: Value,
+    /// Whether it applies; true when omitted.
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -584,22 +733,33 @@ fn yes() -> bool {
     true
 }
 
+/// A request for another person's approval of one action on one target.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalDto {
+    /// The request's id. Send it as the `Apelora-Approval` header with the approved action.
     pub id: Uuid,
+    /// The permission to be used, for example `instance.console`.
     pub action: String,
+    /// What it will be used on.
     pub target: String,
+    /// Who asked.
     pub requester: String,
+    /// Who approved or rejected it; absent while pending.
     pub approver: Option<String>,
     /// `pending`, `approved`, `rejected`, `cancelled` or `consumed`.
     pub state: String,
+    /// Why it was asked for.
     pub reason: String,
+    /// When it was asked for (RFC 3339).
     pub created_at: String,
+    /// When a pending request lapses, or until when an approved one can be used (RFC 3339).
     pub expires_at: String,
 }
+/// Approval requests, newest first.
 #[derive(Serialize, ToSchema)]
 pub struct ApprovalList {
+    /// One entry per request.
     pub items: Vec<ApprovalDto>,
 }
 fn approval_dto(a: db::ApprovalRow) -> ApprovalDto {
@@ -615,12 +775,14 @@ fn approval_dto(a: db::ApprovalRow) -> ApprovalDto {
         expires_at: rfc3339(a.expires_at),
     }
 }
+/// A request for approval. Another person who may grant it then approves or rejects it.
 #[derive(Deserialize, ToSchema)]
 pub struct NewApproval {
     /// The permission to be exercised, e.g. `hardware.delete`.
     pub action: String,
     /// What it will be done to, e.g. `machine:rack1-07`.
     pub target: String,
+    /// Why you need it; shown to the people who may approve.
     #[serde(default)]
     pub reason: String,
 }
@@ -699,6 +861,7 @@ fn map_conflict(e: apelora_persistence::StoreError) -> ApiError {
 
 #[derive(Deserialize, IntoParams)]
 pub struct ProjectQuery {
+    /// Only the projects of this organisation (its id).
     pub organization: Option<Uuid>,
 }
 
@@ -1744,8 +1907,12 @@ pub(super) async fn permissions() -> Json<PermissionList> {
 #[derive(Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 pub struct AssignmentQuery {
+    /// Only the assignments of one principal: `user`, `group` or `service`. Give it with
+    /// `principalId`, or leave both out.
     pub principal_type: Option<String>,
+    /// The id of that principal. Give it with `principalType`, or leave both out.
     pub principal_id: Option<Uuid>,
+    /// Also list revoked assignments. Default false.
     #[serde(default)]
     pub include_revoked: bool,
 }
@@ -2136,9 +2303,11 @@ pub(super) async fn preview_assignment(
     }))
 }
 
+/// A time-limited emergency grant of a platform role (break-glass), with a recorded reason.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EmergencyAccess {
+    /// The person who receives it.
     pub user_id: Uuid,
     /// A predefined role key, e.g. `fabric-administrator`.
     pub role: String,

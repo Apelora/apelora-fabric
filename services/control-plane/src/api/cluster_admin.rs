@@ -24,6 +24,7 @@ use super::{ApiError, AppState, Auth, ErrorBody, Principal, Source, require, sou
 /// Join tokens that stay valid longer than this get a warning.
 const RECOMMENDED_MAX_LIFETIME: time::Duration = time::Duration::hours(1);
 
+/// Approves a new member: Incus issues a single-use join token for this name.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateJoinToken {
@@ -31,9 +32,11 @@ pub struct CreateJoinToken {
     pub member_name: String,
 }
 
+/// The join token. It is shown only here and works once.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinTokenCreated {
+    /// The name the new member joins with.
     pub member_name: String,
     /// RFC 3339, as Incus reports it.
     pub expires_at: String,
@@ -43,9 +46,12 @@ pub struct JoinTokenCreated {
     pub warnings: Vec<String>,
 }
 
+/// Join tokens waiting to be used. The secrets are never listed.
 #[derive(Serialize, ToSchema)]
 pub struct JoinTokenList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// One entry per waiting token.
     pub items: Vec<PendingJoin>,
 }
 
@@ -205,12 +211,16 @@ pub(super) async fn revoke(
 
 // ---- Evacuation (Phase 08) -------------------------------------------------------------------
 
+/// Dry run of evacuating a member. Nothing was changed.
 #[derive(Serialize, ToSchema)]
 pub struct EvacuationPreview {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// What would happen to each instance, and what blocks it.
     pub plan: apelora_domain::evacuation::EvacuationPlan,
 }
 
+/// Confirms an action on a member by typing its name again.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfirmMember {
@@ -222,9 +232,11 @@ pub struct ConfirmMember {
     pub force: bool,
 }
 
+/// The evacuation or restore Incus has started.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberStateStarted {
+    /// The member's name.
     pub member: String,
     /// Incus operation carrying out the evacuation or restore.
     pub operation: String,
@@ -584,9 +596,12 @@ pub(super) async fn restore(
     ))
 }
 
+/// Dry run of removing a member. Nothing was changed.
 #[derive(Serialize, ToSchema)]
 pub struct RemovalPreview {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// What is still on the member, and what blocks removing it.
     pub plan: apelora_domain::removal::RemovalPlan,
 }
 

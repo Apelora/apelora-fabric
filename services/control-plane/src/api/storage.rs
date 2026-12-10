@@ -62,17 +62,25 @@ fn member(m: &str) -> Option<&str> {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageMemberUsage {
+    /// The cluster member.
     pub member: String,
+    /// Space used on that member, in bytes.
     pub used_bytes: u64,
+    /// The pool's size on that member, in bytes.
     pub total_bytes: u64,
 }
 
+/// A storage pool, with how full it is.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoragePoolUsage {
+    /// The pool's name in Incus.
     pub name: String,
+    /// The Incus storage driver, for example `zfs`, `btrfs`, `lvm` or `dir`.
     pub driver: String,
+    /// The pool's status as Incus reports it, for example `Created`.
     pub status: String,
+    /// The pool's description in Incus.
     pub description: String,
     /// One pool every member reaches (clustered LVM, Ceph): its space is counted once.
     pub shared: bool,
@@ -87,12 +95,17 @@ pub struct StoragePoolUsage {
     pub unreadable: Vec<String>,
 }
 
+/// Every storage pool with how full it is, and which ones Apelora uses.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoragePoolReport {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// The pool new member-local volumes go to; absent when none is configured.
     pub volume_pool: Option<String>,
+    /// The pool backups are copied into; absent when backups are not configured.
     pub backup_pool: Option<String>,
+    /// One entry per pool.
     pub items: Vec<StoragePoolUsage>,
 }
 
@@ -170,7 +183,9 @@ pub(super) async fn pool_usage(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleState {
+    /// How often it runs, in minutes.
     pub every_minutes: i32,
+    /// How many of its copies are kept; older scheduled ones are deleted.
     pub keep: i32,
     /// When it last ran successfully (RFC 3339).
     pub last_run_at: Option<String>,
@@ -178,6 +193,7 @@ pub struct ScheduleState {
     pub error: Option<String>,
 }
 
+/// A volume's snapshot and backup schedules.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeSchedules {
@@ -215,37 +231,51 @@ fn schedules_of(r: &VolumeRecord) -> VolumeSchedules {
     }
 }
 
+/// A volume Apelora created for an application, with its schedules and backups.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageVolume {
+    /// The application it belongs to.
     pub application: String,
+    /// The module it belongs to.
     pub module: String,
+    /// The instance it was created for.
     pub instance: String,
     /// The design's name (`data`).
     pub name: String,
     /// The Incus volume (`<instance>-<name>`).
     pub incus_name: String,
+    /// The Incus storage pool it lives in.
     pub pool: String,
+    /// The member of a member-local pool; empty for a shared pool or a standalone server.
     pub member: String,
+    /// Its size in MiB.
     pub size_mib: i32,
+    /// `data-local` or `data-replicated`.
     pub class: String,
     /// What Incus reports now; `None` when Incus could not be read.
     pub state: Option<VolumeUse>,
+    /// Instances using it now.
     pub used_by: Vec<String>,
+    /// Its snapshot and backup schedules.
     pub schedules: VolumeSchedules,
     /// Backups recorded for it.
     pub backups: i64,
+    /// When its newest backup was taken (RFC 3339); absent without a backup.
     pub last_backup_at: Option<String>,
 }
 
+/// Every volume Apelora created for an application.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageVolumeList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// Where backups go; `None`: backups cannot be taken (`APELORA_BACKUP_POOL` is unset).
     pub backup_pool: Option<String>,
     /// Why Incus could not be read (the list still shows Apelora's records).
     pub incus_error: Option<String>,
+    /// One entry per volume.
     pub items: Vec<StorageVolume>,
 }
 
@@ -369,33 +399,43 @@ pub(super) async fn volumes(
 
 // ---- orphans ----------------------------------------------------------------------------------
 
+/// A volume in one of Apelora's projects that no application uses.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OrphanVolume {
+    /// The Incus project it is in.
     pub project: String,
+    /// The Incus storage pool it is in.
     pub pool: String,
+    /// Its name in Incus.
     pub name: String,
     /// Member of a member-local pool; empty otherwise.
     pub member: String,
     /// Size as configured, `None` when Incus reports none in a unit Apelora reads.
     pub size_mib: Option<u32>,
+    /// `filesystem` or `block`.
     pub content: String,
+    /// What Incus says uses it.
     pub used_by: Vec<String>,
     /// `user.apelora.application`, when Apelora created it.
     pub application: Option<String>,
     /// `user.apelora.backup-of`, for a backup copy.
     pub backup_of: Option<String>,
+    /// When Incus created it (RFC 3339).
     pub created_at: String,
     /// Why it is listed, in words.
     pub reason: String,
 }
 
+/// Volumes in Apelora's projects that no application uses.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OrphanList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// The projects looked at (Apelora's deploy projects).
     pub projects: Vec<String>,
+    /// One entry per volume.
     pub items: Vec<OrphanVolume>,
 }
 
@@ -472,13 +512,17 @@ pub(super) async fn orphans(
 
 // ---- one volume: backups, schedules, restore --------------------------------------------------
 
+/// One backup copy of a volume.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeBackupItem {
     /// The backup's Incus name.
     pub name: String,
+    /// The pool the copy is in.
     pub pool: String,
+    /// The member that holds the copy, for a member-local pool.
     pub member: String,
+    /// The volume's size in MiB when it was backed up.
     pub size_mib: i32,
     /// When it was taken (RFC 3339): a restore brings back the data as it was then.
     pub taken_at: String,
@@ -490,11 +534,15 @@ pub struct VolumeBackupItem {
     pub present: Option<bool>,
 }
 
+/// A volume's backups and schedules.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeBackupList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// Where backups go; absent when backups cannot be taken.
     pub backup_pool: Option<String>,
+    /// The volume's snapshot and backup schedules.
     pub schedules: VolumeSchedules,
     /// Oldest first.
     pub items: Vec<VolumeBackupItem>,
@@ -723,6 +771,7 @@ pub(super) async fn delete_backup(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The volume's snapshot and backup schedules. Each one is replaced, or turned off with `null`.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetVolumeSchedules {
@@ -809,12 +858,16 @@ fn yes() -> bool {
     true
 }
 
+/// Dry run of restoring a volume from a backup. Nothing was changed.
 #[derive(Serialize, ToSchema)]
 pub struct RestorePreview {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// What the restore would do, and what blocks it.
     pub plan: RestorePlan,
 }
 
+/// Confirms restoring a volume from one of its backups.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreVolumeRequest {

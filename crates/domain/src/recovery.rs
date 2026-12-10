@@ -25,20 +25,28 @@ pub enum RecoveryAction {
     Wait,
 }
 
+/// What becomes of one instance of a failed member.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryItem {
+    /// The Incus project it is in.
     pub project: String,
+    /// The instance's name.
     pub instance: String,
+    /// The application it belongs to; absent for instances Apelora did not create.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application: Option<String>,
+    /// The module it belongs to; absent for instances Apelora did not create.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
+    /// `restart` (on another member, now that its member is fenced), `after-fencing`, `substitute`
+    /// (a stateless replica replaced elsewhere) or `wait` (for its member to return).
     pub action: RecoveryAction,
     /// The member it restarts on (as chosen now; the job chooses again when it runs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// Why, in a sentence.
     pub reason: String,
 }
 

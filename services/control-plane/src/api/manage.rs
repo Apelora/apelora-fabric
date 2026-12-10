@@ -46,26 +46,40 @@ fn rfc3339(t: time::OffsetDateTime) -> String {
 
 // ---- DTOs -------------------------------------------------------------------------------------
 
+/// The Apelora project an application belongs to, with its organisation.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRef {
+    /// The project's id.
     pub id: Uuid,
+    /// The project's short name, unique in its organisation.
     pub slug: String,
+    /// The project's display name.
     pub name: String,
+    /// The id of the organisation that owns the project.
     pub organization_id: Uuid,
+    /// The short name of that organisation.
     pub organization_slug: String,
 }
 
+/// The environment an application lives in.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentRef {
+    /// The environment's id.
     pub id: Uuid,
+    /// The environment's short name, unique in its project.
     pub slug: String,
+    /// The environment's display name.
     pub name: String,
+    /// `production`, `staging`, `development` or `other`. Multi-factor policies name environment
+    /// kinds, and a terminal into a `production` instance needs another person's approval.
     pub kind: EnvKind,
+    /// The Incus project the environment's instances run in; absent until it has been prepared.
     pub incus_project: Option<String>,
 }
 
+/// Where the application's design stands: `draft`, `validated` or `published`.
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DesignStatus {
@@ -77,69 +91,102 @@ pub enum DesignStatus {
     Published,
 }
 
+/// The state of the application's design: its draft and its newest published version.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignInfo {
+    /// `draft` (being edited, or invalid), `validated` (the draft passes the server's checks) or
+    /// `published` (the newest version was released from the current draft).
     pub status: DesignStatus,
+    /// The number of the newest saved draft; absent when no draft was ever saved.
     pub draft_version: Option<i32>,
+    /// How many problems the server's checks found in the current draft; 0 when it is valid.
     pub validation_errors: i32,
+    /// The newest published version's number; absent until a version is published.
     pub published_version: Option<i32>,
     /// The draft has changes that no published version contains.
     pub has_unpublished_changes: bool,
+    /// When the draft was last saved (RFC 3339); absent without a draft.
     pub updated_at: Option<String>,
 }
 
+/// How many instances the deployed design asks for and how many answer, summed over its modules.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplicaSummary {
+    /// Instances the deployed version asks for (each module's replicas, added up).
     pub desired: u32,
+    /// Instances Incus reports as `Running`.
     pub running: u32,
+    /// Running instances that are not failing their health check.
     pub healthy: u32,
+    /// Running instances the worker has marked unhealthy (failing their port or readiness check).
     pub unhealthy: u32,
 }
 
+/// The application's most recent operation, in short.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationSummary {
+    /// The operation's id; read it in full with `GET /api/v1/applications/{name}/operations/{id}`.
     pub id: Uuid,
+    /// What was asked: `start`, `stop`, `shutdown`, `restart`, `migrate` or `update`.
     pub kind: OperationKind,
+    /// `pending`, `running`, `succeeded`, `failed` or `cancelled`.
     pub state: OperationState,
+    /// When it was requested (RFC 3339).
     pub created_at: String,
+    /// Why it failed; absent unless it failed.
     pub error: Option<String>,
 }
 
+/// What is running for the application, derived from the recorded deployment, what Incus reports
+/// now, health checks and the latest operation. Never stored or guessed.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentInfo {
+    /// The derived runtime status. `unknown` when Incus could not be read.
     pub status: DeploymentStatus,
     /// When the control plane last observed Incus for this answer (RFC 3339).
     pub observed_at: String,
     /// The answer could not be refreshed (Incus unreachable); the status is `unknown`.
     pub stale: bool,
+    /// Where the instances were read from: `incus`, or `mock` in development.
     pub source: ProviderMode,
     /// The published version the application was last deployed from.
     pub deployed_version: Option<i32>,
     /// Modules in the deployed version; 0 until a version is deployed.
     pub modules: u32,
+    /// Instance counts across all modules.
     pub replicas: ReplicaSummary,
+    /// When the application was last deployed or an operation on it last finished (RFC 3339);
+    /// absent when neither has happened.
     pub last_activity_at: Option<String>,
+    /// The most recent start, stop, shutdown, restart, migrate or update; absent when there has
+    /// been none.
     pub operation: Option<OperationSummary>,
 }
 
+/// Whether the caller may take an action now, and why not.
 #[derive(Serialize, ToSchema)]
 pub struct ActionState {
+    /// True when the action would be accepted now, from the caller's permissions and the current
+    /// state.
     pub allowed: bool,
     /// Why not, in a sentence the interface can show.
     pub reason: Option<String>,
 }
 
+/// The lifecycle actions the caller may take on the application now, each with the reason when not.
 #[derive(Serialize, ToSchema)]
 pub struct Actions {
+    /// Start every instance, providers first.
     pub start: ActionState,
     /// Immediate power-off: nothing waits for the guests to shut down.
     pub stop: ActionState,
     /// Graceful: each guest is asked to shut down and given time to.
     pub shutdown: ActionState,
+    /// Stop and start again in dependency order; offered when something is wrong.
     pub restart: ActionState,
     /// Move every instance to another server.
     pub migrate: ActionState,
@@ -157,38 +204,55 @@ impl Actions {
     }
 }
 
+/// An application: its project and environment, the state of its design and what is running.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationInfo {
+    /// The application's name: lowercase letters, digits and hyphens. Fixed for its life, because
+    /// its instances are named after it.
     pub name: String,
+    /// The highest revision number stored for the application, published or saved by a deployment;
+    /// absent before the first.
     pub latest_revision: Option<i32>,
     /// RFC 3339.
     pub created_at: String,
+    /// When the application record last changed (RFC 3339).
     pub updated_at: String,
+    /// A free-text description, at most 200 characters; empty when none was given.
     pub description: String,
     /// Key of the icon (a catalog icon such as `nginx`, or a generic one such as `generic-box`).
     pub icon: String,
+    /// The Apelora project that owns the application.
     pub project: ProjectRef,
+    /// The environment it is deployed into; absent for an application without one.
     pub environment: Option<EnvironmentRef>,
+    /// True once archived: it is left out of the default list and cannot be deployed until
+    /// restored.
     pub archived: bool,
+    /// The state of the design.
     pub design: DesignInfo,
+    /// What is running, as observed now.
     pub deployment: DeploymentInfo,
     /// What the caller may do now, from their permissions and the application's state.
     pub actions: Actions,
 }
 
+/// Applications the caller may see, sorted by name.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationList {
+    /// One entry per application.
     pub items: Vec<ApplicationInfo>,
     /// When Incus was observed for these statuses (RFC 3339), and whether that failed.
     pub observed_at: String,
+    /// True when Incus could not be read: every deployed application then reads `unknown`.
     pub stale: bool,
 }
 
 #[derive(Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 pub struct ListQuery {
+    /// Also list archived applications. Default false.
     #[serde(default)]
     pub include_archived: bool,
 }
@@ -521,40 +585,64 @@ pub(super) async fn list(
     }))
 }
 
+/// One instance of a module, as Incus reports it now.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceDetail {
+    /// The instance's name in Incus.
     pub instance: String,
+    /// Incus status, for example `Running` or `Stopped`.
     pub status: String,
+    /// The cluster member it runs on.
     pub location: String,
+    /// True when it runs but the worker has marked it unhealthy.
     pub unhealthy: bool,
 }
 
+/// A module of the deployed version, with the instances it runs as.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleDetail {
+    /// The module's id in the design, for example `web-01`.
     pub module: String,
+    /// How many instances the design asks for (1 to 9).
     pub replicas: u8,
+    /// `stateless` (interchangeable replicas), `singleton` or `stateful`.
     pub availability: Availability,
+    /// The instances Incus reports for this module now; empty when Incus could not be read or
+    /// nothing runs yet.
     pub instances: Vec<InstanceDetail>,
 }
 
+/// A stored revision of the application's design. Published versions can be deployed; other
+/// revisions were saved by a deployment.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionInfo {
+    /// The revision number, counting up from 1 for each application.
     pub revision: i32,
+    /// True for a version released with `POST …/versions`; only those can be deployed by number.
     pub published: bool,
+    /// A short name given when it was published; absent when none was given.
     pub label: Option<String>,
+    /// The draft version it was published from; absent for a revision a deployment saved.
     pub draft_version: Option<i32>,
+    /// Who created it (`user:…`, `service:…` or `token:…`).
     pub created_by: String,
+    /// When it was created (RFC 3339).
     pub created_at: String,
 }
 
+/// One application with its modules, versions and recent operations.
 #[derive(Serialize, ToSchema)]
 pub struct ApplicationDetail {
+    /// The application, as the list shows it.
     pub application: ApplicationInfo,
+    /// The modules of the deployed version and their instances; empty before the first deployment.
     pub modules: Vec<ModuleDetail>,
+    /// Every stored revision, newest first.
     pub versions: Vec<VersionInfo>,
+    /// The five most recent operations, newest first.
     pub operations: Vec<OperationDto>,
 }
 
@@ -647,6 +735,7 @@ pub(super) async fn detail(
 
 // ---- create and describe ----------------------------------------------------------------------
 
+/// A new application.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateApplication {
@@ -655,6 +744,7 @@ pub struct CreateApplication {
     pub name: String,
     /// The environment (and so the project) the application lives in.
     pub environment_id: Uuid,
+    /// A free-text description, at most 200 characters.
     #[serde(default)]
     pub description: String,
     /// Icon key; `box` when omitted.
@@ -764,9 +854,12 @@ pub(super) async fn create(
     ))
 }
 
+/// Changes to an application's description or icon. Omitted fields are left as they are.
 #[derive(Deserialize, ToSchema)]
 pub struct UpdateApplication {
+    /// A new description, at most 200 characters.
     pub description: Option<String>,
+    /// A new icon key: 1 to 40 lowercase letters, digits and hyphens.
     pub icon: Option<String>,
 }
 
@@ -836,15 +929,21 @@ pub(super) async fn update(
 
 // ---- drafts and versions ----------------------------------------------------------------------
 
+/// The application's working document, saved as a numbered draft version.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DraftDto {
+    /// The draft's version number. Send it back as `baseVersion` with the next save.
     pub version: i32,
     /// A Studio document (the application assembly format the Studio imports and exports).
     #[schema(value_type = Object)]
     pub document: Value,
+    /// What the server's checks found wrong with the document, in sentences; empty when it is
+    /// valid. A draft with errors cannot be published.
     pub validation_errors: Vec<String>,
+    /// Who saved it (`user:…`, `service:…` or `token:…`).
     pub updated_by: String,
+    /// When it was saved (RFC 3339).
     pub updated_at: String,
 }
 
@@ -890,6 +989,7 @@ pub(super) async fn get_draft(
     Ok(Json(draft_dto(d)))
 }
 
+/// A new draft of the application's design. The document is at most 2 MB.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveDraft {
@@ -933,6 +1033,7 @@ pub(super) async fn put_draft(
     }
 }
 
+/// Publishes the current draft as the next version. The body may be empty (`{}`).
 #[derive(Deserialize, ToSchema)]
 pub struct PublishRequest {
     /// A short name for the version, e.g. `after load test`.
@@ -1012,8 +1113,10 @@ pub(super) async fn publish(
     }
 }
 
+/// The application's stored revisions.
 #[derive(Serialize, ToSchema)]
 pub struct VersionList {
+    /// Newest first.
     pub items: Vec<VersionInfo>,
 }
 
@@ -1036,11 +1139,13 @@ pub(super) async fn versions(
     }))
 }
 
+/// The design stored with one revision.
 #[derive(Serialize, ToSchema)]
 pub struct VersionDocument {
     /// A Studio document (the application assembly format the Studio imports and exports).
     #[schema(value_type = Object)]
     pub document: Value,
+    /// True when the revision is a published version.
     pub published: bool,
 }
 
@@ -1140,37 +1245,60 @@ async fn set_archived(
 
 // ---- operations -------------------------------------------------------------------------------
 
+/// What an operation does to one instance.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StepDto {
+    /// The instance's name in Incus.
     pub instance: String,
+    /// The module it belongs to.
     pub module: String,
     /// `pending`, `running`, `succeeded`, `failed` or `skipped`.
     pub state: String,
+    /// Why the step failed; absent unless it failed.
     pub error: Option<String>,
 }
 
+/// One phase of an operation: steps that run together once the phase before has finished.
 #[derive(Serialize, ToSchema)]
 pub struct PhaseDto {
     /// `start` or `stop`.
     pub action: String,
+    /// `pending`, `running`, `succeeded`, `failed` or `skipped`.
     pub state: String,
+    /// One step per instance in this phase.
     pub steps: Vec<StepDto>,
 }
 
+/// An application operation: what was asked, by whom, and the progress of each phase and instance.
+/// Phases run in order (providers before the modules that depend on them when starting, the reverse
+/// when stopping).
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationDto {
+    /// The operation's id.
     pub id: Uuid,
+    /// What was asked: `start`, `stop`, `shutdown`, `restart`, `migrate` or `update` (a rolling
+    /// update a deployment started).
     pub kind: OperationKind,
+    /// `pending` and `running` while it is under way; `succeeded`, `failed` or `cancelled` when it
+    /// is over.
     pub state: OperationState,
+    /// Who asked for it (`user:…`, `service:…` or `token:…`).
     pub requested_by: String,
+    /// When it was requested (RFC 3339).
     pub created_at: String,
+    /// When the worker started it (RFC 3339); absent while it waits.
     pub started_at: Option<String>,
+    /// When it reached its final state (RFC 3339); absent until then.
     pub finished_at: Option<String>,
+    /// Why it failed; absent unless it failed.
     pub error: Option<String>,
+    /// The phases in the order they run.
     pub phases: Vec<PhaseDto>,
+    /// Steps that have succeeded, over all phases.
     pub steps_done: u32,
+    /// Steps in all phases.
     pub steps_total: u32,
 }
 
@@ -1226,9 +1354,12 @@ fn operation_dto(o: db::OperationRow) -> OperationDto {
     }
 }
 
+/// A lifecycle action for the whole application.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OperateRequest {
+    /// `start`, `shutdown` (graceful), `stop` (immediate power-off), `restart` or `migrate`.
+    /// `update` is started by a deployment and cannot be asked for here.
     pub action: OperationKind,
     /// Required to stop or restart an application that has single-instance or stateful
     /// modules: it acknowledges that their clients lose service meanwhile.
@@ -1239,8 +1370,11 @@ pub struct OperateRequest {
     pub target: Option<String>,
 }
 
+/// The operation the request created or, for a repeated `Idempotency-Key`, the one it created the
+/// first time. Follow it with `GET /api/v1/applications/{name}/operations/{id}`.
 #[derive(Serialize, ToSchema)]
 pub struct OperationAccepted {
+    /// The operation as it stands now.
     pub operation: OperationDto,
     /// False when the same `Idempotency-Key` had already created it.
     pub created: bool,
@@ -1655,11 +1789,15 @@ pub(super) struct MigrationQuery {
     target: String,
 }
 
+/// What migrating would do to one instance.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationItemDto {
+    /// The module the instance belongs to.
     pub module: String,
+    /// The instance's name in Incus.
     pub instance: String,
+    /// The cluster member it runs on now.
     pub from: String,
     /// Already on the target: nothing to move.
     pub already_there: bool,
@@ -1667,17 +1805,24 @@ pub struct MigrationItemDto {
     pub live: bool,
     /// Stops for the move and starts again on the target.
     pub stops: bool,
+    /// How much data is copied to the target, in MiB (its volumes and, for a stopped move, its root
+    /// disk); 0 when nothing is copied.
     pub copy_mib: u64,
     /// Why this instance cannot move; empty when it can.
     pub blocked: Vec<String>,
+    /// What else to know about this move, in sentences.
     pub notes: Vec<String>,
 }
 
+/// Dry run of migrating the application to one server. Nothing changed.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationPreview {
+    /// Where the instances were read from: `incus`, or `mock` in development.
     pub source: super::Source,
+    /// The server the application would move to.
     pub target: String,
+    /// One entry per instance of the application.
     pub items: Vec<MigrationItemDto>,
     /// Whether a migration to the target can start (nothing blocks it and something moves).
     pub possible: bool,
@@ -1752,8 +1897,10 @@ pub(super) async fn migration_preview(
     }))
 }
 
+/// Recent operations of the application.
 #[derive(Serialize, ToSchema)]
 pub struct OperationList {
+    /// Newest first.
     pub items: Vec<OperationDto>,
 }
 

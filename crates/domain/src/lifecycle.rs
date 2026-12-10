@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::network::Connection;
 use crate::plan::{Availability, DesiredModule};
 
+/// An application's runtime status, derived from what Incus reports, health checks and the latest
+/// operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -37,6 +39,7 @@ pub enum DeploymentStatus {
     Unknown,
 }
 
+/// What an application operation does to every instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -82,6 +85,7 @@ impl OperationKind {
     }
 }
 
+/// Where an application operation stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]

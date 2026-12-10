@@ -56,10 +56,13 @@ pub struct SiteReport {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterMembersReport {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// True when the Incus server is part of a cluster.
     pub clustered: bool,
     /// Empty on a standalone server.
     pub members: Vec<ClusterMemberDetail>,
+    /// The cluster database's majority now.
     pub quorum: ClusterQuorum,
     /// Version skew against the pinned Incus release, and whether an upgrade could start.
     pub versions: ClusterVersions,
@@ -81,26 +84,35 @@ pub struct ClusterMembersReport {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PowerOff {
+    /// When it happened (RFC 3339).
     pub at: String,
+    /// The member that was switched off.
     pub member: String,
     /// `success`, `failed` or `denied`.
     pub outcome: String,
+    /// What happened, in a sentence.
     pub summary: String,
 }
 
+/// Cluster groups and their members.
 #[derive(Serialize, ToSchema)]
 pub struct ClusterGroupList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// One entry per group; empty on a standalone server.
     pub items: Vec<ClusterGroupInfo>,
 }
 
+/// The cluster-wide settings Apelora shows, with Incus's defaults.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterSettingsReport {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// The Incus identity the values were read with (`admin`: Incus shows its configuration
     /// only to an unrestricted identity).
     pub identity: String,
+    /// One entry per setting.
     pub items: Vec<ClusterSetting>,
 }
 
@@ -348,6 +360,8 @@ pub(super) async fn settings(
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeSettings {
+    /// The settings to change, by key; an empty or null value removes the setting so Incus's
+    /// default applies.
     pub changes: BTreeMap<String, Option<String>>,
     /// Only report what would change and what to watch for; nothing is changed and no approval
     /// is needed.
@@ -359,20 +373,25 @@ pub struct ChangeSettings {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingChange {
+    /// The Incus setting's key.
     pub key: String,
+    /// The setting's name on the page.
     pub label: String,
     /// The value set now; absent when Incus's default applies.
     pub from: Option<String>,
     /// The value after the change; absent when the setting is removed.
     pub to: Option<String>,
+    /// What to know before changing it, in sentences.
     pub warnings: Vec<String>,
 }
 
+/// What a change to cluster settings does (or did), and the approval it needs.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsChangeReport {
     /// False for a dry run.
     pub applied: bool,
+    /// One entry per setting that changes.
     pub changes: Vec<SettingChange>,
     /// The approval target to ask for (`POST /approvals`, action `cluster.sensitive_change`).
     pub approval_target: String,
@@ -476,6 +495,8 @@ pub(super) async fn change_settings(
     }))
 }
 
+/// One step of the rolling upgrade: start, evacuate a member, record that it was upgraded, restore
+/// it, or abandon the upgrade.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpgradeCommand {

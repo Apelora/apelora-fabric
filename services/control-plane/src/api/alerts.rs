@@ -45,9 +45,11 @@ const MAX_SILENCE_MINUTES: u32 = 7 * 24 * 60;
 pub struct AlertAcknowledgement {
     /// `user:<id>`, `service:<id>` or `token:<name>`.
     pub by: String,
+    /// Their name when they acknowledged it; absent when unknown.
     pub by_name: Option<String>,
     /// RFC 3339.
     pub at: String,
+    /// What they said is being done; absent when they gave no note.
     pub note: Option<String>,
 }
 
@@ -55,6 +57,7 @@ pub struct AlertAcknowledgement {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertSilencedBy {
+    /// The silence's id.
     pub id: Uuid,
     /// RFC 3339.
     pub until: String,
@@ -64,28 +67,42 @@ pub struct AlertSilencedBy {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertItem {
+    /// The alert's number.
     pub id: i64,
+    /// The id of the built-in rule that raised it.
     pub rule: String,
+    /// The rule's title.
     pub title: String,
     /// What it is about: a job kind, a worker, a member, `project/instance`, …
     pub subject: String,
+    /// `info`, `warning` or `critical`.
     pub severity: AlertSeverity,
     /// `firing` or `resolved`.
     pub state: String,
+    /// What is wrong, in a sentence.
     pub summary: String,
+    /// The value the rule last measured, in `unit`.
     pub value: f64,
+    /// The threshold it is compared with, in `unit`.
     pub threshold: f64,
+    /// `at-least` (fires when the value is at or above the threshold) or `at-most`.
     pub comparison: AlertComparison,
+    /// The unit of `value` and `threshold`, for example `jobs` or `seconds`.
     pub unit: String,
     /// RFC 3339: when the condition was first seen, when it fired, last seen holding, resolved.
     pub started_at: String,
+    /// When it fired (RFC 3339); absent while the condition has not yet held long enough.
     pub fired_at: Option<String>,
+    /// When the condition was last seen holding (RFC 3339).
     pub last_seen_at: String,
+    /// When it resolved (RFC 3339); absent while it fires.
     pub resolved_at: Option<String>,
     /// Firing, but the condition has been clear since this time (it resolves once it stays
     /// clear for the rule's duration).
     pub clearing_since: Option<String>,
+    /// Who acknowledged it, when and with what note; absent until someone does.
     pub acknowledged: Option<AlertAcknowledgement>,
+    /// The silence that holds back its notifications; absent when none does.
     pub silenced_by: Option<AlertSilencedBy>,
     /// Where the operator runbooks explain this alert: a page and section, e.g.
     /// `alerts.md#jobs-are-failing`.
@@ -96,16 +113,23 @@ pub struct AlertItem {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertSilence {
+    /// The silence's id.
     pub id: Uuid,
+    /// The rule it silences.
     pub rule: String,
+    /// The rule's title.
     pub rule_title: String,
     /// `None`: every subject of the rule.
     pub subject: Option<String>,
     /// RFC 3339.
     pub starts_at: String,
+    /// When it ends (RFC 3339).
     pub ends_at: String,
+    /// Why it was set; empty when no note was given.
     pub note: String,
+    /// Who set it, as `user:…`, `service:…` or `token:…`.
     pub created_by: String,
+    /// Their name when they set it; absent when unknown.
     pub created_by_name: Option<String>,
 }
 
@@ -113,8 +137,11 @@ pub struct AlertSilence {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertCounts {
+    /// Firing alerts of severity `critical`.
     pub critical: u32,
+    /// Firing alerts of severity `warning`.
     pub warning: u32,
+    /// Firing alerts of severity `info`.
     pub info: u32,
     /// Firing, not acknowledged and not silenced: what needs attention.
     pub needs_attention: u32,
@@ -126,8 +153,11 @@ pub struct AlertCounts {
 pub struct AlertEvaluator {
     /// RFC 3339; `None` when no worker has evaluated alerts yet.
     pub last_pass_at: Option<String>,
+    /// Seconds between two passes; absent before the first.
     pub every_secs: Option<i32>,
+    /// The worker that made the last pass; absent before the first.
     pub worker: Option<String>,
+    /// How long the last pass took, in seconds; absent before the first.
     pub duration_secs: Option<f64>,
     /// No pass for more than three intervals (or none ever): alerts may be out of date.
     pub stale: bool,
@@ -150,16 +180,22 @@ pub struct AlertActions {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertList {
+    /// Firing alerts, most severe and oldest first.
     pub alerts: Vec<AlertItem>,
+    /// Silences in force.
     pub silences: Vec<AlertSilence>,
+    /// Firing alerts by severity.
     pub counts: AlertCounts,
+    /// Whether the evaluator is running, so the list is current.
     pub evaluator: AlertEvaluator,
+    /// What the caller may do here.
     pub actions: AlertActions,
 }
 
 /// Resolved alerts, newest first.
 #[derive(Serialize, ToSchema)]
 pub struct AlertHistory {
+    /// At most `limit` resolved alerts.
     pub items: Vec<AlertItem>,
     /// Pass this as `after` for the next, older page; absent on the last page.
     pub next: Option<String>,
@@ -169,10 +205,13 @@ pub struct AlertHistory {
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertRuleParams {
+    /// Whether the rule is evaluated.
     pub enabled: bool,
+    /// The value the measurement is compared with, in the rule's unit.
     pub threshold: f64,
     /// Seconds the condition must hold before firing, and stay clear before resolving.
     pub for_secs: u32,
+    /// `info`, `warning` or `critical`.
     pub severity: AlertSeverity,
 }
 
@@ -180,32 +219,47 @@ pub struct AlertRuleParams {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertRuleItem {
+    /// The rule's id.
     pub id: String,
+    /// The rule's title.
     pub title: String,
+    /// What the rule watches, in a sentence.
     pub description: String,
+    /// The unit of the threshold.
     pub unit: String,
+    /// `at-least` or `at-most`.
     pub comparison: AlertComparison,
     /// `false`: the rule fires while a state lasts; only its duration and severity are tuned.
     pub threshold_editable: bool,
+    /// The lowest threshold that may be set.
     pub threshold_min: f64,
+    /// The highest threshold that may be set.
     pub threshold_max: f64,
+    /// The parameters in force.
     pub params: AlertRuleParams,
+    /// The rule's built-in parameters.
     pub defaults: AlertRuleParams,
     /// Where its facts come from.
     pub source: String,
     /// What the evaluator's last pass said about that source: `ok`, `not-configured`,
     /// `unavailable`, `disabled`, or `unknown` before the first pass.
     pub source_state: String,
+    /// How many alerts of this rule fire now.
     pub firing: u32,
+    /// Where the operator runbooks explain this alert: a page and section.
     pub runbook: String,
     /// RFC 3339 and who, when an operator changed it.
     pub updated_at: Option<String>,
+    /// Who last changed it; absent while the defaults apply.
     pub updated_by: Option<String>,
 }
 
+/// The built-in alert rules with their parameters in force.
 #[derive(Serialize, ToSchema)]
 pub struct AlertRuleList {
+    /// One entry per rule.
     pub items: Vec<AlertRuleItem>,
+    /// What the caller may do here.
     pub actions: AlertActions,
 }
 
@@ -213,7 +267,9 @@ pub struct AlertRuleList {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertChannelDelivery {
+    /// Messages waiting to be delivered.
     pub pending: i64,
+    /// Messages whose delivery has failed and is being retried.
     pub failing: i64,
     /// Why the newest still-failing message failed.
     pub last_error: Option<String>,
@@ -225,7 +281,9 @@ pub struct AlertChannelDelivery {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertChannel {
+    /// The channel's id.
     pub id: Uuid,
+    /// Its name, unique.
     pub name: String,
     /// `webhook`.
     pub kind: String,
@@ -235,20 +293,29 @@ pub struct AlertChannel {
     pub url: Option<String>,
     /// The name of the environment variable on the worker that holds the signing secret.
     pub secret_ref: String,
+    /// Whether alerts are sent to it.
     pub enabled: bool,
+    /// Alerts of this severity and above are sent: `info`, `warning` or `critical`.
     pub min_severity: AlertSeverity,
+    /// How its deliveries are going.
     pub delivery: AlertChannelDelivery,
+    /// When it was added (RFC 3339).
     pub created_at: String,
+    /// Who added it.
     pub created_by: String,
+    /// When it was last changed (RFC 3339).
     pub updated_at: String,
 }
 
+/// The webhook channels alerts are sent to.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertChannelList {
+    /// One entry per channel.
     pub items: Vec<AlertChannel>,
     /// What a secret reference must start with.
     pub secret_prefix: String,
+    /// What the caller may do here.
     pub actions: AlertActions,
 }
 
@@ -262,6 +329,7 @@ pub struct AlertChannelTest {
 
 // ---- request types ----------------------------------------------------------------------------
 
+/// Acknowledges a firing alert. The body may be empty (`{}`).
 #[derive(Deserialize, ToSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AlertAcknowledgeRequest {
@@ -270,19 +338,24 @@ pub struct AlertAcknowledgeRequest {
     pub note: Option<String>,
 }
 
+/// Silences a rule for a while: no notifications are sent for it, and it is not counted as needing
+/// attention.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AlertSilenceRequest {
+    /// The rule's id.
     pub rule: String,
     /// One subject; absent: every subject of the rule.
     #[serde(default)]
     pub subject: Option<String>,
     /// 1 to 10080 (a week).
     pub minutes: u32,
+    /// Why; at most 500 characters.
     #[serde(default)]
     pub note: Option<String>,
 }
 
+/// A webhook channel to add or change.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AlertChannelRequest {
@@ -293,6 +366,7 @@ pub struct AlertChannelRequest {
     /// The name of the environment variable on the worker holding the signing secret, e.g.
     /// `APELORA_ALERT_SECRET_OPS`. Never the secret itself.
     pub secret_ref: String,
+    /// Whether alerts are sent to it; true when omitted.
     #[serde(default = "yes")]
     pub enabled: bool,
     /// Alerts of this severity and above are sent (default `warning`).

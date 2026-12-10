@@ -32,9 +32,12 @@ use apelora_persistence::identity::AppContext;
 const MAX_NAME: usize = 40;
 const MAX_MODULES: usize = 200;
 
+/// The design to plan against what exists now. Nothing is saved or changed.
 #[derive(Deserialize, ToSchema)]
 pub struct PlanRequest {
+    /// The Incus project to deploy into. It must be on the control plane's allow-list.
     pub project: String,
+    /// The modules to run, each with its instance specification and replicas.
     #[serde(alias = "appliances")]
     pub modules: Vec<DesiredModule>,
     /// The design's connections; enforced when the control plane has a network uplink.
@@ -45,9 +48,12 @@ pub struct PlanRequest {
     pub published: Vec<Published>,
 }
 
+/// A design to deploy. The same plan is computed again when it is applied, and only its changes are
+/// queued.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployRequest {
+    /// The Incus project to deploy into. It must be on the control plane's allow-list.
     pub project: String,
     /// The Studio document, saved as an immutable revision. Ignored when `version` is given.
     #[schema(value_type = Object)]
@@ -56,6 +62,7 @@ pub struct DeployRequest {
     /// new revision. Drafts can never be deployed.
     #[serde(default)]
     pub version: Option<i32>,
+    /// The modules to run, each with its instance specification and replicas.
     #[serde(alias = "appliances")]
     pub modules: Vec<DesiredModule>,
     /// The design's connections; enforced when the control plane has a network uplink.
@@ -73,22 +80,33 @@ pub struct DeployRequest {
     pub confirm_disruption: bool,
 }
 
+/// One change the deployment queued as a job.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedChange {
+    /// The module in the design.
     pub module: String,
+    /// The instance the change applies to.
     pub instance: String,
+    /// What the job does: `create`, `resize`, or `remove` (only with `removeMissing`). Replaced and
+    /// rebuilt instances are handled by the deployment's operation instead.
     pub action: PlanAction,
+    /// The job carrying the change out; follow it with `GET /api/v1/jobs/{id}`.
     pub job_id: Uuid,
 }
 
+/// What the deployment saved and queued. The changes run asynchronously: follow each job, and the
+/// operation when there is one.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployResponse {
+    /// The application's name.
     pub application: String,
+    /// The revision the deployment saved, or the published version it deployed.
     pub revision: i32,
     /// The plan that was applied (recomputed when applying).
     pub plan: Plan,
+    /// One job per change, in the order they were queued. Empty when nothing needed changing.
     pub jobs: Vec<QueuedChange>,
     /// The job that applies the connections to the application's network, when enforced.
     pub network_job: Option<Uuid>,
@@ -99,13 +117,18 @@ pub struct DeployResponse {
     pub operation: Option<Uuid>,
 }
 
+/// One instance of the application, as Incus reports it now.
 #[derive(Serialize, ToSchema)]
 pub struct ModuleStatus {
+    /// The module it belongs to.
     pub module: String,
+    /// The instance's name in Incus.
     pub instance: String,
+    /// The Incus project it runs in.
     pub project: String,
     /// Incus status, e.g. `Running`.
     pub status: String,
+    /// The cluster member it runs on.
     pub location: String,
     /// What the worker decided from the instance's port check, with hysteresis; absent for
     /// instances that are not checked (no service address, not running, or no database).
@@ -113,9 +136,11 @@ pub struct ModuleStatus {
     pub health: Option<InstanceHealth>,
 }
 
+/// The worker's health decision for one instance.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceHealth {
+    /// `healthy`, `unhealthy` or `unknown`.
     pub health: apelora_domain::health::HealthState,
     /// RFC 3339: since when it has had this health.
     pub since: String,
@@ -129,15 +154,21 @@ pub struct InstanceHealth {
 /// A stateless module's service address: a load balancer over its healthy replicas.
 #[derive(Serialize, ToSchema)]
 pub struct ServiceStatus {
+    /// The module the address serves.
     pub module: String,
+    /// The Incus project the module runs in.
     pub project: String,
+    /// The service address clients use (IPv4 or IPv6).
     pub address: String,
 }
 
+/// The application's instances and service addresses, as Incus reports them now.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationStatus {
+    /// Where the instances were read from: `incus`, or `mock` in development.
     pub source: Source,
+    /// One entry per instance, by module.
     pub items: Vec<ModuleStatus>,
     /// Allocated service addresses (empty without a database or service range).
     pub services: Vec<ServiceStatus>,

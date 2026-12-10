@@ -763,9 +763,11 @@ pub fn snapshot(vars: impl IntoIterator<Item = (String, String)>) -> Vec<(String
     v
 }
 
+/// One setting and the value in use. Secrets are never shown.
 #[derive(Serialize, ToSchema, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveSetting {
+    /// The setting's name: an environment variable, or the key of a setting saved in the Console.
     pub name: String,
     /// The value in use, when it may be shown (the default when not set).
     pub value: Option<String>,
@@ -782,21 +784,27 @@ pub struct EffectiveSetting {
     pub hidden: Option<String>,
     /// Which processes read it: `control-plane`, `worker`, `web-dev-server`.
     pub read_by: Vec<String>,
+    /// What the setting does.
     pub description: String,
     /// A setting this version reads; `false` for an `APELORA_*` variable it ignores (a typo?).
     pub known: bool,
 }
 
+/// A deployment worker that reported in.
 #[derive(Serialize, ToSchema, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsWorker {
+    /// The worker's identifier.
     pub id: String,
+    /// The host it runs on, as it reported.
     pub host: String,
+    /// The Apelora version it reported.
     pub version: String,
-    /// RFC 3339.
+    /// RFC 3339: when it last reported.
     pub last_seen: String,
 }
 
+/// The settings this control plane runs with, and the workers it has seen.
 #[derive(Serialize, ToSchema, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveSettings {

@@ -302,6 +302,8 @@ pub(super) async fn ensure_ready(
 
 // ---- preparing the Incus project -------------------------------------------------------------------
 
+/// What happened when the quotas were written to an Incus project: `applied`, `unchanged`,
+/// `skipped` or `failed`.
 #[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "kebab-case")]
 pub enum TenancyLimitResult {
@@ -319,12 +321,17 @@ pub enum TenancyLimitResult {
 #[derive(Serialize, ToSchema, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TenancyLimitOutcome {
+    /// The environment's id.
     pub environment_id: Uuid,
+    /// The environment's name.
     pub environment: String,
+    /// Its Incus project; absent before it is prepared.
     pub incus_project: Option<String>,
+    /// What happened.
     pub result: TenancyLimitResult,
     /// The limit keys asked for (`limits.cpu` = `8`, …).
     pub limits: BTreeMap<String, String>,
+    /// What happened, in a sentence (Incus's message when it refused).
     pub detail: String,
 }
 
@@ -332,10 +339,15 @@ pub struct TenancyLimitOutcome {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IncusProjectPrepared {
+    /// The environment's id.
     pub environment_id: Uuid,
+    /// The Incus project's name; absent while it stays pending.
     pub incus_project: Option<String>,
+    /// `pending`, `created` or `adopted`.
     pub state: TenancyIncusState,
+    /// What was done, or why it is still pending.
     pub detail: String,
+    /// What preparing the project found, for example a restriction an adopted project relaxes.
     pub findings: Vec<TenancyFinding>,
     /// The quotas mirrored right after (absent when the project is not ready).
     pub limits: Option<TenancyLimitOutcome>,
@@ -926,8 +938,11 @@ async fn usage_under(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaView {
+    /// `organization`, `project` or `environment`.
     pub kind: QuotaScopeKind,
+    /// The scope's id.
     pub id: Uuid,
+    /// The scope's name.
     pub name: String,
     /// `None`: this scope has no quota of its own.
     pub quota: Option<QuotaLimits>,
@@ -935,8 +950,11 @@ pub struct QuotaView {
     pub bound: QuotaLimits,
     /// Use beneath this scope as Incus reports it; `None` with `usageError` when it could not be read.
     pub usage: Option<QuotaUsage>,
+    /// Why the use could not be read; absent when it could.
     pub usage_error: Option<String>,
+    /// Who last set the quota; absent without one.
     pub updated_by: Option<String>,
+    /// When the quota was last set (RFC 3339); absent without one.
     pub updated_at: Option<String>,
     /// The caller may change it.
     pub can_set: bool,
@@ -975,6 +993,7 @@ pub(super) async fn quota(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaChange {
+    /// The quota now; absent when it was removed.
     pub quota: Option<QuotaLimits>,
     /// Each environment beneath the scope: what mirroring the change to Incus did.
     pub environments: Vec<TenancyLimitOutcome>,
@@ -1086,19 +1105,29 @@ pub struct TenancyIncusView {
     pub restrictions: BTreeMap<String, String>,
     /// `limits.*` keys as set.
     pub limits: BTreeMap<String, String>,
+    /// Use and limits per dimension, as Incus counts them.
     pub usage: TenancyProjectUse,
 }
 
+/// An environment with its quota and its Incus project.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TenancyEnvironment {
+    /// The environment's id.
     pub id: Uuid,
+    /// Its short name.
     pub slug: String,
+    /// Its display name.
     pub name: String,
+    /// `production`, `staging`, `development` or `other`.
     pub kind: EnvKind,
+    /// Its Incus project; absent before it is prepared.
     pub incus_project: Option<String>,
+    /// `pending`, `created` or `adopted`.
     pub incus_state: TenancyIncusState,
+    /// What was done to its Incus project, or why it is still pending.
     pub incus_detail: String,
+    /// When the project was last checked (RFC 3339); absent if never.
     pub checked_at: Option<String>,
     /// This environment's own quota.
     pub quota: Option<QuotaLimits>,
@@ -1108,47 +1137,67 @@ pub struct TenancyEnvironment {
     pub apelora_limits: BTreeMap<String, String>,
     /// As Incus reports it; `None` when the project does not exist or could not be read.
     pub incus: Option<TenancyIncusView>,
+    /// Why the project could not be read; absent when it could.
     pub incus_error: Option<String>,
+    /// What the project's configuration permits that a project Apelora creates would not.
     pub findings: Vec<TenancyFinding>,
+    /// The caller may change this environment's quota.
     pub can_set_quota: bool,
     /// The caller may create or adopt the Incus project now.
     pub can_prepare: bool,
 }
 
+/// An Apelora project with its quota and environments.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TenancyProject {
+    /// The project's id.
     pub id: Uuid,
+    /// Its short name.
     pub slug: String,
+    /// Its display name.
     pub name: String,
+    /// Its own quota; absent when it has none.
     pub quota: Option<QuotaLimits>,
     /// Use of its environments; `None` when one could not be read.
     pub usage: Option<QuotaUsage>,
+    /// The caller may change this project's quota.
     pub can_set_quota: bool,
+    /// Its environments.
     pub environments: Vec<TenancyEnvironment>,
 }
 
+/// An organisation with its quota and projects.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TenancyOrganization {
+    /// The organisation's id.
     pub id: Uuid,
+    /// Its short name.
     pub slug: String,
+    /// Its display name.
     pub name: String,
+    /// Its own quota; absent when it has none.
     pub quota: Option<QuotaLimits>,
     /// Use of all its environments; only for callers who see the whole organisation.
     pub usage: Option<QuotaUsage>,
+    /// The caller may change this organisation's quota.
     pub can_set_quota: bool,
+    /// Its projects the caller can see.
     pub projects: Vec<TenancyProject>,
 }
 
+/// Organisations, projects and environments with their quotas, use and Incus projects.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TenancyOverview {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// An admin identity is configured: Apelora can prepare Incus projects and set limits.
     pub admin_configured: bool,
     /// The configuration of a project Apelora would create now (restrictions and features).
     pub baseline: BTreeMap<String, String>,
+    /// The organisations the caller can see.
     pub organizations: Vec<TenancyOrganization>,
 }
 

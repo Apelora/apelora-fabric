@@ -212,16 +212,21 @@ pub enum FenceKind {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FenceEvidence {
+    /// What the decision rests on: the storage lease, a person's confirmation, or a power-off read
+    /// back from the server's management controller.
     pub kind: FenceKind,
     /// When it was observed or confirmed (Unix seconds).
     pub at: i64,
     /// The member whose sanlock reported the lease (storage lease).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_by: Option<String>,
+    /// The storage lease's lockspace (storage lease only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lockspace: Option<String>,
+    /// The failed member's host id in the lockspace (storage lease only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_id: Option<u32>,
+    /// The lease's generation when it was read (storage lease only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<u64>,
     /// Who confirmed (confirmation).
@@ -230,9 +235,11 @@ pub struct FenceEvidence {
     /// Which fence provider read the power state (power-off): `redfish`, `lima`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// The evidence, in a sentence.
     pub summary: String,
 }
 
+/// `waiting` until the failed member is proven stopped, then `fenced`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -246,17 +253,23 @@ pub enum FenceCondition {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FenceView {
+    /// `waiting` or `fenced`.
     pub condition: FenceCondition,
+    /// Why, in a sentence.
     pub reason: String,
+    /// What a person can do now, when anything; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_step: Option<String>,
+    /// What the decision rests on, once fenced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<FenceEvidence>,
     /// The latest reading of the member's lease, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_state: Option<FenceLeaseState>,
+    /// The member that read the lease, when one was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_by: Option<String>,
+    /// When the lease was read (Unix seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_at: Option<i64>,
 }

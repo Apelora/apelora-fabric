@@ -32,30 +32,43 @@ pub enum VolumeUse {
     Missing,
 }
 
+/// One of the application's volumes: Apelora's record, with what Incus reports now.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeItem {
+    /// The module it belongs to.
     pub module: String,
+    /// The instance it was created for.
     pub instance: String,
     /// The design's name (`data`).
     pub name: String,
     /// The Incus volume (`<instance>-<name>`): what to type to delete it.
     pub incus_name: String,
+    /// The Incus storage pool it lives in.
     pub pool: String,
     /// Member of a member-local pool; empty on a standalone server.
     pub member: String,
+    /// Its size in MiB.
     pub size_mib: i32,
+    /// `filesystem` (mounted at a path) or `block` (a raw disk, for virtual machines).
     pub content: String,
+    /// `data-local` (on its server's own disks) or `data-replicated` (on the shared pool).
     pub class: String,
+    /// `attached`, `retained` (kept with no instance using it) or `missing` (Incus has no such
+    /// volume).
     pub state: VolumeUse,
     /// Instances using it.
     pub used_by: Vec<String>,
+    /// When Apelora recorded it (RFC 3339).
     pub created_at: String,
 }
 
+/// The volumes Apelora recorded for an application.
 #[derive(Serialize, ToSchema)]
 pub struct ApplicationVolumes {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// One entry per volume.
     pub items: Vec<VolumeItem>,
 }
 
@@ -67,6 +80,7 @@ pub struct ConfirmVolume {
     pub confirm: String,
 }
 
+/// A new, larger size for a volume. Volumes only grow.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GrowVolume {
@@ -280,30 +294,37 @@ pub(super) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// A snapshot of a volume.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotItem {
+    /// The snapshot's name: `snap-…` when taken on request, `auto-…` when taken by the schedule.
     pub name: String,
     /// When Incus took it (RFC 3339).
     pub created_at: String,
 }
 
+/// A volume's snapshots.
 #[derive(Serialize, ToSchema)]
 pub struct SnapshotList {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// Oldest first.
     pub items: Vec<SnapshotItem>,
 }
 
+/// The snapshot that was taken.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotTaken {
+    /// The snapshot's name, from the time it was taken.
     pub name: String,
     /// `crash-consistent` when an instance was running, else `stopped`: a snapshot of a
     /// running database is what a power cut would leave behind.
     pub consistency: String,
 }
 
+/// Confirms restoring a snapshot by typing its name again.
 #[derive(Deserialize, ToSchema)]
 pub struct ConfirmSnapshot {
     /// The snapshot's name again, typed by the person restoring it.

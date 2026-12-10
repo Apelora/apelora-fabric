@@ -1137,6 +1137,7 @@ async fn authenticate(State(state): State<AppState>, mut req: Request, next: Nex
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
+    /// `incus` for a real Incus server, `mock` for development data that never reaches a cluster.
     pub provider: ProviderMode,
     /// RFC 3339 timestamp (UTC).
     pub observed_at: String,
@@ -1153,19 +1154,25 @@ fn source(mode: ProviderMode) -> Source {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorBody {
+    /// The error: a stable code for programs and a message for people.
     pub error: ErrorDetail,
     /// With `draft_conflict` only: the version someone else saved, to start again from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_version: Option<i32>,
 }
 
+/// What went wrong. Each code always comes with the same HTTP status.
 #[derive(Serialize, ToSchema)]
 pub struct ErrorDetail {
     /// Stable machine-readable code, e.g. `incus_unreachable`, `unauthenticated`, `forbidden`.
     pub code: String,
+    /// What went wrong, in a sentence for people. It may change between versions; match on `code`
+    /// instead.
     pub message: String,
 }
 
+/// `tokens` when callers must sign in; `disabled-development` when the control plane runs without a
+/// database and accepts everyone on the loopback address (development only).
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AuthMode {
@@ -1179,14 +1186,18 @@ pub enum AuthMode {
 pub struct IncusStatus {
     /// True only when talking to a real Incus server (never for mock data).
     pub connected: bool,
+    /// The Incus API version, for example `1.0`; absent when Incus did not answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub api_version: Option<String>,
+    /// The Incus release the server reports, for example `7.7`; `null` when unknown.
     #[schema(required = true)]
     pub server_version: Option<String>,
+    /// True when the server is part of a cluster; absent when Incus did not answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub clustered: Option<bool>,
+    /// Why Incus could not be read; absent when it answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub error: Option<String>,
@@ -1199,12 +1210,17 @@ pub struct IncusStatus {
 pub struct Health {
     /// `ok`: the control plane answers.
     pub status: String,
+    /// Always `control-plane`.
     pub service: String,
     /// Apelora's version.
     pub version: String,
+    /// The API's version, `v1`.
     pub api_version: String,
+    /// `incus`, or `mock` when the control plane runs on development data.
     pub provider: ProviderMode,
+    /// Whether callers must sign in.
     pub auth: AuthMode,
+    /// Whether a real Incus server answers.
     pub incus: IncusSummary,
     /// When Incus was last asked (RFC 3339, UTC); answers are reused for up to 15 s.
     pub checked_at: String,
@@ -1239,9 +1255,11 @@ pub(crate) async fn incus_status(provider: &Provider) -> IncusStatus {
     }
 }
 
+/// Who the caller is and what they may do, as the server sees this request.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WhoAmI {
+    /// The caller's display name: a person's username or name, or a token's or identity's name.
     pub name: String,
     /// `user` (OIDC sign-in), `service` (automation identity), `legacy-token` or `development`.
     pub kind: String,
@@ -1267,43 +1285,69 @@ pub struct WhoAmI {
     pub credential: String,
 }
 
+/// A role assignment in force for the caller.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleGrant {
+    /// The role's display name.
     pub role: String,
+    /// Where the assignment applies.
     pub scope: apelora_auth::Scope,
+    /// True when the caller holds it through a group.
     pub via_group: bool,
+    /// True for a time-limited emergency grant.
     pub emergency: bool,
     /// RFC 3339.
     pub expires_at: Option<String>,
 }
 
+/// The Incus server Apelora talks to and, when clustered, its members.
 #[derive(Serialize, ToSchema)]
 pub struct ClusterResponse {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
+    /// What the server reports about itself.
     pub server: ServerInfo,
     /// Empty when the Incus server is not clustered.
     pub members: Vec<ClusterMember>,
 }
 
 macro_rules! list_response {
-    ($name:ident, $item:ty) => {
+    ($name:ident, $item:ty, $doc:literal) => {
+        #[doc = $doc]
         #[derive(Serialize, ToSchema)]
         pub struct $name {
+            /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
             pub source: Source,
+            /// One entry per item, as Incus reports it.
             pub items: Vec<$item>,
         }
     };
 }
-list_response!(InstanceList, Instance);
-list_response!(ProjectList, Project);
-list_response!(NetworkList, Network);
+list_response!(
+    InstanceList,
+    Instance,
+    "Instances in the projects Apelora may see, as Incus reports them."
+);
+list_response!(
+    ProjectList,
+    Project,
+    "Incus projects (not Apelora's projects, which are under `/api/v1/identity/projects`)."
+);
+list_response!(
+    NetworkList,
+    Network,
+    "Networks in the projects Apelora may see, as Incus reports them."
+);
 
+/// Read-only readiness checks. Nothing was changed.
 #[derive(Serialize, ToSchema)]
 pub struct PreflightReport {
+    /// Where the answer comes from (`incus`, or `mock` in development) and when it was read.
     pub source: Source,
     /// The worst status among the checks.
     pub overall: CheckStatus,
+    /// Each check with its status and what it found.
     pub checks: Vec<Check>,
 }
 
@@ -1343,9 +1387,11 @@ async fn preflight(
     }))
 }
 
+/// One audit event: who did what to what, and whether it succeeded or was refused.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditItem {
+    /// The event's number; events are numbered in the order they were recorded.
     pub id: i64,
     /// RFC 3339 timestamp.
     pub at: String,
@@ -1357,7 +1403,10 @@ pub struct AuditItem {
     /// The name the actor had when they acted (a username, a token's or service identity's
     /// name); absent on events recorded before names were kept.
     pub actor_name: Option<String>,
+    /// What was done, for example `application.deploy` or `token.create`.
     pub action: String,
+    /// What it was done to: an application, an instance (`project/name`), a member, a token and so
+    /// on.
     pub target: String,
     /// `success`, `denied` or `failed`.
     pub outcome: String,
@@ -1373,8 +1422,11 @@ pub struct AuditItem {
 #[derive(ToSchema)]
 #[allow(dead_code)]
 pub struct AuditScope {
+    /// The organisation's id, when the event concerns one.
     pub organization: Option<uuid::Uuid>,
+    /// The Apelora project's id, when the event concerns one.
     pub project: Option<uuid::Uuid>,
+    /// The application's id, when the event concerns one.
     pub application: Option<uuid::Uuid>,
 }
 
@@ -1398,8 +1450,10 @@ impl AuditItem {
     }
 }
 
+/// A page of audit events, newest first.
 #[derive(Serialize, ToSchema)]
 pub struct AuditList {
+    /// At most `limit` events.
     pub items: Vec<AuditItem>,
     /// Pass this as `after` for the next, older page; absent on the last page.
     pub next: Option<String>,
@@ -1438,11 +1492,13 @@ pub struct OidcSignIn {
     pub issuer: String,
     /// The public client registered for the Fabric Console and the Studio (no client secret).
     pub client_id: String,
+    /// The scopes the browser asks the provider for.
     pub scopes: Vec<String>,
     /// What the button says after "Sign in with", e.g. the organisation's name.
     pub label: String,
 }
 
+/// How people can sign in to this control plane. Public: nothing here is secret.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SignInOptions {

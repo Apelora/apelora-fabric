@@ -43,6 +43,8 @@ pub struct DirectoryInput {
     pub name: String,
     /// `ldaps://host[:port]`, or `ldap://host[:port]` with `startTls`. Plain LDAP is refused.
     pub url: String,
+    /// Upgrade an `ldap://` connection to TLS before binding. Default false; needed for an
+    /// `ldap://` address.
     #[serde(default)]
     pub start_tls: bool,
     /// The certificate authority that signed the directory's certificate (PEM); empty: the
@@ -83,6 +85,7 @@ pub struct DirectoryInput {
     /// The group attribute that holds the group's name (default `cn`).
     #[serde(default)]
     pub group_name_attribute: Option<String>,
+    /// Whether the sign-in form offers it. Default true.
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -265,28 +268,48 @@ pub fn validate(i: &DirectoryInput) -> Result<DirectoryFields, String> {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryView {
+    /// The directory's id.
     pub id: Uuid,
+    /// What the sign-in form calls it.
     pub name: String,
+    /// Its address, `ldaps://…` or `ldap://…`.
     pub url: String,
+    /// Whether an `ldap://` connection is upgraded to TLS before binding.
     pub start_tls: bool,
+    /// The certificate authority trusted for it (PEM); absent: the system's trusted roots.
     pub ca_pem: Option<String>,
+    /// The bind name, with `{username}`.
     pub bind_template: String,
+    /// Where the person's entry is searched for; absent: the entry is the bind DN itself.
     pub base_dn: Option<String>,
+    /// The search that finds the person's entry under `baseDn`; absent when not searched.
     pub user_filter: Option<String>,
+    /// The attribute that holds the entry's stable id.
     pub id_attribute: String,
+    /// The attribute read as the username.
     pub username_attribute: String,
+    /// The attribute read as the email address.
     pub email_attribute: String,
+    /// The attribute read as the display name.
     pub name_attribute: String,
+    /// The entry attribute that lists the person's groups; absent when not used.
     pub group_attribute: Option<String>,
+    /// Where groups that name the person are searched for; absent when groups are not searched.
     pub group_base_dn: Option<String>,
+    /// The group search; absent when groups are not searched.
     pub group_filter: Option<String>,
+    /// The group attribute read as the group's name.
     pub group_name_attribute: String,
+    /// Whether the sign-in form offers it.
     pub enabled: bool,
     /// Whether a TLS connection (with certificate and host-name checks) worked just now;
     /// false for a directory that is turned off.
     pub reachable: bool,
+    /// Why it could not be reached; absent when it could, or when it is turned off.
     pub problem: Option<DirectoryProblem>,
+    /// The reason in words; absent when it could be reached.
     pub error: Option<String>,
+    /// Who saved it last: `user:<id>`, `service:<id>` or `token:<name>`.
     pub updated_by: String,
 }
 
@@ -354,7 +377,9 @@ pub(super) async fn views(state: &AppState) -> Result<Vec<DirectoryView>, ApiErr
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryOption {
+    /// Give it as `directory` when signing in with a password.
     pub id: Uuid,
+    /// What the sign-in form calls it.
     pub name: String,
 }
 
@@ -380,8 +405,10 @@ pub(super) async fn sign_in_options(state: &AppState) -> Vec<DirectoryOption> {
     }
 }
 
+/// Every saved directory.
 #[derive(Serialize, ToSchema)]
 pub struct DirectoryList {
+    /// Each directory, checked with a TLS connection now.
     pub items: Vec<DirectoryView>,
 }
 
@@ -545,11 +572,14 @@ pub(super) async fn delete(
 /// bind and never stored or logged.
 #[derive(Deserialize, ToSchema)]
 pub struct DirectoryCheckRequest {
+    /// The settings to try.
     pub settings: DirectoryInput,
     /// The saved directory these settings are for, if any: only its group mappings are shown.
     #[serde(default)]
     pub directory: Option<Uuid>,
+    /// The test person's username.
     pub username: String,
+    /// The test person's password, used for this check only.
     #[schema(format = Password)]
     pub password: String,
 }
@@ -558,11 +588,15 @@ pub struct DirectoryCheckRequest {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckedEntry {
+    /// The entry's distinguished name.
     pub dn: String,
     /// The stable id Apelora would identify the person by.
     pub subject: String,
+    /// The username Apelora would show.
     pub username: String,
+    /// The email address, when the entry has one.
     pub email: Option<String>,
+    /// The display name, when the entry has one.
     pub display_name: Option<String>,
     /// The person's groups: each group's full DN (normalized), or a value that is not a DN.
     pub groups: Vec<String>,
@@ -571,13 +605,17 @@ pub struct CheckedEntry {
     pub mapped_groups: Vec<String>,
 }
 
+/// The result of a test sign-in against a directory.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryCheck {
+    /// The bind worked and the entry was read.
     pub ok: bool,
     /// What went wrong, when it did.
     pub problem: Option<DirectoryProblem>,
+    /// What happened, in a sentence.
     pub message: String,
+    /// What was read; absent when the check failed.
     pub entry: Option<CheckedEntry>,
 }
 

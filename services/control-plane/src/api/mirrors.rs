@@ -81,7 +81,9 @@ pub enum CoverageKind {
 pub struct MirrorStatus {
     /// The upstream image server it stands in for.
     pub upstream: String,
+    /// The mirror's URL.
     pub mirror: String,
+    /// Whether it answered.
     pub probe: Probe,
     /// RFC 3339: when the probe ran (results are reused for a minute).
     pub checked_at: Option<String>,
@@ -93,6 +95,7 @@ pub struct MirrorStatus {
 pub struct ClassImage {
     /// Class id, e.g. `nginx`.
     pub class: String,
+    /// The class's display name.
     pub display_name: String,
     /// The image-selecting setting, e.g. `channel = stable`.
     pub setting: Option<String>,
@@ -104,14 +107,20 @@ pub struct ClassImage {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageServerUse {
+    /// The image server's URL.
     pub server: String,
+    /// How images are fetched from it.
     pub protocol: ImageProtocol,
+    /// Whether a mirror serves it, it is used directly, or it is refused.
     pub coverage: CoverageKind,
     /// The mirror that serves it, when mirrored.
     pub mirror: Option<String>,
+    /// The images the catalog's classes take from it.
     pub images: Vec<ClassImage>,
 }
 
+/// The image mirrors this installation is set up with, whether they answer, and which image servers
+/// the catalog needs.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageMirrorsReport {
@@ -120,6 +129,7 @@ pub struct ImageMirrorsReport {
     /// `APELORA_IMAGE_MIRRORS` as this control plane read it at start. The worker reads its own
     /// environment, which must say the same.
     pub mirrors: Vec<MirrorStatus>,
+    /// Every image server the catalog's deployable classes use.
     pub servers: Vec<ImageServerUse>,
     /// The same checks Preflight shows.
     pub checks: Vec<Check>,

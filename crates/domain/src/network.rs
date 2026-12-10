@@ -27,7 +27,9 @@ use crate::plan::{Availability, DesiredModule, instance_name};
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
+    /// The module that opens the connection (the cable's output side).
     pub from: String,
+    /// The module it may reach.
     pub to: String,
     /// `tcp` or `udp`.
     pub transport: String,
@@ -155,10 +157,12 @@ pub fn with_discovery(
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Published {
+    /// The module whose port is published.
     #[serde(alias = "appliance")]
     pub module: String,
     /// `tcp` or `udp`.
     pub transport: String,
+    /// The port number.
     pub port: u16,
 }
 
@@ -205,7 +209,9 @@ pub fn published_rules(module: &str, published: &[Published]) -> Vec<AclRule> {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkAttachment {
+    /// The application's network.
     pub network: String,
+    /// The module's network ACL.
     pub acl: String,
     /// Uplink network the application network is created on.
     pub uplink: String,
