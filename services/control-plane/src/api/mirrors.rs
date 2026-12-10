@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+use tracing::Instrument;
 
 use apelora_domain::images::{self, Coverage, ImageMirrors, NeededServer, Probe, ProbeState};
 use apelora_domain::preflight::{Check, CheckStatus};
@@ -197,21 +198,24 @@ impl Prober {
                 protocols.clone(),
                 self.timeout,
             );
-            set.spawn(async move {
-                let probe = match client {
-                    Some(c) => probe_mirror(&c, &mirror, &protocols, timeout).await,
-                    None => Probe {
-                        state: ProbeState::NotChecked,
-                        detail: "the probe client could not be started".into(),
-                    },
-                };
-                (mirror, probe)
-            });
+            set.spawn(
+                async move {
+                    let probe = match client {
+                        Some(c) => probe_mirror(&c, &mirror, &protocols, timeout).await,
+                        None => Probe {
+                            state: ProbeState::NotChecked,
+                            detail: "the probe client could not be started".into(),
+                        },
+                    };
+                    (mirror, probe)
+                }
+                .in_current_span(),
+            );
         }
         while let Some(done) = set.join_next().await {
             let Ok((mirror, probe)) = done else { continue };
             if probe.state == ProbeState::Fails {
-                tracing::warn!(%mirror, detail = %probe.detail, "image mirror does not answer");
+                tracing::warn!(%mirror, error = %probe.detail, "image mirror does not answer");
             }
             cache.insert(
                 mirror,

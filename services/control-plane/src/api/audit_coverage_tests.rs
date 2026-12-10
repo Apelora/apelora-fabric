@@ -69,11 +69,6 @@ const EXEMPT: &[(&str, &str, &str)] = &[
         "/api/v1/identity/sign-in/check",
         "reads a provider's discovery document and key set; changes nothing",
     ),
-    (
-        "POST",
-        "/api/v1/identity/sign-in/directories/check",
-        "binds once to test a directory; changes nothing",
-    ),
     // Terminal sessions live in the control plane's memory, not in the database; each is audited
     // before it takes effect. They need a live websocket rig, so sessions_tests exercises them.
     (
@@ -635,6 +630,39 @@ async fn every_state_changing_route_audits_its_change_in_the_same_transaction(po
     )
     .await;
     let directory = json!({ "name": "Lab directory", "url": "ldaps://127.0.0.1:9", "bindTemplate": "uid={username},ou=people,dc=apelora,dc=test" });
+    // A credential test changes nothing but is audited whatever its result, with the username
+    // and never the password. This directory cannot be reached, so the row says `failed`.
+    {
+        let last: i64 = sqlx::query_scalar("SELECT coalesce(max(id), 0) FROM audit_events")
+            .fetch_one(&s.l.pool)
+            .await
+            .expect("last");
+        let secret = format!("test-{}", "password-never-logged");
+        let (status, v) = call(
+            &s.l.state,
+            "POST",
+            "/api/v1/identity/sign-in/directories/check",
+            r,
+            Some(&json!({ "settings": directory, "username": "ada", "password": secret })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["ok"], false, "{v}");
+        let (outcome, detail): (String, Value) = sqlx::query_as(
+            "SELECT outcome, detail FROM audit_events WHERE id > $1 AND action = 'identity.directory.checked'",
+        )
+        .bind(last)
+        .fetch_one(&s.l.pool)
+        .await
+        .expect("the check is audited");
+        assert_eq!(outcome, "failed");
+        assert_eq!(detail["username"], "ada");
+        assert!(!detail.to_string().contains(&secret), "{detail}");
+        s.covered.insert((
+            "POST".to_owned(),
+            "/api/v1/identity/sign-in/directories/check".to_owned(),
+        ));
+    }
     let d = s
         .step(
             Atomic,

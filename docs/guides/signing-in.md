@@ -236,7 +236,7 @@ The Fabric Console and the Studio offer each enabled directory on the sign-in fo
 
 ### Adding a directory
 
-1. Identity & Access → Sign-in → **Directories → Add directory** (needs `platform.security.manage`; every change is audited as `identity.directory.saved` or `identity.directory.deleted`).
+1. Identity & Access → Sign-in → **Directories → Add directory** (needs `platform.security.manage`; every change is audited as `identity.directory.saved` or `identity.directory.deleted`, and every **Test sign-in** as `identity.directory.checked` with the test username and whether it worked, never the password).
 2. Fill in the fields:
 
    | Field | What to enter |

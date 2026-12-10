@@ -876,6 +876,8 @@ export type ClusterMembersReport = {
   sites: SiteReport;
   /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */
   source: Source;
+  /** Sections that could not be read this time (`powerOffs`, `rebalance`, `upgrade`): an empty or absent section named here is unknown, not empty. The server log has the reason. */
+  unavailable?: string[];
   upgrade?: UpgradeView | null;
   /** Version skew against the pinned Incus release, and whether an upgrade could start. */
   versions: ClusterVersions;
@@ -5361,7 +5363,7 @@ export type Responses = {
   directories: DirectoryList;
   /** Adds a directory; it is offered on the sign-in page at once when enabled. Needs `platform.security.manage` (and an approval where the policy asks for one); audited. */
   create_directory: DirectoryView;
-  /** Connects with TLS, binds as a test person and reads their entry and groups, without saving anything. Reports what it found or the precise reason it failed. Needs `platform.security.manage`. */
+  /** Connects with TLS, binds as a test person and reads their entry and groups, without saving anything. Reports what it found or the precise reason it failed. Needs `platform.security.manage`. A credential test, so it is audited (`identity.directory.checked`, with the username and the outcome, never the password) before the answer is sent. */
   check_directory: DirectoryCheck;
   /** Changes a directory (including turning it off). Needs `platform.security.manage`; audited. */
   update_directory: DirectoryView;

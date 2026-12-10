@@ -13,6 +13,7 @@
 
 use super::extract::Query;
 use std::time::Duration;
+use tracing::Instrument;
 
 use super::extract::Path;
 use apelora_persistence::directories::{self as db, DirectoryFields, DirectoryRecord};
@@ -358,7 +359,9 @@ pub(super) async fn views(state: &AppState) -> Result<Vec<DirectoryView>, ApiErr
     let records = db::list_directories(pool).await?;
     let mut checks = tokio::task::JoinSet::new();
     for (i, r) in records.iter().cloned().enumerate() {
-        checks.spawn(async move { (i, reachability(&r, ldap::REACH_DEADLINE).await) });
+        checks.spawn(
+            async move { (i, reachability(&r, ldap::REACH_DEADLINE).await) }.in_current_span(),
+        );
     }
     let mut results: Vec<Option<Failure>> = vec![None; records.len()];
     while let Some(done) = checks.join_next().await {
@@ -621,7 +624,9 @@ pub struct DirectoryCheck {
 
 /// Connects with TLS, binds as a test person and reads their entry and groups, without saving
 /// anything. Reports what it found or the precise reason it failed. Needs
-/// `platform.security.manage`.
+/// `platform.security.manage`. A credential test, so it is audited
+/// (`identity.directory.checked`, with the username and the outcome, never the password) before
+/// the answer is sent.
 #[utoipa::path(post, path = "/api/v1/identity/sign-in/directories/check", tag = "identity", operation_id = "check_directory",
     request_body = DirectoryCheckRequest,
     responses((status = 200, body = DirectoryCheck), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody)))]
@@ -641,7 +646,21 @@ pub(super) async fn check(
     }
     ldap::check_username(username, ldap::bind_form(&fields.bind_template)).map_err(bad_request)?;
     let result = ldap::sign_in(&fields, username, &req.password, ldap::SIGN_IN_DEADLINE).await;
-    tracing::info!(directory = %fields.name, url = %fields.url, username, outcome = ?result.as_ref().err().map(Failure::problem), "directory check");
+    let problem = result.as_ref().err().map(Failure::problem);
+    if let super::Auth::Tokens(pool) = &state.auth {
+        super::authz::audit_alone(
+            pool,
+            &p,
+            "identity.directory.checked",
+            &fields.name,
+            if problem.is_none() { "success" } else { "failed" },
+            None,
+            &json!({ "username": username, "url": fields.url, "directory": req.directory, "problem": problem }),
+        )
+        .await?;
+    }
+    // The username is in the audit row; the log says what happened to the directory.
+    tracing::info!(directory = %fields.name, url = %fields.url, problem = ?problem, "directory check");
     Ok(Json(match result {
         Ok(person) => {
             let mapped = match (&state.auth, req.directory) {

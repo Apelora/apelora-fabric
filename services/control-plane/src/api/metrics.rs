@@ -152,9 +152,35 @@ async fn refresh_db(pool: &apelora_persistence::Pool) {
     }
 }
 
+/// Incus could not be read at the last inventory refresh (logged once per episode: the refresh
+/// runs at every scrape after 30 s).
+static INVENTORY_UNREADABLE: apelora_telemetry::Episode = apelora_telemetry::Episode::new();
+
 async fn refresh_inventory(state: &AppState) {
     let members = state.provider.cluster_members().await;
     let instances = state.provider.instances().await;
+    match (&members, &instances) {
+        (Ok(_), Ok(_)) => {
+            if INVENTORY_UNREADABLE.ends() {
+                tracing::info!("metrics: Incus inventory readable again");
+            }
+        }
+        (m, i) => {
+            let error = [
+                m.as_ref().err().map(|e| format!("members: {e}")),
+                i.as_ref().err().map(|e| format!("instances: {e}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("; ");
+            if INVENTORY_UNREADABLE.begins() {
+                tracing::warn!(%error, "metrics: Incus inventory could not be read; member and instance figures are from the last good read");
+            } else {
+                tracing::debug!(%error, "metrics: Incus inventory still unreadable");
+            }
+        }
+    }
     if let Ok(list) = &members {
         let t = tally(list.iter().map(|x| vec![x.status.clone()]));
         m::MEMBERS.replace(rows(&t));
@@ -169,7 +195,7 @@ async fn refresh_inventory(state: &AppState) {
             Ok(c) => m::APPLICATIONS.replace(c.iter().map(|(s, n)| (vec![s.as_str()], *n as f64))),
             Err(e) => {
                 ok = false;
-                tracing::warn!(error = %e.message(), "metrics: application status could not be derived");
+                tracing::warn!(error = %e.cause(), "metrics: application status could not be derived");
             }
         }
     }

@@ -296,6 +296,33 @@ async fn log_access(
     }
 }
 
+/// A read of guest data is on the record (`instance.logs.read`) before it is answered: a read
+/// that cannot be audited is not sent. Nothing is recorded without a database (development).
+async fn audit_log_read(
+    state: &AppState,
+    p: &Principal,
+    project: &str,
+    name: &str,
+    file: &str,
+    tail_kib: u32,
+    bytes: usize,
+) -> Result<(), ApiError> {
+    let super::Auth::Tokens(pool) = &state.auth else {
+        return Ok(());
+    };
+    super::authz::audit_alone(
+        pool,
+        p,
+        "instance.logs.read",
+        &format!("{project}/{name}"),
+        "success",
+        None,
+        &serde_json::json!({ "file": file, "tailKib": tail_kib, "bytes": bytes }),
+    )
+    .await?;
+    Ok(())
+}
+
 fn tail_kib(q: &TailQuery) -> Result<u32, ApiError> {
     let kib = q.tail_kib.unwrap_or(DEFAULT_TAIL_KIB);
     if (1..=MAX_TAIL_KIB).contains(&kib) {
@@ -364,7 +391,8 @@ pub(super) async fn log_file(
         .provider
         .instance_log(&project, &name, &file, kib as usize * 1024)
         .await?;
-    tracing::info!(instance = %format!("{project}/{name}"), %file, bytes = log.content.len(), "instance log read");
+    audit_log_read(&state, &p, &project, &name, &file, kib, log.content.len()).await?;
+    tracing::debug!(instance = %format!("{project}/{name}"), %file, bytes = log.content.len(), "instance log read");
     Ok(Json(InstanceLogText {
         source: source(state.provider.mode()),
         file,
@@ -390,7 +418,17 @@ pub(super) async fn console_log(
         .provider
         .console_log(&project, &name, kib as usize * 1024)
         .await?;
-    tracing::info!(instance = %format!("{project}/{name}"), bytes = log.content.len(), "instance console log read");
+    audit_log_read(
+        &state,
+        &p,
+        &project,
+        &name,
+        "console",
+        kib,
+        log.content.len(),
+    )
+    .await?;
+    tracing::debug!(instance = %format!("{project}/{name}"), bytes = log.content.len(), "instance console log read");
     Ok(Json(InstanceLogText {
         source: source(state.provider.mode()),
         file: "console".into(),

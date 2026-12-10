@@ -255,6 +255,23 @@ enum Moving {
     Back,
 }
 
+/// Ends the drains of a move Incus refused, so the replicas serve again. A failure leaves them out
+/// of their service addresses until the next sync, so the operator is told.
+async fn undrain_after_refusal(
+    pool: &apelora_persistence::Pool,
+    member: &str,
+    drained: &[apelora_persistence::drains::Drain],
+) {
+    if let Err(e) = apelora_persistence::drains::undrain(pool, drained).await {
+        tracing::warn!(
+            member,
+            instances = drained.len(),
+            error = %e,
+            "drain: the move was refused but its drains could not be ended; the replicas stay out of their service addresses until the next sync"
+        );
+    }
+}
+
 /// Takes the application instances Incus is about to move out of their service addresses:
 /// records the drains, asks the worker to sync each application, and waits for those syncs
 /// (at most `APELORA_DRAIN_WAIT_SECS`). Never fails the request: what it could not do is said
@@ -325,12 +342,13 @@ async fn drain_moving(
                 continue;
             }
         };
-        match apelora_persistence::enqueue_job(
+        match apelora_persistence::enqueue_job_for_request(
             pool,
             "network.resync",
             Some(id),
             &json!({ "application": application }),
             None,
+            super::requests::current().as_deref(),
         )
         .await
         {
@@ -529,7 +547,7 @@ pub(super) async fn evacuate(
         Ok(o) => o,
         Err(e) => {
             // Nothing moves: the replicas serve again (the worker re-syncs when a drain ends).
-            let _ = apelora_persistence::drains::undrain(pool, &drained).await;
+            undrain_after_refusal(pool, &member, &drained).await;
             return Err(e.into());
         }
     };
@@ -573,7 +591,7 @@ pub(super) async fn restore(
     let operation = match provider.member_state(&member, true).await {
         Ok(o) => o,
         Err(e) => {
-            let _ = apelora_persistence::drains::undrain(pool, &drained).await;
+            undrain_after_refusal(pool, &member, &drained).await;
             return Err(e.into());
         }
     };

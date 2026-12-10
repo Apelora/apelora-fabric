@@ -5,6 +5,7 @@
 //! (`apelora_domain::capacity`), so the Console shows what the server decided.
 
 use std::time::{Duration, Instant};
+use tracing::Instrument;
 
 use apelora_domain::capacity::{
     self as cap, HealthCondition, HealthPoolUsage, HealthQueueCounts, HealthServerResources,
@@ -422,9 +423,17 @@ async fn workers_and_queue(
         apelora_persistence::status::workers(pool),
         apelora_persistence::status::queue_counts(pool)
     );
-    let (Ok(workers), Ok(c)) = (workers, counts) else {
-        tracing::warn!("health: worker heartbeats or job counts could not be read");
-        return unknown(unknown_db());
+    let (workers, c) = match (workers, counts) {
+        (Ok(w), Ok(c)) => (w, c),
+        (w, c) => {
+            let error = w
+                .err()
+                .or(c.err())
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            tracing::warn!(%error, "health: worker heartbeats or job counts could not be read");
+            return unknown(unknown_db());
+        }
     };
     let items: Vec<HealthWorker> = workers
         .into_iter()
@@ -909,19 +918,22 @@ pub(super) async fn read_servers(state: &AppState) -> Result<(bool, Vec<Reading>
     for (i, m) in members.iter().enumerate() {
         let provider = state.provider.clone();
         let target = info.clustered.then(|| m.name.clone());
-        set.spawn(async move {
-            let r = match tokio::time::timeout(
-                SERVER_BUDGET,
-                provider.server_resources(target.as_deref()),
-            )
-            .await
-            {
-                Ok(Ok(r)) => Ok(r),
-                Ok(Err(e)) => Err(e.to_string()),
-                Err(_) => Err(format!("no answer within {} s", SERVER_BUDGET.as_secs())),
-            };
-            (i, r)
-        });
+        set.spawn(
+            async move {
+                let r = match tokio::time::timeout(
+                    SERVER_BUDGET,
+                    provider.server_resources(target.as_deref()),
+                )
+                .await
+                {
+                    Ok(Ok(r)) => Ok(r),
+                    Ok(Err(e)) => Err(e.to_string()),
+                    Err(_) => Err(format!("no answer within {} s", SERVER_BUDGET.as_secs())),
+                };
+                (i, r)
+            }
+            .in_current_span(),
+        );
     }
     let mut results: Vec<Option<Result<HealthServerResources, String>>> = vec![None; members.len()];
     while let Some(done) = set.join_next().await {

@@ -10,6 +10,7 @@
 //! `cluster.sensitive_change` and another person's approval, and is audited.
 
 use std::time::Duration;
+use tracing::Instrument;
 
 use apelora_domain::clustering::{
     self, CLUSTER_SETTINGS, ClusterGroupInfo, ClusterMemberDetail, ClusterQuorum, ClusterSetting,
@@ -77,6 +78,10 @@ pub struct ClusterMembersReport {
     /// The rolling-upgrade assistant. Absent when there is no database.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade: Option<UpgradeView>,
+    /// Sections that could not be read this time (`powerOffs`, `rebalance`, `upgrade`): an empty
+    /// or absent section named here is unknown, not empty. The server log has the reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<String>,
 }
 
 /// One recorded power-off of a failed server through its baseboard management controller (BMC).
@@ -125,16 +130,20 @@ async fn member_versions(
     for (i, m) in members.iter().enumerate() {
         let provider = state.provider.clone();
         let name = m.name.clone();
-        set.spawn(async move {
-            let r = match tokio::time::timeout(VERSION_BUDGET, provider.member_server_info(&name))
-                .await
-            {
-                Ok(Ok(info)) => Ok(info.server_version),
-                Ok(Err(e)) => Err(e.to_string()),
-                Err(_) => Err(format!("no answer within {} s", VERSION_BUDGET.as_secs())),
-            };
-            (i, r)
-        });
+        set.spawn(
+            async move {
+                let r =
+                    match tokio::time::timeout(VERSION_BUDGET, provider.member_server_info(&name))
+                        .await
+                    {
+                        Ok(Ok(info)) => Ok(info.server_version),
+                        Ok(Err(e)) => Err(e.to_string()),
+                        Err(_) => Err(format!("no answer within {} s", VERSION_BUDGET.as_secs())),
+                    };
+                (i, r)
+            }
+            .in_current_span(),
+        );
     }
     let mut out: Vec<Result<Option<String>, String>> =
         vec![Err("the read did not finish".into()); members.len()];
@@ -199,7 +208,8 @@ pub(super) async fn members(
         );
         clustering::versions(&pinned, &[one], &quorum)
     };
-    let (power_offs, rebalance, upgrade) = server_extras(&state, &details).await;
+    let (power_offs, rebalance, upgrade, unavailable) =
+        server_extras(&state, &members, &details).await;
     Ok(Json(ClusterMembersReport {
         source: source(state.provider.mode()),
         clustered: info.clustered,
@@ -210,6 +220,7 @@ pub(super) async fn members(
         power_offs,
         rebalance,
         upgrade,
+        unavailable,
     }))
 }
 
@@ -255,29 +266,41 @@ async fn site_report(
 }
 
 /// Power-off history, the rebalance dry run and the upgrade assistant. All empty when there
-/// is no database: the member list itself does not need one.
+/// is no database: the member list itself does not need one. A section that cannot be read is
+/// named in the last value (and logged), so the page does not show "none" for "unknown".
 async fn server_extras(
     state: &AppState,
+    members: &[ClusterMember],
     details: &[ClusterMemberDetail],
-) -> (Vec<PowerOff>, Vec<RebalanceMove>, Option<UpgradeView>) {
+) -> (
+    Vec<PowerOff>,
+    Vec<RebalanceMove>,
+    Option<UpgradeView>,
+    Vec<String>,
+) {
     let Ok(pool) = super::cluster_admin::audit_store(state) else {
-        return (Vec::new(), Vec::new(), None);
+        return (Vec::new(), Vec::new(), None, Vec::new());
     };
-    let power_offs = apelora_persistence::recovery::power_offs(pool, 50)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| PowerOff {
-            at: super::admin::rfc3339(e.at),
-            member: e.member,
-            outcome: e.outcome,
-            summary: e.summary,
-        })
-        .collect();
-    let rebalance = match (
-        apelora_persistence::list_deployments(pool).await,
-        state.provider.instances().await,
-    ) {
+    let mut unavailable = Vec::new();
+    let power_offs = match apelora_persistence::recovery::power_offs(pool, 50).await {
+        Ok(list) => list
+            .into_iter()
+            .map(|e| PowerOff {
+                at: super::admin::rfc3339(e.at),
+                member: e.member,
+                outcome: e.outcome,
+                summary: e.summary,
+            })
+            .collect(),
+        Err(e) => {
+            tracing::warn!(error = %e, "servers: the power-off history could not be read");
+            unavailable.push("powerOffs".to_owned());
+            Vec::new()
+        }
+    };
+    let deployed = apelora_persistence::list_deployments(pool).await;
+    let instances = state.provider.instances().await;
+    let rebalance = match (deployed, instances) {
         (Ok(deployed), Ok(instances)) => {
             let mut held = Vec::new();
             for d in &deployed {
@@ -296,18 +319,32 @@ async fn server_extras(
                     })
                 })
                 .collect();
-            let members = state.provider.cluster_members().await.unwrap_or_default();
-            rebalance::plan(&members, &instances, &modules)
+            rebalance::plan(members, &instances, &modules)
         }
-        _ => Vec::new(),
+        (deployed, instances) => {
+            let error = [
+                deployed.err().map(|e| format!("deployments: {e}")),
+                instances.err().map(|e| format!("instances: {e}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("; ");
+            tracing::warn!(%error, "servers: the rebalance dry run could not be computed");
+            unavailable.push("rebalance".to_owned());
+            Vec::new()
+        }
     };
-    let steps = apelora_persistence::upgrades::running(pool)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| r.steps());
+    let steps = match apelora_persistence::upgrades::running(pool).await {
+        Ok(r) => r.map(|r| r.steps()),
+        Err(e) => {
+            tracing::warn!(error = %e, "servers: the running upgrade could not be read");
+            unavailable.push("upgrade".to_owned());
+            None
+        }
+    };
     let upgrade = Some(upgrade::view(upgrade::order(details), steps.as_deref()));
-    (power_offs, rebalance, upgrade)
+    (power_offs, rebalance, upgrade, unavailable)
 }
 
 /// Cluster groups and their members (empty on a standalone server). Read-only; needs

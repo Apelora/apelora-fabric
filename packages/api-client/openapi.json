@@ -13280,7 +13280,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Connects with TLS, binds as a test person and reads their entry and groups, without saving\nanything. Reports what it found or the precise reason it failed. Needs\n`platform.security.manage`.",
+        "summary": "Connects with TLS, binds as a test person and reads their entry and groups, without saving\nanything. Reports what it found or the precise reason it failed. Needs\n`platform.security.manage`. A credential test, so it is audited\n(`identity.directory.checked`, with the username and the outcome, never the password) before\nthe answer is sent.",
         "operationId": "check_directory",
         "requestBody": {
           "content": {
@@ -23792,6 +23792,13 @@
           "source": {
             "$ref": "#/components/schemas/Source",
             "description": "Where the answer comes from (`incus`, or `mock` in development) and when it was read."
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sections that could not be read this time (`powerOffs`, `rebalance`, `upgrade`): an empty\nor absent section named here is unknown, not empty. The server log has the reason."
           },
           "upgrade": {
             "oneOf": [

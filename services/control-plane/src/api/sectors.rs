@@ -8,6 +8,7 @@
 
 use super::extract::Query;
 use std::time::Duration;
+use tracing::Instrument;
 
 use super::extract::Path;
 use apelora_domain::sites::{
@@ -211,31 +212,34 @@ pub(super) async fn registered(state: &AppState) -> Result<Vec<SectorInfo>, ApiE
         let (name, url, credentials) = (row.name.clone(), row.url.clone(), row.credentials.clone());
         let admitted = row.projects.clone();
         let deploy = state.provider.clone();
-        set.spawn(async move {
-            let built = apelora_incus_adapter::config::sector_provider(
-                |k| std::env::var(k).ok(),
-                &name,
-                &url,
-                &credentials,
-                &deploy,
-            );
-            let (r, projects) = match built {
-                Ok(p) => {
-                    let r = probe(&p).await;
-                    let projects = if r.0 == SectorState::Connected {
-                        check_projects(&p, &name, &admitted).await
-                    } else {
-                        not_checked(&admitted, "the sector did not answer")
-                    };
-                    (r, projects)
-                }
-                Err(e) => (
-                    (SectorState::NotConfigured, None, None, Some(e)),
-                    not_checked(&admitted, "the control plane lacks the sector's identity"),
-                ),
-            };
-            (i, r, projects)
-        });
+        set.spawn(
+            async move {
+                let built = apelora_incus_adapter::config::sector_provider(
+                    |k| std::env::var(k).ok(),
+                    &name,
+                    &url,
+                    &credentials,
+                    &deploy,
+                );
+                let (r, projects) = match built {
+                    Ok(p) => {
+                        let r = probe(&p).await;
+                        let projects = if r.0 == SectorState::Connected {
+                            check_projects(&p, &name, &admitted).await
+                        } else {
+                            not_checked(&admitted, "the sector did not answer")
+                        };
+                        (r, projects)
+                    }
+                    Err(e) => (
+                        (SectorState::NotConfigured, None, None, Some(e)),
+                        not_checked(&admitted, "the control plane lacks the sector's identity"),
+                    ),
+                };
+                (i, r, projects)
+            }
+            .in_current_span(),
+        );
     }
     let mut probed = vec![
         (
