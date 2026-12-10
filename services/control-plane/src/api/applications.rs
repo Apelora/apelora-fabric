@@ -636,6 +636,32 @@ struct Target {
     environment_id: Option<Uuid>,
 }
 
+/// Whether `incus_project` is where an existing application belongs: its environment's project,
+/// or, for an application without an environment, an Incus project it is already deployed in or
+/// a configured one that no environment owns. Never a tenant's project: the application's own
+/// project grants would otherwise reach into it.
+async fn own_project(
+    state: &AppState,
+    pool: &apelora_persistence::Pool,
+    ctx: &AppContext,
+    incus_project: &str,
+) -> Result<bool, ApiError> {
+    if let Some(ip) = ctx.incus_project.as_deref() {
+        return Ok(ip == incus_project);
+    }
+    if apelora_persistence::lifecycle::deployments_of(pool, ctx.application_id)
+        .await?
+        .iter()
+        .any(|d| d.project == incus_project)
+    {
+        return Ok(true);
+    }
+    Ok(state.deploy_projects.iter().any(|d| d == incus_project)
+        && apelora_persistence::identity::environment_by_incus_project(pool, incus_project)
+            .await?
+            .is_none())
+}
+
 async fn resolve_target(
     state: &AppState,
     p: &Principal,
@@ -653,18 +679,18 @@ async fn resolve_target(
     let existing = apelora_persistence::identity::application_context(pool, name).await?;
     if let Some(ctx) = existing {
         // People and services deploy an application only into its own environment.
-        if p.caller.is_some()
-            && ctx
-                .incus_project
-                .as_deref()
-                .is_some_and(|ip| ip != incus_project)
-        {
+        if p.caller.is_some() && !own_project(state, pool, &ctx, incus_project).await? {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 "project_mismatch",
-                format!(
-                    "{name} belongs to a different environment than Incus project {incus_project}"
-                ),
+                match ctx.incus_project {
+                    Some(_) => format!(
+                        "{name} belongs to a different environment than Incus project {incus_project}"
+                    ),
+                    None => format!(
+                        "{name} has no environment and was never deployed in Incus project {incus_project}"
+                    ),
+                },
             ));
         }
         return Ok(Target {

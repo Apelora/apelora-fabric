@@ -831,6 +831,64 @@ async fn applications_are_scoped_by_project_and_other_tenants_cannot_see_or_touc
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_application_without_an_environment_cannot_be_deployed_into_another_tenants_project(
+    pool: Pool,
+) {
+    let l = lab(pool.clone());
+    let w = world(&l).await;
+    let alice = l.user("sub-alice", "alice").await;
+    l.grant(
+        &w.admin,
+        alice,
+        "organization-owner",
+        json!({ "type": "organization", "id": w.acme }),
+    )
+    .await;
+    let ta = l.token("sub-alice", "alice");
+    // An application of Alice's project that no environment owns (made without one, as a
+    // deploy into an Incus project no environment owns does).
+    db::ensure_application_in(&pool, "loose", w.acme_prod, None)
+        .await
+        .expect("app");
+    // A configured Incus project that no environment owns, next to the default one.
+    let state = l
+        .state
+        .clone()
+        .with_deploy_projects(vec!["apelora".into(), "spare".into()]);
+    let deploy = |project: &'static str| {
+        let (state, ta) = (state.clone(), ta.clone());
+        async move {
+            send(
+                state,
+                "POST",
+                "/api/v1/applications/loose/deployments",
+                &ta,
+                Some(deploy_body(project)),
+                None,
+            )
+            .await
+        }
+    };
+    // Not into another tenant's environment, nor into the default environment's project.
+    for project in ["other-web-live", "apelora"] {
+        let (s, b) = deploy(project).await;
+        assert_eq!(
+            (s, code(&b)),
+            (StatusCode::CONFLICT, Some("project_mismatch")),
+            "{project}: {b}"
+        );
+    }
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+        .fetch_one(&pool)
+        .await
+        .expect("jobs");
+    assert_eq!(jobs, 0, "nothing was queued");
+    // A configured project that no environment owns stays open to it.
+    let (s, b) = deploy("spare").await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn the_same_person_holds_different_roles_in_different_projects_and_roles_inherit_downwards(
     pool: Pool,
 ) {
