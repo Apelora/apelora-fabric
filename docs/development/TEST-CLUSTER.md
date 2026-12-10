@@ -192,6 +192,26 @@ scripts/test-cluster/nic-layouts.sh down --apply       # stop the VMs (kept); ad
 - **The check** creates, in the restricted project `apelora` (own networks, uplink `uplink`, service range `198.18.110.0/28`), an OVN network on the uplink, two Debian 13 containers on different members serving their names with NGINX (installed through the uplink), a client, and a load balancer on `198.18.110.1` with a health check. It reaches the address from the client, and from the uplink network on each member: from the member itself with one card, from a network namespace plugged into `br-uplink` or into Incus's Open vSwitch bridge with two cards. It prints which member holds the router, then deletes everything.
 - OVN runs with one database on `apelora-nic-1` and no TLS (the OVN page's trial shortcut). The layouts do not depend on it.
 
+### A cluster with two architectures
+
+`mixed-arch.sh` makes a two-member Incus cluster of its own whose members have different processors (issue #15): `apelora-mix-arm` (Apple Virtualization, aarch64, member `mix-arm`) and `apelora-mix-x86` (QEMU, x86_64 emulated, member `mix-x86`), 4 CPUs, 6 GiB and 30 GiB each, from `incus-vm.yaml`. It never touches the test cluster, the SAN, site-b, MAAS or the NIC-layout VMs. It needs `brew install qemu lima-additional-guestagents` (the second gives Lima its x86_64 guest agent). Without `--apply` it only prints what it would do:
+
+```sh
+scripts/test-cluster/mixed-arch.sh up --apply      # both VMs; mix-arm becomes a one-member cluster; credentials
+source ~/.config/apelora/test-cluster/mixed-arch/env   # in a shell of its own, instead of the lab's env
+# start a control plane and a worker with their own database (api() as above), then:
+api -d '{"name":"mix-x86"}' http://127.0.0.1:8080/api/v1/machines >/dev/null
+api -X POST http://127.0.0.1:8080/api/v1/machines/mix-x86/approve | jq -r .token |
+  scripts/test-cluster/mixed-arch.sh join --apply
+api -X POST http://127.0.0.1:8080/api/v1/machines/mix-x86/admit | jq '.checks[] | [.id, .status]'
+scripts/test-cluster/mixed-arch.sh down --apply    # stop both VMs (kept); add --delete to remove them and the credentials
+```
+
+- **Networks.** Both VMs are on a Lima `user-v2` network of their own, `apelora-mix` (192.168.107.0/24, added to `~/.lima/_config/networks.yaml`), so the lab's leases are left alone. The arm VM is on it as `eth0` and has a vzNAT address (`lima0`) for the API. The emulated VM boots too slowly for Lima's two-minute wait for a `user-v2` address (the first try failed with `failed to configure usernet driver: … context deadline exceeded`), so it keeps QEMU's own network as `eth0` and joins `apelora-mix` as a plain socket, `lima0`. That socket exists only while the arm VM runs: start the arm VM first, stop it last. The x86 member's cluster address is its `lima0` address (192.168.107.3 on 2026-12-10); the workstation cannot reach it directly.
+- **Speed.** With the workstation busy (load average about 100 on 18 cores), the emulated VM took about 7 minutes to answer SSH and about 65 more to finish its first-boot package installation, Incus included; Lima called it *degraded* because its guest agent answered late, which the script accepts. `join` waits for that installation to finish. Creating and starting a Debian container on it, image download included, took about 3 minutes; the ping between the members was 4–70 ms.
+- **The control plane and worker** for it need their own database, API address and worker metrics address (`APELORA_WORKER_METRICS_ADDR`), so they never meet the lab's state.
+- **Results (2026-12-10, Incus 7.7):** see [current state](../architecture/current-state.md) and [servers of two architectures](../guides/servers-and-network.md#servers-of-two-architectures). Incus places an OCI image only on members of the architecture of the member that received the request (`GetImageAliasArchitectures` in Incus's OCI client returns the local architecture), refuses a cross-architecture live migration with *Migration operation failure: Instance move to destination failed on source: Failed migration on source: Error from migration control target: Requested architecture isn't supported by this host*, accepts a targeted cold move of a stopped container to the other architecture, and then refuses to start it (*Requested architecture isn't supported by this host*). Its own evacuation looks only for members of the instance's architecture.
+
 Remove everything (the VMs and the credentials):
 
 ```sh
@@ -241,7 +261,7 @@ The guides and runbooks describe real servers and no longer name the lab's scrip
 
 ## Limits
 
-- Four members (three database voters and a standby since the fourth was enrolled through Apelora, 2026-10-20), all aarch64: no mixed-architecture evidence yet. With two members the second was only a database standby; with three, the cluster keeps quorum when one member is lost.
+- Four members (three database voters and a standby since the fourth was enrolled through Apelora, 2026-10-20), all aarch64. Mixed architectures are tried on a separate two-member cluster ([above](#a-cluster-with-two-architectures)), with the x86-64 member emulated. With two members the second was only a database standby; with three, the cluster keeps quorum when one member is lost.
 - The `stable` channel offers only its newest release, which can be ahead of `pinned_tag`; `up.sh` prints the running version, and evidence names the version it was produced with. A running lab is moved to a newer release with `upgrade-incus.sh` (dry run by default; stand-by, voters, database leader last). Incus upgrades its cluster database one way, so an older release means rebuilding the lab.
 - Clock drift and member latency are not measurable through the Incus API; preflight reports them as not checked.
 - Public image servers keep only recent builds: a fingerprint pin of an image they have dropped fails to download, and the job retries until it gives up. Pin images from a server you control (or mirror them) for anything that must keep working.

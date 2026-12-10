@@ -15,7 +15,7 @@ This page says what the servers need, how many network cards to give them, and w
 | **Number** | Three or more | Three servers keep the cluster database's majority when one fails. Two work, with no tolerance for a failure. Incus recommends at most about 50 servers per cluster, with at most 10 ms between them. |
 | **Operating system** | **Debian 13**, the system Apelora is tested on | Other choices, Ubuntu and IncusOS among them, and what has been tried: [choose the operating system](install-incus.md#1-choose-the-operating-system). The Incus daemon runs only on Linux. |
 | **Kernel and tools** | Linux 6.12 or later, cgroup v2, QEMU (for virtual machines), LXC and nftables | The exact versions are `host_minimums` in `upstream.lock.yaml` (at the time of writing: kernel 6.12, QEMU 8.2, LXC 6.0, nftables 1.0). Debian 13 meets them; the Incus packages bring their own LXC and QEMU. Preflight and the enrolment script check the kernel and Incus versions. |
-| **CPU** | x86-64 or ARM64, with hardware virtualisation if you run virtual machines | A module whose image supports one architecture needs a member of that architecture. |
+| **CPU** | x86-64 or ARM64, with hardware virtualisation if you run virtual machines | One cluster can hold both. An instance only ever runs on a server of its own architecture. Read [servers of two architectures](#servers-of-two-architectures) before you mix them. |
 | **Memory and disk** | Enough for what you will run | As a floor, an idle Debian system container uses about **40 MiB of memory** and **15 MiB of disk**, plus the operating system and Incus. Busy modules and virtual machines use much more. The Studio's capacity check compares a design with what the servers report free; use it. Details: [lab sizing](../design/capacity-lab-sizing.md). |
 | **Local storage** | One or more disks for an Incus storage pool | Root disks and volumes live in pools. Apelora asks Incus to create, grow, snapshot and delete volumes in the pools it is told to use. It does not manage storage drivers. See [storage](../architecture/STORAGE.md). |
 | **Shared storage** (optional) | A storage area network (SAN) reached over iSCSI, Fibre Channel or NVMe over Fabrics, with a clustered LVM pool | Needed only if modules with data should restart on another server after their server fails. |
@@ -23,6 +23,23 @@ This page says what the servers need, how many network cards to give them, and w
 | **Management controller** (optional) | A baseboard management controller (BMC) with Redfish | Lets Apelora switch off a failed server to fence it. |
 
 Apelora itself (the control plane, the worker, PostgreSQL and the web server for the two screens) can run on a server of its own or on a cluster member. It is not in the data path: running instances keep running if it is down.
+
+### Servers of two architectures
+
+A cluster can have x86-64 servers and ARM64 servers. Incus calls the two architectures `x86_64` and `aarch64`. An instance is built for one of them, and it can run only on a server of that architecture, for as long as it exists. The table says what that means in practice.
+
+| Situation | What happens | What to do |
+|---|---|---|
+| A module from an operating-system image, such as Debian or Ubuntu | Incus can place it on a server of either architecture. Two replicas can end up on different architectures. | Nothing. |
+| A module from a container registry image (OCI), such as NGINX or Valkey | Incus places it only on servers of the same architecture as the server Apelora connects to (`APELORA_INCUS_URL`). This is true even when the image is built for both. | Connect Apelora to a server of the architecture that most of your modules should use. Give that architecture enough servers and room for every OCI module and its replicas. |
+| A module whose image supports one architecture only | Apelora refuses to create it unless the image is pinned by its fingerprint. The job fails with *the cluster also has members of other architectures and Incus could place the instance on one; pin the image by fingerprint to run it only on x86_64*. With a pin, Incus places it on a server of that architecture. Every module in the catalog supports both. | Pin the image by fingerprint, and pin the fingerprint of the build for the architecture you name. |
+| Moving an instance to a server of the other architecture | The Fabric Console shows **Cannot move: mix-x86 runs x86_64, the instance needs aarch64**, and nothing moves. | Move instances only between servers of the same architecture. |
+| Evacuating a server | Each instance that has no other server of its architecture is listed as **Cannot evacuate: … cannot move: no other member runs aarch64**, and the evacuation does not start. | Keep at least two servers of each architecture you use, so that you can evacuate either of them. |
+| Admitting the first server of a new architecture | The **Architecture** check warns: *x86_64 is new to this cluster: only images built for it can run there, and instances cannot move between it and the other members*. You can still admit it. | Admit it if you meant to mix architectures. |
+| The capacity check | The Studio and the Servers page show each server's architecture, memory and threads. The totals add up the servers of both architectures. | For a design of OCI modules, count only the servers of the architecture Apelora connects to. |
+| Installing Apelora | Releases have archives for `x86_64` and `aarch64`. | Take the archives for the processor of the host that runs Apelora (`uname -m`). |
+
+Do not move an instance with the `incus move` command between architectures. Incus refuses to move a running virtual machine (*Requested architecture isn't supported by this host*). It does move a stopped container, and that container then cannot start on its new server.
 
 ## Network layouts
 
@@ -424,5 +441,5 @@ Next: [install Incus on each server](install-incus.md).
 - **Two cards, with card two or a bridge on it as the uplink's parent:** both worked the same way on the same two virtual machines with a second virtual card on a second switch (REAL INCUS TESTED, lab virtual machines, 2026-12-10). This layout has not been tried on physical servers, so it stays a recommendation.
 - These checks used Incus commands that create the objects Apelora creates (an application network on the uplink and a load balancer from the service range, in a project restricted to both). Deploying through Apelora on these layouts, a separate storage network, VLANs, bonds, jumbo frames, an IPv6 uplink, the three-database OVN cluster with TLS, and `/etc/network/interfaces` have not been tried with them.
 - IPv6 addresses and DNS names for the servers themselves have not been tried. IPv6 inside application networks and for service addresses works.
-- Clusters that mix x86-64 and ARM64 servers have not been tried.
+- **Servers of two architectures:** REAL INCUS TESTED on 2026-12-10 on lab virtual machines, one ARM64 and one x86-64 whose processor was emulated, in one Incus 7.7 cluster. Everything in [servers of two architectures](#servers-of-two-architectures) was seen there: placement, the refused moves and evacuation, the admission warning, the capacity figures, and the release archives of both architectures running the control plane and the worker on their own server. Emulation made the x86-64 server slow, and Incus once reported it not Online for a few seconds while it unpacked an image; Apelora waited and created the instance. Two servers are not a production cluster. Physical servers of both architectures, more than one server of each, and virtual machines on the x86-64 server have not been tried.
 - Shared storage has been tried with an iSCSI target only. Fencing through a BMC has been tried against test servers only, not real hardware.
