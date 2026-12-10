@@ -6,32 +6,34 @@ Everything the Studio and the Fabric Console do goes through the same HTTP API, 
 
 ## Set up your shell
 
-1. Set the API's address and your token. The token is read without showing it on screen:
+Do this once in each shell you use. The token is read without showing it on screen.
 
-   ```sh
-   export APELORA_URL=https://apelora.example.internal   # your API origin
-   read -r -s -p "API token: " APELORA_TOKEN && export APELORA_TOKEN
-   ```
+**Set the API's address and your token:**
 
-2. Define two small helpers. Every example on this page uses them:
+```sh
+export APELORA_URL=https://apelora.example.internal   # your API origin
+read -r -s -p "API token: " APELORA_TOKEN && export APELORA_TOKEN
+```
 
-   ```sh
-   api() {
-     local path=$1; shift
-     curl --fail-with-body -sS "$APELORA_URL$path" -H "Authorization: Bearer $APELORA_TOKEN" "$@"
-   }
-   json() { api "$@" -H "Content-Type: application/json"; }
-   ```
+**Define two small helpers.** Every example on this page uses them:
 
-   `--fail-with-body` needs curl 7.76 or later. It makes curl exit with an error on an error status, and still print the error body.
+```sh
+api() {
+  local path=$1; shift
+  curl --fail-with-body -sS "$APELORA_URL$path" -H "Authorization: Bearer $APELORA_TOKEN" "$@"
+}
+json() { api "$@" -H "Content-Type: application/json"; }
+```
 
-3. Check the token:
+`--fail-with-body` needs curl 7.76 or later. It makes curl exit with an error on an error status, and still print the error body.
 
-   ```sh
-   api /api/v1/whoami | jq '{name, kind, role}'
-   ```
+**Check the token:**
 
-   Expected: your name and the kind of credential. The full answer also lists every permission in force.
+```sh
+api /api/v1/whoami | jq '{name, kind, role}'
+```
+
+Expected: your name and the kind of credential. The full answer also lists every permission in force.
 
 Which token to use for a script: a **service identity's** token. See [a least-privilege identity for CI](#a-least-privilege-identity-for-ci), and the [token kinds](#tokens) in the reference.
 
@@ -127,8 +129,8 @@ api "/api/v1/identity/projects/$PROJECT_ID/environments" | jq '.items[] | {id, s
 Expected: one entry per environment. Pick one, and keep its `id` and `incusProject`:
 
 ```sh
-ENV_ID=<environment id>
-INCUS_PROJECT=<its incusProject>
+ENV_ID="<environment id>"
+INCUS_PROJECT="<its incusProject>"
 ```
 
 ### 2. Create the application with its design
