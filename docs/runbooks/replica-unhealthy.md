@@ -1,39 +1,74 @@
 # A replica fails its health check
 
-Use this page when a replica fails its health check and stays unhealthy.
+Use this page when a replica (one of several identical instances of a module) fails its health check and stays unhealthy. It says what Apelora does on its own, and how you find and fix the cause.
 
-What Apelora checks: for modules with a service address, the OVN load balancer probes each
-replica's service port (a TCP connection, not an application request). Instances without a
-service address are not checked; a check that cannot see a hung application behind an open
-port will not notice it.
+## Before you start
 
-What happens on its own:
+- You can see the application in the Studio or the Fabric Console.
+- To look inside the instance, you have a shell on a cluster member with the `incus` command, or you may open a terminal to the instance from the Fabric Console.
 
-1. The load balancer stops sending requests to the replica within seconds of its port closing.
-2. After it has failed for `APELORA_HEALTH_FAIL_AFTER_SECS` (default 20 s) the worker records it
-   as unhealthy: the Studio overlay shows the module *Degraded* (*Unhealthy* when no replica
-   passes), `GET /api/v1/applications/<name>/status` reports `health: unhealthy` with the
-   reason.
-3. A **stateless** replica unhealthy for `APELORA_HEALTH_RESTART_AFTER_SECS` (default 60 s) is
-   restarted once (audit: `application.replica.restart-unhealthy`). Only one replica of a
-   module is restarted per pass, and the same replica not again within five minutes, so a
-   replica that stays broken is not restarted in a loop. Singleton and stateful modules are
-   never restarted automatically.
-4. Once it passes for 20 s it is healthy again and receives requests.
+## What Apelora checks
 
-What to do when a replica stays unhealthy after its restart:
+- **The port check.** For a module with a service address (one address that spreads requests over the replicas), the load balancer tries to open a connection to each replica's service port. It does not send an application request. So it cannot see an application that hangs behind an open port.
+- **The application check.** A module may also have a readiness command (Studio → Properties → **Application check**). Apelora runs it inside each instance, and the instance is ready when the command exits with 0. This catches a hung application.
+- Instances with neither a service address nor an application check are not checked.
 
-1. Look at the instance: `incus info <instance> --project <project> --show-log`, and inside it
-   (`incus exec`) check that the service listens on its port.
-2. Fix the cause (configuration, a dependency it waits for, resources). The replica returns to
-   service by itself when its check passes; nothing has to be re-deployed.
-3. If the image itself is broken, deploy a corrected design (new image digest): the plan replaces
-   the instances.
+## What happens on its own
 
-## When the module has an application check
+1. **The load balancer stops sending requests to the replica** within seconds of its port closing.
+2. **Apelora marks the replica unhealthy** after it has failed for 20 seconds. The Studio shows the module as **Degraded**, or **Unhealthy** when no replica passes. The application's status in the API reports `health: unhealthy` with the reason.
+3. **Apelora restarts a stateless replica once** when it has been unhealthy for 60 seconds. Stateless means the replica keeps no data of its own. Single-instance and stateful modules are never restarted automatically.
+4. **The replica returns to service** once its check has passed for 20 seconds.
 
-A module can also declare a readiness command (Studio → Properties → Application check; [design](../design/application-readiness.md)). The health detail then says which check failed: *port check failing*, *readiness command failing*, or both. A replica whose port answers but whose command fails is a hung application: look inside the instance (`incus exec`, or the terminal in the Console) for what it logs. A command that Incus cannot run (the program is missing from the image) is logged by the worker (`health: the readiness command could not be run`) and decides nothing, so fix the command or the image; the replica is not restarted for it.
+Apelora restarts only one replica of a module per pass, and does not restart the same replica again within five minutes. So a replica that stays broken is not restarted in a loop. The timings are settings (see Details).
+
+## What to do when a replica stays unhealthy
+
+1. **Read the reason.** Open the module in the Studio, or the application's status. The health detail says **port check failing**, **readiness command failing**, or **port check and readiness command failing**.
+2. **Look at the instance's log.** On a cluster member, set the instance and its project, then read the log:
+
+   ```sh
+   INSTANCE=shop-web-01-r2
+   PROJECT=apelora
+   incus info "$INSTANCE" --project "$PROJECT" --show-log
+   ```
+
+3. **Look inside the instance.** Open a shell with `incus exec "$INSTANCE" --project "$PROJECT" -- bash`, or the terminal in the Fabric Console.
+   - If the reason is **port check failing**, check that the service listens on its port.
+   - If the reason is **readiness command failing** and the port answers, the application is hung. Read what it logs.
+4. **Fix the cause.** Common causes are the configuration, a dependency the application waits for, or too few resources. You do not need to deploy again: the replica returns to service by itself once its check passes.
+5. **If the image itself is broken,** deploy a corrected design with a new image digest. The plan replaces the instances.
+
+## If something goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| The worker logs `health: the readiness command could not be run` | Incus cannot run the command, for example because the program is missing from the image. Such a result decides nothing, and the replica is not restarted for it. | Fix the command in Studio → Properties → **Application check**, or fix the image. |
+| The replica is restarted, then turns unhealthy again | The cause is still there. Apelora does not restart it again within five minutes. | Follow "What to do" above. |
+| A single-instance or stateful module is unhealthy and nothing restarts it | Apelora restarts only stateless replicas. | Find and fix the cause, then restart the module yourself if needed. |
+
+## Details
+
+| Setting | Default | What it does |
+|---|---|---|
+| `APELORA_HEALTH_FAIL_AFTER_SECS` | 20 | How long a check must fail before the replica counts as unhealthy |
+| `APELORA_HEALTH_RESTART_AFTER_SECS` | 60 | How long a stateless replica stays unhealthy before it is restarted |
+
+Fixed values: a replica counts as healthy again after its check has passed for 20 seconds. The same replica is not restarted again within five minutes. One replica per module is restarted per pass.
+
+The readiness command runs as an unprivileged user inside the instance. It counts as failing if it has not finished after its time limit (5 seconds by default, 1 to 15 seconds in Studio).
+
+| What | Where |
+|---|---|
+| The application's health | `GET /api/v1/applications/<name>/status` |
+| The audit action for a restart | `application.replica.restart-unhealthy` |
 
 ## Before you rely on it
 
-- How the supervisor acts on a failing readiness command has not yet been tried with a real failing application. Watch the first one closely.
+- The port check, the restart and the return to service have run on a test cluster, with one replica's port closed while it kept running.
+- How Apelora acts on a failing readiness command has not yet been tried with a real failing application. Watch the first one closely.
+
+## Further reading
+
+- [Application readiness](../design/application-readiness.md): the design of the application check.
+- [Alerts](alerts.md#a-replica-is-unhealthy): the alert raised for an unhealthy replica.

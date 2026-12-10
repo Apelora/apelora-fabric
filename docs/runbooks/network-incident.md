@@ -1,50 +1,81 @@
 # Network incidents (OVN)
 
-Use this page when OVN (Open Virtual Network), a member's OVN controller or the uplink fails.
+Use this page when the application networks misbehave: the OVN central database is down, one server's OVN controller or tunnel is down, or the uplink cannot be reached. It says what keeps working, what stops, and what to do.
 
-Apelora's application networks, access rules (ACLs), address sets and service addresses are OVN
-objects that Incus manages. Each member runs an OVN controller that keeps the flows it has installed.
+**OVN** (Open Virtual Network) is the software network that connects the modules. Apelora's application networks, access rules (ACLs), address sets and service addresses are OVN objects, and Incus manages them. OVN has a **central database** that holds this configuration, and an **OVN controller** on every member. Each controller keeps the network flows it has already installed, which is why running traffic often survives an outage.
+
+## Before you start
+
+- A root shell on the cluster members.
+- The Fabric Console, with access to **Operations**. To evacuate a member you need `cluster.evacuate` (the Fabric Administrator role).
 
 ## The OVN central database is down
 
-What happens:
+What you can expect while it is down:
 
-- **Running applications keep working:** requests to service addresses and connections between
-  modules keep succeeding, and names keep resolving (`<instance>.incus`), for the whole outage.
-- **Changes wait:** a deployment during the outage is accepted, but creating its instances stalls
-  (Incus waits on OVN for their network interfaces), and the network sync stays queued. Nothing
-  fails for good.
-- **Recovery is automatic:** once the database is back, the queued jobs finish within seconds, and
-  new replicas run and join their service.
+- **Running applications keep working.** Requests to service addresses and connections between modules keep succeeding for the whole outage. Names keep resolving (`<instance>.incus`).
+- **Changes wait.** A deployment is accepted, but creating its instances stalls: Incus waits on OVN for their network interfaces. The network sync stays queued. Nothing fails for good.
+- **Recovery is automatic.** Once the database is back, the queued jobs finish within seconds, and new replicas start and join their service.
 
 Steps:
 
-1. Restore the database: on the member(s) running it, `systemctl status ovn-central`, check disk
-   space and logs, start it again. On Debian, `ovn-central` does nothing by itself: check and
-   restart `ovn-ovsdb-server-nb` and `ovn-ovsdb-server-sb`.
-2. Watch Fabric Console → Operations: queued instance and network jobs finish by themselves.
-3. If a job ran out of attempts while OVN was down, deploy the application again (same design):
-   the plan only creates what is missing.
+1. **Check the database service.** On each member that runs the OVN central database:
 
-Prevention: in production, run the OVN central database clustered on three members, with TLS
-([install Incus, step 4](../guides/install-incus.md)).
+   ```sh
+   systemctl status ovn-central
+   ```
+
+   On Debian, `ovn-central` does nothing by itself. Check the two database services instead:
+
+   ```sh
+   systemctl status ovn-ovsdb-server-nb ovn-ovsdb-server-sb
+   ```
+
+2. **Check disk space and the logs** on that member, and fix what stopped the database.
+3. **Start the database again.** On Debian:
+
+   ```sh
+   systemctl restart ovn-ovsdb-server-nb ovn-ovsdb-server-sb
+   ```
+
+   Elsewhere, `systemctl restart ovn-central`.
+4. **Watch the queued jobs finish.** In the Fabric Console, open **Operations**. Queued instance and network jobs should finish by themselves within seconds.
+5. **If a job ran out of attempts while OVN was down,** deploy the application again with the same design. The plan creates only what is missing.
+
+To prevent this in production, run the OVN central database as a cluster on three members, with TLS. See the OVN networking section of [Install Incus](../guides/install-incus.md).
 
 ## One member's OVN controller or tunnel is down
 
-Its instances lose connectivity to the other members, while the member stays Online in Incus.
-The port checks of its service backends may still pass (they run on the same member), so
-requests to its replicas can fail.
+The member's instances lose their connections to the other members. The member itself stays Online in Incus. The port checks of its service backends may still pass, because they run on the same member, so requests sent to its replicas can fail.
 
-1. On the member, check `ovs-vsctl show` and `systemctl status ovn-host`.
-2. Until it is fixed, evacuate the member ([member maintenance](member-maintenance.md)) so its
-   replicas move.
+1. **Check Open vSwitch on the member.**
+
+   ```sh
+   ovs-vsctl show
+   ```
+
+2. **Check the OVN controller service on the member.**
+
+   ```sh
+   systemctl status ovn-host
+   ```
+
+3. **If you cannot fix it quickly, evacuate the member** so its replicas move to other members. See [Maintenance on a server](member-maintenance.md). Restore the member once its controller and tunnel work again.
 
 ## The uplink is unreachable
 
-Traffic between modules (inside OVN) continues. Internet access, publishing, and anything
-routed through the uplink stop. Restore the uplink network; no Apelora action is needed.
+The **uplink** is the network that connects the OVN networks to the outside.
+
+- Traffic between modules, inside OVN, continues.
+- Internet access, published applications, and anything else routed through the uplink stop.
+
+Restore the uplink network. Apelora needs no action.
 
 ## Before you rely on it
 
-- Only the central database outage has been tried. The controller, tunnel and uplink cases are
-  written from how OVN works.
+- Only the central database outage has been tried, on a test cluster with one central database. The controller, tunnel and uplink cases are written from how OVN works.
+
+## Further reading
+
+- [Install Incus](../guides/install-incus.md): setting up OVN with a clustered central database and TLS.
+- [Service discovery](../adr/0004-service-discovery.md)
