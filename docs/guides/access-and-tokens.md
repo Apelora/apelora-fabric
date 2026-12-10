@@ -1,0 +1,226 @@
+# Access, roles and tokens
+
+For administrators: give people and scripts the access they need and no more, set up approvals and multi-factor rules, and take access away. You need a signed-in account with access-management roles.
+
+Sign-in itself (the first token, identity providers, local accounts, directories) is in [signing in](signing-in.md). The full model, with every rule the server enforces, is in [identity and authorization](../architecture/IDENTITY-AND-AUTHORIZATION.md).
+
+## How access works
+
+- **Who.** A *principal* is anyone who can make a request: a person, a group of people, or an automation identity (a script or pipeline).
+- **What.** A *role* is a named set of permissions. Apelora has predefined roles, and you can define custom ones. The table of predefined roles is in [signing in, section 3](signing-in.md#3-roles).
+- **Where.** A *scope* is where a role applies: the whole platform, an organisation, a project, or one application. A role given at a scope also applies to everything inside it.
+- **Assignment.** Giving a principal a role at a scope is an *assignment*. It can carry conditions and an end date.
+- **Deny by default.** Anything not allowed by an assignment is refused. The screens hide what you may not do, and the server checks every request again.
+
+Applications belong to projects. Projects belong to organisations. Each project has environments, such as production and development, and each environment deploys into its own Incus project.
+
+Some permissions can only be given across the whole platform. Those are the infrastructure permissions (servers, networks, storage, hardware) and the security permissions (people, sign-in, policies). A project role can therefore never reach the cluster or the platform's security settings.
+
+## Set up organisations, projects and environments
+
+Do this once for each team. You need permission to create organisations and projects.
+
+1. Open **Identity & Access → Organizations** and choose **Create organization**. Give it a **Name**. The organisation appears in the list.
+2. Choose **Create project…** on the organisation, and name the project. The project appears under the organisation.
+3. Choose **Create environment…** on the project. Pick its **Kind**: *Production*, *Staging*, *Development* or *Other*. Access policies refer to the kind, for example "production needs multi-factor sign-in".
+4. Read the message. *Environment … created, with the restricted Incus project …* means it is ready to deploy into. *Its Incus project … is not prepared yet* means Apelora could not create the Incus project. **Identity & Access → Tenancy & quotas** shows why and can prepare it.
+
+A platform administrator can map an environment to an Incus project that already exists (**Existing Incus project**). Apelora uses an existing project only if it is restricted.
+
+## Give a person a role
+
+1. Open **Identity & Access → Users**. Everyone who has signed in at least once is listed. A person who signs in through a provider or directory for the first time has no role.
+2. Choose **Assign role…** on the person's row. The **Assign a role** dialog opens with the person filled in.
+3. Under **Where**, choose the scope: the whole platform, one organisation, one project or one application.
+4. Choose the **Role**. Predefined and custom roles are listed separately.
+5. Optionally, add **Conditions**: *Only when the person signed in with multi-factor authentication*, or *Only in environments of kind* production, staging and so on. Add **Expires** for temporary access, and a **Reason**.
+6. Read the preview. It lists the permissions this adds, and the permissions the role holds that do nothing at this scope.
+7. Choose **Save assignment**. The person has the role from their next request.
+
+You can also start from **Identity & Access → Project memberships**, which lists who holds which role in a scope, including roles inherited from above. Choose **Assign a role…** there.
+
+You can only give what you hold yourself, at a scope as wide as yours or narrower. The preview says so before you save: *You cannot save this assignment*.
+
+## Give a group a role
+
+A group gets a role once, and everyone in it holds the role.
+
+1. Open **Identity & Access → Groups** and choose **Create group**. Give it a **Name**. Under **Belongs to**, choose an organisation, or *Platform (no organization)*. An organisation's group can only be given roles inside that organisation.
+2. Choose where its members come from (**Members come from**):
+   - *This group (people added here)*: you add people by hand.
+   - An identity provider or a directory: also enter the **Group name in the provider's tokens**, or for a directory the **Group's full DN**. Members then come from that source and cannot be changed here. Only people who sign in through that source count. Only platform administrators can link a group to a source.
+3. Choose **Assign role…** on the group, and assign as for a person.
+
+Adding someone to a group gives them the group's roles. So you may add a person only if you could give them each of those roles yourself. The same applies when removing someone.
+
+## Define a custom role
+
+1. Open **Identity & Access → Roles & permissions** and choose **Create custom role**.
+2. Give it a **Name** and tick the **Permissions to include**. You can only tick permissions you hold yourself.
+3. Read *This role could be assigned at:*. Infrastructure and security permissions limit the role to the whole platform.
+4. Choose **Create role**. The role appears under **Custom roles** and can be assigned like any other.
+
+A role that any assignment still uses cannot be deleted. Revoke or change those assignments first.
+
+The **Permission catalogue** on the same page lists every permission, what it allows, the narrowest scope it can be given at, and whether it needs approval.
+
+## Give a script access
+
+Choose the kind of token by who the script acts for.
+
+| The script… | Use | Where |
+|---|---|---|
+| runs on its own, for example a deployment pipeline | An automation identity's token | **Identity & Access → Service identities** |
+| runs for one person, with that person's access | A personal token | The user menu → **Your tokens** |
+| needs one of the four platform-wide roles, before people sign in | A legacy API token | **Administration → API tokens**, or the command line ([signing in](signing-in.md#2-the-first-api-token)) |
+
+Every token is shown once, when it is made. Copy it into your secret store at once. Apelora keeps only a hash of it.
+
+### An automation identity
+
+1. Open **Identity & Access → Service identities** and choose **Create identity**.
+2. Enter a **Name**. Keep **Kind** at *Automation*.
+3. Set **Token expires after (days, 1–365)**. It is 90 unless you change it.
+4. Choose **Create identity**. The token is shown once. Copy it.
+5. Give the identity roles, as for a person: **Assign a role…** on **Project memberships**, choosing *An automation identity*. Give it the narrowest roles at the narrowest scope. For a pipeline that deploys one project, that is usually Application Designer and Application Operator on that project.
+
+An automation identity can never hold people-management or security permissions, and it can never open a terminal. **Disable…** stops it at once. **Enable…** lets it work again.
+
+The other kinds (*Workload*, *Network*, *Storage*, *Provisioning*) record the credentials Apelora itself uses to call other systems. They hold only the *name* of a credential in your secret store, never the secret.
+
+A worked example with the API is in [automating with the API](api.md#a-least-privilege-identity-for-ci).
+
+### A personal token
+
+1. Open the user menu (your name) and choose **Your tokens**.
+2. Choose **Create token**. Say what will use it, so you recognise it later, and choose how long it lasts: 7, 30, 90 or 365 days.
+3. Copy the token. It is shown once.
+
+A personal token acts as you, with your access at the moment it is used. It cannot open terminals, create tokens or approve requests. It stops working when your account is disabled.
+
+To replace a token without breaking a running script, choose **Replace…**. The new token keeps the name and lifetime. Choose how long the old one keeps working: stop it now, or keep it for 10 minutes, 1 hour or 1 day.
+
+You must be signed in to create or replace a personal token. A personal token cannot make another.
+
+### A legacy API token
+
+Use these to begin with, and for tools that need a platform-wide role. **Administration → API tokens → Create token** asks for a **Name**, a **Role** and **Expires after (days)** (1 to 365).
+
+- A token never carries more than its creator holds.
+- A `fabric-admin` token needs another person's approval first. A token cannot present one, so only a signed-in person (with an approval) or the server's command line can make it.
+- Legacy tokens are not subject to approvals or multi-factor rules. Once people sign in through a provider, turn them off: **Identity & Access → Sign-in → API tokens** ([signing in, section 8](signing-in.md#8-turning-api-tokens-off)).
+
+## Approvals: a second person for risky actions
+
+Some actions run only after a different person approves them. These always need approval:
+
+- deleting or powering a physical machine;
+- evacuating a server when it is not safe;
+- confirming that a failed server is powered off;
+- changing sensitive cluster settings;
+- creating a `fabric-admin` token;
+- opening a terminal or remote desktop in a production environment.
+
+An access policy can add more actions (see below).
+
+### Ask for an approval
+
+1. Open **Identity & Access → Access policies → Approvals** and choose **Request approval**. Many dialogs, such as **Terminal…**, start the request for you.
+2. Choose the **Action** and enter the **Target**, for example `evacuate:node-3`. Give a **Reason**.
+3. Choose **Request approval**. The request is listed as *Pending*. You must be allowed to do the action yourself.
+
+### Approve or reject
+
+1. Open **Identity & Access → Access policies → Approvals**. Pending requests from other people are listed for those who may approve.
+2. Read who asked, for what and why. Choose **Approve** or **Reject**.
+
+Only a signed-in person can approve. Nobody can approve their own request.
+
+### Use the approval
+
+After approval, the requester has 30 minutes to use it, once, for exactly that action and target. The dialogs that started the request pick it up by themselves. From a script, send the header the Approvals page shows: `Apelora-Approval: <approval id>`.
+
+A request that nobody decides ends after 24 hours. **Cancel request** withdraws your own.
+
+## Access policies: multi-factor sign-in and extra approvals
+
+1. Open **Identity & Access → Access policies** and choose **Create policy**.
+2. Choose the **Kind**:
+   - *Multi-factor sign-in*: tick the environment kinds, and optionally **Infrastructure actions (cluster, networks, storage, hardware)**, under **Require multi-factor sign-in for**.
+   - *Approval*: tick the **Actions that need approval**.
+3. Give it a **Name** and keep **Enabled** ticked. Saving with the same name updates the policy.
+
+A person who signed in without multi-factor authentication is then refused those actions. The refusal says multi-factor sign-in is required.
+
+## Emergency access
+
+For an incident, a person can get a platform role for a short time.
+
+1. Open **Identity & Access → Users** and choose **Emergency access…**.
+2. Find the person, choose the **Platform role**, and set **Lasts (minutes, 5–240)**.
+3. Write the **Reason** (at least 10 characters), and tick *I understand this is recorded in the audit history and ends automatically*.
+4. Choose **Grant emergency access**. The grant appears as *Emergency* in the assignments and ends by itself.
+
+Nobody can grant emergency access to themselves. Every request made under it is audited.
+
+## Take access away
+
+| To… | Do this | Takes effect |
+|---|---|---|
+| Remove one role | **Project memberships → Revoke…** | On their next request |
+| Remove a person from a group | **Groups → Members → Remove…** | On their next request |
+| Stop a person entirely | **Users → Disable…** | At once. Their tokens stop and they are signed out |
+| Stop a script | **Service identities → Disable…**, or **Revoke** the token | At once |
+| End one person's token | **Identity & Access → Sign-ins & tokens → Revoke** | At once |
+| Stop a local account's password | **Users → Reset password…** | At once. You get a new setup link, valid for 24 hours |
+
+Revoking a role needs the power to give it. The last enabled platform super admin cannot be disabled, revoked or removed from their group.
+
+After a suspected leak, follow [revoke someone's access](../runbooks/access-revocation.md). It also shows how to check what they did since.
+
+## Quotas
+
+Quotas limit how much an organisation, project or environment may use: instances, CPUs, memory and disk.
+
+1. Open **Identity & Access → Tenancy & quotas**.
+2. Choose **Set quota…** on the organisation, project or environment, and enter the limits. Leave a limit empty for no limit.
+3. Choose **Save quota**. The message says which environments' Incus projects received the limit.
+
+A deployment that would go over a quota is refused when it is planned, before anything changes. Apelora also sets the tightest limit on each environment's Incus project, so Incus enforces it too.
+
+## Details
+
+| What | Value |
+|---|---|
+| Token lifetime | 1 to 365 days. Automation and API tokens default to 90 |
+| Personal token rotation overlap | Now, 10 minutes, 1 hour or 1 day |
+| A pending approval request | Ends after 24 hours |
+| An approved request | Valid 30 minutes, used once |
+| Waiting requests per person | At most 20 |
+| Emergency access | 5 to 240 minutes |
+| Turning legacy tokens off | **Identity & Access → Sign-in**, or `APELORA_LEGACY_TOKENS=disabled` |
+
+The API for all of this is under `/api/v1/identity/…` and `/api/v1/approvals`. Each operation is in the API reference.
+
+## If it goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| *You cannot save this assignment* in the preview | The role holds something you do not, or the scope is wider than yours | Ask someone who holds it at that scope |
+| `403 membership_refused` | Adding or removing the person would give or take roles you could not give | Ask someone who holds the group's roles |
+| `403 revocation_refused` | Only someone who could give the role at that scope may revoke it | Ask an administrator of that scope |
+| `409 last_super_admin` | The change would leave no enabled platform super admin | Make someone else a super admin first |
+| `403 token_exceeds_caller` | The token's role holds more than you do | Choose a smaller role |
+| `409 approval_required` | The action needs another person's approval | Request approval, then retry with it |
+| `409 approval_invalid` | The approval was used, expired, or is for another action or target | Request a new one |
+| `403 approval_needs_a_person` | Approvals were decided with a token | Sign in as a person to approve |
+| `429 too_many_open_requests` | You have 20 requests waiting | Cancel some, or wait for them to be decided |
+| `403 mfa_required` | A policy needs multi-factor sign-in for this | Sign out, and sign in again with multi-factor |
+| `403 people_only` | Only a person may do this, not a token | Sign in, or use a personal token where allowed |
+| `409 quota_exceeded` when planning a deployment | The deployment would exceed a quota | Raise the quota, or make the design smaller |
+
+## Before you rely on it
+
+- These rules have been tested against a real PostgreSQL with a simulated cluster. Giving a local account a role and deploying with it has been tried on a test cluster.
+- Sign-in through a live production identity provider has not been tested.
+- Incus projects for environments, and quotas mirrored onto them, have been tried on a test cluster.
