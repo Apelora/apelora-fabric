@@ -393,6 +393,17 @@ fn only_this_computer_link_local_unspecified_and_multicast_are_refused() {
         "ff02::1",
         "::ffff:127.0.0.1",
         "::ffff:169.254.169.254",
+        // IPv6 forms that carry an IPv4 address count as that address: NAT64 (64:ff9b::/96),
+        // 6to4 (2002::/16) and IPv4-compatible (::a.b.c.d).
+        "64:ff9b::7f00:1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::e000:1",
+        "2002:7f00:1::",
+        "2002:a9fe:a9fe::1",
+        "2002:0:1::5",
+        "::7f00:1",
+        "::a9fe:a9fe",
+        "::ffff:ffff",
     ] {
         assert!(forbidden_address(ip(bad)), "{bad}");
     }
@@ -406,6 +417,11 @@ fn only_this_computer_link_local_unspecified_and_multicast_are_refused() {
         "fec0::1",
         "2001:db8::1",
         "::ffff:10.0.0.5",
+        "64:ff9b::a00:5",
+        "64:ff9b::cb00:7109",
+        "2002:cb00:7109::1",
+        "2002:c0a8:114::",
+        "::a00:5",
     ] {
         assert!(!forbidden_address(ip(good)), "{good}");
     }
