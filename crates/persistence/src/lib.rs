@@ -383,11 +383,15 @@ pub async fn deployment_enforced(pool: &PgPool, application: &str, project: &str
     .await?)
 }
 
+/// The deployments on the home sector. Every home-sector loop (supervisor, recovery, network
+/// resync, evacuation checks) reads this, so none of them acts on an application that lives in
+/// another sector (ADR 0018).
 pub async fn list_deployments(pool: &PgPool) -> Result<Vec<DeploymentRecord>> {
     Ok(sqlx::query_as::<_, DeploymentRecord>(
         "SELECT d.application_id, a.name AS application, d.project, d.revision, d.desired, d.connections, d.uplink,
                 d.service_range, d.published
          FROM application_deployments d JOIN applications a ON a.id = d.application_id
+         WHERE a.sector IS NULL
          ORDER BY a.name, d.project",
     )
     .fetch_all(pool)
@@ -625,6 +629,9 @@ pub struct ClaimedJob {
     /// Someone asked to cancel the job (as of the claim). Handlers stop at their next safe
     /// point; long handlers ask again with [`jobs::cancel_requested`].
     pub cancel_requested: bool,
+    /// The registered sector the job works in, copied from its application when it was queued
+    /// (ADR 0018); `None` for the home sector.
+    pub sector: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -724,8 +731,8 @@ pub async fn enqueue_job_from(
 ) -> Result<Enqueued> {
     let id = Uuid::new_v4();
     let inserted = sqlx::query(
-        "INSERT INTO jobs (id, kind, application_id, payload, idempotency_key, request_id, queued_by, retry_of)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        "INSERT INTO jobs (id, kind, application_id, payload, idempotency_key, request_id, queued_by, retry_of, sector)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT sector FROM applications WHERE id = $3))
          ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
     )
     .bind(id)
@@ -766,7 +773,7 @@ pub async fn claim_job(pool: &PgPool, worker: &str, lease_secs: i64) -> Result<O
                  LIMIT 1
              )
              RETURNING id, kind, application_id, payload, attempts, max_attempts, generation, external_operation,
-                       request_id, cancel_requested_at IS NOT NULL AS cancel_requested
+                       request_id, cancel_requested_at IS NOT NULL AS cancel_requested, sector
          ),
          lost AS (
              UPDATE job_attempts a SET outcome = 'lost', ended_at = now()
@@ -960,13 +967,15 @@ pub struct JobView {
     pub retried_by: Option<Uuid>,
     pub cancel_requested_at: Option<time::OffsetDateTime>,
     pub cancel_requested_by: Option<String>,
+    /// The registered sector the job works in; `None` for the home sector (ADR 0018).
+    pub sector: Option<String>,
 }
 
 /// The columns of [`JobView`], for `FROM jobs j`.
 pub(crate) const JOB_COLS: &str = "j.id, j.kind, j.application_id, j.status, j.attempts, j.max_attempts, j.last_error,
     j.external_operation, j.request_id, j.incus_operations, j.payload, j.created_at, j.updated_at, j.queued_by,
     j.retry_of, (SELECT r.id FROM jobs r WHERE r.retry_of = j.id) AS retried_by, j.cancel_requested_at,
-    j.cancel_requested_by";
+    j.cancel_requested_by, j.sector";
 
 pub async fn get_job(pool: &PgPool, id: Uuid) -> Result<JobView> {
     sqlx::query_as::<_, JobView>(&format!("SELECT {JOB_COLS} FROM jobs j WHERE j.id = $1"))

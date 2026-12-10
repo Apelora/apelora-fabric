@@ -1387,7 +1387,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `sector_not_configured`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1762,7 +1762,7 @@
             }
           },
           "400": {
-            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `sector_unsupported`, `unknown_sector`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1782,7 +1782,7 @@
             }
           },
           "403": {
-            "description": "The caller may not do this. `error.code`: `forbidden`, `mfa_required`, `project_not_allowed`.",
+            "description": "The caller may not do this. `error.code`: `forbidden`, `mfa_required`, `project_not_allowed`, `sector_not_admitted`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1802,7 +1802,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `confirmation_required`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `service_range_exhausted`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `confirmation_required`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1830,7 +1830,7 @@
             }
           },
           "502": {
-            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer.",
+            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `incus_unreachable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1840,7 +1840,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `incus_project_not_ready`, `quota_unverifiable`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `incus_project_not_ready`, `quota_unverifiable`, `sector_not_configured`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2370,7 +2370,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `not_deployed`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `not_deployed`, `sector_operation_unsupported`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2610,7 +2610,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `action_not_available`, `already_running`, `already_stopped`, `confirmation_required`, `member_unreachable`, `migration_blocked`, `not_deployed`, `nothing_deployed`, `nothing_to_do`, `operation_in_progress`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `action_not_available`, `already_running`, `already_stopped`, `confirmation_required`, `member_unreachable`, `migration_blocked`, `not_deployed`, `nothing_deployed`, `nothing_to_do`, `operation_in_progress`, `sector_operation_unsupported`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2648,7 +2648,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `sector_not_configured`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2810,7 +2810,7 @@
             }
           },
           "400": {
-            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `sector_unsupported`, `unknown_sector`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2830,7 +2830,7 @@
             }
           },
           "403": {
-            "description": "The caller may not do this. `error.code`: `forbidden`, `mfa_required`, `project_not_allowed`.",
+            "description": "The caller may not do this. `error.code`: `forbidden`, `mfa_required`, `project_not_allowed`, `sector_not_admitted`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2840,7 +2840,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `project_mismatch`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `project_mismatch`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2868,7 +2868,7 @@
             }
           },
           "502": {
-            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer.",
+            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `incus_unreachable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2878,7 +2878,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `quota_unverifiable`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `quota_unverifiable`, `sector_not_configured`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2993,6 +2993,115 @@
         }
       }
     },
+    "/api/v1/applications/{name}/sectors": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "The sectors this application can be deployed into, for people who may design or deploy it.\nNeeds `application.design` or `application.deploy` on the application, or on the\nenvironment that owns the project for a new one.",
+        "operationId": "application_sectors",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "The Incus project of the application's environment.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectorChoices"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `project_mismatch`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `invalid_place`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/applications/{name}/status": {
       "get": {
         "tags": [
@@ -3094,6 +3203,16 @@
           },
           "502": {
             "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `sector_not_configured`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17373,7 +17492,7 @@
         "tags": [
           "cluster"
         ],
-        "summary": "Forgets a registered sector. Nothing changes in its Incus. Needs `cluster.manage`.",
+        "summary": "Forgets a registered sector. Nothing changes in its Incus. Refused while an application lives\nin it. Needs `cluster.manage`.",
         "operationId": "remove_sector",
         "parameters": [
           {
@@ -17439,6 +17558,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `sector_in_use`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests from this address or caller; retry after `Retry-After` seconds.",
             "headers": {
@@ -17449,6 +17578,124 @@
                 "description": "Seconds to wait before trying again."
               }
             },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `no_database`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "cluster"
+        ],
+        "summary": "Sets the Incus projects (environments) a registered sector admits: who may deploy there\nbesides holding `application.deploy` on the application. Nothing changes in its\nIncus. Needs `cluster.manage`.",
+        "operationId": "change_sector",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Sector name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SectorChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectorInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `invalid_sector`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `invalid_place`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19830,6 +20077,13 @@
             "$ref": "#/components/schemas/ProjectRef",
             "description": "The Apelora project that owns the application."
           },
+          "sector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registered sector it lives in; absent for the home sector."
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time",
@@ -19879,6 +20133,13 @@
               "$ref": "#/components/schemas/ModuleStatus"
             },
             "description": "One entry per instance, by module."
+          },
+          "sector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registered sector the application lives in; absent for the home sector."
           },
           "services": {
             "type": "array",
@@ -21679,6 +21940,13 @@
             "type": "boolean",
             "description": "Also delete the application's instances that are no longer in the design."
           },
+          "sector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sector to deploy into: a registered sector that admits the project, or the\nhome sector, by name. Absent: the application's own sector, or the home sector for one\nthat was never deployed. An application stays in the sector of its first deployment."
+          },
           "version": {
             "type": [
               "integer",
@@ -21695,6 +21963,7 @@
         "required": [
           "application",
           "revision",
+          "sector",
           "plan",
           "jobs"
         ],
@@ -21734,6 +22003,10 @@
             "type": "integer",
             "format": "int32",
             "description": "The revision the deployment saved, or the published version it deployed."
+          },
+          "sector": {
+            "type": "string",
+            "description": "The sector it was deployed into, by name (the home sector's too)."
           }
         }
       },
@@ -25222,6 +25495,13 @@
             "format": "uuid",
             "description": "The failed job this one retries."
           },
+          "sector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registered sector the job works in, fixed when it was queued; absent for the home\nsector."
+          },
           "status": {
             "type": "string",
             "description": "`pending`, `running`, `succeeded`, `failed` or `cancelled`."
@@ -28365,6 +28645,13 @@
               "$ref": "#/components/schemas/Published"
             },
             "description": "Ports reachable from outside the application (needs connections to be enforced)."
+          },
+          "sector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sector to deploy into: a registered sector that admits the project, or the\nhome sector, by name. Absent: the application's own sector, or the home sector for one\nthat was never deployed. An application stays in the sector of its first deployment."
           }
         }
       },
@@ -30195,6 +30482,68 @@
         ],
         "description": "Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below\nit: the platform covers every organisation, an organisation its projects, a project its\napplications."
       },
+      "SectorChange": {
+        "type": "object",
+        "description": "The projects a sector admits, replacing the earlier list.",
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Incus project names; an empty list admits none."
+          }
+        }
+      },
+      "SectorChoice": {
+        "type": "object",
+        "description": "One sector an application can be deployed into.",
+        "required": [
+          "name",
+          "site",
+          "home"
+        ],
+        "properties": {
+          "home": {
+            "type": "boolean",
+            "description": "The sector the control plane runs against."
+          },
+          "name": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          }
+        }
+      },
+      "SectorChoices": {
+        "type": "object",
+        "required": [
+          "current",
+          "fixed",
+          "items"
+        ],
+        "properties": {
+          "current": {
+            "type": "string",
+            "description": "Where a deployment goes when it names no sector: the application's own sector, or the\nhome sector for one never deployed."
+          },
+          "fixed": {
+            "type": "boolean",
+            "description": "The application has been deployed: its sector is fixed (moving is not built yet)."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectorChoice"
+            },
+            "description": "The home sector first, then the registered sectors that admit the project, by site and\nname; only the application's own sector once it is fixed. Not probed: a sector that does\nnot answer is refused when the plan is made."
+          }
+        }
+      },
       "SectorInfo": {
         "type": "object",
         "description": "One sector as the Servers area shows it.",
@@ -30203,7 +30552,8 @@
           "site",
           "home",
           "state",
-          "credentialVars"
+          "credentialVars",
+          "projects"
         ],
         "properties": {
           "addedAt": {
@@ -30255,6 +30605,13 @@
           "name": {
             "type": "string"
           },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectorProject"
+            },
+            "description": "For a registered sector: the Incus projects (environments) that may deploy into it, each\nchecked now through the sector's identity. Empty for the home sector, whose projects are\n`APELORA_DEPLOY_PROJECTS` and the environments'."
+          },
           "site": {
             "type": "string"
           },
@@ -30293,10 +30650,34 @@
           },
           "note": {
             "type": "string",
-            "description": "Applications deploy only to the home sector in this version."
+            "description": "What deploying into sectors covers in this version."
           },
           "source": {
             "$ref": "#/components/schemas/Source"
+          }
+        }
+      },
+      "SectorProject": {
+        "type": "object",
+        "description": "One project a sector admits, and whether deploying into it would work now.",
+        "required": [
+          "name",
+          "ready"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is missing, in a sentence, when not ready."
+          },
+          "name": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "The sector answered, and its identity sees the project as a restricted project."
           }
         }
       },

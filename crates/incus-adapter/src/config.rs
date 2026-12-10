@@ -73,16 +73,19 @@ pub fn admin_provider_from_env(
 }
 
 /// A registered sector's Incus API (ADR 0008), with the identity whose files the
-/// `APELORA_SECTOR_<credentials>_*` variables name. With the mock provider every sector is a mock
-/// of its own, so a development control plane can show sectors without any cluster.
+/// `APELORA_SECTOR_<credentials>_*` variables name (and the optional `_TLS_SERVER_NAME`). With the
+/// mock provider every sector is a mock cluster of its own, kept by the home mock
+/// ([`MockIncus::sector`]), so a development control plane and its embedded worker see what was
+/// deployed there (ADR 0018).
 pub fn sector_provider(
     get: impl Fn(&str) -> Option<String>,
+    name: &str,
     url: &str,
     credentials: &str,
     deploy: &Provider,
 ) -> Result<Provider, String> {
-    if matches!(deploy, Provider::Mock(_)) {
-        return Ok(Provider::Mock(MockIncus::default()));
+    if let Provider::Mock(home) = deploy {
+        return Ok(Provider::Mock(home.sector(name)));
     }
     let [cert, key, server] = apelora_domain::sites::credential_vars(credentials);
     let read = |k: &str| -> Result<Vec<u8>, String> {
@@ -96,7 +99,8 @@ pub fn sector_provider(
         client_cert_pem: read(&cert)?,
         client_key_pem: read(&key)?,
         server_cert_pem: read(&server)?,
-        tls_server_name: None,
+        tls_server_name: get(&apelora_domain::sites::tls_name_var(credentials))
+            .filter(|n| !n.trim().is_empty()),
     };
     IncusClient::mtls(&cfg)
         .map(Provider::Incus)
@@ -185,11 +189,11 @@ mod tests {
     fn a_sector_needs_its_own_identity_files_unless_everything_is_mocked() {
         let mock = Provider::Mock(MockIncus::default());
         assert!(matches!(
-            sector_provider(|_| None, "https://b.example:8443", "SITE_B", &mock),
+            sector_provider(|_| None, "b", "https://b.example:8443", "SITE_B", &mock),
             Ok(Provider::Mock(_))
         ));
         let real = Provider::Incus(crate::IncusClient::plain_for_tests("http://127.0.0.1:1"));
-        let err = sector_provider(|_| None, "https://b.example:8443", "SITE_B", &real)
+        let err = sector_provider(|_| None, "b", "https://b.example:8443", "SITE_B", &real)
             .expect_err("no files");
         assert!(
             err.contains("APELORA_SECTOR_SITE_B_CLIENT_CERT is not set"),
@@ -200,11 +204,57 @@ mod tests {
                 k.starts_with("APELORA_SECTOR_SITE_B_")
                     .then(|| "/nonexistent/x.pem".to_owned())
             },
+            "b",
             "https://b.example:8443",
             "SITE_B",
             &real,
         )
         .expect_err("unreadable");
         assert!(err.contains("cannot read /nonexistent/x.pem"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn each_mocked_sector_is_one_cluster_of_its_own_shared_by_every_clone() {
+        let home = MockIncus::default();
+        let b = |m: &MockIncus| {
+            sector_provider(
+                |_| None,
+                "b",
+                "https://b.invalid:8443",
+                "B",
+                &Provider::Mock(m.clone()),
+            )
+            .expect("mock sector")
+        };
+        let first = b(&home);
+        assert!(first.instances().await.expect("list").is_empty());
+        let names: Vec<String> = first
+            .cluster_members()
+            .await
+            .expect("members")
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(names, ["b-member-01", "b-member-02", "b-member-03"]);
+        let seeded = home.instances.lock().expect("lock")[0].clone();
+        let Provider::Mock(m) = &first else {
+            panic!("a mock sector")
+        };
+        m.instances.lock().expect("lock").push(seeded);
+        // A clone of the home mock (another component of the same process) sees the same sector.
+        assert_eq!(b(&home.clone()).instances().await.expect("list").len(), 1);
+        let other = sector_provider(
+            |_| None,
+            "c",
+            "https://c.invalid:8443",
+            "C",
+            &Provider::Mock(home.clone()),
+        )
+        .expect("mock sector");
+        assert!(other.instances().await.expect("list").is_empty());
+        assert_eq!(
+            Provider::Mock(home).instances().await.expect("home").len(),
+            4
+        );
     }
 }

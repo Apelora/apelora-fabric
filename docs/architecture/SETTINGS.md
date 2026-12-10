@@ -1136,21 +1136,21 @@ The name of this installation's own cluster, the home sector. No registered sect
 
 ### `APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT`
 
-The client certificate for a registered sector. `<CREDENTIALS>` is the name given as `credentials` when the sector was registered. Read each time the sector is checked, never stored. The Console never shows its value.
+The client certificate for a registered sector, restricted to the projects it admits. `<CREDENTIALS>` is the name given as `credentials` when the sector was registered. Read each time the sector is checked or a job runs there, never stored (ADR 0018). The Console never shows its value.
 
-- **Read by:** control plane
+- **Read by:** control plane and worker
 - **Required:** For each registered sector
 - **Default:** None
 - **Allowed values:** Path of a PEM certificate. `<CREDENTIALS>` is 1 to 40 capital letters, digits and `_`.
 - **Example:** `APELORA_SECTOR_DC2_CLIENT_CERT=/etc/apelora/dc2.crt`
 - **If it is wrong:** Not set or unreadable: the sector shows `not-configured` and says why. Refused by the sector: it shows `unreachable`. The control plane never refuses to start for it.
-- **Related:** `APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY`, `APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT`
+- **Related:** `APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY`, `APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT`, `APELORA_SECTOR_<CREDENTIALS>_TLS_SERVER_NAME`
 
 ### `APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY`
 
 The private key of that client certificate. The Console never shows its value.
 
-- **Read by:** control plane
+- **Read by:** control plane and worker
 - **Required:** For each registered sector
 - **Default:** None
 - **Allowed values:** Path of a PEM private key.
@@ -1162,13 +1162,25 @@ The private key of that client certificate. The Console never shows its value.
 
 The registered sector's Incus certificate, pinned like `APELORA_INCUS_SERVER_CERT`. The Console never shows its value.
 
-- **Read by:** control plane
+- **Read by:** control plane and worker
 - **Required:** For each registered sector
 - **Default:** None
 - **Allowed values:** Path of a PEM certificate.
 - **Example:** `APELORA_SECTOR_DC2_SERVER_CERT=/etc/apelora/dc2-cluster.crt`
 - **If it is wrong:** Not set or unreadable: the sector shows `not-configured`. Not the sector's certificate: it shows `unreachable`.
 - **Related:** `APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT`
+
+### `APELORA_SECTOR_<CREDENTIALS>_TLS_SERVER_NAME`
+
+The name the registered sector's certificate is checked against, when the certificate does not cover the address in its URL, like `APELORA_INCUS_TLS_SERVER_NAME`.
+
+- **Read by:** control plane and worker
+- **Required:** When the sector's certificate names a host name but its URL is an address
+- **Default:** None
+- **Allowed values:** A host name the certificate covers.
+- **Example:** `APELORA_SECTOR_DC2_TLS_SERVER_NAME=incus-dc2`
+- **If it is wrong:** Not set or not in the certificate: the sector shows `unreachable` with a certificate error.
+- **Related:** `APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT`
 
 ## Development only
 

@@ -387,7 +387,28 @@ impl Provider {
 
     pub async fn projects(&self) -> Result<Vec<Project>, AdapterError> {
         match self {
-            Provider::Mock(m) => Ok(m.projects.clone()),
+            // Like Incus for the restricted deploy identity: also the projects made since (by
+            // Apelora or a sector's administrator) that are on that identity's project list.
+            Provider::Mock(m) => {
+                let mut out = m.projects.clone();
+                let t = m.tenancy();
+                let allowed = t
+                    .trust
+                    .get(tenancy::MOCK_DEPLOY_FINGERPRINT)
+                    .map(|e| e.projects.clone())
+                    .unwrap_or_default();
+                for (name, p) in &t.projects {
+                    if allowed.contains(name) && !out.iter().any(|x| &x.name == name) {
+                        out.push(Project {
+                            name: name.clone(),
+                            description: p.description.clone(),
+                            restricted: p.config.get("restricted").map(String::as_str)
+                                == Some("true"),
+                        });
+                    }
+                }
+                Ok(out)
+            }
             Provider::Incus(c) => c.projects().await,
         }
     }
@@ -2389,6 +2410,9 @@ pub struct MockIncus {
     pub probe_results: Arc<Mutex<std::collections::BTreeMap<String, ProbeBehaviour>>>,
     /// Every readiness command run on the mock: (instance, command), oldest first.
     pub probes_run: Arc<Mutex<Vec<ProbeCall>>>,
+    /// The registered sectors' own mock clusters (ADR 0018), by sector name, made on first use
+    /// and shared by every clone, so a control plane and a worker in one process see the same.
+    pub sectors: Arc<Mutex<std::collections::BTreeMap<String, MockIncus>>>,
     next_op: Arc<Mutex<u64>>,
 }
 
@@ -2582,6 +2606,35 @@ fn mock_log_name(i: &MockInstance) -> &'static str {
 }
 
 impl MockIncus {
+    /// The mock cluster of the registered sector `name`: made on first use with three members
+    /// named after the sector (`<name>-member-01` …) and no instances, then the same one for every
+    /// later call on this mock or any clone of it.
+    pub fn sector(&self, name: &str) -> MockIncus {
+        self.sectors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(name.to_owned())
+            .or_insert_with(|| {
+                let m = MockIncus::default();
+                for (n, member) in m
+                    .members
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter_mut()
+                    .enumerate()
+                {
+                    member.name = format!("{name}-member-0{}", n + 1);
+                    member.url = format!("https://{}.invalid:8443", member.name);
+                }
+                m.instances
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clear();
+                m
+            })
+            .clone()
+    }
+
     /// The detail page's view of a mock instance: fixture limits and use, labelled as mock by
     /// the API's source.
     fn view(&self, i: &MockInstance) -> InstanceView {
@@ -3127,6 +3180,7 @@ impl Default for MockIncus {
             lock_refusals: Arc::default(),
             probe_results: Arc::default(),
             probes_run: Arc::default(),
+            sectors: Arc::default(),
             join_tokens: Arc::new(Mutex::new(Vec::new())),
             network: Arc::default(),
             storage: Arc::default(),

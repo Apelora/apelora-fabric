@@ -119,6 +119,8 @@ pub struct ApplicationRow {
     pub draft_errors: Option<i32>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub draft_updated_at: Option<OffsetDateTime>,
+    /// The registered sector it lives in; `None` for the home sector (ADR 0018).
+    pub sector: Option<String>,
 }
 
 const ROW_SELECT: &str = "SELECT a.id, a.name, a.description, a.icon, a.project_id, p.slug AS project_slug, p.name AS project_name, p.organization_id, o.slug AS organization_slug,
@@ -127,7 +129,8 @@ const ROW_SELECT: &str = "SELECT a.id, a.name, a.description, a.icon, a.project_
         (SELECT max(revision) FROM application_revisions r WHERE r.application_id = a.id) AS latest_revision,
         (SELECT max(revision) FROM application_revisions r WHERE r.application_id = a.id AND r.published) AS published_revision,
         (SELECT draft_version FROM application_revisions r WHERE r.application_id = a.id AND r.published ORDER BY revision DESC LIMIT 1) AS published_from_draft,
-        d.version AS draft_version, jsonb_array_length(d.validation_errors)::int AS draft_errors, d.updated_at AS draft_updated_at
+        d.version AS draft_version, jsonb_array_length(d.validation_errors)::int AS draft_errors, d.updated_at AS draft_updated_at,
+        a.sector
      FROM applications a JOIN projects p ON p.id = a.project_id JOIN organizations o ON o.id = p.organization_id
      LEFT JOIN environments e ON e.id = a.environment_id LEFT JOIN application_drafts d ON d.application_id = a.id";
 
@@ -562,7 +565,9 @@ pub fn env_kind(s: &Option<String>) -> Option<EnvKind> {
 /// as the Applications page (`apelora_domain::lifecycle::derive_status` over the recorded
 /// desired state, the instances Incus reports, the supervisor's health verdicts and the latest
 /// operation). `instances` is `None` when Incus could not be read: every deployed application is
-/// then `Unknown`. Used by the control plane's metrics and the worker's alert evaluator.
+/// then `Unknown`. `instances` are the home sector's: an application deployed in another sector
+/// (ADR 0018) is `Unknown` here. Used by the control plane's metrics and the worker's alert
+/// evaluator.
 pub async fn derived_statuses(
     pool: &PgPool,
     instances: Option<&[apelora_domain::Instance]>,
@@ -583,10 +588,19 @@ pub async fn derived_statuses(
     let deployments = crate::list_deployments(pool).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let mine: Vec<&crate::DeploymentRecord> = deployments
-            .iter()
-            .filter(|d| d.application_id == row.id)
-            .collect();
+        let away = if row.sector.is_some() {
+            deployments_of(pool, row.id).await?
+        } else {
+            Vec::new()
+        };
+        let mine: Vec<&crate::DeploymentRecord> = if row.sector.is_some() {
+            away.iter().collect()
+        } else {
+            deployments
+                .iter()
+                .filter(|d| d.application_id == row.id)
+                .collect()
+        };
         // The deployment that belongs to the application's environment (or the only one).
         let dep = mine
             .iter()
@@ -607,6 +621,8 @@ pub async fn derived_statuses(
                 .any(|h| h.instance == instance && h.health == "unhealthy")
         };
         let observed = match (instances, dep) {
+            // Another sector's instances are not in the home sector's list.
+            (_, Some(_)) if row.sector.is_some() => None,
             (Some(all), Some(d)) => Some(observed_for(&row.name, &d.project, all, &unhealthy)),
             (Some(_), None) => Some(Vec::new()),
             (None, _) => None,

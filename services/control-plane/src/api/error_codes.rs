@@ -83,7 +83,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
-            ("503", &["database_not_configured"]),
+            ("503", &["database_not_configured", "sector_not_configured"]),
         ],
     ),
     (
@@ -139,11 +139,21 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "application_sectors",
+        &[
+            ("400", &["invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("409", &["project_mismatch"]),
+            ("500", &["invalid_place"]),
+        ],
+    ),
+    (
         "application_status",
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("503", &["sector_not_configured"]),
         ],
     ),
     (
@@ -297,6 +307,16 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("409", &["account_locked", "not_a_local_account"]),
             ("500", &["internal"]),
             ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
+        "change_sector",
+        &[
+            ("400", &["invalid_request", "invalid_sector"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("500", &["invalid_place"]),
+            ("503", &["no_database"]),
         ],
     ),
     (
@@ -663,8 +683,19 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     (
         "deploy_application",
         &[
-            ("400", &["invalid_request"]),
-            ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
+            (
+                "400",
+                &["invalid_request", "sector_unsupported", "unknown_sector"],
+            ),
+            (
+                "403",
+                &[
+                    "forbidden",
+                    "mfa_required",
+                    "project_not_allowed",
+                    "sector_not_admitted",
+                ],
+            ),
             ("404", &["not_found"]),
             (
                 "409",
@@ -676,15 +707,20 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "plan_conflict",
                     "project_mismatch",
                     "quota_exceeded",
+                    "sector_mismatch",
+                    "sector_not_ready",
+                    "sector_quota_unsupported",
                     "service_range_exhausted",
                 ],
             ),
+            ("502", &["incus_unreachable"]),
             (
                 "503",
                 &[
                     "database_not_configured",
                     "incus_project_not_ready",
                     "quota_unverifiable",
+                    "sector_not_configured",
                 ],
             ),
         ],
@@ -1047,10 +1083,11 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "nothing_deployed",
                     "nothing_to_do",
                     "operation_in_progress",
+                    "sector_operation_unsupported",
                 ],
             ),
             ("502", &["incus_unreachable"]),
-            ("503", &["database_not_configured"]),
+            ("503", &["database_not_configured", "sector_not_configured"]),
         ],
     ),
     ("organizations", &[("503", &["database_not_configured"])]),
@@ -1071,10 +1108,30 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     (
         "plan_application",
         &[
-            ("400", &["invalid_request"]),
-            ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
-            ("409", &["project_mismatch"]),
-            ("503", &["quota_unverifiable"]),
+            (
+                "400",
+                &["invalid_request", "sector_unsupported", "unknown_sector"],
+            ),
+            (
+                "403",
+                &[
+                    "forbidden",
+                    "mfa_required",
+                    "project_not_allowed",
+                    "sector_not_admitted",
+                ],
+            ),
+            (
+                "409",
+                &[
+                    "project_mismatch",
+                    "sector_mismatch",
+                    "sector_not_ready",
+                    "sector_quota_unsupported",
+                ],
+            ),
+            ("502", &["incus_unreachable"]),
+            ("503", &["quota_unverifiable", "sector_not_configured"]),
         ],
     ),
     (
@@ -1102,7 +1159,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
             ("404", &["not_found"]),
-            ("409", &["not_deployed"]),
+            ("409", &["not_deployed", "sector_operation_unsupported"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1234,6 +1291,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["confirmation_mismatch", "invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("409", &["sector_in_use"]),
             ("503", &["no_database"]),
         ],
     ),

@@ -1412,6 +1412,16 @@ async fn every_state_changing_route_audits_its_change_in_the_same_transaction(po
     .await;
     s.step(
         Atomic,
+        "PATCH",
+        "/api/v1/sectors/{name}",
+        "/api/v1/sectors/rack-b1",
+        r,
+        json!({ "projects": ["apelora"] }),
+        "sector.update",
+    )
+    .await;
+    s.step(
+        Atomic,
         "DELETE",
         "/api/v1/sectors/{name}",
         &super::tests::confirmed("/api/v1/sectors/rack-b1", "rack-b1"),

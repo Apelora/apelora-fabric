@@ -233,6 +233,9 @@ pub struct ApplicationInfo {
     pub design: DesignInfo,
     /// What is running, as observed now.
     pub deployment: DeploymentInfo,
+    /// The registered sector it lives in; absent for the home sector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sector: Option<String>,
     /// What the caller may do now, from their permissions and the application's state.
     pub actions: Actions,
 }
@@ -266,10 +269,23 @@ struct Observation {
 }
 
 async fn observe(state: &AppState) -> Observation {
+    observe_in(state, None).await
+}
+
+/// The instances of one sector (`None`: the home sector). A sector that cannot be reached, or
+/// whose identity the control plane lacks, leaves its applications unknown, not missing.
+async fn observe_in(state: &AppState, sector: Option<&str>) -> Observation {
+    let provider = match sector {
+        None => Ok((*state.provider).clone()),
+        Some(_) => super::sectors::provider_for(state, sector).await,
+    };
     Observation {
-        instances: state.provider.instances().await.ok(),
+        instances: match &provider {
+            Ok(p) => p.instances().await.ok(),
+            Err(_) => None,
+        },
         at: time::OffsetDateTime::now_utc(),
-        mode: state.provider.mode(),
+        mode: provider.map_or(state.provider.mode(), |p| p.mode()),
     }
 }
 
@@ -456,6 +472,7 @@ async fn build_info(
             incus_project: row.incus_project.clone(),
         }),
         archived: row.archived,
+        sector: row.sector.clone(),
         design,
         deployment: DeploymentInfo {
             status,
@@ -568,15 +585,31 @@ pub(super) async fn list(
         .into_iter()
         .collect();
     let all_deployments = apelora_persistence::list_deployments(pool).await?;
+    // Applications in other sectors (ADR 0018): their records and their sector's instances, each
+    // sector read once.
+    let mut away: BTreeMap<String, Observation> = BTreeMap::new();
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
-        let mine: Vec<apelora_persistence::DeploymentRecord> = all_deployments
-            .iter()
-            .filter(|d| d.application_id == row.id)
-            .cloned()
-            .collect();
+        let mine: Vec<apelora_persistence::DeploymentRecord> = match &row.sector {
+            Some(_) => db::deployments_of(pool, row.id).await?,
+            None => all_deployments
+                .iter()
+                .filter(|d| d.application_id == row.id)
+                .cloned()
+                .collect(),
+        };
+        if let Some(sector) = &row.sector
+            && !away.contains_key(sector)
+        {
+            away.insert(sector.clone(), observe_in(&state, Some(sector)).await);
+        }
+        let seen = row
+            .sector
+            .as_ref()
+            .and_then(|s| away.get(s))
+            .unwrap_or(&obs);
         let (op, at) = (ops.get(&row.id), deployed.get(&row.id).copied());
-        items.push(build_info(&state, &p, pool, row, &obs, &mine, op, at).await?);
+        items.push(build_info(&state, &p, pool, row, seen, &mine, op, at).await?);
     }
     Ok(Json(ApplicationList {
         items,
@@ -669,7 +702,7 @@ pub(super) async fn detail(
 ) -> Res<Json<ApplicationDetail>> {
     let (row, _) = load(&state, &p, &name).await?;
     let pool = store(&state)?;
-    let obs = observe(&state).await;
+    let obs = observe_in(&state, row.sector.as_deref()).await;
     let deployments = db::deployments_of(pool, row.id).await?;
     let ops = db::list_operations(pool, row.id, 5).await?;
     let deployed_at = db::latest_deployed_at(pool, &[row.id])
@@ -1425,12 +1458,24 @@ pub(super) async fn operate(
             format!("a {} operation is still in progress", active.kind),
         ));
     }
-    // Never act on a guess: if Incus cannot be read, refuse.
-    let Ok(all) = state.provider.instances().await else {
+    if let Some(sector) = &row.sector
+        && req.action == OperationKind::Migrate
+    {
+        return Err(away_unsupported(sector));
+    }
+    // Never act on a guess: if Incus cannot be read, refuse. An application in another sector is
+    // read there (ADR 0018); its jobs go there too.
+    let provider = super::sectors::provider_for(&state, row.sector.as_deref()).await?;
+    let Ok(all) = provider.instances().await else {
         return Err(ApiError::new(
             StatusCode::BAD_GATEWAY,
             "incus_unreachable",
-            "the control plane cannot reach Incus, so it cannot check the application's state; nothing was changed",
+            format!(
+                "the control plane cannot reach {}, so it cannot check the application's state; nothing was changed",
+                row.sector
+                    .as_deref()
+                    .map_or_else(|| "Incus".to_owned(), |s| format!("sector {s}"))
+            ),
         ));
     };
     let desired = desired_of(&dep);
@@ -1481,7 +1526,7 @@ pub(super) async fn operate(
     let observed_now = Observation {
         instances: Some(all.clone()),
         at: time::OffsetDateTime::now_utc(),
-        mode: state.provider.mode(),
+        mode: provider.mode(),
     };
     let ops_now = db::list_operations(pool, row.id, 1).await?;
     let info = build_info(
@@ -1744,6 +1789,17 @@ impl Migration {
     }
 }
 
+/// Moving replicas between servers of another sector is not built (ADR 0018).
+fn away_unsupported(sector: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "sector_operation_unsupported",
+        format!(
+            "the application lives in sector {sector}; moving its replicas between servers there is not built yet"
+        ),
+    )
+}
+
 /// Plans moving every instance in `mine` to `target`, with a short stop allowed (whether to
 /// allow it is the caller's confirmation to ask for). Instances already on `target` stay.
 async fn migration_items(
@@ -1844,6 +1900,9 @@ pub(super) async fn migration_preview(
 ) -> Res<Json<MigrationPreview>> {
     let (row, res) = load(&state, &p, &name).await?;
     allow(&p, "application.operate", &res)?;
+    if let Some(sector) = &row.sector {
+        return Err(away_unsupported(sector));
+    }
     let pool = store(&state)?;
     let deployments = db::deployments_of(pool, row.id).await?;
     let Some(dep) = pick_deployment(&row, &deployments) else {

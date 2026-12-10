@@ -1347,8 +1347,9 @@ pub const OTHER_SETTINGS: &[Setting] = &[
     Setting {
         name: "APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT",
         group: Sectors,
+        reads: Both,
         shown: false,
-        what: "The client certificate for a registered sector. `<CREDENTIALS>` is the name given as `credentials` when the sector was registered. Read each time the sector is checked, never stored.",
+        what: "The client certificate for a registered sector, restricted to the projects it admits. `<CREDENTIALS>` is the name given as `credentials` when the sector was registered. Read each time the sector is checked or a job runs there, never stored (ADR 0018).",
         required: "For each registered sector",
         values: "Path of a PEM certificate. `<CREDENTIALS>` is 1 to 40 capital letters, digits and `_`.",
         example: "`APELORA_SECTOR_DC2_CLIENT_CERT=/etc/apelora/dc2.crt`",
@@ -1356,12 +1357,14 @@ pub const OTHER_SETTINGS: &[Setting] = &[
         related: &[
             "APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY",
             "APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT",
+            "APELORA_SECTOR_<CREDENTIALS>_TLS_SERVER_NAME",
         ],
         ..BASE
     },
     Setting {
         name: "APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY",
         group: Sectors,
+        reads: Both,
         shown: false,
         what: "The private key of that client certificate.",
         required: "For each registered sector",
@@ -1374,6 +1377,7 @@ pub const OTHER_SETTINGS: &[Setting] = &[
     Setting {
         name: "APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT",
         group: Sectors,
+        reads: Both,
         shown: false,
         what: "The registered sector's Incus certificate, pinned like `APELORA_INCUS_SERVER_CERT`.",
         required: "For each registered sector",
@@ -1381,6 +1385,18 @@ pub const OTHER_SETTINGS: &[Setting] = &[
         example: "`APELORA_SECTOR_DC2_SERVER_CERT=/etc/apelora/dc2-cluster.crt`",
         wrong: "Not set or unreadable: the sector shows `not-configured`. Not the sector's certificate: it shows `unreachable`.",
         related: &["APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SECTOR_<CREDENTIALS>_TLS_SERVER_NAME",
+        group: Sectors,
+        reads: Both,
+        what: "The name the registered sector's certificate is checked against, when the certificate does not cover the address in its URL, like `APELORA_INCUS_TLS_SERVER_NAME`.",
+        required: "When the sector's certificate names a host name but its URL is an address",
+        values: "A host name the certificate covers.",
+        example: "`APELORA_SECTOR_DC2_TLS_SERVER_NAME=incus-dc2`",
+        wrong: "Not set or not in the certificate: the sector shows `unreachable` with a certificate error.",
+        related: &["APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT"],
         ..BASE
     },
     Setting {

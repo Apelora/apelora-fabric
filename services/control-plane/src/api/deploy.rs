@@ -94,6 +94,10 @@ pub struct Job {
     pub cancel_requested_at: Option<String>,
     /// Who asked to cancel it; absent unless someone did.
     pub cancel_requested_by: Option<String>,
+    /// The registered sector the job works in, fixed when it was queued; absent for the home
+    /// sector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sector: Option<String>,
     /// What the caller may do with it, each with the reason when not.
     pub actions: super::jobs::JobActions,
 }
@@ -123,6 +127,7 @@ impl From<JobView> for Job {
             retried_by: j.retried_by,
             cancel_requested_at: j.cancel_requested_at.map(rfc3339),
             cancel_requested_by: j.cancel_requested_by,
+            sector: j.sector,
             actions: super::jobs::JobActions::none(),
         }
     }

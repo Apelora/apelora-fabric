@@ -423,6 +423,8 @@ export type ApplicationInfo = {
   name: string;
   /** The Apelora project that owns the application. */
   project: ProjectRef;
+  /** The registered sector it lives in; absent for the home sector. */
+  sector?: string | null;
   /** When the application record last changed (RFC 3339). */
   updatedAt: string;
 };
@@ -441,6 +443,8 @@ export type ApplicationList = {
 export type ApplicationStatus = {
   /** One entry per instance, by module. */
   items: ModuleStatus[];
+  /** The registered sector the application lives in; absent for the home sector. */
+  sector?: string | null;
   /** Allocated service addresses (empty without a database or service range). */
   services: ServiceStatus[];
   /** Where the instances were read from: `incus`, or `mock` in development. */
@@ -1067,6 +1071,8 @@ export type DeployRequest = {
   published?: Published[];
   /** Also delete the application's instances that are no longer in the design. */
   removeMissing?: boolean;
+  /** The sector to deploy into: a registered sector that admits the project, or the home sector, by name. Absent: the application's own sector, or the home sector for one that was never deployed. An application stays in the sector of its first deployment. */
+  sector?: string | null;
   /** Deploy this published version (its stored document) instead of saving `document` as a new revision. Drafts can never be deployed. */
   version?: number | null;
 };
@@ -1085,6 +1091,8 @@ export type DeployResponse = {
   plan: Plan;
   /** The revision the deployment saved, or the published version it deployed. */
   revision: number;
+  /** The sector it was deployed into, by name (the home sector's too). */
+  sector: string;
 };
 
 /** What is running for the application, derived from the recorded deployment, what Incus reports now, health checks and the latest operation. Never stored or guessed. */
@@ -2293,6 +2301,8 @@ export type Job = {
   retriedBy?: string | null;
   /** The failed job this one retries. */
   retryOf?: string | null;
+  /** The registered sector the job works in, fixed when it was queued; absent for the home sector. */
+  sector?: string | null;
   /** `pending`, `running`, `succeeded`, `failed` or `cancelled`. */
   status: string;
   /** RFC 3339. */
@@ -3447,6 +3457,8 @@ export type PlanRequest = {
   project: string;
   /** Ports reachable from outside the application (needs connections to be enforced). */
   published?: Published[];
+  /** The sector to deploy into: a registered sector that admits the project, or the home sector, by name. Absent: the application's own sector, or the home sector for one that was never deployed. An application stays in the sector of its first deployment. */
+  sector?: string | null;
 };
 
 /** An access policy: a rule that applies to everyone, such as multi-factor sign-in for production or approval for an action. */
@@ -4073,6 +4085,29 @@ export type Scope = {
   type: "pool";
 };
 
+/** The projects a sector admits, replacing the earlier list. */
+export type SectorChange = {
+  /** Incus project names; an empty list admits none. */
+  projects: string[];
+};
+
+/** One sector an application can be deployed into. */
+export type SectorChoice = {
+  /** The sector the control plane runs against. */
+  home: boolean;
+  name: string;
+  site: string;
+};
+
+export type SectorChoices = {
+  /** Where a deployment goes when it names no sector: the application's own sector, or the home sector for one never deployed. */
+  current: string;
+  /** The application has been deployed: its sector is fixed (moving is not built yet). */
+  fixed: boolean;
+  /** The home sector first, then the registered sectors that admit the project, by site and name; only the application's own sector once it is fixed. Not probed: a sector that does not answer is refused when the plan is made. */
+  items: SectorChoice[];
+};
+
 /** One sector as the Servers area shows it. */
 export type SectorInfo = {
   addedAt?: string | null;
@@ -4087,6 +4122,8 @@ export type SectorInfo = {
   /** Members of its cluster (1 for a standalone server); `null` when it did not answer. */
   members?: number | null;
   name: string;
+  /** For a registered sector: the Incus projects (environments) that may deploy into it, each checked now through the sector's identity. Empty for the home sector, whose projects are `APELORA_DEPLOY_PROJECTS` and the environments'. */
+  projects: SectorProject[];
   site: string;
   state: SectorState;
   /** Its Incus API; `null` for the home sector (`APELORA_INCUS_URL`, a setting). */
@@ -4097,9 +4134,18 @@ export type SectorInfo = {
 export type SectorList = {
   /** The home sector first, then the registered ones by site and name. */
   items: SectorInfo[];
-  /** Applications deploy only to the home sector in this version. */
+  /** What deploying into sectors covers in this version. */
   note: string;
   source: Source;
+};
+
+/** One project a sector admits, and whether deploying into it would work now. */
+export type SectorProject = {
+  /** What is missing, in a sentence, when not ready. */
+  detail?: string | null;
+  name: string;
+  /** The sector answered, and its identity sees the project as a restricted project. */
+  ready: boolean;
 };
 
 export type SectorState = "connected" | "unreachable" | "not-configured";
@@ -4881,6 +4927,7 @@ export const operations = {
   application_operation: { method: "GET", path: "/api/v1/applications/{name}/operations/{id}", params: ["name","id"], public: false },
   plan_application: { method: "POST", path: "/api/v1/applications/{name}/plan", params: ["name"], public: false },
   restore_application: { method: "POST", path: "/api/v1/applications/{name}/restore", params: ["name"], public: false },
+  application_sectors: { method: "GET", path: "/api/v1/applications/{name}/sectors", params: ["name"], public: false },
   application_status: { method: "GET", path: "/api/v1/applications/{name}/status", params: ["name"], public: false },
   application_versions: { method: "GET", path: "/api/v1/applications/{name}/versions", params: ["name"], public: false },
   publish_application: { method: "POST", path: "/api/v1/applications/{name}/versions", params: ["name"], public: false },
@@ -5024,6 +5071,7 @@ export const operations = {
   maas_test: { method: "POST", path: "/api/v1/provisioners/maas/machines/{systemId}/test", params: ["systemId"], public: false },
   sectors: { method: "GET", path: "/api/v1/sectors", params: [], public: false },
   add_sector: { method: "POST", path: "/api/v1/sectors", params: [], public: false },
+  change_sector: { method: "PATCH", path: "/api/v1/sectors/{name}", params: ["name"], public: false },
   remove_sector: { method: "DELETE", path: "/api/v1/sectors/{name}", params: ["name"], public: false },
   remote_sessions: { method: "GET", path: "/api/v1/sessions", params: [], public: false },
   end_remote_session: { method: "DELETE", path: "/api/v1/sessions/{id}", params: ["id"], public: false },
@@ -5104,6 +5152,8 @@ export type Responses = {
   plan_application: Plan;
   /** Brings an archived application back. Needs `application.delete`. */
   restore_application: null;
+  /** The sectors this application can be deployed into, for people who may design or deploy it. Needs `application.design` or `application.deploy` on the application, or on the environment that owns the project for a new one. */
+  application_sectors: SectorChoices;
   /** The application's instances as Incus reports them, by module. Needs `read-inventory`. */
   application_status: ApplicationStatus;
   /** Versions of the application, newest first. Needs `application.view`. */
@@ -5390,7 +5440,9 @@ export type Responses = {
   sectors: SectorList;
   /** Registers another Incus cluster as a sector. Stores its name, site, address and the name of its credentials; the identity's files stay on the control plane. Needs `cluster.manage`. */
   add_sector: SectorInfo;
-  /** Forgets a registered sector. Nothing changes in its Incus. Needs `cluster.manage`. */
+  /** Sets the Incus projects (environments) a registered sector admits: who may deploy there besides holding `application.deploy` on the application. Nothing changes in its Incus. Needs `cluster.manage`. */
+  change_sector: SectorInfo;
+  /** Forgets a registered sector. Nothing changes in its Incus. Refused while an application lives in it. Needs `cluster.manage`. */
   remove_sector: null;
   /** Open sessions the caller started, and those on applications they may operate. */
   remote_sessions: SessionList;
@@ -5459,6 +5511,7 @@ export type Bodies = {
   application_operation: never;
   plan_application: PlanRequest;
   restore_application: never;
+  application_sectors: never;
   application_status: never;
   application_versions: never;
   publish_application: PublishRequest;
@@ -5602,6 +5655,7 @@ export type Bodies = {
   maas_test: MaasTest;
   sectors: never;
   add_sector: NewSector;
+  change_sector: SectorChange;
   remove_sector: never;
   remote_sessions: never;
   end_remote_session: never;

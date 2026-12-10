@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Sectors (ADR 0008, slice 1): the Incus cluster this control plane runs against, and the
+//! Sectors (ADR 0008, ADR 0018): the Incus cluster this control plane runs against, and the
 //! other clusters it is told about. Each registered sector is reached at its own address with
 //! its own identity, whose files the `APELORA_SECTOR_<credentials>_*` variables name; only the
-//! name of the credentials is stored. This slice reads each sector's state and counts its sites
-//! for the members report; applications still deploy only to the home sector.
+//! name of the credentials is stored. Each sector's state is read, its sites count for the
+//! members report, and an application can be deployed into a sector that admits its Incus
+//! project (the list infrastructure administrators keep here).
 
 use axum::extract::Query;
 use axum::extract::rejection::QueryRejection;
 use std::time::Duration;
 
-use apelora_domain::sites::{SectorRegistration, check_registration, credential_vars};
+use apelora_domain::sites::{
+    SectorRegistration, check_registration, credential_vars, project_unready,
+};
 use apelora_incus_adapter::Provider;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
@@ -61,6 +64,22 @@ pub struct SectorInfo {
     pub added_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<String>,
+    /// For a registered sector: the Incus projects (environments) that may deploy into it, each
+    /// checked now through the sector's identity. Empty for the home sector, whose projects are
+    /// `APELORA_DEPLOY_PROJECTS` and the environments'.
+    pub projects: Vec<SectorProject>,
+}
+
+/// One project a sector admits, and whether deploying into it would work now.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SectorProject {
+    pub name: String,
+    /// The sector answered, and its identity sees the project as a restricted project.
+    pub ready: bool,
+    /// What is missing, in a sentence, when not ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,8 +88,16 @@ pub struct SectorList {
     pub source: Source,
     /// The home sector first, then the registered ones by site and name.
     pub items: Vec<SectorInfo>,
-    /// Applications deploy only to the home sector in this version.
+    /// What deploying into sectors covers in this version.
     pub note: String,
+}
+
+/// The projects a sector admits, replacing the earlier list.
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SectorChange {
+    /// Incus project names; an empty list admits none.
+    pub projects: Vec<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -127,7 +154,7 @@ async fn probe(provider: &Provider) -> (SectorState, Option<u32>, Option<String>
     }
 }
 
-fn home_place() -> Result<apelora_metrics::Place, ApiError> {
+pub(super) fn home_place() -> Result<apelora_metrics::Place, ApiError> {
     apelora_metrics::Place::from_env(|key| std::env::var(key).ok()).map_err(|message| {
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_place", message)
     })
@@ -151,6 +178,7 @@ pub(super) async fn observed(state: &AppState) -> Result<Vec<SectorInfo>, ApiErr
         warning: warning_for(home_members),
         added_by: None,
         added_at: None,
+        projects: Vec::new(),
     }];
     items.extend(registered(state).await?);
     Ok(items)
@@ -165,38 +193,55 @@ pub(super) async fn registered(state: &AppState) -> Result<Vec<SectorInfo>, ApiE
     let rows = apelora_persistence::sectors::list(pool).await?;
     let mut set = tokio::task::JoinSet::new();
     for (i, row) in rows.iter().enumerate() {
-        let (url, credentials) = (row.url.clone(), row.credentials.clone());
+        let (name, url, credentials) = (row.name.clone(), row.url.clone(), row.credentials.clone());
+        let admitted = row.projects.clone();
         let deploy = state.provider.clone();
         set.spawn(async move {
             let built = apelora_incus_adapter::config::sector_provider(
                 |k| std::env::var(k).ok(),
+                &name,
                 &url,
                 &credentials,
                 &deploy,
             );
-            let r = match built {
-                Ok(p) => probe(&p).await,
-                Err(e) => (SectorState::NotConfigured, None, None, Some(e)),
+            let (r, projects) = match built {
+                Ok(p) => {
+                    let r = probe(&p).await;
+                    let projects = if r.0 == SectorState::Connected {
+                        check_projects(&p, &name, &admitted).await
+                    } else {
+                        not_checked(&admitted, "the sector did not answer")
+                    };
+                    (r, projects)
+                }
+                Err(e) => (
+                    (SectorState::NotConfigured, None, None, Some(e)),
+                    not_checked(&admitted, "the control plane lacks the sector's identity"),
+                ),
             };
-            (i, r)
+            (i, r, projects)
         });
     }
     let mut probed = vec![
         (
-            SectorState::Unreachable,
-            None,
-            None,
-            Some("not read".to_owned())
+            (
+                SectorState::Unreachable,
+                None,
+                None,
+                Some("not read".to_owned())
+            ),
+            Vec::new()
         );
         rows.len()
     ];
     while let Some(done) = set.join_next().await {
-        if let Ok((i, r)) = done {
-            probed[i] = r;
+        if let Ok((i, r, projects)) = done {
+            probed[i] = (r, projects);
         }
     }
-    for (row, (st, members, version, detail)) in rows.into_iter().zip(probed) {
+    for (row, ((st, members, version, detail), projects)) in rows.into_iter().zip(probed) {
         items.push(SectorInfo {
+            projects,
             credential_vars: credential_vars(&row.credentials).to_vec(),
             name: row.name,
             site: row.site,
@@ -214,7 +259,140 @@ pub(super) async fn registered(state: &AppState) -> Result<Vec<SectorInfo>, ApiE
     Ok(items)
 }
 
-const NOTE: &str = "Applications deploy to the home sector only. Registered sectors are read for their state and count towards the sites a second deployment could use; deploying to them is a later step.";
+const NOTE: &str = "An application can be deployed into a registered sector that admits its project; it then stays there. Networks between sectors, moves between sectors, volumes, quotas and replica supervision in sectors are later steps.";
+
+fn not_checked(admitted: &[String], why: &str) -> Vec<SectorProject> {
+    admitted
+        .iter()
+        .map(|name| SectorProject {
+            name: name.clone(),
+            ready: false,
+            detail: Some(why.to_owned()),
+        })
+        .collect()
+}
+
+/// Each admitted project as the sector's identity sees it, within [`PROBE_BUDGET`].
+async fn check_projects(
+    provider: &Provider,
+    sector: &str,
+    admitted: &[String],
+) -> Vec<SectorProject> {
+    if admitted.is_empty() {
+        return Vec::new();
+    }
+    match tokio::time::timeout(PROBE_BUDGET, provider.projects()).await {
+        Ok(Ok(visible)) => admitted
+            .iter()
+            .map(|name| {
+                let detail = project_unready(&visible, sector, name);
+                SectorProject {
+                    name: name.clone(),
+                    ready: detail.is_none(),
+                    detail,
+                }
+            })
+            .collect(),
+        Ok(Err(e)) => not_checked(admitted, &format!("the projects could not be read: {e}")),
+        Err(_) => not_checked(admitted, "the projects could not be read in time"),
+    }
+}
+
+/// The name of the home sector (`APELORA_SECTOR`).
+pub(super) fn home_name() -> Result<String, ApiError> {
+    Ok(home_place()?.sector)
+}
+
+/// The Incus connection of `sector` (`None`: the home sector). An unknown sector is a client
+/// error; a sector whose identity files the control plane lacks is unavailable.
+pub(super) async fn provider_for(
+    state: &AppState,
+    sector: Option<&str>,
+) -> Result<Provider, ApiError> {
+    let Some(name) = sector else {
+        return Ok((*state.provider).clone());
+    };
+    let row = registration(state, name).await?;
+    connect(state, &row)
+}
+
+/// A registered sector's row; `400 unknown_sector` when there is none.
+pub(super) async fn registration(
+    state: &AppState,
+    name: &str,
+) -> Result<apelora_persistence::sectors::SectorRow, ApiError> {
+    let unknown = || {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "unknown_sector",
+            format!("{name} is not a registered sector"),
+        )
+    };
+    let super::Auth::Tokens(pool) = &state.auth else {
+        return Err(unknown());
+    };
+    apelora_persistence::sectors::get(pool, name)
+        .await?
+        .ok_or_else(unknown)
+}
+
+/// The connection to a registered sector, with the identity files the control plane holds.
+pub(super) fn connect(
+    state: &AppState,
+    row: &apelora_persistence::sectors::SectorRow,
+) -> Result<Provider, ApiError> {
+    apelora_incus_adapter::config::sector_provider(
+        |k| std::env::var(k).ok(),
+        &row.name,
+        &row.url,
+        &row.credentials,
+        &state.provider,
+    )
+    .map_err(|e| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sector_not_configured",
+            format!("sector {}: {e}", row.name),
+        )
+    })
+}
+
+/// Before anything is saved for a deployment into a sector: the sector answers within
+/// [`PROBE_BUDGET`], and its identity sees `project` as a restricted project (ADR 0018).
+pub(super) async fn check_ready(
+    provider: &Provider,
+    sector: &str,
+    project: &str,
+) -> Result<(), ApiError> {
+    let visible = match tokio::time::timeout(PROBE_BUDGET, provider.projects()).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return Err(in_sector(sector, ApiError::from(e))),
+        Err(_) => {
+            return Err(ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "incus_unreachable",
+                format!(
+                    "sector {sector} did not answer within {} s; nothing was saved",
+                    PROBE_BUDGET.as_secs()
+                ),
+            ));
+        }
+    };
+    match project_unready(&visible, sector, project) {
+        None => Ok(()),
+        Some(why) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "sector_not_ready",
+            format!("nothing was saved: {why}"),
+        )),
+    }
+}
+
+/// An Incus error from a sector's connection, with the sector named in its message.
+pub(super) fn in_sector(sector: &str, mut e: ApiError) -> ApiError {
+    e.message = format!("sector {sector}: {}", e.message);
+    e
+}
 
 /// The sectors this control plane knows and whether each answers. Needs `cluster.view`.
 #[utoipa::path(get, path = "/api/v1/sectors", tag = "cluster", operation_id = "sectors",
@@ -307,11 +485,90 @@ pub(super) async fn add(
     Ok((StatusCode::CREATED, Json(info)))
 }
 
-/// Forgets a registered sector. Nothing changes in its Incus. Needs `cluster.manage`.
+/// At most this many projects per sector.
+const MAX_PROJECTS: usize = 200;
+
+/// Sets the Incus projects (environments) a registered sector admits: who may deploy there
+/// besides holding `application.deploy` on the application. Nothing changes in its
+/// Incus. Needs `cluster.manage`.
+#[utoipa::path(patch, path = "/api/v1/sectors/{name}", tag = "cluster", operation_id = "change_sector",
+    params(("name" = String, Path, description = "Sector name")), request_body = SectorChange,
+    responses((status = 200, body = SectorInfo), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 503, body = ErrorBody)))]
+pub(super) async fn change(
+    State(state): State<AppState>,
+    Extension(p): Extension<Principal>,
+    Path(name): Path<String>,
+    body: Result<Json<SectorChange>, JsonRejection>,
+) -> Result<Json<SectorInfo>, ApiError> {
+    allow_platform(&p, "cluster.manage")?;
+    let Json(req) =
+        body.map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
+    let mut projects: Vec<String> = req.projects.iter().map(|s| s.trim().to_owned()).collect();
+    if let Some(bad) = projects.iter().find(|s| !apelora_domain::is_valid_name(s)) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_sector",
+            format!("invalid project name {bad:?}"),
+        ));
+    }
+    projects.sort();
+    projects.dedup();
+    if projects.len() > MAX_PROJECTS {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_sector",
+            format!("at most {MAX_PROJECTS} projects per sector"),
+        ));
+    }
+    let super::Auth::Tokens(pool) = &state.auth else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_database",
+            "sectors are kept in the database",
+        ));
+    };
+    let mut tx = begin(pool).await?;
+    let Some(before) =
+        apelora_persistence::sectors::set_projects(&mut tx, &name, &projects).await?
+    else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("not found: sector {name}"),
+        ));
+    };
+    audit_scoped(
+        &mut tx,
+        &p,
+        "sector.update",
+        &format!("sector:{name}"),
+        "success",
+        None,
+        &json!({ "projects": { "before": before, "after": projects }, "role": p.role }),
+    )
+    .await?;
+    commit(tx).await?;
+    let info = registered(&state)
+        .await?
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("not found: sector {name}"),
+            )
+        })?;
+    Ok(Json(info))
+}
+
+/// Forgets a registered sector. Nothing changes in its Incus. Refused while an application lives
+/// in it. Needs `cluster.manage`.
 #[utoipa::path(delete, path = "/api/v1/sectors/{name}", tag = "cluster", operation_id = "remove_sector",
     params(("name" = String, Path, description = "Sector name"), RemoveSector),
     responses((status = 204), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody),
-        (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 503, body = ErrorBody)))]
+        (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody), (status = 503, body = ErrorBody)))]
 pub(super) async fn remove(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
@@ -336,7 +593,15 @@ pub(super) async fn remove(
         ));
     };
     let mut tx = begin(pool).await?;
-    if !apelora_persistence::sectors::remove(&mut tx, &name).await? {
+    let removed = apelora_persistence::sectors::remove(&mut tx, &name)
+        .await
+        .map_err(|e| match e {
+            apelora_persistence::StoreError::Conflict(m) => {
+                ApiError::new(StatusCode::CONFLICT, "sector_in_use", m)
+            }
+            other => other.into(),
+        })?;
+    if !removed {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             "not_found",

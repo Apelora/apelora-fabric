@@ -15,6 +15,7 @@ pub mod operations;
 pub mod outbox;
 pub mod recovery;
 pub mod rollout;
+pub mod sectors;
 pub mod storage;
 pub mod supervisor;
 pub mod wake;
@@ -252,6 +253,7 @@ pub async fn run_once(pool: &Pool, provider: &Provider, worker: &str) -> Result<
         job = %job.id,
         kind = %job.kind,
         target = %target_of(&job),
+        sector = job.sector.as_deref().unwrap_or("-"),
         request_id = job.request_id.as_deref().unwrap_or("-"),
     );
     let id = job.id;
@@ -295,7 +297,12 @@ async fn run_claimed(
             "cancelled before this attempt changed anything".into(),
         ))
     } else {
-        handle(pool, provider, &job, worker).await
+        // A job in another sector works through that sector's own connection (ADR 0018).
+        match sectors::provider_for(pool, provider, job.sector.as_deref()).await {
+            Ok(Ok(p)) => handle(pool, &p, &job, worker).await,
+            Ok(Err(refused)) => Ok(refused),
+            Err(e) => Err(e),
+        }
     };
     renew.abort();
     let kind = apelora_metrics::job_kind_label(&job.kind);
@@ -504,6 +511,7 @@ mod tests {
             external_operation: None,
             request_id: None,
             cancel_requested: false,
+            sector: None,
         };
         assert_eq!(
             target_of(&job(json!({ "project": "apelora", "name": "web-01" }))),
@@ -621,6 +629,89 @@ mod tests {
             .await
             .expect("enqueue")
             .id()
+    }
+
+    /// ADR 0018: a job of an application that lives in a registered sector creates its instance
+    /// in that sector's cluster (here its own mock), never on the home sector; a job whose sector
+    /// is no longer registered is rejected without touching anything.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_job_works_in_its_applications_sector_only(pool: Pool) {
+        let home = MockIncus::default();
+        let provider = Provider::Mock(home.clone());
+        let mut tx = apelora_persistence::begin(&pool).await.expect("tx");
+        apelora_persistence::sectors::add(
+            &mut tx,
+            &apelora_domain::sites::SectorRegistration {
+                name: "b".into(),
+                site: "site-b".into(),
+                url: "https://b.invalid:8443".into(),
+                credentials: "B".into(),
+            },
+            "user:test",
+        )
+        .await
+        .expect("sector");
+        let app = apelora_persistence::ensure_application_tx(&mut tx, "away")
+            .await
+            .expect("app");
+        apelora_persistence::sectors::pin_application_in(&mut tx, app.id, Some("b"))
+            .await
+            .expect("pin");
+        tx.commit().await.expect("commit");
+        let spec = json!({ "project": "apelora", "name": "away-web-01", "kind": "container",
+            "source": { "protocol": "oci", "server": "https://registry.example", "alias": "nginx:1.29" },
+            "start": true });
+        let create = enqueue_job(&pool, "instance.create", Some(app.id), &spec, None)
+            .await
+            .expect("enqueue")
+            .id();
+        drain(&pool, &provider).await;
+        let done = get_job(&pool, create).await.expect("job");
+        assert_eq!(done.status, "succeeded", "{:?}", done.last_error);
+        assert_eq!(done.sector.as_deref(), Some("b"));
+        let there = Provider::Mock(home.sector("b"))
+            .instance("apelora", "away-web-01")
+            .await
+            .expect("read")
+            .expect("created in sector b");
+        assert_eq!(there.status, "Running");
+        assert!(
+            there.location.starts_with("b-member-"),
+            "{}",
+            there.location
+        );
+        assert_eq!(
+            provider.instance("apelora", "away-web-01").await,
+            Ok(None),
+            "nothing on the home sector"
+        );
+
+        let gone = enqueue_job(
+            &pool,
+            "instance.stop",
+            Some(app.id),
+            &json!({ "project": "apelora", "name": "away-web-01" }),
+            None,
+        )
+        .await
+        .expect("enqueue")
+        .id();
+        sqlx::query("UPDATE jobs SET sector = 'forgotten' WHERE id = $1")
+            .bind(gone)
+            .execute(&pool)
+            .await
+            .expect("update");
+        drain(&pool, &provider).await;
+        let j = get_job(&pool, gone).await.expect("job");
+        assert_eq!(j.status, "failed");
+        assert!(
+            j.last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("sector forgotten is not registered")),
+            "{:?}",
+            j.last_error
+        );
+        assert_eq!(j.attempts, 1, "rejected, not retried");
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

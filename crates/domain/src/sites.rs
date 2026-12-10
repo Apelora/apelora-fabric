@@ -226,6 +226,28 @@ pub fn credential_vars(credentials: &str) -> [String; 3] {
         .map(|f| format!("APELORA_SECTOR_{credentials}_{f}"))
 }
 
+/// Whether a sector is ready for deployments into `project` (ADR 0018), from the projects its
+/// identity sees there: the project must be visible (the sector's administrator created it and
+/// put it on the identity's list) and restricted, the baseline every project Apelora deploys into
+/// has. `None` when ready, otherwise what is missing and what to do, in a sentence.
+pub fn project_unready(visible: &[crate::Project], sector: &str, project: &str) -> Option<String> {
+    match visible.iter().find(|p| p.name == project) {
+        None => Some(format!(
+            "sector {sector} has no project {project} its identity may use: create it there with restricted=true and add it to the identity's project list"
+        )),
+        Some(p) if !p.restricted => Some(format!(
+            "project {project} in sector {sector} is not restricted: Apelora deploys only into restricted projects (set restricted=true)"
+        )),
+        Some(_) => None,
+    }
+}
+
+/// The optional variable naming the TLS server name a sector's certificate is checked against,
+/// like `APELORA_INCUS_TLS_SERVER_NAME` for the home sector (ADR 0018).
+pub fn tls_name_var(credentials: &str) -> String {
+    format!("APELORA_SECTOR_{credentials}_TLS_SERVER_NAME")
+}
+
 /// Same shape as a metric place label (`apelora_metrics::valid_place_name`).
 fn invalid_label(kind: &str, value: &str) -> Option<String> {
     let bytes = value.as_bytes();
@@ -248,6 +270,25 @@ fn invalid_label(kind: &str, value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sector_is_ready_for_a_project_its_identity_sees_and_that_is_restricted() {
+        let p = |name: &str, restricted: bool| crate::Project {
+            name: name.into(),
+            description: String::new(),
+            restricted,
+        };
+        let seen = [p("apelora", true), p("open", false)];
+        assert_eq!(project_unready(&seen, "b", "apelora"), None);
+        let missing = project_unready(&seen, "b", "shop-prod").expect("missing");
+        assert!(missing.contains("no project shop-prod"), "{missing}");
+        let open = project_unready(&seen, "b", "open").expect("unrestricted");
+        assert!(open.contains("not restricted"), "{open}");
+        assert_eq!(
+            tls_name_var("SITE_B"),
+            "APELORA_SECTOR_SITE_B_TLS_SERVER_NAME"
+        );
+    }
 
     fn sector(site: &str, name: &str, members: u32) -> Sector {
         Sector {

@@ -46,6 +46,11 @@ pub struct PlanRequest {
     /// Ports reachable from outside the application (needs connections to be enforced).
     #[serde(default)]
     pub published: Vec<Published>,
+    /// The sector to deploy into: a registered sector that admits the project, or the
+    /// home sector, by name. Absent: the application's own sector, or the home sector for one
+    /// that was never deployed. An application stays in the sector of its first deployment.
+    #[serde(default)]
+    pub sector: Option<String>,
 }
 
 /// A design to deploy. The same plan is computed again when it is applied, and only its changes are
@@ -78,6 +83,11 @@ pub struct DeployRequest {
     /// acknowledges that the module is stopped while it is rebuilt. Data on volumes is kept.
     #[serde(default)]
     pub confirm_disruption: bool,
+    /// The sector to deploy into: a registered sector that admits the project, or the
+    /// home sector, by name. Absent: the application's own sector, or the home sector for one
+    /// that was never deployed. An application stays in the sector of its first deployment.
+    #[serde(default)]
+    pub sector: Option<String>,
 }
 
 /// One change the deployment queued as a job.
@@ -104,6 +114,8 @@ pub struct DeployResponse {
     pub application: String,
     /// The revision the deployment saved, or the published version it deployed.
     pub revision: i32,
+    /// The sector it was deployed into, by name (the home sector's too).
+    pub sector: String,
     /// The plan that was applied (recomputed when applying).
     pub plan: Plan,
     /// One job per change, in the order they were queued. Empty when nothing needed changing.
@@ -168,6 +180,9 @@ pub struct ServiceStatus {
 pub struct ApplicationStatus {
     /// Where the instances were read from: `incus`, or `mock` in development.
     pub source: Source,
+    /// The registered sector the application lives in; absent for the home sector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sector: Option<String>,
     /// One entry per instance, by module.
     pub items: Vec<ModuleStatus>,
     /// Allocated service addresses (empty without a database or service range).
@@ -287,18 +302,27 @@ fn check_published(modules: &[DesiredModule], published: &[Published]) -> Result
     Ok(())
 }
 
-/// Adds what the designer must know about connections to the plan's warnings.
+/// Adds what the designer must know about connections to the plan's warnings. In another
+/// sector (`away`) nothing is enforced or published: application networks are managed on the
+/// home sector only (ADR 0018).
 fn network_warnings(
     state: &AppState,
+    away: Option<&str>,
     plan: &mut Plan,
     desired: &[DesiredModule],
     connections: Option<&[Connection]>,
     published: &[Published],
 ) {
+    let uplink = state.network_uplink.as_deref().filter(|_| away.is_none());
+    let range = state.service_range.as_deref().filter(|_| away.is_none());
     if !published.is_empty() {
         let names: Vec<&str> = published.iter().map(|p| p.module.as_str()).collect();
-        plan.warnings.push(match (&state.network_uplink, &state.service_range, connections) {
-            (Some(_), Some(_), Some(_)) => format!(
+        plan.warnings.push(match (uplink, range, connections, away) {
+            (_, _, _, Some(sector)) => format!(
+                "not published: {} (publishing from sector {sector} is not built yet)",
+                names.join(", ")
+            ),
+            (Some(_), Some(_), Some(_), None) => format!(
                 "published to outside clients: {}; the network outside must route the service addresses to the application's network",
                 names.join(", ")
             ),
@@ -308,7 +332,7 @@ fn network_warnings(
             ),
         });
     }
-    if state.network_uplink.is_none() || connections.is_none() {
+    if uplink.is_none() || connections.is_none() {
         let mut open: Vec<&str> = desired
             .iter()
             .filter(|d| d.internet != Internet::None)
@@ -322,7 +346,11 @@ fn network_warnings(
             ));
         }
     }
-    match (connections, &state.network_uplink) {
+    match (connections, uplink) {
+        (Some(c), None) if !c.is_empty() && away.is_some() => plan.warnings.push(format!(
+            "connections are not enforced in sector {}: application networks are managed on the home sector only; instances share the project's network",
+            away.unwrap_or_default()
+        )),
         (Some(c), None) if !c.is_empty() => plan.warnings.push(
             "connections are not enforced: the control plane has no network uplink (APELORA_NETWORK_UPLINK); instances share the project's network".into(),
         ),
@@ -440,17 +468,161 @@ async fn resolve_volume_pools(
 }
 
 async fn current_plan(
-    state: &AppState,
+    at: &Placement,
     name: &str,
     project: &str,
     modules: &[DesiredModule],
 ) -> Result<(Plan, Vec<apelora_domain::Instance>), ApiError> {
-    let observed = state.provider.instances().await?;
+    let observed = at.instances().await?;
     let p = plan(name, project, modules, &observed);
     for i in &p.items {
         tracing::debug!(application = name, instance = %format!("{project}/{}", i.instance), module = %i.module, replica = i.replica, action = ?i.action, reason = %i.reason, "plan: decision");
     }
     Ok((p, observed))
+}
+
+/// Where a deployment goes (ADR 0018): the home sector (`sector: None`) or a registered one,
+/// with the connection to its Incus.
+pub(super) struct Placement {
+    pub sector: Option<String>,
+    /// The sector's name as people see it (the home sector's too).
+    pub name: String,
+    pub provider: apelora_incus_adapter::Provider,
+}
+
+impl Placement {
+    /// The sector's instances; an error names the sector when it is not the home one.
+    pub async fn instances(&self) -> Result<Vec<apelora_domain::Instance>, ApiError> {
+        self.provider
+            .instances()
+            .await
+            .map_err(|e| self.named(e.into()))
+    }
+
+    fn named(&self, e: ApiError) -> ApiError {
+        match &self.sector {
+            Some(s) => super::sectors::in_sector(s, e),
+            None => e,
+        }
+    }
+}
+
+/// The sector an application lives in (`None`: the home sector) and its connection, for reads
+/// and operations on an application that exists.
+pub(super) async fn placement_of(
+    state: &AppState,
+    application: &str,
+) -> Result<Placement, ApiError> {
+    let sector = match &state.auth {
+        Auth::Tokens(pool) => apelora_persistence::sectors::application_sector(pool, application)
+            .await?
+            .and_then(|a| a.sector),
+        Auth::DisabledForDevelopment => None,
+    };
+    Ok(Placement {
+        name: match &sector {
+            Some(s) => s.clone(),
+            None => super::sectors::home_name()?,
+        },
+        provider: super::sectors::provider_for(state, sector.as_deref()).await?,
+        sector,
+    })
+}
+
+/// Resolves where a plan or deployment goes and checks it before anything is saved: the sector
+/// asked for (or the application's own, or the home sector), the same one the application was
+/// first deployed into, admitting the project, answering, and holding the project as a
+/// restricted project for its identity (ADR 0018).
+async fn place(
+    state: &AppState,
+    application: &str,
+    requested: Option<&str>,
+    project: &str,
+    modules: &[DesiredModule],
+) -> Result<Placement, ApiError> {
+    let home = super::sectors::home_name()?;
+    let current = match &state.auth {
+        Auth::Tokens(pool) => {
+            apelora_persistence::sectors::application_sector(pool, application).await?
+        }
+        Auth::DisabledForDevelopment => None,
+    };
+    let wanted: Option<String> = match requested.map(str::trim) {
+        None | Some("") => current.as_ref().and_then(|c| c.sector.clone()),
+        Some(n) if n == home => None,
+        Some(n) => Some(n.to_owned()),
+    };
+    if let Some(c) = &current
+        && c.deployed
+        && c.sector != wanted
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "sector_mismatch",
+            format!(
+                "nothing was saved: {application} lives in {}; moving an application to another sector is not built yet",
+                c.sector.as_deref().map_or_else(
+                    || format!("the home sector {home}"),
+                    |s| format!("sector {s}")
+                )
+            ),
+        ));
+    }
+    let Some(name) = wanted else {
+        return Ok(Placement {
+            sector: None,
+            name: home,
+            provider: (*state.provider).clone(),
+        });
+    };
+    let row = super::sectors::registration(state, &name).await?;
+    if !row.projects.iter().any(|p| p == project) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "sector_not_admitted",
+            format!(
+                "sector {name} does not admit project {project}; an infrastructure administrator can add it under Servers, Sectors"
+            ),
+        ));
+    }
+    if let Some(d) = modules.iter().find(|d| !d.spec.volumes.is_empty()) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "sector_unsupported",
+            format!(
+                "module {} has volumes; volumes in another sector are not built yet, so deploy it to the home sector",
+                d.module
+            ),
+        ));
+    }
+    let provider = super::sectors::connect(state, &row)?;
+    super::sectors::check_ready(&provider, &name, project).await?;
+    Ok(Placement {
+        sector: Some(name.clone()),
+        name,
+        provider,
+    })
+}
+
+/// Quotas are counted on the home sector only: an environment that has one is not deployed
+/// into another sector (ADR 0018).
+async fn refuse_quota_in_sector(
+    state: &AppState,
+    at: &Placement,
+    environment: Option<Uuid>,
+) -> Result<(), ApiError> {
+    if let (Some(sector), Some(env)) = (&at.sector, environment)
+        && super::tenancy::quotas_apply(state, env).await?
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "sector_quota_unsupported",
+            format!(
+                "nothing was saved: a quota bounds this environment, and quotas are counted on the home sector only; deploy it to the home sector, or remove the quota before deploying into sector {sector}"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Where an application operation lands, resolved from the database (never from client claims
@@ -553,16 +725,26 @@ pub(super) async fn preview(
     ensure_project_allowed(&state, &req.project).await?;
     check_connections(&req.modules, req.connections.as_deref())?;
     check_published(&req.modules, &req.published)?;
+    let at = place(
+        &state,
+        &name,
+        req.sector.as_deref(),
+        &req.project,
+        &req.modules,
+    )
+    .await?;
+    refuse_quota_in_sector(&state, &at, target.environment_id).await?;
     resolve_volume_pools(&state, &mut req.modules).await?;
-    let (mut p, _) = current_plan(&state, &name, &req.project, &req.modules).await?;
+    let (mut p, _) = current_plan(&at, &name, &req.project, &req.modules).await?;
     network_warnings(
         &state,
+        at.sector.as_deref(),
         &mut p,
         &req.modules,
         req.connections.as_deref(),
         &req.published,
     );
-    if let Some(env) = target.environment_id {
+    if let Some(env) = target.environment_id.filter(|_| at.sector.is_none()) {
         p.quota =
             super::tenancy::check_deployment(&state, env, &creating(&p, &req.modules)).await?;
         if let Some(q) = p.quota.as_ref().and_then(|q| q.refusal()) {
@@ -623,16 +805,28 @@ pub(super) async fn deploy(
     ensure_project_allowed(&state, &req.project).await?;
     check_connections(&req.modules, req.connections.as_deref())?;
     check_published(&req.modules, &req.published)?;
-    resolve_volume_pools(&state, &mut req.modules).await?;
     let pool = store(&state)?;
+    let at = place(
+        &state,
+        &name,
+        req.sector.as_deref(),
+        &req.project,
+        &req.modules,
+    )
+    .await?;
+    refuse_quota_in_sector(&state, &at, target.environment_id).await?;
+    resolve_volume_pools(&state, &mut req.modules).await?;
     let key = idempotency_key(&headers, &p)?;
+    // Application networks are managed on the home sector only (ADR 0018).
+    let home = at.sector.is_none();
     // Removing every module also removes the application's network objects, even when the
     // request leaves `connections` out (there is nothing left to connect).
-    let cleanup = req.modules.is_empty()
+    let cleanup = home
+        && req.modules.is_empty()
         && req.connections.is_none()
         && state.network_uplink.is_some()
         && apelora_persistence::deployment_enforced(pool, &name, &req.project).await?;
-    let enforce = (req.connections.is_some() && state.network_uplink.is_some()) || cleanup;
+    let enforce = (home && req.connections.is_some() && state.network_uplink.is_some()) || cleanup;
     // A rolling update holds two instances in a replica's slot and works from the deployment
     // record it started with: nothing else is deployed until it ends.
     if let Some(ctx) = &target.existing
@@ -647,9 +841,10 @@ pub(super) async fn deploy(
             "a rolling update of this application is still in progress; nothing was deployed. Deploy again once it has finished or stopped",
         ));
     }
-    let (mut applied, observed) = current_plan(&state, &name, &req.project, &req.modules).await?;
+    let (mut applied, observed) = current_plan(&at, &name, &req.project, &req.modules).await?;
     network_warnings(
         &state,
+        at.sector.as_deref(),
         &mut applied,
         &req.modules,
         req.connections.as_deref(),
@@ -688,8 +883,9 @@ pub(super) async fn deploy(
         ));
     }
     // The environment's Incus project is prepared on first use, and the quotas above it are
-    // checked before anything is saved or queued (ADR 0012).
-    if let Some(env) = target.environment_id {
+    // checked before anything is saved or queued (ADR 0012). In another sector the project is
+    // its administrator's, checked by `place` (ADR 0018).
+    if let Some(env) = target.environment_id.filter(|_| home) {
         super::tenancy::ensure_ready(&state, &p, env).await?;
         applied.quota =
             super::tenancy::check_deployment(&state, env, &creating(&applied, &req.modules))
@@ -742,6 +938,17 @@ pub(super) async fn deploy(
         }
         None => apelora_persistence::ensure_application_tx(&mut tx, &name).await?,
     };
+    // The sector is recorded before any job is queued: each job copies it from the application.
+    apelora_persistence::sectors::pin_application_in(&mut tx, app.id, at.sector.as_deref())
+        .await
+        .map_err(|e| match e {
+            apelora_persistence::StoreError::Conflict(m) => ApiError::new(
+                StatusCode::CONFLICT,
+                "sector_mismatch",
+                format!("nothing was saved: {m}"),
+            ),
+            other => other.into(),
+        })?;
     // A repeated request (same key) finds its revision and its jobs: nothing happens twice.
     let (revision_no, new_revision) = match req.version {
         Some(v) => (v, true),
@@ -759,7 +966,11 @@ pub(super) async fn deploy(
     };
     // Service addresses are allocated before any instance is created, so consumers start with
     // their discovery environment (ADR 0004).
-    let addresses = allocate_services(&state, &mut tx, app.id, &name, &req).await?;
+    let addresses = if home {
+        allocate_services(&state, &mut tx, app.id, &name, &req).await?
+    } else {
+        Default::default()
+    };
     let mut jobs = Vec::new();
     for item in &applied.items {
         let (kind, payload) = match item.action {
@@ -1020,6 +1231,7 @@ pub(super) async fn deploy(
                 "confirmedDisruption": req.confirm_disruption,
                 "operation": operation,
                 "remove": if req.remove_missing { applied.count(PlanAction::Remove) } else { 0 },
+                "sector": at.name,
                 "role": p.role,
             }),
         )
@@ -1031,6 +1243,7 @@ pub(super) async fn deploy(
         Json(DeployResponse {
             application: name,
             revision: revision_no,
+            sector: at.name,
             plan: applied,
             jobs,
             network_job,
@@ -1078,8 +1291,8 @@ pub(super) async fn status(
         t.format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default()
     };
-    let items = state
-        .provider
+    let at = placement_of(&state, &name).await?;
+    let items = at
         .instances()
         .await?
         .into_iter()
@@ -1127,9 +1340,101 @@ pub(super) async fn status(
         Auth::DisabledForDevelopment => None,
     };
     Ok(Json(ApplicationStatus {
-        source: source(state.provider.mode()),
+        source: source(at.provider.mode()),
+        sector: at.sector,
         items,
         services,
         traffic_blocked,
+    }))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct SectorChoiceQuery {
+    /// The Incus project of the application's environment.
+    pub project: String,
+}
+
+/// One sector an application can be deployed into.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SectorChoice {
+    pub name: String,
+    pub site: String,
+    /// The sector the control plane runs against.
+    pub home: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SectorChoices {
+    /// Where a deployment goes when it names no sector: the application's own sector, or the
+    /// home sector for one never deployed.
+    pub current: String,
+    /// The application has been deployed: its sector is fixed (moving is not built yet).
+    pub fixed: bool,
+    /// The home sector first, then the registered sectors that admit the project, by site and
+    /// name; only the application's own sector once it is fixed. Not probed: a sector that does
+    /// not answer is refused when the plan is made.
+    pub items: Vec<SectorChoice>,
+}
+
+/// The sectors this application can be deployed into, for people who may design or deploy it.
+/// Needs `application.design` or `application.deploy` on the application, or on the
+/// environment that owns the project for a new one.
+#[utoipa::path(get, path = "/api/v1/applications/{name}/sectors", tag = "applications", operation_id = "application_sectors",
+    params(("name" = String, Path, description = "Application name"), SectorChoiceQuery),
+    responses((status = 200, body = SectorChoices), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub(super) async fn sector_choices(
+    State(state): State<AppState>,
+    Extension(p): Extension<Principal>,
+    Path(name): Path<String>,
+    Query(q): Query<SectorChoiceQuery>,
+) -> Result<Json<SectorChoices>, ApiError> {
+    check(&name, &q.project, &[])?;
+    let target = resolve_target(&state, &p, &name, &q.project).await?;
+    if p.caller.is_some() {
+        allow_any(
+            &p,
+            &["application.design", "application.deploy"],
+            &target.resource,
+        )?;
+    } else {
+        require(&p, Permission::Deploy)?;
+    }
+    let place = super::sectors::home_place()?;
+    let home = SectorChoice {
+        name: place.sector.clone(),
+        site: place.site.clone(),
+        home: true,
+    };
+    let Auth::Tokens(pool) = &state.auth else {
+        return Ok(Json(SectorChoices {
+            current: home.name.clone(),
+            fixed: false,
+            items: vec![home],
+        }));
+    };
+    let current = apelora_persistence::sectors::application_sector(pool, &name).await?;
+    let fixed = current.as_ref().is_some_and(|c| c.deployed);
+    let own = current.and_then(|c| c.sector);
+    let mut items = Vec::new();
+    if !fixed || own.is_none() {
+        items.push(home);
+    }
+    for row in apelora_persistence::sectors::list(pool).await? {
+        let mine = own.as_deref() == Some(row.name.as_str());
+        if (fixed && mine) || (!fixed && row.projects.iter().any(|x| x == &q.project)) {
+            items.push(SectorChoice {
+                name: row.name,
+                site: row.site,
+                home: false,
+            });
+        }
+    }
+    Ok(Json(SectorChoices {
+        current: own.unwrap_or(place.sector),
+        fixed,
+        items,
     }))
 }

@@ -159,6 +159,22 @@ fn effective(quotas: &[Option<QuotaLimits>; 3]) -> QuotaLimits {
 
 // ---- deployments ----------------------------------------------------------------------------------
 
+/// Whether any quota bounds the environment (its own, its project's or its organisation's).
+/// Usage is read on the home sector only, so a deployment into another sector is refused while
+/// one does (ADR 0018).
+pub(super) async fn quotas_apply(state: &AppState, environment: Uuid) -> Result<bool, ApiError> {
+    let super::Auth::Tokens(pool) = &state.auth else {
+        return Ok(false);
+    };
+    let Some(chain) = db::environment_chain(pool, environment).await? else {
+        return Ok(false);
+    };
+    Ok(chain_quotas(pool, &chain)
+        .await?
+        .iter()
+        .any(Option::is_some))
+}
+
 /// What one instance to create brings: its config and the size of its volumes in MiB.
 pub(super) struct Adding<'a> {
     pub config: &'a BTreeMap<String, String>,

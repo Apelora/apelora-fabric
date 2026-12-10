@@ -535,6 +535,11 @@ async fn instances_of(
     state: &AppState,
     row: &db::ApplicationRow,
 ) -> Res<Option<Vec<(Instance, GuestOs)>>> {
+    // Sessions run through the home sector's Incus only: an application in another sector has
+    // no instance a session could open here (ADR 0018), whatever the home sector holds.
+    if row.sector.is_some() {
+        return Ok(Some(Vec::new()));
+    }
     let pool = store(state)?;
     let deployments = db::deployments_of(pool, row.id).await?;
     let dep = pick_deployment(row, &deployments);

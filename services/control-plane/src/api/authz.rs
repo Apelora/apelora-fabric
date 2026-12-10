@@ -354,6 +354,7 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     // cluster.manage (platform level, checked again by the handlers).
     ("GET", "/api/v1/sectors", &["cluster.view"]),
     ("POST", "/api/v1/sectors", &["cluster.manage"]),
+    ("PATCH", "/api/v1/sectors/{name}", &["cluster.manage"]),
     ("DELETE", "/api/v1/sectors/{name}", &["cluster.manage"]),
     ("GET", "/api/v1/health/components", &["cluster.view"]),
     ("GET", "/api/v1/health/servers", &["cluster.view"]),
@@ -610,6 +611,13 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
         "GET",
         "/api/v1/applications/{name}/status",
         &["application.view"],
+    ),
+    // The sectors an application may be deployed into (ADR 0018); the handler checks the
+    // application's own scope again.
+    (
+        "GET",
+        "/api/v1/applications/{name}/sectors",
+        &["application.design", "application.deploy"],
     ),
     (
         "GET",

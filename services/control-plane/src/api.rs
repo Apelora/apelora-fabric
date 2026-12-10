@@ -315,7 +315,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/cluster/recovery", get(recovery::recovery))
         .route("/api/v1/cluster/upgrade", post(clustering::upgrade))
         .route("/api/v1/sectors", get(sectors::list).post(sectors::add))
-        .route("/api/v1/sectors/{name}", delete(sectors::remove))
+        .route(
+            "/api/v1/sectors/{name}",
+            delete(sectors::remove).patch(sectors::change),
+        )
         .route("/api/v1/health/components", get(fabric_health::components))
         .route("/api/v1/health/servers", get(fabric_health::servers))
         .route("/api/v1/capacity", get(fabric_health::capacity))
@@ -417,6 +420,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/applications/{name}/status",
             get(applications::status),
+        )
+        .route(
+            "/api/v1/applications/{name}/sectors",
+            get(applications::sector_choices),
         )
         .route("/api/v1/jobs", get(deploy::jobs))
         .route("/api/v1/jobs/{id}", get(deploy::job))
@@ -1878,12 +1885,12 @@ impl Modify for ErrorResponses {
         alerts::list, alerts::history, alerts::acknowledge, alerts::create_silence, alerts::end_silence,
         alerts::rules, alerts::update_rule, alerts::channels, alerts::create_channel, alerts::update_channel,
         alerts::delete_channel, alerts::test_channel,
-        manage::list, manage::create, manage::detail, manage::update, manage::get_draft, manage::put_draft, manage::versions, manage::publish, manage::version, manage::archive, manage::restore, manage::operations, manage::operate, manage::operation, manage::migration_preview, manage::events, volumes::list, volumes::grow, volumes::delete, volumes::snapshots, volumes::take_snapshot, volumes::restore_snapshot, volumes::delete_snapshot, applications::preview, applications::deploy, applications::status,
+        manage::list, manage::create, manage::detail, manage::update, manage::get_draft, manage::put_draft, manage::versions, manage::publish, manage::version, manage::archive, manage::restore, manage::operations, manage::operate, manage::operation, manage::migration_preview, manage::events, volumes::list, volumes::grow, volumes::delete, volumes::snapshots, volumes::take_snapshot, volumes::restore_snapshot, volumes::delete_snapshot, applications::preview, applications::deploy, applications::status, applications::sector_choices,
         cluster_admin::create, cluster_admin::list, cluster_admin::revoke,
         cluster_admin::preview_evacuation, cluster_admin::evacuate, cluster_admin::restore,
         cluster_admin::preview_removal, cluster_admin::remove,
         clustering::members, clustering::groups, clustering::settings, clustering::change_settings, clustering::upgrade,
-        sectors::list, sectors::add, sectors::remove,
+        sectors::list, sectors::add, sectors::change, sectors::remove,
         recovery::recovery, recovery::confirm,
         machines::list, provisioners::machines, provisioners::commission, provisioners::deploy, provisioners::release, provisioners::test, machines::register, machines::approve, machines::withdraw,
         machines::preview_admission, machines::admit, machines::remove,

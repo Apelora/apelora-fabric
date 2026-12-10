@@ -86,6 +86,47 @@ async fn certificate_naming_the_host_needs_no_override() {
     assert!(c.server_info().await.is_ok());
 }
 
+/// A standalone server's certificate names its host, not the address Apelora dials: a sector
+/// takes the name from its own optional `APELORA_SECTOR_<credentials>_TLS_SERVER_NAME` (ADR 0018).
+#[tokio::test]
+async fn a_sector_checks_its_server_certificate_against_its_own_tls_name() {
+    let server = incus_like(&["site-b-host"], false);
+    let client = incus_like(&[], true);
+    let port = tls_server(&server, &client).await;
+    let dir = std::env::temp_dir().join(format!("apelora-sector-mtls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let files = [
+        ("CLIENT_CERT", &client.cert),
+        ("CLIENT_KEY", &client.key),
+        ("SERVER_CERT", &server.cert),
+    ];
+    for (f, pem) in files {
+        std::fs::write(dir.join(f), pem).expect("write");
+    }
+    let env = |with_name: bool| {
+        let dir = dir.clone();
+        move |k: &str| {
+            let f = k.strip_prefix("APELORA_SECTOR_SITE_B_")?;
+            match f {
+                "TLS_SERVER_NAME" => with_name.then(|| "site-b-host".to_owned()),
+                _ => Some(dir.join(f).display().to_string()),
+            }
+        }
+    };
+    let home = Provider::Incus(IncusClient::plain_for_tests("http://127.0.0.1:1"));
+    let url = format!("https://127.0.0.1:{port}");
+    let err =
+        apelora_incus_adapter::config::sector_provider(env(false), "site-b", &url, "SITE_B", &home)
+            .expect_err("the address is not the certificate's name");
+    assert!(err.contains("set the TLS server name"), "{err}");
+    let sector =
+        apelora_incus_adapter::config::sector_provider(env(true), "site-b", &url, "SITE_B", &home)
+            .expect("named");
+    let info = sector.server_info().await.expect("handshake");
+    assert_eq!(info.server_version.as_deref(), Some("7.0.2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_different_server_certificate_is_rejected() {
     let server = incus_like(&["unspecified"], false);
