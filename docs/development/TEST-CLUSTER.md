@@ -162,7 +162,7 @@ scripts/test-cluster/egress.sh unblock   # remove them
 
 ### A second sector
 
-`site-b.sh` makes a second, standalone Incus in its own Lima VM, `apelora-site-b`, to register as another sector and deploy into ([ADR 0018](../adr/0018-deploying-into-a-sector.md)). It never joins the test cluster, and `up.sh`, `add-member.sh` and `down.sh` never touch it. Without `--apply` it only prints what it would do:
+`site-b.sh` makes a second, standalone Incus in its own Lima VM, `apelora-site-b`, to register as another sector and deploy into ([ADR 0018](../adr/0018-deploying-into-a-sector.md)). It never joins the test cluster, and `up.sh`, `add-member.sh` and `down.sh` never touch it. Without `--apply` it only prints what it would do; on a running VM it reads each setting and says which are in place. `up` can be run again: it changes only what is missing or different.
 
 ```sh
 scripts/test-cluster/site-b.sh up              # dry run

@@ -64,83 +64,135 @@ fi
 [ "$cmd" = up ] || usage
 command -v openssl >/dev/null || { echo "missing: openssl" >&2; exit 1; }
 
+# `up` can be run again at any time: every step first reads what is there and changes only what
+# is missing or different. In a dry run on a running VM the same reads happen and each step says
+# whether it is in place or what it would run; nothing is changed.
+# Every call gets </dev/null: limactl shell then opens no terminal, and incus neither waits on
+# standard input nor formats its output for a screen.
+vm() { limactl shell --workdir / "$VM" "$@" </dev/null; }
+incus() { vm sudo incus "$@"; }
+change() {
+  if [ -n "$apply" ]; then
+    "$@"
+  else
+    printf '  would run:'
+    printf ' %q' "$@"
+    echo
+  fi
+}
+in_place() { echo "  in place: $*"; }
+# ensure_value <what> <current> <wanted> <command…>: runs the command when current is not wanted.
+ensure_value() {
+  local what=$1 current=$2 wanted=$3
+  shift 3
+  if [ "$current" = "$wanted" ]; then in_place "$what = $wanted"; else change "$@"; fi
+}
+# ensure_device <project> <device> <type> <key=value…>: adds the device to the project's default
+# profile, or sets each key that differs on a device already there.
+ensure_device() {
+  local project=$1 name=$2 type=$3 kv
+  shift 3
+  if grep -qx "$name" <<<"$(incus profile device list default --project "$project" --format csv --columns n 2>/dev/null)"; then
+    for kv in "$@"; do
+      ensure_value "device $name ${kv%%=*} (project $project)" \
+        "$(incus profile device get default "$name" "${kv%%=*}" --project "$project")" "${kv#*=}" \
+        incus profile device set default "$name" "$kv" --project "$project"
+    done
+  else
+    change incus profile device add default "$name" "$type" "$@" --project "$project"
+  fi
+}
+
 if [ -z "$apply" ]; then
   echo "dry run (add --apply to do it):"
+  if [ "$state" != Running ]; then
+    case "$state" in
+      "") echo "  create the Lima VM $VM from incus-vm.yaml with 4 CPUs, 4 GiB, a 30 GiB disk and only a vzNAT network; install Incus (stable channel)" ;;
+      *) echo "  start the Lima VM $VM (now: $state)" ;;
+    esac
+    echo "  then check each of these and do only what is missing (run the dry run on the running VM to see which):"
+    echo "  Incus listening on [::]:8443; storage pool local (btrfs, 20 GiB); bridge incusbr0 without IPv6"
+    echo "  devices root (pool local) and eth0 (incusbr0) on the default profile of the projects default and $PROJECT"
+    echo "  the restricted project $PROJECT; a client certificate restricted to it, trusted by Incus"
+    echo "  $DIR/{client.crt,client.key,server.crt,env}"
+    exit 0
+  fi
+  echo "  $VM is running"
+else
   case "$state" in
-    "") echo "  create the Lima VM $VM from incus-vm.yaml with 4 CPUs, 4 GiB, a 30 GiB disk and only a vzNAT network; install Incus (stable channel)" ;;
-    Running) echo "  $VM is running" ;;
-    *) echo "  start the Lima VM $VM (now: $state)" ;;
+    "")
+      limactl create --tty=false --name "$VM" \
+        --set '.cpus = 4 | .memory = "4GiB" | .disk = "30GiB" | .nestedVirtualization = false | .networks = [{"vzNAT": true}]' \
+        "$here/incus-vm.yaml"
+      limactl start --tty=false "$VM"
+      ;;
+    Running) ;;
+    *) limactl start --tty=false "$VM" ;;
   esac
-  echo "  initialise Incus as a standalone server (not a cluster) unless it is already listening"
-  echo "  create the restricted project $PROJECT with a default profile (pool local, bridge incusbr0)"
-  echo "  trust a new client certificate restricted to $PROJECT; write $DIR/{client.crt,client.key,server.crt,env}"
-  exit 0
 fi
-
-vm() { limactl shell --workdir / "$VM" "$@"; }
-incus() { vm sudo incus "$@"; }
-case "$state" in
-  "")
-    limactl create --tty=false --name "$VM" \
-      --set '.cpus = 4 | .memory = "4GiB" | .disk = "30GiB" | .nestedVirtualization = false | .networks = [{"vzNAT": true}]' \
-      "$here/incus-vm.yaml"
-    limactl start --tty=false "$VM"
-    ;;
-  Running) ;;
-  *) limactl start --tty=false "$VM" ;;
-esac
 addr=$(vm ip -4 -o addr show dev lima0 | awk '{print $4}' | cut -d/ -f1 | head -1)
 [ -n "$addr" ] || { echo "no vzNAT address on $VM" >&2; exit 1; }
 
-if [ -z "$(incus config get core.https_address)" ]; then
-  echo "initialising Incus on $VM as a standalone server (API on $addr)"
-  vm sudo incus admin init --preseed <<EOF
-config:
-  core.https_address: "[::]:8443"
-storage_pools:
-  - name: local
-    driver: btrfs
-    config:
-      size: 20GiB
-networks:
-  - name: incusbr0
-    type: bridge
-    config:
-      ipv4.address: auto
-      ipv6.address: none
-profiles:
-  - name: default
-    devices:
-      root: {type: disk, path: /, pool: local}
-      eth0: {type: nic, name: eth0, network: incusbr0}
-EOF
+# A standalone server (not a cluster): its API, one storage pool and one bridge. An address set
+# to something else is left as it is.
+https=$(incus config get core.https_address)
+if [ -n "$https" ]; then in_place "Incus listening on $https"; else change incus config set core.https_address '[::]:8443'; fi
+if incus storage show local >/dev/null 2>&1; then
+  in_place "storage pool local"
+else
+  change incus storage create local btrfs size=20GiB
 fi
-
-if ! incus project show "$PROJECT" >/dev/null 2>&1; then
-  incus project create "$PROJECT" -c restricted=true -c features.images=false -c features.profiles=true
+if incus network show incusbr0 >/dev/null 2>&1; then
+  ensure_value "network incusbr0 ipv6.address" "$(incus network get incusbr0 ipv6.address)" none \
+    incus network set incusbr0 ipv6.address=none
+else
+  change incus network create incusbr0 ipv4.address=auto ipv6.address=none
 fi
-devices=$(incus profile device list default --project "$PROJECT")
-grep -qx root <<<"$devices" || incus profile device add default root disk path=/ pool=local --project "$PROJECT"
-grep -qx eth0 <<<"$devices" || incus profile device add default eth0 nic name=eth0 network=incusbr0 --project "$PROJECT"
+ensure_device default root disk path=/ pool=local
+ensure_device default eth0 nic name=eth0 network=incusbr0
 
-umask 077
-mkdir -p "$DIR"
-chmod 700 "$DIR"
+if incus project show "$PROJECT" >/dev/null 2>&1; then
+  for kv in restricted=true features.images=false features.profiles=true; do
+    ensure_value "project $PROJECT ${kv%%=*}" "$(incus project get "$PROJECT" "${kv%%=*}")" "${kv#*=}" \
+      incus project set "$PROJECT" "$kv"
+  done
+else
+  change incus project create "$PROJECT" -c restricted=true -c features.images=false -c features.profiles=true
+fi
+ensure_device "$PROJECT" root disk path=/ pool=local
+ensure_device "$PROJECT" eth0 nic name=eth0 network=incusbr0
+
 fingerprint_of() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr 'A-F' 'a-f'; }
 crt=$DIR/client.crt
 key=$DIR/client.key
-if [ ! -s "$crt" ] || [ ! -s "$key" ]; then
+if [ -s "$crt" ] && [ -s "$key" ]; then
+  in_place "client certificate $crt"
+elif [ -n "$apply" ]; then
+  umask 077
+  mkdir -p "$DIR"
+  chmod 700 "$DIR"
   openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$key"
   openssl req -new -x509 -key "$key" -subj "/CN=apelora-site-b" -days 90 -out "$crt" \
     -config <(printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\n[v3]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n')
+else
+  echo "  would create a client certificate and key in $DIR"
 fi
-fp=$(fingerprint_of "$crt")
-if ! grep -q "^${fp:0:12}" <<<"$(incus config trust list --format csv --columns f)"; then
+if [ -s "$crt" ] && grep -q "^$(fingerprint_of "$crt" | cut -c1-12)" <<<"$(incus config trust list --format csv --columns f)"; then
+  in_place "client certificate trusted"
+elif [ -n "$apply" ]; then
   limactl copy "$crt" "$VM:/tmp/apelora-site-b.crt"
   incus config trust add-certificate /tmp/apelora-site-b.crt --name apelora-site-b --restricted --projects "$PROJECT"
   vm sudo rm -f /tmp/apelora-site-b.crt
+else
+  echo "  would trust the client certificate, restricted to $PROJECT"
+fi
+
+if [ -z "$apply" ]; then
+  echo "  would write $DIR/server.crt (from /var/lib/incus/server.crt) and $DIR/env"
+  exit 0
 fi
 # A standalone server presents its own certificate, which names the VM's host name.
+umask 077
 vm sudo cat /var/lib/incus/server.crt >"$DIR/server.crt"
 tls_name=$(openssl x509 -in "$DIR/server.crt" -noout -text | grep -o 'DNS:[^,]*' | head -1 | cut -d: -f2)
 [ -n "$tls_name" ] || { echo "the server certificate names no host" >&2; exit 1; }
