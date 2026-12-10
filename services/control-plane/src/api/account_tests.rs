@@ -198,6 +198,19 @@ async fn a_personal_token_never_opens_sessions_or_makes_credentials(pool: Pool) 
         ),
         (
             "POST",
+            format!("/api/v1/approvals/{}/reject", Uuid::new_v4()),
+            Value::Null,
+        ),
+        (
+            "POST",
+            format!(
+                "/api/v1/identity/service-identities/{}/enable",
+                Uuid::new_v4()
+            ),
+            Value::Null,
+        ),
+        (
+            "POST",
             "/api/v1/identity/emergency-access".to_owned(),
             json!({}),
         ),
@@ -212,7 +225,7 @@ async fn a_personal_token_never_opens_sessions_or_makes_credentials(pool: Pool) 
     }
     assert_eq!(
         audited(&l.pool, "access.denied", "denied").await,
-        10,
+        12,
         "every refusal is on the record"
     );
     // What the person may do otherwise works.
@@ -742,4 +755,29 @@ async fn the_support_bundle_holds_the_parts_and_never_a_planted_secret(pool: Poo
     assert_eq!(s, StatusCode::CREATED, "{v}");
     let (s, _, _) = raw(&l, "/api/v1/support-bundle", &l.token("sub-carl", "carl")).await;
     assert_eq!(s, StatusCode::OK);
+}
+
+#[test]
+fn every_route_that_decides_an_approval_is_refused_to_personal_tokens() {
+    // A route that decides an approval is one `approval.grant` opens, under /approvals/{id}/.
+    let deciding: Vec<(&str, &str)> = super::authz::GATES
+        .iter()
+        .filter(|(m, path, perms)| {
+            *m != "GET"
+                && path.starts_with("/api/v1/approvals/{id}/")
+                && perms.contains(&"approval.grant")
+        })
+        .map(|(m, path, _)| (*m, *path))
+        .collect();
+    assert!(
+        deciding.contains(&("POST", "/api/v1/approvals/{id}/approve"))
+            && deciding.contains(&("POST", "/api/v1/approvals/{id}/reject")),
+        "{deciding:?}"
+    );
+    for route in deciding {
+        assert!(
+            super::account::REFUSED_TO_PERSONAL_TOKENS.contains(&route),
+            "{route:?} decides an approval: a personal token must not reach it"
+        );
+    }
 }

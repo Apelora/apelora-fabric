@@ -96,7 +96,7 @@ A worked example with the API is in [automating with the API](api.md#a-least-pri
 2. Choose **Create token**. Say what will use it, so you recognise it later, and choose how long it lasts: 7, 30, 90 or 365 days.
 3. Copy the token. It is shown once.
 
-A personal token acts as you, with your access at the moment it is used. It cannot open terminals, create tokens or approve requests. It stops working when your account is disabled.
+A personal token acts as you, with your access at the moment it is used. It cannot open terminals, create tokens, re-enable a service identity, or approve or reject requests. It stops working when your account is disabled.
 
 To replace a token without breaking a running script, choose **Replace…**. The new token keeps the name and lifetime. Choose how long the old one keeps working: stop it now, or keep it for 10 minutes, 1 hour or 1 day.
 
