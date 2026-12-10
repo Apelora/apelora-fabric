@@ -156,6 +156,6 @@ The final copy moves only what changed since the first, typically 1 to 5 %. So d
 | Networking | OVN networks per application, with access rules, service addresses and published addresses, in one sector |
 | Moves | Moves between servers of a sector, including live migration of VMs. Nothing moves between sectors or sites |
 | Backups | Tiers 0 and 1 on another server. Not in another sector, site or region |
-| Order of work | Step 1: the `sectors` table, its API and one connection per sector exist; deploying into a sector does not. Step 3: the supervisor runs under a leader lease. Sign-in reload and shared session tickets are not built. Nothing of steps 2 and 4 to 8 |
+| Order of work | Step 1: the `sectors` table, its API, one connection per sector and deploying into a sector exist (ADR 0018). Step 3: the supervisor runs under a leader lease. Sign-in reload and shared session tickets are not built. Nothing of steps 2 and 4 to 8 |
 
 How each part was verified, and when, is in [current state](current-state.md).

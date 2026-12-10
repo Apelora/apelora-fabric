@@ -1,6 +1,6 @@
 # Security policy
 
-Apelora Fabric is an early-stage project and has not been independently audited. Do not deploy on production hypervisor hosts until the control plane, host agent, network isolation, authentication, and privilege boundaries have undergone security review.
+Apelora Fabric is in alpha (`v0.1.0-alpha.N` pre-releases) and has not been independently audited. Do not run it on production servers until the control plane, the deployment worker, network isolation, authentication and the privilege boundaries have had an independent security review. What is built, and how each part was verified, is in [current state](docs/architecture/current-state.md).
 
 ## Reporting a vulnerability
 
@@ -8,7 +8,7 @@ Apelora Fabric is an early-stage project and has not been independently audited.
 
 Report privately using GitHub's **private vulnerability reporting**: open the repository's **Security** tab and choose **Report a vulnerability** (https://github.com/Apelora/apelora-fabric/security/advisories/new).
 
-Please include the affected component (Studio, Controller, Node, Catalog, Fabric), version or commit, reproduction steps, and the impact you observe.
+Please include the affected component (Studio, Fabric Console, control plane, deployment worker, Incus adapter, module catalog, release or install scripts), the version (`apelora-control-plane --version`) or commit, reproduction steps, and the impact you observe.
 
 ## What to expect
 
