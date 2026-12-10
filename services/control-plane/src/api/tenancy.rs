@@ -638,11 +638,11 @@ pub(super) async fn prepare(
     let (st, detail, findings) = match attempt(state, chain).await {
         Ok(x) => x,
         Err(NotReady::Pending(why)) => {
-            tracing::warn!(environment = %env.id, project = ?env.incus_project, reason = %why, "tenancy: Incus project not prepared");
+            tracing::warn!(environment = %env.id, project = ?env.incus_project, error = %why, "tenancy: Incus project not prepared");
             (TenancyIncusState::Pending, why, Vec::new())
         }
         Err(NotReady::Foreign(why)) => {
-            tracing::warn!(environment = %env.id, project = ?env.incus_project, reason = %why, "tenancy: existing Incus project not adopted");
+            tracing::warn!(environment = %env.id, project = ?env.incus_project, error = %why, "tenancy: existing Incus project not adopted");
             foreign = true;
             (TenancyIncusState::Pending, why, Vec::new())
         }

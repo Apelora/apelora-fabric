@@ -392,21 +392,33 @@ impl Limiter {
     }
 }
 
-fn refused(limit: &'static str, retry_after: Duration, first: bool, who: &str) -> Response {
+/// Who was refused: a client address (`client_ip`) or a signed-in caller (`actor`).
+enum Who<'a> {
+    Client(&'a str),
+    Actor(&'a str),
+}
+
+fn refused(limit: &'static str, retry_after: Duration, first: bool, who: Who<'_>) -> Response {
+    let (client_ip, actor) = match who {
+        Who::Client(ip) => (ip, "-"),
+        Who::Actor(a) => ("-", a),
+    };
     let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
     let secs = secs.max(1);
     // Inside the request span: the line carries the request id. Never the token.
     if first {
         tracing::warn!(
             limit,
-            client = who,
+            client_ip,
+            actor,
             retry_after_secs = secs,
             "rate limit: refusing requests"
         );
     } else {
         tracing::debug!(
             limit,
-            client = who,
+            client_ip,
+            actor,
             retry_after_secs = secs,
             "rate limit: refused"
         );
@@ -452,7 +464,7 @@ pub async fn per_address(State(state): State<AppState>, req: Request, next: Next
     };
     if let Verdict::Refused { retry_after, first } = verdict {
         let limit = if public { "public" } else { "failed-sign-in" };
-        return refused(limit, retry_after, first, &ip.to_string());
+        return refused(limit, retry_after, first, Who::Client(&ip.to_string()));
     }
     let res = next.run(req).await;
     if bearer && res.status() == StatusCode::UNAUTHORIZED {
@@ -469,7 +481,7 @@ pub async fn per_principal(State(state): State<AppState>, req: Request, next: Ne
         if let Verdict::Refused { retry_after, first } =
             state.rate_limits.writes.ask(&who, Instant::now(), true)
         {
-            return refused("writes", retry_after, first, &who);
+            return refused("writes", retry_after, first, Who::Actor(&who));
         }
     }
     next.run(req).await

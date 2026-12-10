@@ -154,6 +154,11 @@ pub async fn reload(state: &AppState) -> Result<(), ApiError> {
     let super::Auth::Tokens(pool) = &state.auth else {
         return Ok(());
     };
+    // The retry below reloads every minute while a provider is down: each provider's state is
+    // logged when it changes, not at every reload.
+    let before = state.runtime();
+    let was = |id: uuid::Uuid| before.providers.iter().find(|p| p.record.id == id);
+    let mut changed = false;
     let mut providers = Vec::new();
     for record in db::list_providers(pool).await? {
         let (verifier, error) = if record.enabled {
@@ -171,16 +176,27 @@ pub async fn reload(state: &AppState) -> Result<(), ApiError> {
         } else {
             (None, None)
         };
+        let previous = was(record.id);
+        let same = previous.is_some_and(|p| {
+            p.verifier.is_some() == verifier.is_some()
+                && p.error == error
+                && p.record.enabled == record.enabled
+        });
+        changed |= !same;
         match (&verifier, &error) {
-            (Some(_), _) => {
+            (Some(_), _) if !same => {
                 tracing::info!(provider = %record.name, issuer = %record.issuer, "identity provider accepted for sign-in")
             }
-            (None, Some(e)) => {
+            (None, Some(e)) if !same => {
                 tracing::warn!(provider = %record.name, issuer = %record.issuer, error = %e, "identity provider not reachable: its tokens are refused until it answers (retried every minute)")
             }
-            (None, None) => {
+            (None, Some(e)) => {
+                tracing::debug!(provider = %record.name, error = %e, "identity provider still not reachable")
+            }
+            (None, None) if !same => {
                 tracing::debug!(provider = %record.name, "identity provider turned off")
             }
+            _ => {}
         }
         providers.push(RuntimeProvider {
             record,
@@ -195,12 +211,17 @@ pub async fn reload(state: &AppState) -> Result<(), ApiError> {
         .await?
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    tracing::info!(
-        providers = providers.len(),
-        api_tokens = ?api_tokens,
-        local_accounts,
-        "sign-in settings loaded"
-    );
+    changed |= providers.len() != before.providers.len()
+        || api_tokens != before.api_tokens
+        || local_accounts != before.local_accounts;
+    if changed {
+        tracing::info!(
+            providers = providers.len(),
+            api_tokens = ?api_tokens,
+            local_accounts,
+            "sign-in settings loaded"
+        );
+    }
     *state
         .auth_runtime
         .write()
@@ -225,7 +246,7 @@ pub async fn retry_unreachable(state: AppState) {
             .iter()
             .any(|p| p.record.enabled && p.verifier.is_none());
         if waiting && let Err(e) = reload(&state).await {
-            tracing::warn!(error = %e.message(), "sign-in settings could not be reloaded");
+            tracing::warn!(error = %e.cause(), "sign-in settings could not be reloaded");
         }
     }
 }

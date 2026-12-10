@@ -95,11 +95,21 @@ pub struct SessionRef {
     pub method: SessionMethod,
 }
 
-/// A new session: the token is handed to the person once and stored only as a hash.
-#[derive(Debug, Clone)]
+/// A new session: the token is handed to the person once and stored only as a hash. `Debug`
+/// leaves the token out.
+#[derive(Clone)]
 pub struct IssuedSession {
     pub token: String,
     pub expires_at: OffsetDateTime,
+}
+
+impl std::fmt::Debug for IssuedSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedSession")
+            .field("token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// The one place Apelora sessions are created, for password and directory sign-ins.
@@ -277,7 +287,24 @@ pub fn plan(login: Option<&LocalLogin>) -> Plan {
 pub struct Attempts {
     window: Duration,
     max: usize,
-    seen: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+    seen: Mutex<HashMap<IpAddr, Window>>,
+}
+
+/// One address's recent attempts, and whether it is being refused (so only the first refusal of
+/// an episode is logged at warn, as the rate limits do).
+#[derive(Debug, Default)]
+struct Window {
+    times: VecDeque<Instant>,
+    refusing: bool,
+}
+
+/// An address that has used its allowance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limited {
+    /// Seconds until the next attempt is allowed.
+    pub wait_secs: u64,
+    /// The first refusal since the address was last allowed an attempt.
+    pub first: bool,
 }
 
 impl Default for Attempts {
@@ -295,29 +322,37 @@ impl Attempts {
         }
     }
 
-    /// Records an attempt; `Err(seconds to wait)` when the address has used its allowance.
-    pub fn check(&self, ip: IpAddr, now: Instant) -> Result<(), u64> {
+    /// Records an attempt; `Err` when the address has used its allowance.
+    pub fn check(&self, ip: IpAddr, now: Instant) -> Result<(), Limited> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         if seen.len() > 10_000 {
-            seen.retain(|_, q| {
-                q.back()
+            seen.retain(|_, w| {
+                w.times
+                    .back()
                     .is_some_and(|t| now.duration_since(*t) < self.window)
             });
         }
-        let q = seen.entry(ip).or_default();
-        while q
+        let w = seen.entry(ip).or_default();
+        while w
+            .times
             .front()
             .is_some_and(|t| now.duration_since(*t) >= self.window)
         {
-            q.pop_front();
+            w.times.pop_front();
         }
-        if q.len() >= self.max {
-            let wait = q.front().map_or(self.window, |t| {
+        if w.times.len() >= self.max {
+            let wait = w.times.front().map_or(self.window, |t| {
                 self.window.saturating_sub(now.duration_since(*t))
             });
-            return Err(wait.as_secs().max(1));
+            let first = !w.refusing;
+            w.refusing = true;
+            return Err(Limited {
+                wait_secs: wait.as_secs().max(1),
+                first,
+            });
         }
-        q.push_back(now);
+        w.refusing = false;
+        w.times.push_back(now);
         Ok(())
     }
 }
@@ -328,11 +363,19 @@ fn address(client: &ClientAddress) -> IpAddr {
 
 /// 429 `rate_limited` with `Retry-After` when the address has tried too often.
 fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
-    let wait = state
+    let Limited {
+        wait_secs: wait,
+        first,
+    } = state
         .sign_in_attempts
         .check(super::rate_limit::bucket_key(ip), Instant::now())
         .err()?;
-    tracing::warn!(address = %ip, retry_after = wait, "sign-in attempts limited for this address");
+    // Anyone can repeat this, so only the first refusal of an episode is a warning.
+    if first {
+        tracing::warn!(client_ip = %ip, retry_after_secs = wait, "sign-in: attempts limited for this address");
+    } else {
+        tracing::debug!(client_ip = %ip, retry_after_secs = wait, "sign-in: attempt refused by the limit");
+    }
     let mut res = ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,
         "rate_limited",
@@ -347,13 +390,14 @@ fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
 
 // ---- helpers --------------------------------------------------------------------------------------
 
+/// A 500 whose cause the access line logs (`error`); the client gets a next step only.
 fn internal(message: String) -> ApiError {
-    tracing::error!(error = %message, "sign-in: internal failure");
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal",
         "the request could not be completed; the server log has the details",
     )
+    .with_detail(message)
 }
 
 fn invalid_credentials() -> ApiError {
@@ -431,15 +475,47 @@ async fn audit_anonymous(
 
 /// A directory sign-in: bind as the person, create or refresh them, then an Apelora session
 /// whose external groups are the directory's groups. Each step audits its own outcome.
+/// Logs a refused password, local or directory: the same level and gate as a refused bearer
+/// token (warn once per client address's run of refusals, then debug). The username someone
+/// typed is personal data, and sometimes a password typed in the wrong field, so only the debug
+/// line names it; the audit row records it.
+fn password_refused(
+    state: &AppState,
+    ip: IpAddr,
+    username: &str,
+    failure: &str,
+    directory: Option<Uuid>,
+) {
+    let directory = directory.map(|d| d.to_string());
+    let directory = directory.as_deref().unwrap_or("-");
+    if state.sign_in_refusal_begins(Some(ip)) {
+        tracing::warn!(client_ip = %ip, failure, directory, "sign-in: password refused");
+    }
+    tracing::debug!(client_ip = %ip, username, failure, directory, "sign-in: password refused");
+}
+
 async fn directory_sign_in(
     state: &AppState,
     pool: &Pool,
+    ip: IpAddr,
     directory: Uuid,
     username: &str,
     password: &str,
 ) -> Result<PasswordSignInResult, ApiError> {
     let who =
-        super::directories::verify_directory_sign_in(state, directory, username, password).await?;
+        match super::directories::verify_directory_sign_in(state, directory, username, password)
+            .await
+        {
+            Ok(who) => who,
+            Err(e) => {
+                // A directory that cannot be used is logged where it is found; a wrong password
+                // is logged here, as a wrong local password is.
+                if e.code == "invalid_credentials" {
+                    password_refused(state, ip, username.trim(), "wrong", Some(directory));
+                }
+                return Err(e);
+            }
+        };
     let mut tx = begin(pool).await?;
     let user = super::directories::upsert_directory_user_in(&mut tx, state, &who).await?;
     let source = idb::directory_source(who.directory_id);
@@ -518,7 +594,7 @@ async fn password_sign_in(
     let Json(req) = body.map_err(|e| unreadable(e, "username and password"))?;
     let pool = store(state)?;
     if let Some(directory) = req.directory {
-        return directory_sign_in(state, pool, directory, &req.username, &req.password).await;
+        return directory_sign_in(state, pool, ip, directory, &req.username, &req.password).await;
     }
     if !state.local_accounts_enabled() {
         return Err(ApiError::new(
@@ -544,7 +620,7 @@ async fn password_sign_in(
     let matches = verify_password(req.password, stored).await;
     let user_id = login.as_ref().map(|l| l.user_id);
     let refuse = |reason: &'static str| async move {
-        tracing::info!(username = %shown, reason, "password sign-in refused");
+        password_refused(state, ip, &shown, reason, None);
         audit_failed(
             "auth.password.failed",
             audit_anonymous(
@@ -566,7 +642,8 @@ async fn password_sign_in(
             if let Some(l) = l
                 && db::record_failure(pool, l.user_id).await?
             {
-                tracing::warn!(username = %l.username, "local account locked after repeated failures");
+                tracing::warn!(user = %l.user_id, client_ip = %ip, "sign-in: local account locked after repeated failures");
+                tracing::debug!(user = %l.user_id, username = %l.username, "sign-in: the locked account");
                 audit_failed(
                     "auth.locked",
                     audit_anonymous(

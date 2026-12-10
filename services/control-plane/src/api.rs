@@ -76,6 +76,9 @@ pub struct AppState {
     sessions: Arc<sessions::Sessions>,
     /// Password sign-in attempts per client address (in this process's memory).
     sign_in_attempts: Arc<sessions_auth::Attempts>,
+    /// Refused sign-ins (bearer credentials and passwords) per client address, so each address's
+    /// run of refusals is logged at warn once (see `sign_in_refusal_begins`).
+    failed_sign_ins: Arc<apelora_telemetry::Episodes<std::net::IpAddr>>,
     /// When this process started (the Health page's uptime).
     started_at: jiff::Timestamp,
     /// Rate limits on the public surface and on writes (in this process's memory).
@@ -113,7 +116,21 @@ pub const DEFAULT_DRAIN_WAIT_SECS: u64 = 30;
 /// The project Apelora deploys into unless `APELORA_DEPLOY_PROJECTS` says otherwise.
 pub const DEFAULT_DEPLOY_PROJECT: &str = "apelora";
 
+/// A client address's run of refused sign-ins ends after this long without one.
+const FAILED_SIGN_IN_QUIET: std::time::Duration = std::time::Duration::from_secs(600);
+
 impl AppState {
+    /// A refused sign-in (a bearer credential or a password) from `client`. True when it begins
+    /// an episode for that address: log it at warn; otherwise at debug. Anyone can repeat a
+    /// refused sign-in, so it never becomes one warning per request.
+    fn sign_in_refusal_begins(&self, client: Option<std::net::IpAddr>) -> bool {
+        let key = client.map_or(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+            rate_limit::bucket_key,
+        );
+        self.failed_sign_ins.begins(key, std::time::Instant::now())
+    }
+
     pub fn new(provider: Provider, auth: Auth) -> Self {
         Self {
             provider: Arc::new(provider),
@@ -133,6 +150,10 @@ impl AppState {
             console: Arc::new(sessions::ConsoleSettings::default()),
             sessions: Arc::new(sessions::Sessions::default()),
             sign_in_attempts: Arc::new(sessions_auth::Attempts::default()),
+            failed_sign_ins: Arc::new(apelora_telemetry::Episodes::new(
+                FAILED_SIGN_IN_QUIET,
+                10_000,
+            )),
             started_at: jiff::Timestamp::now(),
             rate_limits: Arc::default(),
             headers: headers::HeaderPolicy::default(),
@@ -753,6 +774,9 @@ pub struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
+    /// What went wrong on the server's side when the message hides it (the database's text):
+    /// logged by the access line, never sent to the client.
+    detail: Option<String>,
 }
 
 impl ApiError {
@@ -761,31 +785,32 @@ impl ApiError {
         &self.message
     }
 
+    /// For logs: the server-side cause when the message hides it, otherwise the message.
+    pub fn cause(&self) -> &str {
+        self.detail.as_deref().unwrap_or(&self.message)
+    }
+
     fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             status,
             code,
             message: message.into(),
+            detail: None,
         }
+    }
+
+    /// Keeps the server-side cause for the access line, which logs it as `error`.
+    fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        // Logged inside the request span (request id, method, path); never the request body.
-        let (code, error) = (self.code, &self.message);
-        match self.status {
-            StatusCode::INTERNAL_SERVER_ERROR => tracing::error!(code, %error, "request failed"),
-            s if s.is_server_error() => tracing::warn!(code, %error, "request failed"),
-            StatusCode::FORBIDDEN => tracing::warn!(code, %error, "request denied"),
-            StatusCode::CONFLICT if code == "approval_required" => {
-                tracing::info!(code, %error, "request waits for an approval")
-            }
-            StatusCode::CONFLICT if code.starts_with("approval_") => {
-                tracing::warn!(code, %error, "approval refused")
-            }
-            _ => tracing::debug!(code, %error, status = self.status.as_u16(), "request refused"),
-        }
+        // Not logged here: the access line (`requests::trace`) logs the code and the cause once,
+        // inside the request span, at the level its status calls for.
+        let code = self.code;
         let mut res = (
             self.status,
             Json(ErrorBody {
@@ -804,6 +829,7 @@ impl IntoResponse for ApiError {
         res.extensions_mut().insert(requests::ErrorCode {
             code,
             message: self.message,
+            detail: self.detail,
         });
         res
     }
@@ -838,18 +864,18 @@ impl From<apelora_persistence::StoreError> for ApiError {
             E::NotFound(_) => ApiError::new(StatusCode::NOT_FOUND, "not_found", e.to_string()),
             E::Conflict(_) => ApiError::new(StatusCode::CONFLICT, "conflict", e.to_string()),
             // The database's own text stays in the server log; the client gets a next step.
+            // Logged once, by the access line, with the database's text as `error`.
             _ if e.is_unavailable() => {
                 apelora_metrics::STORE_ERRORS.inc(&["store_unavailable"]);
-                tracing::warn!(error = %e, "store: the database is not reachable");
                 ApiError::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "store_unavailable",
                     "the database is not reachable; check DATABASE_URL and that PostgreSQL is running",
                 )
+                .with_detail(e.to_string())
             }
             _ => {
                 apelora_metrics::STORE_ERRORS.inc(&["store_error"]);
-                tracing::error!(error = %e, "store: database error");
                 let id = requests::current();
                 ApiError::new(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -859,6 +885,7 @@ impl From<apelora_persistence::StoreError> for ApiError {
                         id.as_deref().unwrap_or("-")
                     ),
                 )
+                .with_detail(e.to_string())
             }
         }
     }
@@ -1114,17 +1141,33 @@ async fn authenticate(State(state): State<AppState>, mut req: Request, next: Nex
                     // Refused credentials are logged (never the token itself), so a sign-in
                     // problem can be traced from the server side. They are not audited: an
                     // audit row per bad request would let anyone fill the log.
+                    // Anyone can send a bad token, so each client address's run of refusals is
+                    // a warning once, then debug (as failed passwords are).
                     if !e.status.is_server_error() {
                         let issuer = apelora_identity::looks_like_jwt(token)
                             .then(|| apelora_identity::unverified_issuer(token))
                             .flatten();
-                        tracing::warn!(
-                            credential = credential_kind(token),
-                            issuer = issuer.as_deref().unwrap_or("-"),
-                            code = e.code,
-                            reason = %e.message,
-                            "credential refused"
-                        );
+                        let client = state.rate_limits.client_of(req.extensions(), req.headers());
+                        let client_ip = client.map_or_else(|| "-".to_owned(), |c| c.to_string());
+                        if state.sign_in_refusal_begins(client) {
+                            tracing::warn!(
+                                client_ip,
+                                credential = credential_kind(token),
+                                issuer = issuer.as_deref().unwrap_or("-"),
+                                code = e.code,
+                                error = %e.message,
+                                "credential refused"
+                            );
+                        } else {
+                            tracing::debug!(
+                                client_ip,
+                                credential = credential_kind(token),
+                                issuer = issuer.as_deref().unwrap_or("-"),
+                                code = e.code,
+                                error = %e.message,
+                                "credential refused"
+                            );
+                        }
                     }
                     return e.into_response();
                 }
@@ -1149,6 +1192,7 @@ async fn authenticate(State(state): State<AppState>, mut req: Request, next: Nex
             .await,
         );
     }
+    requests::record_actor(&principal.actor_ref());
     req.extensions_mut().insert(principal);
     next.run(req).await
 }

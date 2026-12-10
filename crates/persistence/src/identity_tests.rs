@@ -1164,7 +1164,10 @@ async fn mappings_without_a_source_match_nothing_until_bound_once(pool: PgPool) 
         backfill_group_sources(&pool, Some("https://id.example.test"))
             .await
             .expect("backfill"),
-        Some(1)
+        Some(Backfill {
+            bound: 1,
+            without_source: 0
+        })
     );
     assert_eq!(
         groups_of(&pool, u.id, Some("https://id.example.test"), &names)
@@ -1194,7 +1197,10 @@ async fn without_a_single_source_old_mappings_stay_unbound(pool: PgPool) {
     legacy_mapping(&pool, "ops").await;
     assert_eq!(
         backfill_group_sources(&pool, None).await.expect("backfill"),
-        Some(0)
+        Some(Backfill {
+            bound: 0,
+            without_source: 1
+        })
     );
     let unbound: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM groups WHERE external_name IS NOT NULL AND external_source IS NULL",

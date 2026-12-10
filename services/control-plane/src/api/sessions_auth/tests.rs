@@ -107,7 +107,19 @@ fn ten_attempts_a_minute_per_address() {
     let wait = a
         .check(ip, t0 + Duration::from_secs(20))
         .expect_err("limited");
-    assert_eq!(wait, 40);
+    assert_eq!(
+        wait,
+        Limited {
+            wait_secs: 40,
+            first: true
+        }
+    );
+    assert!(
+        !a.check(ip, t0 + Duration::from_secs(21))
+            .expect_err("limited")
+            .first,
+        "only the first refusal of an episode is logged at warn"
+    );
     assert!(
         a.check(other, t0).is_ok(),
         "addresses are counted separately"
@@ -116,4 +128,20 @@ fn ten_attempts_a_minute_per_address() {
         a.check(ip, t0 + Duration::from_secs(61)).is_ok(),
         "the window moves on"
     );
+}
+
+#[test]
+fn an_issued_session_never_shows_its_token_in_debug() {
+    let secret = format!(
+        "{}{}",
+        apelora_persistence::user_sessions::PREFIX,
+        "7".repeat(43)
+    );
+    let issued = IssuedSession {
+        token: secret.clone(),
+        expires_at: OffsetDateTime::UNIX_EPOCH,
+    };
+    let shown = format!("{issued:?} {issued:#?}");
+    assert!(!shown.contains(&secret), "{shown}");
+    assert!(shown.contains("<redacted>"), "{shown}");
 }

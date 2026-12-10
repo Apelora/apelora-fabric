@@ -1093,7 +1093,7 @@ async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
     let c: &Caller = t.principal.caller.as_deref()?;
     // `None` (cannot tell) is logged: repeated, it ends the session as `access-unverifiable`.
     let unverifiable = |what: &str, e: &dyn std::fmt::Display| {
-        tracing::warn!(session = %t.id, error = %e, "session: cannot re-check access ({what})");
+        tracing::warn!(session = %t.id, check = what, error = %e, "session: cannot re-check access");
     };
     if let Some(sign_in) = &t.principal.session {
         match apelora_persistence::user_sessions::session_is_live(pool, sign_in.id).await {

@@ -1326,22 +1326,28 @@ pub async fn bind_unsourced_mappings(state: &AppState) -> Res<()> {
         [one] if one.kind == GroupSourceKind::IdentityProvider => Some(one.id.as_str()),
         _ => None,
     };
-    if let Some(bound) = db::backfill_group_sources(pool, only).await? {
-        match only {
-            Some(source) => {
-                tracing::info!(
-                    source,
-                    bound,
-                    "group mappings made before sources were recorded now take members only from the one identity provider"
-                );
-            }
-            None => {
-                tracing::warn!(
-                    sources = sources.len(),
-                    "group mappings made before sources were recorded were left without a source (not exactly one identity provider is configured); they match nobody until a source is set under Identity, Groups"
-                );
-            }
-        }
+    let Some(done) = db::backfill_group_sources(pool, only).await? else {
+        return Ok(());
+    };
+    if done.bound > 0 {
+        tracing::info!(
+            source = only,
+            bound = done.bound,
+            "group mappings made before sources were recorded now take members only from the one identity provider"
+        );
+    }
+    if done.without_source > 0 {
+        // Only an installation that has such mappings hears about them; a new one has none.
+        tracing::warn!(
+            sources = sources.len(),
+            without_source = done.without_source,
+            "group mappings made before sources were recorded were left without a source (not exactly one identity provider is configured); they match nobody until a source is set under Identity, Groups"
+        );
+    } else {
+        tracing::debug!(
+            bound = done.bound,
+            "group mappings made before sources were recorded: none left without a source"
+        );
     }
     Ok(())
 }

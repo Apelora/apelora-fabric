@@ -637,12 +637,12 @@ pub async fn set_group_external(
 /// Gives mappings made before sources were recorded (migration 0033) a source, once: only when
 /// the caller found exactly one source, and only the first time it is asked (the marker in
 /// `platform_settings` goes from `pending` to `done` in the same transaction, with an audit row
-/// `group.sources.backfill` by the control plane). Returns how many mappings were bound, or
-/// `None` when it had run already.
+/// `group.sources.backfill` by the control plane). Returns how many mappings were bound and how
+/// many are still without a source, or `None` when it had run already.
 pub async fn backfill_group_sources(
     pool: &PgPool,
     only_source: Option<&str>,
-) -> Result<Option<u64>> {
+) -> Result<Option<Backfill>> {
     let mut tx = pool.begin().await?;
     let claimed = sqlx::query(
         "UPDATE platform_settings SET value = '\"done\"'::jsonb, updated_at = now(), updated_by = 'control-plane'
@@ -686,7 +686,18 @@ pub async fn backfill_group_sources(
     )
     .await?;
     tx.commit().await?;
-    Ok(Some(bound))
+    Ok(Some(Backfill {
+        bound,
+        without_source: u64::try_from(unbound).unwrap_or_default(),
+    }))
+}
+
+/// What [`backfill_group_sources`] did: mappings bound to the only source, and mappings left
+/// without one (they match nobody until an administrator sets a source).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Backfill {
+    pub bound: u64,
+    pub without_source: u64,
 }
 
 pub async fn group(pool: &PgPool, id: Uuid) -> Result<Option<GroupRow>> {

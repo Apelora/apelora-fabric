@@ -1141,7 +1141,7 @@ pub(super) async fn audit_denials(
 /// (a broken audit table has to be noticed).
 pub(super) fn audit_failed(action: &str, result: apelora_persistence::Result<()>) {
     if let Err(e) = result {
-        tracing::error!(action, error = %e, "audit: could not record {action}");
+        tracing::error!(action, error = %e, "audit: could not record the event");
     }
 }
 

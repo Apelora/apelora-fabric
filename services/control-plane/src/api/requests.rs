@@ -4,7 +4,8 @@
 //! Every request gets a request id: the caller's `x-request-id` when it is safe to repeat
 //! (at most 64 characters of `A-Z a-z 0-9 . _ -`), otherwise a new UUID. The id is echoed in
 //! the response's `x-request-id`, carried by every log line written while the request is
-//! handled (span `request` with `request_id`, `method`, `path`), and added as `requestId` to
+//! handled (span `request` with `request_id`, `method`, `path`, and `actor` once the caller is
+//! known), and added as `requestId` to
 //! the detail of audit events recorded during the request. The query string is never logged:
 //! it can carry values a caller would not want in a log.
 
@@ -46,11 +47,42 @@ pub(super) fn acceptable(id: &str) -> bool {
 }
 
 /// The machine code and message of an error response (see `ApiError`), for the access log and
-/// the audit of refusals.
+/// the audit of refusals. `detail` is the server-side cause the message hides (never sent).
 #[derive(Debug, Clone)]
 pub struct ErrorCode {
     pub code: &'static str,
     pub message: String,
+    pub detail: Option<String>,
+}
+
+/// Records the caller on the request span (`actor`, the reference the audit trail uses), so
+/// every line logged after authentication says who asked.
+pub fn record_actor(actor: &str) {
+    tracing::Span::current().record("actor", actor);
+}
+
+/// How loudly the access line reports a response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Loudness {
+    Error,
+    Warn,
+    Info,
+    Debug,
+}
+
+/// The access line's level for a status. Failures of the server are errors (500) or warnings
+/// (other 5xx). Refusals anyone can repeat without signing in are debug: 401 (the
+/// authentication layer reports refused credentials once per client) and 429 (the limiters
+/// report each episode once). Other refusals are info; successes are debug.
+pub(super) fn loudness(status: axum::http::StatusCode) -> Loudness {
+    use axum::http::StatusCode as S;
+    match status {
+        S::INTERNAL_SERVER_ERROR => Loudness::Error,
+        s if s.is_server_error() => Loudness::Warn,
+        S::UNAUTHORIZED | S::TOO_MANY_REQUESTS => Loudness::Debug,
+        s if s.is_client_error() => Loudness::Info,
+        _ => Loudness::Debug,
+    }
 }
 
 /// Keeps the in-flight gauge right even when a request is cancelled mid-way.
@@ -78,7 +110,8 @@ fn route_label(req: &Request) -> String {
 }
 
 /// Outermost layer: assigns the request id, opens the request span and writes one line per
-/// completed request (debug for successes, info for 4xx, warn for 5xx). Also counts the request
+/// completed request, at the level [`loudness`] gives, with the error code and cause of a
+/// refusal or failure (the only line for it: `ApiError` does not log). Also counts the request
 /// for metrics by route template, method and status class, with its latency.
 pub async fn trace(req: Request, next: Next) -> Response {
     let id: Arc<str> = req
@@ -94,6 +127,7 @@ pub async fn trace(req: Request, next: Next) -> Response {
         request_id = %id,
         method = %req.method(),
         path = req.uri().path(),
+        actor = tracing::field::Empty,
     );
     let started = Instant::now();
     let route = route_label(&req);
@@ -115,28 +149,49 @@ pub async fn trace(req: Request, next: Next) -> Response {
         apelora_metrics::HTTP_RATE_LIMITED.inc(&[&route]);
     }
     let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let code = res.extensions().get::<ErrorCode>().map_or("-", |c| c.code);
-    span.in_scope(|| {
-        if status.is_server_error() {
-            tracing::warn!(
-                status = status.as_u16(),
+    let refusal = res.extensions().get::<ErrorCode>();
+    let code = refusal.map_or("-", |c| c.code);
+    let error = refusal.map_or("-", |c| c.detail.as_deref().unwrap_or(&c.message));
+    let status_code = status.as_u16();
+    span.in_scope(|| match loudness(status) {
+        Loudness::Error => {
+            tracing::error!(
+                status = status_code,
                 latency_ms = ms,
                 code,
+                error,
                 "request failed"
-            );
-        } else if status.is_client_error() {
-            tracing::info!(
-                status = status.as_u16(),
+            )
+        }
+        Loudness::Warn => {
+            tracing::warn!(
+                status = status_code,
                 latency_ms = ms,
                 code,
-                "request refused"
-            );
-        } else {
-            tracing::debug!(
-                status = status.as_u16(),
+                error,
+                "request failed"
+            )
+        }
+        Loudness::Info => {
+            tracing::info!(
+                status = status_code,
                 latency_ms = ms,
-                "request completed"
-            );
+                code,
+                error,
+                "request refused"
+            )
+        }
+        Loudness::Debug if refusal.is_some() || !status.is_success() => {
+            tracing::debug!(
+                status = status_code,
+                latency_ms = ms,
+                code,
+                error,
+                "request refused"
+            )
+        }
+        Loudness::Debug => {
+            tracing::debug!(status = status_code, latency_ms = ms, "request completed")
         }
     });
     if let Ok(v) = HeaderValue::from_str(&id) {

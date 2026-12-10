@@ -1099,6 +1099,7 @@ pub(super) async fn put_draft(
             res.extensions_mut().insert(super::requests::ErrorCode {
                 code: "draft_conflict",
                 message,
+                detail: None,
             });
             Ok(res)
         }

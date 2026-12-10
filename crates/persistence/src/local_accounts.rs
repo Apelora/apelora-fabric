@@ -27,8 +27,8 @@ pub const SETUP_HOURS: i32 = 24;
 
 const USER_COLS: &str = "u.id, u.issuer, u.subject, u.username, u.email, u.display_name, u.created_at, u.last_seen_at, u.disabled_at";
 
-/// What a password sign-in needs to know about an account.
-#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+/// What a password sign-in needs to know about an account. `Debug` leaves the hash out.
+#[derive(Clone, PartialEq, Eq, FromRow)]
 pub struct LocalLogin {
     pub user_id: Uuid,
     pub username: String,
@@ -41,16 +41,43 @@ pub struct LocalLogin {
     pub locked: bool,
 }
 
+impl std::fmt::Debug for LocalLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalLogin")
+            .field("user_id", &self.user_id)
+            .field("username", &self.username)
+            .field("display_name", &self.display_name)
+            .field("email", &self.email)
+            .field(
+                "password_hash",
+                &self.password_hash.as_ref().map(|_| "<redacted>"),
+            )
+            .field("disabled", &self.disabled)
+            .field("locked", &self.locked)
+            .finish()
+    }
+}
+
 const LOGIN_SELECT: &str =
     "SELECT u.id AS user_id, u.subject AS username, u.display_name, u.email, c.password_hash,
         u.disabled_at IS NOT NULL AS disabled, COALESCE(c.locked_until > now(), false) AS locked
     FROM local_credentials c JOIN users u ON u.id = c.user_id";
 
-/// A setup link as handed out once: the token, and until when it works.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A setup link as handed out once: the token, and until when it works. `Debug` leaves the
+/// token out.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SetupLink {
     pub token: String,
     pub expires_at: OffsetDateTime,
+}
+
+impl std::fmt::Debug for SetupLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupLink")
+            .field("token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 fn conflict(e: sqlx::Error) -> StoreError {
@@ -327,6 +354,32 @@ pub async fn pending_count(pool: &Pool) -> Result<i64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn debug_never_shows_the_secret() {
+        let secret = format!("st_{}", "9".repeat(40));
+        let link = SetupLink {
+            token: secret.clone(),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let hash = format!("$argon2id$v=19${}", "a".repeat(30));
+        let login = LocalLogin {
+            user_id: Uuid::nil(),
+            username: "ada".into(),
+            display_name: None,
+            email: None,
+            password_hash: Some(hash.clone()),
+            disabled: false,
+            locked: false,
+        };
+        let shown = format!("{link:?} {login:?} {link:#?} {login:#?}");
+        assert!(!shown.contains(&secret), "{shown}");
+        assert!(!shown.contains(&hash), "{shown}");
+        assert!(
+            shown.contains("<redacted>") && shown.contains("ada"),
+            "{shown}"
+        );
+    }
+
     use super::*;
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

@@ -17,6 +17,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use apelora_telemetry::Episode;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc};
 use tokio_rustls::TlsAcceptor;
@@ -402,11 +403,23 @@ impl TlsListener {
         let (tx, ready) = mpsc::channel(64);
         let slots = Arc::new(Semaphore::new(MAX_HANDSHAKES));
         tokio::spawn(async move {
+            // Anyone who can reach the address can make these happen, so each is reported once
+            // when it starts and once when it ends, and counted (`apelora_tls_connections_dropped`).
+            let (accept_failing, dropping) = (Episode::new(), Episode::new());
             loop {
                 let (stream, peer) = match tcp.accept().await {
-                    Ok(c) => c,
+                    Ok(c) => {
+                        if accept_failing.ends() {
+                            tracing::info!("tls: accepting connections again");
+                        }
+                        c
+                    }
                     Err(e) => {
-                        tracing::debug!(error = %e, "tls: accept failed");
+                        if accept_failing.begins() {
+                            tracing::warn!(error = %e, "tls: cannot accept connections; retrying");
+                        } else {
+                            tracing::debug!(error = %e, "tls: accept failed");
+                        }
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         continue;
                     }
@@ -415,18 +428,39 @@ impl TlsListener {
                     break;
                 }
                 let Ok(slot) = slots.clone().try_acquire_owned() else {
-                    tracing::warn!(%peer, "tls: too many handshakes in progress; connection dropped");
+                    apelora_metrics::TLS_CONNECTIONS_DROPPED.inc(&["too_many_handshakes"]);
+                    if dropping.begins() {
+                        tracing::warn!(
+                            client_ip = %peer.ip(),
+                            limit = MAX_HANDSHAKES,
+                            "tls: too many handshakes in progress; dropping new connections"
+                        );
+                    } else {
+                        tracing::debug!(client_ip = %peer.ip(), "tls: connection dropped");
+                    }
                     continue;
                 };
+                if dropping.ends() {
+                    tracing::info!(
+                        "tls: handshakes back under the limit; connections accepted again"
+                    );
+                }
                 let (acceptor, tx) = (acceptor.clone(), tx.clone());
                 tokio::spawn(async move {
                     let _slot = slot;
                     match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                         Ok(Ok(tls)) => {
+                            // Only fails when the server is shutting down.
                             let _ = tx.send((tls, peer)).await;
                         }
-                        Ok(Err(e)) => tracing::debug!(%peer, error = %e, "tls: handshake failed"),
-                        Err(_) => tracing::debug!(%peer, "tls: handshake timed out"),
+                        Ok(Err(e)) => {
+                            apelora_metrics::TLS_CONNECTIONS_DROPPED.inc(&["failed"]);
+                            tracing::debug!(client_ip = %peer.ip(), error = %e, "tls: handshake failed");
+                        }
+                        Err(_) => {
+                            apelora_metrics::TLS_CONNECTIONS_DROPPED.inc(&["timed_out"]);
+                            tracing::debug!(client_ip = %peer.ip(), "tls: handshake timed out");
+                        }
                     }
                 });
             }
