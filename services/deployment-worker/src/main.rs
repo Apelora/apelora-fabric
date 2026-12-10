@@ -15,6 +15,10 @@
 //! Alerts are evaluated every `APELORA_ALERT_EVALUATE_SECS` (default 30; 0 turns it off) by the
 //! worker holding the `alert-evaluator` lease; webhook secrets are read from the
 //! `APELORA_ALERT_SECRET_*` variables the channels name (docs/design/alerts.md).
+//! Finished jobs older than `APELORA_JOB_RETENTION_DAYS` (default 90; 0 keeps them) are deleted
+//! by the worker holding the `job-retention` lease (see `retention`).
+//! SIGTERM (systemd) or SIGINT stops it cleanly: no new jobs, the running one gets 20 s and is
+//! otherwise handed back, the leader leases are given up, and it exits 0.
 //! `apelora-deployment-worker --version` prints the version (`apelora_domain::VERSION`).
 
 /// Logging is set up first (right after the trust bundle, which traces need), so a setting that is
@@ -48,6 +52,34 @@ async fn main() -> std::process::ExitCode {
         Err(e) => {
             tracing::error!(error = %e, "startup refused");
             std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// Resolves on SIGTERM (how systemd stops a service) or SIGINT (Ctrl-C).
+async fn stop_requested() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                let signal = tokio::select! {
+                    _ = term.recv() => "SIGTERM",
+                    _ = tokio::signal::ctrl_c() => "SIGINT",
+                };
+                tracing::info!(signal, "stop requested");
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot listen for SIGTERM; only Ctrl-C stops the worker cleanly")
+            }
+        }
+    }
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => tracing::info!(signal = "SIGINT", "stop requested"),
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot listen for Ctrl-C; the worker runs until it is killed");
+            std::future::pending::<()>().await;
         }
     }
 }
@@ -102,10 +134,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => None,
     };
-    let served = apelora_deployment_worker::serve(pool, provider, worker, async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await;
+    let served = apelora_deployment_worker::serve(pool, provider, worker, stop_requested()).await;
     if let Some(m) = metrics {
         m.abort();
     }

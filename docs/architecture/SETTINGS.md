@@ -71,6 +71,18 @@ The directory where the database backup and restore-drill scripts leave their re
 - **If it is wrong:** Not checked at start. A missing or unreadable directory shows as unreadable on Administration.
 - **Related:** `APELORA_RESTORE_DRILL_RECORD`
 
+### `APELORA_JOB_RETENTION_DAYS`
+
+How many days finished jobs (succeeded, failed or cancelled) and their attempts are kept. Older ones are deleted in small batches every 10 minutes by the worker holding the `job-retention` lease. Queued and running jobs and the audit trail are never deleted.
+
+- **Read by:** worker
+- **Required:** No
+- **Default:** `90`
+- **Allowed values:** Whole days from `0` to `36500`. `0` keeps jobs for ever.
+- **Example:** `30`
+- **If it is wrong:** Not a whole number in that range: the worker refuses to start.
+- **Related:** `APELORA_DB_BACKUP_DIR`
+
 ## Incus connection
 
 Apelora reaches Incus only through its REST API, over TLS with client certificates. It uses two Incus identities ([ADR 0003](../adr/0003-incus-identities-and-cluster-join.md)). The *deploy identity* is restricted to Apelora's projects. Both services use it for instances, volumes and networks. The *admin identity* is unrestricted. Only the control plane uses it, for cluster administration such as join tokens and new projects. Without `APELORA_INCUS_URL`, each process uses its own simulated cluster (the *mock provider*), and every page says "Mock".

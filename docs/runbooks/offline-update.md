@@ -76,7 +76,7 @@ Migrations run when either service starts, and they cannot be undone. This backu
 
 ## 3. Stop the worker, then the control plane
 
-1. **Stop the deployment worker** first, so that it takes no new job while the API changes:
+1. **Stop the deployment worker** first, so that it takes no new job while the API changes. A job it is running gets 20 s to finish; otherwise it goes back to the queue and runs again when a worker starts:
 
    ```sh
    systemctl stop apelora-deployment-worker

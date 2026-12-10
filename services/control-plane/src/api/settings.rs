@@ -295,6 +295,18 @@ pub const SETTINGS: &[Setting] = &[
         related: &["APELORA_RESTORE_DRILL_RECORD"],
         ..BASE
     },
+    Setting {
+        name: "APELORA_JOB_RETENTION_DAYS",
+        group: Database,
+        reads: Worker,
+        default: Some("90"),
+        what: "How many days finished jobs (succeeded, failed or cancelled) and their attempts are kept. Older ones are deleted in small batches every 10 minutes by the worker holding the `job-retention` lease. Queued and running jobs and the audit trail are never deleted.",
+        values: "Whole days from `0` to `36500`. `0` keeps jobs for ever.",
+        example: "`30`",
+        wrong: "Not a whole number in that range: the worker refuses to start.",
+        related: &["APELORA_DB_BACKUP_DIR"],
+        ..BASE
+    },
     // Incus connection
     Setting {
         name: "APELORA_INCUS_URL",

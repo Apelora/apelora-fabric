@@ -21,6 +21,7 @@ use apelora_persistence::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::Duration;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +55,39 @@ struct Phase {
 
 /// How long to wait between looks at a phase's jobs.
 const POLL_SECS: u32 = 2;
+
+/// An operation not finished this long after it was requested fails with what was still running
+/// (and their jobs are cancelled), so a coordinator that keeps waiting cannot wait for ever.
+/// Shorter than the shortest job retention (one day), so the jobs it reads are still there.
+pub const DEADLINE: Duration = Duration::from_secs(24 * 3600);
+
+/// Closes the operation of an `application.operation` job that failed for good without closing
+/// it itself (a panic, or a database error or a lost worker on every attempt), so the
+/// application is not left with an operation that never ends. Does nothing when the operation
+/// has already ended.
+pub async fn close_after_job_failed(
+    pool: &Pool,
+    payload: &Value,
+    error: &str,
+) -> Result<(), StoreError> {
+    let Some(op_id) = payload
+        .get("operation")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<Uuid>().ok())
+    else {
+        return Ok(());
+    };
+    let Some(op) = get_operation(pool, op_id).await? else {
+        return Ok(());
+    };
+    if !matches!(op.state.as_str(), "pending" | "running") {
+        return Ok(());
+    }
+    let error = format!("the job coordinating the operation failed: {error}");
+    update_operation(pool, op_id, "failed", &op.phases, Some(&error)).await?;
+    tracing::warn!(operation = %op_id, %error, "operation: closed as failed");
+    Ok(())
+}
 
 /// Marks the phase at `from` and every later one as skipped.
 fn skip_from(phases: &mut [Phase], from: usize) {
@@ -298,6 +332,27 @@ pub async fn run(
                 changed = true;
             }
             _ => {}
+        }
+    }
+    // Past the deadline what is still unfinished fails (its jobs are cancelled at their next
+    // safe point), and the operation ends below like any failed phase.
+    if (time::OffsetDateTime::now_utc() - op.created_at).whole_seconds()
+        >= DEADLINE.as_secs() as i64
+    {
+        for s in phases[at]
+            .steps
+            .iter_mut()
+            .filter(|s| matches!(s.state.as_str(), "pending" | "running"))
+        {
+            s.state = "failed".into();
+            s.error = Some(format!(
+                "not finished {} h after the operation was requested",
+                DEADLINE.as_secs() / 3600
+            ));
+            if let Some(job_id) = s.job {
+                apelora_persistence::jobs::request_cancel(pool, job_id, "operation-deadline")
+                    .await?;
+            }
         }
     }
     if let Some(bad) = phases[at]

@@ -763,10 +763,62 @@ pub async fn enqueue_job_from(
     Ok(Enqueued::Existing(existing))
 }
 
+/// A job failed by [`fail_lost_jobs`].
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct LostJob {
+    pub id: Uuid,
+    pub kind: String,
+    pub payload: Value,
+    pub request_id: Option<String>,
+    /// Attempts whose worker stopped without a result, this one included.
+    pub lost: i64,
+    /// The error recorded on the job.
+    pub error: String,
+}
+
+/// Fails running jobs whose lease expired on their last allowed attempt: each attempt's worker
+/// stopped without a result (it crashed, was killed or lost the database), and a lost lease
+/// counts as an attempt like a failure does. Without this a job that crashes every worker that
+/// runs it would be claimed again forever. The open attempt is closed as `lost` with the same
+/// error. [`claim_job`] never claims such a job; call this before it.
+pub async fn fail_lost_jobs(pool: &PgPool) -> Result<Vec<LostJob>> {
+    Ok(sqlx::query_as::<_, LostJob>(
+        "WITH exhausted AS (
+             SELECT id FROM jobs
+             WHERE status = 'running' AND lease_until < now() AND attempts >= max_attempts
+             FOR UPDATE SKIP LOCKED
+             LIMIT 100
+         ),
+         counted AS (
+             SELECT e.id, (SELECT count(*) FROM job_attempts a
+                           WHERE a.job_id = e.id AND (a.outcome = 'lost' OR a.ended_at IS NULL)) AS lost
+             FROM exhausted e
+         ),
+         failed AS (
+             UPDATE jobs j SET status = 'failed', lease_owner = NULL, lease_until = NULL, updated_at = now(),
+                    last_error = format('the worker running it stopped without a result %s (it crashed, was killed or lost the database); no attempts left',
+                                        CASE WHEN c.lost = 1 THEN 'once' ELSE c.lost || ' times' END)
+             FROM counted c
+             WHERE j.id = c.id
+             RETURNING j.id, j.kind, j.payload, j.request_id, c.lost, j.last_error AS error
+         ),
+         closed AS (
+             UPDATE job_attempts a SET outcome = 'lost', ended_at = now(), error = f.error
+             FROM failed f
+             WHERE a.job_id = f.id AND a.ended_at IS NULL
+         )
+         SELECT * FROM failed",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Claims one runnable job: pending and due, or running with an expired lease (its worker is
-/// presumed dead). Concurrent workers never claim the same job (`FOR UPDATE SKIP LOCKED`).
-/// The attempt is recorded in `job_attempts` in the same statement; an earlier attempt that
-/// never finished (its worker stopped renewing the lease) is closed as `lost`.
+/// presumed dead) and an attempt left ([`fail_lost_jobs`] ends the others). Concurrent workers
+/// never claim the same job (`FOR UPDATE SKIP LOCKED`). The claim uses an attempt, so a lost
+/// lease counts as one. The attempt is recorded in `job_attempts` in the same statement; an
+/// earlier attempt that never finished (its worker stopped renewing the lease) is closed as
+/// `lost`.
 pub async fn claim_job(pool: &PgPool, worker: &str, lease_secs: i64) -> Result<Option<ClaimedJob>> {
     Ok(sqlx::query_as::<_, ClaimedJob>(
         "WITH claimed AS (
@@ -775,7 +827,7 @@ pub async fn claim_job(pool: &PgPool, worker: &str, lease_secs: i64) -> Result<O
              WHERE id = (
                  SELECT id FROM jobs
                  WHERE (status = 'pending' AND run_after <= now())
-                    OR (status = 'running' AND lease_until < now())
+                    OR (status = 'running' AND lease_until < now() AND attempts < max_attempts)
                  ORDER BY run_after, created_at
                  FOR UPDATE SKIP LOCKED
                  LIMIT 1

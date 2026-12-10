@@ -18,6 +18,8 @@ EnvironmentFile=/etc/apelora/apelora.env
 ExecStart=/usr/local/bin/apelora-deployment-worker
 Restart=on-failure
 RestartSec=2
+# On SIGTERM the worker claims no new job, gives the running one 20 s to finish (then hands it
+# back to the queue), gives up its leader leases and records itself as stopped. Keep this above 20 s.
 TimeoutStopSec=30
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -14,6 +14,7 @@ pub mod network;
 pub mod operations;
 pub mod outbox;
 pub mod recovery;
+pub mod retention;
 pub mod rollout;
 pub mod sectors;
 pub mod storage;
@@ -27,10 +28,45 @@ use apelora_incus_adapter::Provider;
 use apelora_persistence::{
     ClaimedJob, Outcome, Pool, StoreError, claim_job, complete_job, renew_lease,
 };
+use tokio::sync::watch;
 use tracing::Instrument;
 
 /// Lease length; renewed at a third of this while a handler runs.
 pub const LEASE_SECS: i64 = 30;
+
+/// How long a stopping worker lets the job it is running finish before handing it back to the
+/// queue. The example unit's `TimeoutStopSec` (30 s) leaves room after it to release the leader
+/// leases and record the stop.
+pub const DRAIN: Duration = Duration::from_secs(20);
+
+/// A stop request as the job being run sees it.
+#[derive(Clone)]
+struct Stop {
+    requested: watch::Receiver<bool>,
+    drain: Duration,
+}
+
+impl Stop {
+    /// One that is never requested (`run_once`).
+    fn never() -> Self {
+        let (_, requested) = watch::channel(false);
+        Stop {
+            requested,
+            drain: DRAIN,
+        }
+    }
+
+    fn is_requested(&self) -> bool {
+        *self.requested.borrow()
+    }
+
+    /// Resolves once a stop is requested; never when none can be any more.
+    async fn wait(&mut self) {
+        if self.requested.wait_for(|s| *s).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
 
 /// Runs the handler for one job kind. Unknown kinds fail (and are retried, then marked failed),
 /// so a newer API cannot silently enqueue work an older worker ignores.
@@ -41,6 +77,17 @@ async fn handle(
     worker: &str,
 ) -> Result<Outcome, StoreError> {
     if job.kind == "noop" {
+        return Ok(Outcome::Succeeded);
+    }
+    // Jobs that misbehave on purpose, for the job loop's own tests.
+    #[cfg(test)]
+    if job.kind == "test.panic" {
+        panic!("test job panics");
+    }
+    #[cfg(test)]
+    if job.kind == "test.sleep" {
+        let ms = job.payload["ms"].as_u64().unwrap_or(0);
+        tokio::time::sleep(Duration::from_millis(ms)).await;
         return Ok(Outcome::Succeeded);
     }
     if job.kind == "application.operation" {
@@ -186,18 +233,85 @@ pub async fn serve(
                 worker.clone(),
             ))
         });
-    run(pool, provider, worker, Duration::from_secs(2), shutdown).await;
-    if let Some(s) = supervisor {
-        s.abort();
+    // Job retention (A10): APELORA_JOB_RETENTION_DAYS (default 90, 0 = keep for ever), under the
+    // `job-retention` lease.
+    let retention = crate::retention::days_from_env(|k| std::env::var(k).ok())?.map(|days| {
+        tokio::spawn(crate::retention::prune(
+            pool.clone(),
+            days,
+            crate::retention::EVERY,
+            worker.clone(),
+        ))
+    });
+    if retention.is_none() {
+        tracing::info!("job retention is off: finished jobs are kept for ever");
     }
-    storage.abort();
-    if let Some(r) = relay {
-        r.abort();
-    }
-    if let Some(a) = alerts {
-        a.abort();
+    // On shutdown the job loop stops claiming at once and drains its job, while the leader roles
+    // stop and give their leases up, so a peer takes them over without waiting for them to expire.
+    let (stop_jobs, jobs_stopped) = watch::channel(false);
+    let jobs = run(
+        pool.clone(),
+        provider,
+        worker.clone(),
+        Duration::from_secs(2),
+        async move {
+            let mut stopped = jobs_stopped;
+            // The sender lives until the loop has ended.
+            let _ = stopped.wait_for(|s| *s).await;
+        },
+    );
+    tokio::pin!(jobs);
+    tokio::select! {
+        () = &mut jobs => {}
+        () = shutdown => {
+            stop_jobs.send_replace(true);
+            tracing::info!(drain_secs = DRAIN.as_secs(), "worker stopping: no new jobs are claimed; a running job gets the drain time to finish");
+            let tasks = [supervisor, Some(storage), relay, alerts, retention];
+            for task in tasks.into_iter().flatten() {
+                task.abort();
+                // Aborted on purpose; nothing to report.
+                let _ = task.await;
+            }
+            release_leases(&pool, &worker).await;
+            jobs.await;
+        }
     }
     Ok(())
+}
+
+/// Every leader lease a worker can hold.
+const LEADER_LEASES: [&str; 4] = [
+    crate::supervisor::LEADER_LEASE,
+    crate::outbox::LEADER_LEASE,
+    crate::alerts::LEADER_LEASE,
+    crate::retention::LEADER_LEASE,
+];
+
+/// Gives up the leader leases `worker` holds, so another worker takes each role over at its next
+/// renewal (within 5 s) instead of after the lease expires (15 s). Call it once the tasks that
+/// renew them have stopped.
+async fn release_leases(pool: &Pool, worker: &str) {
+    for name in LEADER_LEASES {
+        let held = match apelora_persistence::leader_of(pool, name).await {
+            Ok(Some((holder, generation, true))) if holder == worker => generation,
+            Ok(_) => continue,
+            Err(e) => {
+                tracing::warn!(lease = name, error = %e, "leader: could not read the lease to give it up; it expires on its own");
+                continue;
+            }
+        };
+        let lease = apelora_persistence::Leadership {
+            name: name.to_owned(),
+            holder: worker.to_owned(),
+            generation: held,
+        };
+        match apelora_persistence::release_leadership(pool, &lease).await {
+            Ok(()) => tracing::info!(lease = name, "leader: lease given up for the shutdown"),
+            Err(e) => {
+                tracing::warn!(lease = name, error = %e, "leader: could not give the lease up; it expires on its own")
+            }
+        }
+    }
 }
 
 /// Syncs an application's networks from its recorded deployments (`{"application": …}`), e.g.
@@ -243,7 +357,9 @@ pub fn target_of(job: &ClaimedJob) -> String {
 
 /// Claims and runs at most one job. Returns `Ok(false)` when nothing was runnable.
 pub async fn run_once(pool: &Pool, provider: &Provider, worker: &str) -> Result<bool, StoreError> {
-    run_one(pool, provider, worker).await.map_err(|f| f.error)
+    run_one(pool, provider, worker, &Stop::never())
+        .await
+        .map_err(|f| f.error)
 }
 
 /// A database error in the job loop, and whether a claimed job's run already logged it.
@@ -255,7 +371,16 @@ struct LoopFailure {
 /// [`run_once`], saying whether the error was logged: an error while running a claimed job is
 /// logged once, inside the job's span (job, kind, request id); an error claiming one is left to
 /// the loop.
-async fn run_one(pool: &Pool, provider: &Provider, worker: &str) -> Result<bool, LoopFailure> {
+async fn run_one(
+    pool: &Pool,
+    provider: &Provider,
+    worker: &str,
+    stop: &Stop,
+) -> Result<bool, LoopFailure> {
+    fail_lost(pool).await.map_err(|error| LoopFailure {
+        error,
+        logged: false,
+    })?;
     let claimed = claim_job(pool, worker, LEASE_SECS)
         .await
         .map_err(|error| LoopFailure {
@@ -276,23 +401,76 @@ async fn run_one(pool: &Pool, provider: &Provider, worker: &str) -> Result<bool,
         request_id = job.request_id.as_deref().unwrap_or("-"),
     );
     async {
-        run_claimed(pool, provider, worker, job).await.map_err(|error| {
-            tracing::error!(error = %error, "job: database error while running the job; it is retried once its lease expires");
-            LoopFailure {
-                error,
-                logged: true,
-            }
-        })
+        run_claimed_until(pool, provider, worker, job, stop)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, "job: database error while running the job; it is retried once its lease expires");
+                LoopFailure {
+                    error,
+                    logged: true,
+                }
+            })
     }
     .instrument(span)
     .await
 }
 
+/// Fails the jobs whose workers were lost on every allowed attempt ([`fail_lost_jobs`]), one
+/// error line each in the job's span; an application operation's record is closed with it.
+async fn fail_lost(pool: &Pool) -> Result<(), StoreError> {
+    for lost in apelora_persistence::fail_lost_jobs(pool).await? {
+        let span = tracing::error_span!(
+            "job",
+            job = %lost.id,
+            kind = %lost.kind,
+            request_id = lost.request_id.as_deref().unwrap_or("-"),
+        );
+        async {
+            apelora_metrics::JOB_ATTEMPTS
+                .inc(&[apelora_metrics::job_kind_label(&lost.kind), "failed"]);
+            tracing::error!(lost = lost.lost, error = %lost.error, "job: failed; its workers stopped without a result on every attempt");
+            if lost.kind == "application.operation" {
+                operations::close_after_job_failed(pool, &lost.payload, &lost.error).await?;
+            }
+            Ok::<(), StoreError>(())
+        }
+        .instrument(span)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Text of a panic's payload, at most 500 characters.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    let text = payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "no message".to_owned());
+    text.chars().take(500).collect()
+}
+
+#[cfg(test)]
 async fn run_claimed(
     pool: &Pool,
     provider: &Provider,
     worker: &str,
     job: ClaimedJob,
+) -> Result<bool, StoreError> {
+    run_claimed_until(pool, provider, worker, job, &Stop::never()).await
+}
+
+/// Runs a claimed job on its own task, so a panic fails the attempt instead of ending the worker.
+/// When `stop` is requested the job gets `stop.drain` to finish; after that its task is aborted
+/// and the job handed back to the queue without using an attempt (as an attempt that waits
+/// does), so another worker takes it at once. An Incus operation the job had started is recorded
+/// on it, and the next attempt waits on that operation first, as after a crash.
+async fn run_claimed_until(
+    pool: &Pool,
+    provider: &Provider,
+    worker: &str,
+    job: ClaimedJob,
+    stop: &Stop,
 ) -> Result<bool, StoreError> {
     tracing::info!(
         generation = job.generation,
@@ -319,23 +497,80 @@ async fn run_claimed(
         )
     };
     let started = std::time::Instant::now();
-    let outcome = if cancelled_before_start(&job) {
-        Ok(Outcome::Cancelled(
+    let outcome = if stop.is_requested() {
+        // Claimed as the stop came: nothing ran, so it goes straight back.
+        None
+    } else if cancelled_before_start(&job) {
+        Some(Ok(Outcome::Cancelled(
             "cancelled before this attempt changed anything".into(),
-        ))
+        )))
     } else {
-        // A job in another sector works through that sector's own connection (ADR 0018).
-        match sectors::provider_for(pool, provider, job.sector.as_deref()).await {
-            Ok(Ok(p)) => handle(pool, &p, &job, worker).await,
-            Ok(Err(refused)) => Ok(refused),
-            Err(e) => Err(e),
-        }
+        let mut task = tokio::spawn({
+            let (pool, provider, job, worker) = (
+                pool.clone(),
+                provider.clone(),
+                job.clone(),
+                worker.to_owned(),
+            );
+            async move {
+                // A job in another sector works through that sector's own connection (ADR 0018).
+                match sectors::provider_for(&pool, &provider, job.sector.as_deref()).await {
+                    Ok(Ok(p)) => handle(&pool, &p, &job, &worker).await,
+                    Ok(Err(refused)) => Ok(refused),
+                    Err(e) => Err(e),
+                }
+            }
+            .in_current_span()
+        });
+        let mut stop = stop.clone();
+        let joined = tokio::select! {
+            joined = &mut task => Some(joined),
+            () = stop.wait() => {
+                tracing::info!(drain_secs = stop.drain.as_secs(), "job: the worker is stopping; letting the job finish");
+                match tokio::time::timeout(stop.drain, &mut task).await {
+                    Ok(joined) => Some(joined),
+                    Err(_) => {
+                        task.abort();
+                        // Cancelled on purpose: the job goes back to the queue below.
+                        let _ = task.await;
+                        None
+                    }
+                }
+            }
+        };
+        joined.map(|joined| match joined {
+            Ok(outcome) => outcome,
+            Err(e) if e.is_panic() => {
+                let text = panic_text(e.into_panic().as_ref());
+                tracing::error!(panic = %text, "job: the handler panicked; the attempt counts as failed");
+                Ok(Outcome::Failed(format!(
+                    "the worker panicked while running this job: {text}"
+                )))
+            }
+            Err(e) => Ok(Outcome::Failed(format!("the job's task ended: {e}"))),
+        })
     };
     renew.abort();
     let kind = apelora_metrics::job_kind_label(&job.kind);
     let record = |outcome: &str| {
         apelora_metrics::JOB_ATTEMPTS.inc(&[kind, outcome]);
         apelora_metrics::JOB_DURATION.observe(&[kind, outcome], started.elapsed().as_secs_f64());
+    };
+    let Some(outcome) = outcome else {
+        // Handed back: pending again and due now, the attempt not counted (`Waiting`).
+        match complete_job(pool, &job, worker, &Outcome::Waiting(0)).await {
+            Ok(()) => {
+                record("handed_back");
+                tracing::info!("job: handed back to the queue; another worker can take it at once");
+            }
+            Err(StoreError::Conflict(msg)) => {
+                record("lost");
+                apelora_metrics::LEASE_LOST.inc(&["complete"]);
+                tracing::warn!(error = %msg, "job: not handed back (another worker holds it now)");
+            }
+            Err(e) => return Err(e),
+        }
+        return Ok(true);
     };
     let outcome = match outcome {
         Ok(o) => o,
@@ -351,7 +586,16 @@ async fn run_claimed(
     match complete_job(pool, &job, worker, &outcome).await {
         Ok(()) => {
             record(outcome_label(&job, &outcome));
-            log_outcome(&job, &outcome)
+            log_outcome(&job, &outcome);
+            // A coordinator that failed for good without closing its operation (a panic, a
+            // database error on every attempt) closes it here, so the application is not left
+            // with an operation that never ends.
+            if job.kind == "application.operation"
+                && outcome_label(&job, &outcome) == "failed"
+                && let Outcome::Failed(error) | Outcome::Retry(error) = &outcome
+            {
+                operations::close_after_job_failed(pool, &job.payload, error).await?;
+            }
         }
         // Another worker took over after our lease expired; its result wins.
         Err(StoreError::Conflict(msg)) => {
@@ -434,7 +678,9 @@ fn log_outcome(job: &ClaimedJob, outcome: &Outcome) {
 }
 
 /// Processes jobs until `shutdown` resolves. With no work it waits for a job to be queued
-/// (`LISTEN`, see [`wake`]) and checks again every `idle` in any case.
+/// (`LISTEN`, see [`wake`]) and checks again every `idle` in any case. Once `shutdown` resolves
+/// it claims nothing more; a job it is running gets [`DRAIN`] to finish and is otherwise handed
+/// back to the queue. Then the worker is recorded as stopped.
 pub async fn run(
     pool: Pool,
     provider: Provider,
@@ -442,13 +688,36 @@ pub async fn run(
     idle: Duration,
     shutdown: impl std::future::Future<Output = ()>,
 ) {
+    run_draining(pool, provider, worker, idle, DRAIN, shutdown).await;
+}
+
+async fn run_draining(
+    pool: Pool,
+    provider: Provider,
+    worker: String,
+    idle: Duration,
+    drain: Duration,
+    shutdown: impl std::future::Future<Output = ()>,
+) {
     tokio::pin!(shutdown);
+    let (stop_tx, requested) = watch::channel(false);
+    let stop = Stop { requested, drain };
     // Says "alive" from its own task, so a long job never makes the worker look dead.
     let beats = tokio::spawn(heartbeat(pool.clone(), worker.clone(), HEARTBEAT));
     let mut wake = wake::JobWake::listen(pool.clone()).await;
     let claim_failing = apelora_telemetry::Episode::new();
     loop {
-        let worked = match run_one(&pool, &provider, &worker).await {
+        let one = run_one(&pool, &provider, &worker, &stop);
+        tokio::pin!(one);
+        let result = tokio::select! {
+            result = &mut one => result,
+            () = &mut shutdown => {
+                stop_tx.send_replace(true);
+                one.await
+            }
+        };
+        let stopping = stop.is_requested();
+        let worked = match result {
             Ok(w) => {
                 if claim_failing.ends() {
                     tracing::info!("job: claiming jobs again");
@@ -472,6 +741,9 @@ pub async fn run(
                 false
             }
         };
+        if stopping {
+            break;
+        }
         if !worked {
             tokio::select! {
                 _ = &mut shutdown => break,
@@ -636,6 +908,301 @@ mod tests {
         assert_eq!(w[0].id, "test-worker");
         assert_eq!(w[0].version, apelora_domain::VERSION);
         assert!(w[0].stopped_at.is_some());
+    }
+
+    async fn attempts_of(
+        pool: &Pool,
+        id: uuid::Uuid,
+    ) -> Vec<(i32, Option<String>, Option<String>)> {
+        sqlx::query_as(
+            "SELECT attempt, outcome, error FROM job_attempts WHERE job_id = $1 ORDER BY attempt",
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .expect("attempts")
+    }
+
+    /// A job whose worker dies on every attempt (here: claimed, then its lease left to expire)
+    /// is failed once its attempts are used up, instead of being claimed again forever.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_job_whose_worker_is_lost_on_every_attempt_fails_when_its_attempts_are_used(
+        pool: Pool,
+    ) {
+        let id = job(&pool, "noop", json!({})).await;
+        sqlx::query("UPDATE jobs SET max_attempts = 2 WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("cap");
+        for _ in 0..2 {
+            claim_job(&pool, "crashing-worker", LEASE_SECS)
+                .await
+                .expect("claim")
+                .expect("the job");
+            sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 second' WHERE id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .expect("expire");
+        }
+        // The next worker does not run it a third time: it fails the job and says why.
+        run_once(&pool, &mock(), "w").await.expect("run");
+        let j = get_job(&pool, id).await.expect("job");
+        assert_eq!(j.status, "failed");
+        assert_eq!(j.attempts, 2, "no third attempt");
+        assert!(
+            j.last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("stopped without a result 2 times")),
+            "{:?}",
+            j.last_error
+        );
+        let attempts = attempts_of(&pool, id).await;
+        assert_eq!(attempts.len(), 2);
+        assert!(
+            attempts.iter().all(|a| a.1.as_deref() == Some("lost")),
+            "{attempts:?}"
+        );
+        assert!(!run_once(&pool, &mock(), "w").await.expect("run"));
+    }
+
+    /// A handler that panics fails its attempt (retried like any failure); the worker lives on
+    /// and runs the next job.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_panicking_job_fails_its_attempt_and_the_worker_goes_on(pool: Pool) {
+        let bad = job(&pool, "test.panic", json!({})).await;
+        sqlx::query("UPDATE jobs SET max_attempts = 1 WHERE id = $1")
+            .bind(bad)
+            .execute(&pool)
+            .await
+            .expect("cap");
+        let good = job(&pool, "noop", json!({})).await;
+        drain(&pool, &mock()).await;
+        let j = get_job(&pool, bad).await.expect("job");
+        assert_eq!(j.status, "failed");
+        assert!(
+            j.last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("panicked") && e.contains("test job panics")),
+            "{:?}",
+            j.last_error
+        );
+        assert_eq!(
+            attempts_of(&pool, bad).await[0].1.as_deref(),
+            Some("failed")
+        );
+        assert_eq!(get_job(&pool, good).await.expect("job").status, "succeeded");
+    }
+
+    /// Runs a worker with `drain` until `job` is running, then stops it and waits for it.
+    async fn stop_while_running(pool: &Pool, job: uuid::Uuid, drain: Duration) {
+        let running = {
+            let pool = pool.clone();
+            async move {
+                while job_status(&pool, job).await.expect("status").0 != "running" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        };
+        let handle = tokio::spawn(run_draining(
+            pool.clone(),
+            mock(),
+            "w-stop".into(),
+            Duration::from_millis(20),
+            drain,
+            running,
+        ));
+        tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("stops in time")
+            .expect("join");
+        let w = apelora_persistence::status::workers(pool)
+            .await
+            .expect("workers");
+        assert!(w[0].stopped_at.is_some(), "recorded as stopped");
+    }
+
+    /// A stop gives the running job the drain time, then hands it back without using an
+    /// attempt, so another worker can take it at once; nothing else is claimed meanwhile.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_stopping_worker_hands_back_a_job_that_does_not_finish_in_the_drain_time(pool: Pool) {
+        let slow = job(&pool, "test.sleep", json!({ "ms": 60_000 })).await;
+        stop_while_running(&pool, slow, Duration::from_millis(200)).await;
+        let j = get_job(&pool, slow).await.expect("job");
+        assert_eq!(j.status, "pending");
+        assert_eq!(j.attempts, 0, "the attempt is not counted");
+        assert_eq!(
+            attempts_of(&pool, slow).await[0].1.as_deref(),
+            Some("waiting")
+        );
+        let (owner, due): (Option<String>, bool) =
+            sqlx::query_as("SELECT lease_owner, run_after <= now() FROM jobs WHERE id = $1")
+                .bind(slow)
+                .fetch_one(&pool)
+                .await
+                .expect("lease");
+        assert_eq!((owner, due), (None, true), "free and due now");
+        let next = claim_job(&pool, "w-peer", LEASE_SECS)
+            .await
+            .expect("claim")
+            .expect("another worker takes it at once");
+        assert_eq!(next.id, slow);
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_stopping_worker_lets_a_job_finish_within_the_drain_time(pool: Pool) {
+        let short = job(&pool, "test.sleep", json!({ "ms": 300 })).await;
+        let after = job(&pool, "noop", json!({})).await;
+        sqlx::query("UPDATE jobs SET created_at = created_at + interval '1 second' WHERE id = $1")
+            .bind(after)
+            .execute(&pool)
+            .await
+            .expect("order");
+        stop_while_running(&pool, short, Duration::from_secs(5)).await;
+        assert_eq!(
+            get_job(&pool, short).await.expect("job").status,
+            "succeeded"
+        );
+        assert_eq!(
+            get_job(&pool, after).await.expect("job").status,
+            "pending",
+            "nothing new is claimed once the stop is requested"
+        );
+    }
+
+    /// The leases of the supervisor, the outbox relay, the alert evaluator and job retention are
+    /// given up when the worker stops, so a peer need not wait for them to expire.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_stopping_worker_gives_up_its_leader_leases(pool: Pool) {
+        let held_all = {
+            let pool = pool.clone();
+            async move {
+                loop {
+                    let mut held = 0;
+                    for name in LEADER_LEASES {
+                        if let Ok(Some((holder, _, true))) =
+                            apelora_persistence::leader_of(&pool, name).await
+                            && holder == "w-leader"
+                        {
+                            held += 1;
+                        }
+                    }
+                    if held == LEADER_LEASES.len() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        };
+        let handle = tokio::spawn(serve(pool.clone(), mock(), "w-leader".into(), held_all));
+        tokio::time::timeout(Duration::from_secs(30), handle)
+            .await
+            .expect("stops in time")
+            .expect("join")
+            .expect("serve");
+        for name in LEADER_LEASES {
+            let (holder, _, valid) = apelora_persistence::leader_of(&pool, name)
+                .await
+                .expect("lease")
+                .expect("row");
+            assert_eq!(holder, "w-leader");
+            assert!(!valid, "{name} given up");
+            assert!(
+                apelora_persistence::acquire_leadership(&pool, name, "w-peer", 15.0)
+                    .await
+                    .expect("acquire")
+                    .is_some(),
+                "a peer takes {name} at once"
+            );
+        }
+    }
+
+    /// An operation still unfinished a day after it was requested fails with what was still
+    /// running, and the instance jobs it was waiting for are cancelled.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn an_operation_past_its_deadline_fails_and_cancels_what_it_waited_for(pool: Pool) {
+        let provider = mock();
+        create_instance(&pool, &provider, "web").await;
+        let app = apelora_persistence::create_application(&pool, "shop")
+            .await
+            .expect("app");
+        let op = operation(&pool, app.id, "stop", phases(&[("stop", &["web"])])).await;
+        assert!(
+            run_once(&pool, &provider, "w")
+                .await
+                .expect("queue the phase")
+        );
+        let stop: uuid::Uuid =
+            sqlx::query_scalar("SELECT id FROM jobs WHERE kind = 'instance.stop'")
+                .fetch_one(&pool)
+                .await
+                .expect("stop job");
+        // The instance job never gets a worker; the operation was requested 25 hours ago.
+        sqlx::query("UPDATE jobs SET run_after = now() + interval '1 day' WHERE id = $1")
+            .bind(stop)
+            .execute(&pool)
+            .await
+            .expect("hold");
+        sqlx::query("UPDATE application_operations SET created_at = now() - interval '25 hours' WHERE id = $1")
+            .bind(op.id)
+            .execute(&pool)
+            .await
+            .expect("age");
+        sqlx::query("UPDATE jobs SET run_after = now() WHERE kind = 'application.operation'")
+            .execute(&pool)
+            .await
+            .expect("due");
+        assert!(run_once(&pool, &provider, "w").await.expect("look again"));
+        let done = apelora_persistence::lifecycle::get_operation(&pool, op.id)
+            .await
+            .expect("op")
+            .expect("row");
+        assert_eq!(done.state, "failed");
+        assert!(
+            done.error
+                .as_deref()
+                .is_some_and(|e| e.contains("web: not finished 24 h after")),
+            "{:?}",
+            done.error
+        );
+        assert_eq!(get_job(&pool, stop).await.expect("job").status, "cancelled");
+        assert_eq!(status_of(&provider, "web").await, "Running");
+    }
+
+    /// A coordinator whose worker is lost on every attempt fails, and so does its operation, so
+    /// the application can take another one.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_lost_coordinator_closes_its_operation(pool: Pool) {
+        let app = apelora_persistence::create_application(&pool, "shop")
+            .await
+            .expect("app");
+        let op = operation(&pool, app.id, "stop", phases(&[("stop", &["web"])])).await;
+        sqlx::query("UPDATE jobs SET max_attempts = 1 WHERE kind = 'application.operation'")
+            .execute(&pool)
+            .await
+            .expect("cap");
+        claim_job(&pool, "crashing-worker", LEASE_SECS)
+            .await
+            .expect("claim")
+            .expect("the coordinator");
+        sqlx::query("UPDATE jobs SET lease_until = now() - interval '1 second'")
+            .execute(&pool)
+            .await
+            .expect("expire");
+        run_once(&pool, &mock(), "w").await.expect("run");
+        let done = apelora_persistence::lifecycle::get_operation(&pool, op.id)
+            .await
+            .expect("op")
+            .expect("row");
+        assert_eq!(done.state, "failed");
+        assert!(
+            done.error
+                .as_deref()
+                .is_some_and(|e| e.contains("stopped without a result once")),
+            "{:?}",
+            done.error
+        );
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

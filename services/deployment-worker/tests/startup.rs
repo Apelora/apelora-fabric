@@ -33,3 +33,69 @@ fn without_a_database_the_worker_logs_an_error_and_exits_1() {
         "{line}"
     );
 }
+
+/// systemd stops a service with SIGTERM: the worker stops claiming jobs, records itself as
+/// stopped (the Health page shows it stopped, not lost) and exits 0.
+#[cfg(unix)]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn sigterm_stops_the_worker_cleanly(pool: sqlx::PgPool) {
+    use std::time::{Duration, Instant};
+
+    let base = std::env::var("DATABASE_URL").expect("DATABASE_URL for database tests");
+    let database = pool
+        .connect_options()
+        .get_database()
+        .expect("the test database's name")
+        .to_owned();
+    let (prefix, _) = base.rsplit_once('/').expect("a database URL");
+    let url = format!("{prefix}/{database}");
+    let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_apelora-deployment-worker"));
+    for (k, _) in std::env::vars() {
+        if k.starts_with("APELORA_") || k == "RUST_LOG" {
+            c.env_remove(k);
+        }
+    }
+    let mut child = c
+        .env("DATABASE_URL", &url)
+        .env("APELORA_WORKER_ID", "sigterm-test")
+        .env("APELORA_WORKER_METRICS_ADDR", "off")
+        .env("APELORA_LOG_FORMAT", "json")
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start the worker");
+    let started = Instant::now();
+    loop {
+        let seen: Option<String> =
+            sqlx::query_scalar("SELECT id FROM worker_heartbeats WHERE id = 'sigterm-test'")
+                .fetch_optional(&pool)
+                .await
+                .expect("heartbeats");
+        if seen.is_some() {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the worker registered"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pid = child.id().expect("pid").to_string();
+    let sent = std::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .expect("kill");
+    assert!(sent.success());
+    let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("stops within ten seconds")
+        .expect("wait");
+    assert_eq!(status.code(), Some(0), "{status:?}");
+    let stopped: bool = sqlx::query_scalar(
+        "SELECT stopped_at IS NOT NULL FROM worker_heartbeats WHERE id = 'sigterm-test'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("row");
+    assert!(stopped, "recorded as stopped");
+}

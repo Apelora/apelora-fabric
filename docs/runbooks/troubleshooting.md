@@ -145,6 +145,10 @@ Worker lines for a job sit in a `job{job=… kind=… target=…}` span.
 | A `network.sync` job ends `failed` with `waiting for …` | An instance never got an address. | Look at that instance. |
 | `ERROR job: database error while running the job` | PostgreSQL was unavailable. | Nothing: another attempt takes the job over once its 30 s lease expires. |
 | `WARN job: stopped working on it (another worker holds it now)` | This worker lost the job's lease, after a pause longer than the lease. | Nothing: the other worker's result counts. |
+| `ERROR job: failed; its workers stopped without a result on every attempt lost=…` | Each attempt's worker stopped without a result: it crashed, was killed or lost the database. A lost worker uses up an attempt, so the job is not claimed again for ever. `last_error` says how many times. | Look in the log of the workers that ran it, around the time of each attempt, for the crash. Fix that, then [retry it](#retrying-and-cancelling-a-job). |
+| `ERROR job: the handler panicked; the attempt counts as failed panic=…` | A bug in the worker. The worker carries on, and the job is retried like any failed attempt. | Report it with the `panic` text and the job id. |
+| `INFO job: the worker is stopping; letting the job finish`, then `INFO job: handed back to the queue; another worker can take it at once` | The worker was stopped (SIGTERM or Ctrl-C) while running the job, and the job did not finish within 20 s. The attempt is not counted. | Nothing: another worker, or this one after its restart, takes the job over. It first waits on any Incus operation the job had started. |
+| An operation ends `failed` with `not finished 24 h after the operation was requested` | A phase was still waiting a day after the operation was requested. Its unfinished instance jobs are cancelled. | Find out why those instance jobs did not finish (their own errors, no worker running), then request the operation again. |
 
 ### An operation (start, stop, restart) reports a failed phase
 
@@ -231,6 +235,8 @@ The job's page shows everything about it:
 - the jobs linked to it: its retries, and other jobs the same request queued, such as an application operation's instance jobs.
 
 An attempt marked **Worker stopped; taken over** (`lost`) was claimed again after its worker stopped renewing the lease.
+
+Finished jobs (succeeded, failed or cancelled) are kept for `APELORA_JOB_RETENTION_DAYS` days, 90 by default, then deleted with their attempts. The audit trail keeps its rows, which name the job by id. A job that is no longer there answers 404.
 
 ### Retry a failed job
 

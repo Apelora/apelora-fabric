@@ -253,6 +253,29 @@ pub async fn failed_jobs(pool: &PgPool, hours: i64, limit: i64) -> Result<Vec<Jo
     .await?)
 }
 
+/// Retention: deletes at most `limit` jobs that finished (succeeded, failed or cancelled) more
+/// than `days` days ago, oldest first, with their attempts (`ON DELETE CASCADE`). Queued and
+/// running jobs are never deleted. A job that retried a deleted one keeps its row and loses only
+/// the link (`retry_of` becomes NULL). Audit rows name jobs by id only and are not touched.
+/// Returns how many were deleted; run it in a transaction fenced by the retention lease.
+pub async fn delete_finished(conn: &mut PgConnection, days: u32, limit: i64) -> Result<u64> {
+    Ok(sqlx::query(
+        "DELETE FROM jobs WHERE id IN (
+             SELECT id FROM jobs
+             WHERE status IN ('succeeded', 'failed', 'cancelled')
+               AND updated_at < now() - make_interval(days => $1)
+             ORDER BY updated_at
+             LIMIT $2
+             FOR UPDATE SKIP LOCKED
+         )",
+    )
+    .bind(i32::try_from(days).unwrap_or(i32::MAX))
+    .bind(limit.clamp(1, 10_000))
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
 pub async fn job_attempts(pool: &PgPool, id: Uuid) -> Result<Vec<AttemptView>> {
     Ok(sqlx::query_as::<_, AttemptView>(
         "SELECT attempt, worker, started_at, ended_at, outcome, error, incus_operations
