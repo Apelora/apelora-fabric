@@ -254,6 +254,9 @@ Other answers you may meet:
 | `409 quota_exceeded` | The deployment would go over a quota | Ask for a larger quota, or deploy less |
 | `409 operation_in_progress` | A rolling update is still running | Wait for it, then repeat |
 | `403 project_not_allowed` | The Incus project is not one Apelora may change | Add it to `APELORA_DEPLOY_PROJECTS` on the control plane |
+| `409 sector_mismatch` | The request names another sector than the one the application was first deployed in | Leave `sector` out, or name its sector. Moving between sectors is not built yet |
+
+To run the application in another Incus cluster registered as a sector, add `"sector": "<name>"` to the plan and deploy requests. `GET /api/v1/applications/{name}/sectors?project=<incus project>` lists the sectors that admit the project. The first deployment fixes the choice.
 
 ### 8. Wait for the jobs, then read the status
 
@@ -518,6 +521,8 @@ An access policy can ask for another person's approval before a risky action. Th
 | `403 forbidden` | The caller lacks the permission named in the message, at that scope | `GET /api/v1/whoami` shows what you hold. Ask for a role there |
 | `403 people_only` | A route only a signed-in person may use | Use a personal token, or sign in |
 | `403 project_not_allowed` | The Incus project is not on the allow-list | Add it to `APELORA_DEPLOY_PROJECTS` on the control plane |
+| `403 sector_not_admitted` | The sector named in the request does not admit the project | An infrastructure administrator adds the project to the sector (`PATCH /api/v1/sectors/{name}`) |
+| `409 sector_not_ready` | The sector's Incus does not show the project to Apelora's certificate as a restricted project | The sector's administrator creates the project there and gives the certificate access ([the deploy identity](../runbooks/deploy-identity.md)) |
 | `409 draft_conflict` | Someone saved the draft since your `baseVersion` | Read the draft again, and save with `currentVersion` |
 | `409 plan_conflict` | An instance of that name exists and Apelora did not create it | Rename the module or remove that instance. Nothing was deployed |
 | `409 operation_in_progress` | Another operation or a rolling update is running | Wait for it ([following the work](#following-the-work-jobs-and-operations)), then repeat |

@@ -1,6 +1,6 @@
 # ADR 0008 — Sectors: linking Incus clusters into one fabric
 
-Status: **accepted. The survival decision is implemented. Slice 1 (2026-10-26): a sectors table and API, one Incus connection per registered sector (credentials by name, files on the control plane), sector state on Servers → Sectors, and connected sectors of other sites counted by the survival decision. Deploying into a sector, access scope and the links are not built. Extended by [ADR 0009](0009-global-fabric.md) (regions, sites and a plane per region)** · Date: 2026-10-21 · Related: [ADR 0001](0001-incus-first.md), [connections and scale](../architecture/CONNECTIONS-AND-SCALE.md)
+Status: **accepted. The survival decision is implemented. Slice 1 (2026-10-26): a sectors table and API, one Incus connection per registered sector (credentials by name, files on the control plane), sector state on Servers → Sectors, and connected sectors of other sites counted by the survival decision. Slice 2 (2026-12-10): an application is deployed into a registered sector that admits its project and stays there ([ADR 0018](0018-deploying-into-a-sector.md)). Access scope and the links are not built. Extended by [ADR 0009](0009-global-fabric.md) (regions, sites and a plane per region)** · Date: 2026-10-21 · Related: [ADR 0001](0001-incus-first.md), [connections and scale](../architecture/CONNECTIONS-AND-SCALE.md)
 
 ## Context
 

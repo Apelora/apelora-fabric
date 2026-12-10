@@ -154,6 +154,22 @@ scripts/test-cluster/egress.sh unblock   # remove them
 - Then point both services at the mirror (`APELORA_IMAGE_MIRRORS`, `APELORA_IMAGE_SERVERS=mirrors-only`) and run the real-Incus tests; ADR 0010 asks for them to pass like this before a release is called ready for installations without internet access.
 - Evidence so far (2026-10-21): `plan` produced rules that `nft --check` accepted on all four members, and `status` showed egress open (the upstream simplestreams index answered HTTP 200). `block` and `unblock` have **not** been run, no mirror runs in the lab yet, and the real-Incus tests have not been run with egress blocked.
 
+### A second sector
+
+`site-b.sh` makes a second, standalone Incus in its own Lima VM, `apelora-site-b`, to register as another sector and deploy into ([ADR 0018](../adr/0018-deploying-into-a-sector.md)). It never joins the test cluster, and `up.sh`, `add-member.sh` and `down.sh` never touch it. Without `--apply` it only prints what it would do:
+
+```sh
+scripts/test-cluster/site-b.sh up              # dry run
+scripts/test-cluster/site-b.sh up --apply      # create or start the VM, configure Incus, write credentials
+source ~/.config/apelora/test-cluster/env && source ~/.config/apelora/test-cluster/site-b/env
+scripts/test-cluster/site-b.sh down --apply    # stop the VM (kept); add --delete to remove it and its credentials
+```
+
+- The VM is made from `incus-vm.yaml` with 4 CPUs, 4 GiB, a 30 GiB disk and **only a vzNAT network**: the host reaches its Incus API on `lima0`, and the test cluster's `user-v2` network and its saved leases are left alone (check `~/.lima/_networks/user-v2/leases.json` before and after; it did not change on 2026-12-10).
+- Incus is initialised as a standalone server (pool `local`, bridge `incusbr0`), with the restricted project `apelora` and one client certificate restricted to it, as a sector's administrator would issue to the control plane. The files are in `~/.config/apelora/test-cluster/site-b/`; its `env` sets `APELORA_SITE_B_URL` and `APELORA_SECTOR_SITE_B_CLIENT_CERT`, `_CLIENT_KEY`, `_SERVER_CERT` and `_TLS_SERVER_NAME` (a standalone server presents its own certificate, which names the VM's host name, not the address).
+- Then, with the control plane and a worker both started with the lab's and site-b's `env`, register it (Servers → Sectors, or `POST /api/v1/sectors` with the URL and the credentials name `SITE_B`), admit `apelora` (*Projects…*, or `PATCH /api/v1/sectors/{name}`), and choose the sector in the Studio's deploy dialog (or send `sector` in the plan and deploy requests).
+- A worker started only for this needs no supervisor or alerts: `APELORA_SUPERVISE_SECS=0 APELORA_ALERT_EVALUATE_SECS=0`, with its own database and metrics address, so it never acts on the lab's other deployments.
+
 Remove everything (the VMs and the credentials):
 
 ```sh

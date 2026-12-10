@@ -152,7 +152,7 @@ The final copy moves only what changed since the first, typically 1 to 5 %. So d
 
 | Part | State |
 |---|---|
-| Control planes | One control plane runs, with one home sector. Other Incus clusters can be registered as sectors. Apelora checks each through its own Incus connection and lists them under Servers → Sectors. Applications still deploy only to the home sector. When a sector of another site answers, the members report names it for a second deployment, which is not started |
+| Control planes | One control plane runs, with one home sector. Other Incus clusters can be registered as sectors. Apelora checks each through its own Incus connection and lists them under Servers → Sectors. An application can be deployed into a registered sector that admits its project, and then stays there ([ADR 0018](../adr/0018-deploying-into-a-sector.md); REAL INCUS TESTED with a standalone second Incus). When a sector of another site answers, the members report names it for a second deployment, which is not started |
 | Networking | OVN networks per application, with access rules, service addresses and published addresses, in one sector |
 | Moves | Moves between servers of a sector, including live migration of VMs. Nothing moves between sectors or sites |
 | Backups | Tiers 0 and 1 on another server. Not in another sector, site or region |

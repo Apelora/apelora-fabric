@@ -58,6 +58,7 @@ You can also deploy from the application's page. Its **Deployments** tab has **D
 The dialog shows:
 
 - the **Application name**, and the **Project**: the Incus project of the application's environment. Instances are named `<application>-<module>`.
+- the **Sector**, only when there is a choice: the Incus cluster the application runs in. It lists this installation's own cluster and each other one, registered under Servers → Sectors in the Fabric Console, that admits the project. The first deployment fixes it; later deployments show it greyed out with *Stays where it was first deployed.* In another sector, volumes, quotas, moving replicas between servers, automatic replica recovery and enforced connections are not available yet.
 - **Setup**: the fields asked at deploy time, one row per module and field. They are names, public addresses and secret references. A secret field takes a reference name. The secret itself is not stored.
 - every module. Those that deploy show their CPU, memory, replicas, volumes and image. The others are marked *Design only:* with the reason.
 
@@ -209,6 +210,8 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | Jobs stay *queued* | No worker is running | Check Health in the Fabric Console ([the control plane or the worker is down](../runbooks/api-outage.md)) |
 | A job fails, or keeps retrying | Incus refused or failed the change | Read its error in the dialog. See [troubleshooting](../runbooks/troubleshooting.md) |
 | The deploy identity cannot see its project | The project, or the certificate's restriction, is wrong | [Deploy identity](../runbooks/deploy-identity.md) |
+| *sector … does not admit project …* | The chosen sector does not accept this environment | An infrastructure administrator adds the project under Servers → Sectors (*Projects…*) |
+| *sector … has no project … its identity may use* | The other cluster's administrator has not created the project, or not given Apelora's certificate access to it | Create it there as a restricted project and add it to the certificate's project list ([deploy identity](../runbooks/deploy-identity.md)) |
 | *The update of … stopped: …* | A new replica did not become healthy | The old replicas still serve. Fix the cause and deploy again ([a replica fails its health check](../runbooks/replica-unhealthy.md)) |
 | Status **Degraded** | A replica is down or failing its check | [A replica fails its health check](../runbooks/replica-unhealthy.md) |
 | *Traffic stuck: a server is unreachable* in the Designer | A server is offline, and the cluster refuses network changes until it returns | [A server fails](../runbooks/member-failure.md) |
