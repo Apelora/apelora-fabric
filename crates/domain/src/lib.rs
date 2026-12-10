@@ -396,7 +396,9 @@ pub struct InstanceSpec {
     pub start: bool,
     /// Architectures the image is known to run on, as Incus names them (`x86_64`, `aarch64`, …);
     /// empty allows any.
-    /// Checked against the cluster before creating and against the instance Incus created.
+    /// Checked against the cluster before creating and against the instance Incus created. With a
+    /// fingerprint, the image's own architecture must be one of them, or the request is refused
+    /// with `image_architecture_mismatch`; empty, the image's own is used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub architectures: Vec<String>,
     /// Set by the control plane when the instance is part of an application deployment.
@@ -483,6 +485,28 @@ impl InstanceSpec {
             return Err(format!("invalid root disk pool name {p:?}"));
         }
         storage::validate_volumes(&self.name, self.kind, &self.volumes)
+    }
+
+    /// The architectures to place the instance by, given `image`: the architecture of the image
+    /// it pins, when Incus or the image server says (issue #84). A pin whose image is built for
+    /// none of the declared architectures is refused (`Err`, the same words the control plane
+    /// answers with as `image_architecture_mismatch`); a pin with none declared takes the
+    /// image's. Unpinned, or with the image's architecture unknown, the declared ones stand.
+    pub fn placement_architectures(&self, image: Option<&str>) -> Result<Vec<String>, String> {
+        match (image, &self.source.fingerprint) {
+            (Some(a), Some(fp)) if !self.architectures.is_empty() => {
+                if self.architectures.iter().any(|d| d == a) {
+                    Ok(self.architectures.clone())
+                } else {
+                    Err(format!(
+                        "image {fp} is built for {a}, not for the declared {}; nothing was created",
+                        self.architectures.join(", ")
+                    ))
+                }
+            }
+            (Some(a), Some(_)) => Ok(vec![a.to_owned()]),
+            _ => Ok(self.architectures.clone()),
+        }
     }
 
     /// [`validate`](Self::validate), plus what only Apelora may set: a caller's spec must not
@@ -1087,6 +1111,43 @@ mod tests {
         ] {
             assert!(bad.is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_pin_is_placed_by_its_images_own_architecture() {
+        let fp = "ab".repeat(32);
+        let pinned = |arch: &[&str]| InstanceSpec {
+            source: ImageSource {
+                protocol: ImageProtocol::Simplestreams,
+                server: "https://images.example".into(),
+                alias: "debian/13".into(),
+                fingerprint: Some(fp.clone()),
+            },
+            architectures: arch.iter().map(|a| (*a).to_owned()).collect(),
+            ..spec()
+        };
+        let arm = vec!["aarch64".to_owned()];
+        assert_eq!(
+            pinned(&["aarch64"]).placement_architectures(Some("x86_64")),
+            Err(format!(
+                "image {fp} is built for x86_64, not for the declared aarch64; nothing was created"
+            ))
+        );
+        assert_eq!(
+            pinned(&["aarch64"]).placement_architectures(Some("aarch64")),
+            Ok(arm.clone())
+        );
+        assert_eq!(
+            pinned(&[]).placement_architectures(Some("aarch64")),
+            Ok(arm.clone())
+        );
+        assert_eq!(
+            pinned(&["aarch64"]).placement_architectures(None),
+            Ok(arm.clone())
+        );
+        assert_eq!(pinned(&[]).placement_architectures(None), Ok(vec![]));
+        // Unpinned: the image is not known by fingerprint, whatever is passed.
+        assert_eq!(spec().placement_architectures(Some("x86_64")), Ok(vec![]));
     }
 
     #[test]

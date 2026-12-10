@@ -13,6 +13,7 @@
 mod client;
 pub mod config;
 mod shell;
+mod simplestreams;
 pub mod tenancy;
 mod wire;
 
@@ -548,6 +549,35 @@ impl Provider {
                 Ok(LogTail::from_bytes(text.as_bytes(), text.len() as u64, max))
             }
             Provider::Incus(c) => c.console_log(project, name, max).await,
+        }
+    }
+
+    /// The architecture of the image `spec` pins by fingerprint, as Incus names it: from the
+    /// project's image store when Incus holds the image, otherwise from the image server's
+    /// metadata (through this installation's mirror, as a creation would). `None` when nothing is
+    /// pinned, and when neither can say (logged): Incus then decides where the image can run.
+    pub async fn image_architecture(
+        &self,
+        spec: &InstanceSpec,
+    ) -> Result<Option<String>, AdapterError> {
+        let Some(fp) = &spec.source.fingerprint else {
+            return Ok(None);
+        };
+        match self {
+            Provider::Mock(m) => Ok(m.image_architecture(spec)),
+            Provider::Incus(c) => {
+                if let Some(a) = c.image_architecture(&spec.project, fp).await? {
+                    return Ok(Some(a));
+                }
+                let server = mirrored(spec)?.source.server.clone();
+                match simplestreams::architecture(&server, fp).await {
+                    Ok(a) => Ok(Some(a)),
+                    Err(why) => {
+                        tracing::warn!(image = %fp, %server, reason = %why, "the pinned image's architecture is unknown");
+                        Ok(None)
+                    }
+                }
+            }
         }
     }
 
@@ -2414,6 +2444,10 @@ pub struct MockIncus {
     /// The registered sectors' own mock clusters (ADR 0018), by sector name, made on first use
     /// and shared by every clone, so a control plane and a worker in one process see the same.
     pub sectors: Arc<Mutex<std::collections::BTreeMap<String, MockIncus>>>,
+    /// Images by fingerprint and the architecture each is built for (tests). Like Incus, a
+    /// create pinned to one of them lands on an Online member of that architecture; any other
+    /// fingerprint's architecture is unknown, as when neither Incus nor the image server says.
+    pub images: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     next_op: Arc<Mutex<u64>>,
 }
 
@@ -2736,6 +2770,16 @@ impl MockIncus {
         format!("00000000-0000-4000-8000-{:012x}", *n)
     }
 
+    /// The architecture of the image `spec` pins, when the mock knows it ([`Self::images`]).
+    fn image_architecture(&self, spec: &InstanceSpec) -> Option<String> {
+        let fp = spec.source.fingerprint.as_ref()?;
+        self.images
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(fp)
+            .cloned()
+    }
+
     fn create(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
         if self.find(&spec.project, &spec.name).is_some() {
             return Err(AdapterError::Api {
@@ -2749,15 +2793,28 @@ impl MockIncus {
             .filter(|i| i.instance.project == spec.project)
             .count();
         self.tenancy_admit(spec, in_project)?;
-        let uuid = self.op();
+        // A pinned image's own architecture decides where it can run, as it does for Incus.
+        let image_arch = self.image_architecture(spec);
         // Like Incus, never place on a member that is not Online.
-        let location = self
+        let members = self
             .members
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .find(|m| m.status == "Online")
-            .map_or_else(|| "mock-member-01".to_owned(), |m| m.name.clone());
+            .clone();
+        let mut fit = members.iter().filter(|m| {
+            m.status == "Online" && image_arch.as_ref().is_none_or(|a| &m.architecture == a)
+        });
+        let location = match (fit.next(), &image_arch) {
+            (Some(m), _) => m.name.clone(),
+            (None, Some(a)) if !members.is_empty() => {
+                return Err(AdapterError::Api {
+                    status: 400,
+                    message: format!("No suitable cluster member could be found for {a}"),
+                });
+            }
+            (None, _) => "mock-member-01".to_owned(),
+        };
+        let uuid = self.op();
         self.lock().push(MockInstance {
             uuid,
             instance: Instance {
@@ -2766,7 +2823,7 @@ impl MockIncus {
                 kind: spec.kind,
                 status: if spec.start { "Running" } else { "Stopped" }.into(),
                 location,
-                architecture: "x86_64".into(),
+                architecture: image_arch.unwrap_or_else(|| "x86_64".into()),
                 description: "mock data".into(),
                 managed: true,
                 owner: spec.owner.clone(),
@@ -3182,6 +3239,7 @@ impl Default for MockIncus {
             probe_results: Arc::default(),
             probes_run: Arc::default(),
             sectors: Arc::default(),
+            images: Arc::default(),
             join_tokens: Arc::new(Mutex::new(Vec::new())),
             network: Arc::default(),
             storage: Arc::default(),

@@ -1280,6 +1280,58 @@ async fn a_caller_cannot_set_the_owner_or_network_apelora_gives_an_instance(pool
     assert!(owned, "Apelora's own owner labels are set");
 }
 
+/// Issue #84: a pin declared for an architecture its image is not built for is refused with a
+/// code before anything is queued; declared for the image's own, it is accepted.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_pin_declared_for_another_architecture_than_its_image_is_refused(pool: Pool) {
+    const FP: &str = "8481fe7f4e20cce8bb88550bfb464ee15f5a898a5174317dec09b71263434e66";
+    let mock = MockIncus::default();
+    mock.images
+        .lock()
+        .expect("images")
+        .insert(FP.into(), "x86_64".into());
+    let state = AppState::new(Provider::Mock(mock), Auth::Tokens(pool.clone()));
+    let operator = apelora_persistence::create_token(&pool, "op", "operator", None)
+        .await
+        .expect("token")
+        .0;
+    let pinned = |arch: &str| {
+        json!({ "project": "apelora", "name": "web-01", "kind": "container", "start": true,
+                "source": { "protocol": "simplestreams", "server": "https://images.example",
+                            "alias": "debian/13", "fingerprint": FP },
+                "architectures": [arch] })
+    };
+    let post = |body: Value| {
+        send(
+            state.clone(),
+            "POST",
+            "/api/v1/instances",
+            &operator,
+            Some(body),
+            None,
+        )
+    };
+    let (s, b) = post(pinned("aarch64")).await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("image_architecture_mismatch")),
+        "{b}"
+    );
+    assert_eq!(
+        b["error"]["message"],
+        format!(
+            "image {FP} is built for x86_64, not for the declared aarch64; nothing was created"
+        )
+    );
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(queued, 0);
+    let (s, b) = post(pinned("x86_64")).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+}
+
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn applications_are_planned_deployed_revised_and_reported_by_module(pool: Pool) {
     let provider = Provider::Mock(MockIncus::default());

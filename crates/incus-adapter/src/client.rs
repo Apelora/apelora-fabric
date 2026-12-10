@@ -1004,6 +1004,23 @@ impl IncusClient {
         }
     }
 
+    /// `GET /1.0/images/<fingerprint>` in `project` (names already validated): the image's
+    /// architecture, `None` when Incus does not hold it.
+    pub async fn image_architecture(
+        &self,
+        project: &str,
+        fingerprint: &str,
+    ) -> Result<Option<String>, AdapterError> {
+        match self
+            .get::<wire::Image>(&format!("/1.0/images/{fingerprint}?project={project}"))
+            .await
+        {
+            Ok(i) => Ok(Some(i.architecture).filter(|a| !a.is_empty())),
+            Err(AdapterError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// `POST /1.0/instances`; the spec must already be validated. Adds the ownership marker.
     pub async fn create_instance(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
         let mut config = spec.config.clone();

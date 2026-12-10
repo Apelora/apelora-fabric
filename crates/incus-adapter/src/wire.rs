@@ -189,6 +189,13 @@ pub(crate) struct NetworkAddress {
     pub scope: String,
 }
 
+/// `GET /1.0/images/<fingerprint>`: only its architecture.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Image {
+    pub architecture: String,
+}
+
 /// `GET /1.0/instances/<name>`: only what lifecycle decisions need.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]

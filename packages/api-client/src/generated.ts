@@ -2140,7 +2140,7 @@ export type InstancePageActions = {
 
 /** An instance Apelora should create. Apelora's ownership marker is added on creation. */
 export type InstanceSpec = {
-  /** Architectures the image is known to run on, as Incus names them (`x86_64`, `aarch64`, …); empty allows any. Checked against the cluster before creating and against the instance Incus created. */
+  /** Architectures the image is known to run on, as Incus names them (`x86_64`, `aarch64`, …); empty allows any. Checked against the cluster before creating and against the instance Incus created. With a fingerprint, the image's own architecture must be one of them, or the request is refused with `image_architecture_mismatch`; empty, the image's own is used. */
   architectures?: string[];
   /** Extra instance config; keys under `user.apelora.` are reserved. */
   config?: Record<string, unknown>;

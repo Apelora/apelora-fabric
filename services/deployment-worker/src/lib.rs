@@ -1194,6 +1194,98 @@ mod tests {
         assert_eq!(provider.instance("apelora", "api").await, Ok(None));
     }
 
+    /// Issue #84: a fingerprint of the x86_64 build declared as aarch64 was created on the
+    /// x86_64 member, started, then refused and left running. The image's own architecture is
+    /// read first: a mismatch is refused with nothing created, and an undeclared pin is placed
+    /// by the image's architecture.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_pinned_image_of_another_architecture_is_refused_before_anything_is_created(
+        pool: Pool,
+    ) {
+        const X86: &str = "8481fe7f4e20cce8bb88550bfb464ee15f5a898a5174317dec09b71263434e66";
+        let m = MockIncus::default();
+        m.members.lock().expect("members")[0].architecture = "aarch64".into();
+        m.images
+            .lock()
+            .expect("images")
+            .insert(X86.into(), "x86_64".into());
+        let provider = Provider::Mock(m);
+        let spec = |name: &str, architectures: &[&str]| {
+            json!({ "project": "apelora", "name": name, "kind": "container", "start": true,
+                    "source": { "protocol": "simplestreams", "server": "https://images.example",
+                                "alias": "debian/13", "fingerprint": X86 },
+                    "architectures": architectures })
+        };
+        let refused = job(&pool, "instance.create", spec("pinned", &["aarch64"])).await;
+        drain(&pool, &provider).await;
+        let j = get_job(&pool, refused).await.expect("job");
+        assert_eq!(
+            (j.status.as_str(), j.attempts),
+            ("failed", 1),
+            "refused once"
+        );
+        assert!(
+            j.last_error.as_deref().is_some_and(|e| e.contains(
+                "is built for x86_64, not for the declared aarch64; nothing was created"
+            )),
+            "{:?}",
+            j.last_error
+        );
+        assert_eq!(provider.instance("apelora", "pinned").await, Ok(None));
+
+        let placed = job(&pool, "instance.create", spec("undeclared", &[])).await;
+        drain(&pool, &provider).await;
+        assert_eq!(
+            get_job(&pool, placed).await.expect("job").status,
+            "succeeded"
+        );
+        let s = provider
+            .instance("apelora", "undeclared")
+            .await
+            .expect("read")
+            .expect("created");
+        assert_eq!(
+            (s.architecture.as_str(), s.status.as_str()),
+            ("x86_64", "Running")
+        );
+    }
+
+    /// A create refused after its instance exists deletes the instance it created: nothing a
+    /// refused job creates is left behind. An instance it found is never deleted.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_create_refused_after_creating_deletes_what_it_created(pool: Pool) {
+        let provider = mock();
+        // Volumes without an application are refused once the instance has been created.
+        let spec = json!({ "project": "apelora", "name": "orphan", "kind": "container",
+            "source": { "protocol": "oci", "server": "https://registry.example", "alias": "postgres:18" },
+            "start": true,
+            "volumes": [{ "name": "data", "sizeMib": 1024, "path": "/var/lib/postgresql", "pool": "local" }] });
+        let id = job(&pool, "instance.create", spec.clone()).await;
+        drain(&pool, &provider).await;
+        let j = get_job(&pool, id).await.expect("job");
+        assert_eq!((j.status.as_str(), j.attempts), ("failed", 1));
+        assert!(
+            j.last_error.as_deref().is_some_and(|e| e.contains(
+                "volumes can only be created for an application's instance; the instance this job created was deleted"
+            )),
+            "{:?}",
+            j.last_error
+        );
+        assert_eq!(provider.instance("apelora", "orphan").await, Ok(None));
+
+        // The same refusal for an instance the job did not create leaves it alone.
+        let mut existing = spec;
+        existing["start"] = json!(false);
+        existing["volumes"] = json!([]);
+        job(&pool, "instance.create", existing.clone()).await;
+        drain(&pool, &provider).await;
+        existing["volumes"] = json!([{ "name": "data", "sizeMib": 1024, "path": "/var/lib/postgresql", "pool": "local" }]);
+        let id = job(&pool, "instance.create", existing).await;
+        drain(&pool, &provider).await;
+        assert_eq!(get_job(&pool, id).await.expect("job").status, "failed");
+        assert_eq!(status_of(&provider, "orphan").await, "Stopped");
+    }
+
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn an_immediate_stop_queues_forced_stop_jobs_and_a_shutdown_does_not(pool: Pool) {
         let provider = mock();

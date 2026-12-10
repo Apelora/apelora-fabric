@@ -195,6 +195,46 @@ async fn unsupported_architecture_is_refused_before_creating(pool: Pool) {
     assert_eq!(status(&provider, &project, &name).await, None);
 }
 
+/// Issue #84: a pin declared for another architecture than its image's is refused before
+/// anything is created. Needs `APELORA_TEST_PINNED_IMAGE`: the fingerprint of a build of
+/// `debian/13` on images.linuxcontainers.org (the test skips without it). Its architecture is
+/// read from Incus, or from the image server when Incus does not hold the image.
+#[ignore = "needs a disposable Incus: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_pin_declared_for_another_architecture_is_refused_before_creating(pool: Pool) {
+    let Ok(fingerprint) = std::env::var("APELORA_TEST_PINNED_IMAGE") else {
+        eprintln!("APELORA_TEST_PINNED_IMAGE is not set: skipped");
+        return;
+    };
+    let provider = real_incus();
+    let project = project();
+    let name = unique("apl-pin-arch");
+    let mut spec = json!({ "project": project, "name": name, "kind": "container", "start": true,
+                           "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org",
+                                       "alias": "debian/13", "fingerprint": fingerprint } });
+    let image = provider
+        .image_architecture(&serde_json::from_value(spec.clone()).expect("spec"))
+        .await
+        .expect("read")
+        .expect("Incus or the image server knows the image");
+    let other = if image == "x86_64" {
+        "aarch64"
+    } else {
+        "x86_64"
+    };
+    eprintln!("{fingerprint} is built for {image}; declared {other}");
+    spec["architectures"] = json!([other]);
+    let job = finish(&pool, &provider, "instance.create", &spec).await;
+    assert_eq!((job.status.as_str(), job.attempts), ("failed", 1));
+    assert_eq!(
+        job.last_error,
+        Some(format!(
+            "image {fingerprint} is built for {image}, not for the declared {other}; nothing was created"
+        ))
+    );
+    assert_eq!(status(&provider, &project, &name).await, None);
+}
+
 #[ignore = "needs a disposable Incus: scripts/test-cluster/up.sh"]
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn oci_container_lifecycle(pool: Pool) {

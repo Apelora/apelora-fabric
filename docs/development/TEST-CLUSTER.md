@@ -50,6 +50,12 @@ APELORA_TEST_UNOWNED_INSTANCE=not-apeloras cargo test … unowned -- --ignored
 limactl shell apelora-incus sudo incus delete --force not-apeloras --project apelora
 ```
 
+`a_pin_declared_for_another_architecture_is_refused_before_creating` needs the fingerprint of one build of `debian/13`. The test reads the build's architecture, names the other one, and expects the create to be refused with nothing created. Run it once with a build Incus already has (`incus image list --project apelora`) and once with a build of the other architecture, which only the image server knows:
+
+```sh
+APELORA_TEST_PINNED_IMAGE=<fingerprint> cargo test -p apelora-deployment-worker --test real_incus -- --ignored a_pin_declared
+```
+
 Every catalog runtime (requests generated from the catalog itself):
 
 ```sh

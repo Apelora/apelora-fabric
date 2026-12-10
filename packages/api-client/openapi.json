@@ -15036,7 +15036,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `incus_project_exists`, `quota_exceeded`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `image_architecture_mismatch`, `incus_project_exists`, `quota_exceeded`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27420,7 +27420,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Architectures the image is known to run on, as Incus names them (`x86_64`, `aarch64`, …);\nempty allows any.\nChecked against the cluster before creating and against the instance Incus created."
+            "description": "Architectures the image is known to run on, as Incus names them (`x86_64`, `aarch64`, …);\nempty allows any.\nChecked against the cluster before creating and against the instance Incus created. With a\nfingerprint, the image's own architecture must be one of them, or the request is refused\nwith `image_architecture_mismatch`; empty, the image's own is used."
           },
           "config": {
             "type": "object",

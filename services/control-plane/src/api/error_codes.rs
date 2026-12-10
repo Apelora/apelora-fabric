@@ -554,7 +554,14 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
             ("404", &["not_found"]),
-            ("409", &["incus_project_exists", "quota_exceeded"]),
+            (
+                "409",
+                &[
+                    "image_architecture_mismatch",
+                    "incus_project_exists",
+                    "quota_exceeded",
+                ],
+            ),
             (
                 "503",
                 &[

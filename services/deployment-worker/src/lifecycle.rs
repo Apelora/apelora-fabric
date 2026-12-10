@@ -320,6 +320,66 @@ pub fn safe_point(goal: &Goal, step: &Step) -> Option<&'static str> {
     }
 }
 
+/// A refusal. When this attempt created the instance, it is deleted first: nothing a refused job
+/// created is left behind. An instance the job found (an earlier deployment's, or one moved by
+/// hand) is never deleted here: it may hold data.
+async fn refuse(
+    provider: &Provider,
+    project: &str,
+    name: &str,
+    created: bool,
+    msg: String,
+) -> Outcome {
+    if !created {
+        return Outcome::Rejected(msg);
+    }
+    match remove(provider, project, name).await {
+        Ok(()) => {
+            tracing::info!(instance = %format!("{project}/{name}"), reason = %msg, "deleted the instance a refused create had made");
+            Outcome::Rejected(format!("{msg}; the instance this job created was deleted"))
+        }
+        Err(e) => {
+            tracing::warn!(instance = %format!("{project}/{name}"), reason = %msg, error = %e, "could not delete the instance a refused create had made");
+            Outcome::Rejected(format!(
+                "{msg}; the instance this job created could not be deleted ({e}): delete it"
+            ))
+        }
+    }
+}
+
+/// Stops (at once) and deletes an Apelora instance, waiting on each operation.
+async fn remove(provider: &Provider, project: &str, name: &str) -> Result<(), String> {
+    for _ in 0..3 {
+        let now = provider
+            .instance(project, name)
+            .await
+            .map_err(|e| e.to_string())?;
+        let op = match now {
+            None => return Ok(()),
+            Some(s) if !s.managed => return Err("it is not marked as Apelora's".into()),
+            Some(s) if s.status != "Stopped" => {
+                provider
+                    .change_state(project, name, InstanceAction::Stop, true)
+                    .await
+            }
+            Some(_) => provider.delete_instance(project, name).await,
+        }
+        .map_err(|e| e.to_string())?;
+        match provider
+            .wait_operation(&op, OPERATION_BUDGET)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            OperationOutcome::Succeeded => {}
+            OperationOutcome::Failed(e) => return Err(e),
+            OperationOutcome::StillRunning => {
+                return Err(format!("Incus operation {op} is still running"));
+            }
+        }
+    }
+    Err("it still exists".into())
+}
+
 enum Failure {
     Retry(String),
     Store(StoreError),
@@ -381,6 +441,8 @@ async fn converge(
         }
     }
     let (project, name) = goal.target();
+    // Whether this attempt created the instance: only then is it deleted on a refusal.
+    let mut created = false;
     for _ in 0..MAX_STEPS {
         let now = provider.instance(project, name).await?;
         let step = next_step(goal, now.as_ref());
@@ -394,12 +456,19 @@ async fn converge(
         }
         let op = match step {
             Step::Done => return Ok(Outcome::Succeeded),
-            Step::Reject(msg) => return Ok(Outcome::Rejected(msg)),
+            Step::Reject(msg) => return Ok(refuse(provider, project, name, created, msg).await),
             Step::Create => {
                 let Goal::Exists(spec) = goal else {
                     unreachable!("create is only decided for Exists")
                 };
-                let fits = if spec.architectures.is_empty() {
+                // A pin is placed by its image's own architecture, which Incus follows whatever
+                // was declared: a mismatch is refused here, before anything exists (issue #84).
+                let image = provider.image_architecture(spec).await?;
+                let architectures = match spec.placement_architectures(image.as_deref()) {
+                    Ok(a) => a,
+                    Err(msg) => return Ok(Outcome::Rejected(msg)),
+                };
+                let fits = if architectures.is_empty() {
                     Ok(())
                 } else {
                     let server = provider.server_info().await?;
@@ -408,7 +477,11 @@ async fn converge(
                     } else {
                         Vec::new()
                     };
-                    placeable(spec, &server.architectures, &members)
+                    let placed = InstanceSpec {
+                        architectures,
+                        ..spec.as_ref().clone()
+                    };
+                    placeable(&placed, &server.architectures, &members)
                 };
                 // The NIC joins the application's network with its own ACL: both must exist.
                 if let Some(n) = &spec.network {
@@ -433,7 +506,10 @@ async fn converge(
                     })
                 };
                 match fits {
-                    Ok(()) => provider.create_instance(&spec).await?,
+                    Ok(()) => {
+                        created = true;
+                        provider.create_instance(&spec).await?
+                    }
                     Err((false, msg)) => return Ok(Outcome::Rejected(msg)),
                     Err((true, msg)) => return Err(Failure::Retry(msg)),
                 }
@@ -443,9 +519,8 @@ async fn converge(
                     unreachable!("volumes are only decided for an existing instance")
                 };
                 let Some(owner) = &spec.owner else {
-                    return Ok(Outcome::Rejected(
-                        "volumes can only be created for an application's instance".into(),
-                    ));
+                    let msg = "volumes can only be created for an application's instance";
+                    return Ok(refuse(provider, project, name, created, msg.into()).await);
                 };
                 for v in spec
                     .volumes

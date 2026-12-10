@@ -312,6 +312,19 @@ pub(super) async fn create_instance(
         ));
     }
     ensure_project_allowed(&state, &spec.project).await?;
+    // A pin whose image is built for none of the declared architectures is refused now, as the
+    // worker refuses it before creating anything (issue #84). When the image's architecture
+    // cannot be read here, the worker reads it again before it creates the instance.
+    if !spec.architectures.is_empty()
+        && let Ok(image) = state.provider.image_architecture(&spec).await
+        && let Err(msg) = spec.placement_architectures(image.as_deref())
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "image_architecture_mismatch",
+            msg,
+        ));
+    }
     // In an environment's project: prepared on first use, and its quotas checked before the
     // job is queued (ADR 0012). A repeated request for an instance that exists adds nothing.
     if let Auth::Tokens(pool) = &state.auth
