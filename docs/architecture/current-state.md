@@ -169,6 +169,7 @@ The installation guides (`docs/guides/`) and the runbooks (`docs/runbooks/`) are
 - Directories are configured and checked in the Console, and the directory bind is REAL DIRECTORY TESTED against the development directory. The sign-in form that offers each enabled directory is checked against a stubbed control plane.
 - The user-principal-name directory example is written from documentation; not tested against such a directory.
 - Identity-provider sign-in with PKCE was tested in a real browser against the local development provider only; a live production provider is NOT VERIFIED (see the identity row above).
+- Creating the first token through `/etc/apelora/apelora.env` follows the example units (`infra/systemd/*.service`) and the command line's own `token create`; the sourcing wrapper has not been run on an installation.
 
 **Terminal sessions** (`guides/terminal-sessions.md`)
 
@@ -183,6 +184,65 @@ The installation guides (`docs/guides/`) and the runbooks (`docs/runbooks/`) are
 - MAAS: listing and reading machines was run against MAAS 3.7.4 in the lab; those records use manual power and do not boot. Commission, install, release, and a test that boots a machine were checked against a server that answers in MAAS's shape, not against hardware.
 - Shared storage: the failover drills used the lab SAN's iSCSI LUN.
 - Until real servers arrive, statements about the BMC fence provider, the uplink and VLANs, storage speed and hardware faults stay CONTRACT VERIFIED or NOT YET VERIFIED.
+
+**Your first application** (`guides/first-application.md`)
+
+- The steps follow the Studio flow that `scripts/test-cluster/ui-e2e.sh` (`tests/lab`) drives on the four-member lab: sign-in, applications built by dragging from the catalog, deployed and operated. REAL INCUS TESTED, most recently 11 steps on Incus 7.7 (2026-12-09).
+- The simulated-cluster route (`APELORA_MOCK_WORKER=1`, `--features dev-worker`) is MOCK VERIFIED: nothing runs, and the screens say mock.
+- Publishing through the gateway needs `APELORA_NETWORK_UPLINK` and `APELORA_SERVICE_ADDRESSES`. REAL INCUS TESTED, with an outside route to the service addresses.
+
+**Designing in the Studio** (`guides/studio.md`)
+
+- The canvas, catalog, Properties, validation, import and export, undo and autosave are covered by Playwright against a stubbed control plane, and by `ui-e2e.sh` on the lab.
+- Enforced connections, internet access, service discovery (`APELORA_SERVICE_*`) and publishing: REAL INCUS TESTED (rows above). Publishing needs the outside network to route service addresses.
+- Volumes in designs and *Where the data lives*: MOCK VERIFIED in the browser against a stubbed control plane; the request shape and the shared-pool path through the API are REAL INCUS TESTED for containers.
+- The application check: MOCK and CONTRACT VERIFIED; the command run itself REAL INCUS TESTED on a lab container (2026-10-21).
+- Which settings reach the running module comes from each runtime's `appliedSettings`; REAL INCUS TESTED for the runtimes in `catalog_runtimes_run`.
+
+**Deploying and updating applications** (`guides/deploying-applications.md`)
+
+- Plan, deploy, revisions and status: REAL INCUS TESTED. The Studio deploy dialog and live overlay were verified in a real browser against the test cluster.
+- Rolling replacement of stateless replicas: REAL INCUS TESTED (`demo.sh`; on Incus 7.7, 0 of 5368 requests failed during the rolling update, 2026-12-09). The stopped-update path is MOCK VERIFIED.
+- Resize: REAL INCUS TESTED on a running container; VMs not tried. Rebuild in place: the job REAL INCUS TESTED, the path through the API and the Studio MOCK VERIFIED.
+- Start, Restart, Shut down, Stop and Migrate: operations REAL INCUS TESTED at the worker (2026-10-21); Stop and Start through the screens in `ui-e2e.sh`; the Migrate dry run and Studio dialog only against the mock.
+- Quotas: the planning check MOCK VERIFIED; limits mirrored onto Incus projects REAL INCUS TESTED. The capacity check is advice only.
+
+**Automating with the API** (`guides/api.md`)
+
+- MOCK VERIFIED 2026-12-10: every shell block on the page was run unchanged (except the address, token, environment, names and BSD `date`) against a control plane with the worker inside it (`--features dev-worker`, `APELORA_MOCK_WORKER=1`) on a scratch database: create, draft save, publish, plan, deploy with `Idempotency-Key` (a repeat queued nothing), job wait, status, stop and start, removal and archive; a service identity with Application Designer and Application Operator at project scope (`403` on cluster members, `401` once disabled); the state reads, audit paging and the daily export. Both TypeScript blocks type-checked against `packages/api-client`, and the deploy script ran as the service identity.
+- Not run against real Incus. The hand-written NGINX module pins the image digest of 2026-12-10.
+
+**A tour of the Fabric Console** (`guides/fabric-console.md`)
+
+- The views and labels are covered by Playwright against a stubbed control plane (axe on Identity & Access). Screenshots from `tests/e2e/screenshots.spec.ts`, sample data; the members screenshot predates the Sectors tab.
+- Evacuate, restore, removal and machine enrolment through the Console: REAL INCUS TESTED and verified in a real browser. Members, groups and settings reads: REAL INCUS TESTED (2026-10-21).
+- Cluster settings: the change through the admin identity REAL INCUS TESTED (2026-10-21); the dialog MOCK VERIFIED. The upgrade assistant MOCK VERIFIED.
+- Sectors: read only, MOCK VERIFIED. Alerts: MOCK VERIFIED with a local HTTPS receiver, no real receiver. Apelora's database backups section: MOCK VERIFIED, not checked against a scheduled run.
+- Storage: snapshots REAL INCUS TESTED in a real browser; backups, schedules and restore in the Console MOCK VERIFIED; the backup copy across pools REAL INCUS TESTED. Instance pages and logs REAL INCUS TESTED (2026-10-23); Move from the Console REAL INCUS TESTED (VM live migration in a real browser).
+
+**Access, roles and tokens** (`guides/access-and-tokens.md`)
+
+- Roles, scopes, assignments with the escalation guard, groups, custom roles, service identities, personal tokens, approvals, access policies and emergency access: MOCK VERIFIED against PostgreSQL (rows above), with Playwright and axe on the Identity & Access pages against a stubbed API.
+- A local account given a role and deploying with it: REAL INCUS TESTED (`ui-e2e.sh`). Environments' Incus projects and quotas mirrored onto them: REAL INCUS TESTED. A live production identity provider: NOT VERIFIED.
+- The limits on the page (token lifetimes, 24 h requests, 30 min approvals, 20 open requests, 5–240 min emergency access) are read from the code (`crates/auth/src/approval.rs`, `services/control-plane/src/api/identity.rs`, the Console forms).
+
+**Certificates and names** (`guides/certificates-and-names.md`)
+
+- Control plane TLS (`APELORA_TLS_CERT`/`_KEY`), the refusal of plain HTTP off loopback, and HSTS: MOCK VERIFIED (API tests with a real TLS handshake). The example proxy with its certificates was started on one lab member from draft `v0.1.0-alpha.1` (`install-units.sh`, 2026-10-23); not run on a production host. Replacing a certificate (read once at start, so a restart is needed) is read from `services/control-plane/src/serve.rs` and has not been exercised.
+- Incus pinning (`APELORA_INCUS_SERVER_CERT`, `APELORA_INCUS_TLS_SERVER_NAME`): REAL INCUS TESTED, as every lab run connects this way. Replacing the pinned cluster certificate after a renewal: NOT YET VERIFIED.
+- Rotating the client certificates: REAL INCUS TESTED (`rotate-identity.sh`, three members). The expiry warning on Servers → Certificates and the certificate alert: MOCK VERIFIED.
+- Trust per integration: MAAS refusing an untrusted certificate REAL MAAS TESTED (MAAS 3.7.4, 2026-10-21); the directory authority REAL DIRECTORY TESTED against the development directory; the identity provider only the local development provider; webhooks a local HTTPS receiver (MOCK VERIFIED); BMC with a CA file a test server only. That the other connections use the system trust store is read from the code.
+- Service variables, service names and the resolver module: REAL INCUS TESTED (`dns.sh`, 2026-10-23).
+
+**Backups and upgrades** (`guides/looking-after-apelora.md`)
+
+- Database backup, restore drill, encryption and continuous archiving: tested against a real PostgreSQL 18.6 (2026-10-23; see the backup runbook below). The Console's backup section: MOCK VERIFIED.
+- Upgrading Apelora: staging the files and the file rollback are tested (`scripts/ops/test-upgrade.sh`); stopping and starting the units, the migration on start and restoring PostgreSQL are NOT YET VERIFIED on an installation.
+- Upgrading Incus: the package upgrade REAL INCUS TESTED with `upgrade-incus.sh` (7.0.2 to 7.5.1 on 2026-10-30 on an empty cluster; 7.6 to 7.7 on 2026-12-09); evacuating during an upgrade has not been tried; the upgrade assistant MOCK VERIFIED.
+
+**Glossary** (`guides/glossary.md`)
+
+- Definitions only; each links to the page whose evidence is listed here.
 
 ### Runbooks
 
