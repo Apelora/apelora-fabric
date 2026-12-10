@@ -49,6 +49,7 @@ SCREENSHOTS=1 npx playwright test tests/e2e/screenshots.spec.ts
 npm run schema           # regenerate JSON Schemas
 cargo deny check && node scripts/licenses/check-npm.mjs   # dependency licences, advisories, sources
 bash scripts/security/scan-secrets.sh   # no private keys or tokens in tracked files
+bash scripts/security/code-scanning.sh   # open code scanning alerts on main by severity; exits 1 while a critical/high/error one is open
 git tag -a v0.1.0-alpha.N -m "Apelora v0.1.0-alpha.N" && git push origin v0.1.0-alpha.N   # publish a pre-release (docs/development/RELEASING.md)
 bash scripts/upstream/status.sh   # pinned Incus vs upstream (see docs/development/UPSTREAM-INCUS.md)
 bash scripts/test-cluster/up.sh && source ~/.config/apelora/test-cluster/env   # disposable Incus in a Lima VM (docs/development/TEST-CLUSTER.md)

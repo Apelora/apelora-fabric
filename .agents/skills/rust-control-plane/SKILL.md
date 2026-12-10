@@ -35,6 +35,7 @@ Apelora's backend is Rust. It owns application graphs, module definitions, desir
 
 - Reconciler tested with a fake provider: crash mid-operation, partial failure, duplicate delivery, worker restart
 - Authn/authz on every route, scoped by project (see `security-tenancy`, `security-review`)
+- Nothing named like a credential (`*cert*`, `*secret*`, `private_key`/`key_pem`, `*token*`, `*password*`, `api_key`) reaches a `tracing`/`log` macro, `println!`, `panic!`/`expect` text or an `assert!` message, including in inline `mod tests` (CodeQL scans them); no `{:?}`/`?cfg` of a configuration struct (a derived `Debug` prints its keys); a value holding a setting name or a path is called `*_var`/`*_path`/`*_file`, not `cert`; errors name the setting, not its value. `cargo test -p apelora-telemetry --test sensitive_logging` checks this; `bash scripts/security/code-scanning.sh` shows what the scan found on main
 - Results labelled MOCK VERIFIED, CONTRACT VERIFIED or REAL INCUS TESTED (see `testing-operations`)
 
 ## Persistence and worker (Phase 03)

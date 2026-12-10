@@ -87,7 +87,9 @@ pub fn sector_provider(
     if let Provider::Mock(home) = deploy {
         return Ok(Provider::Mock(home.sector(name)));
     }
-    let [cert, key, server] = apelora_domain::sites::credential_vars(credentials);
+    // The names of the variables that hold the three file paths (not the files' contents).
+    let [cert_file_var, key_file_var, server_file_var] =
+        apelora_domain::sites::credential_vars(credentials);
     let read = |k: &str| -> Result<Vec<u8>, String> {
         let path = get(k)
             .filter(|p| !p.trim().is_empty())
@@ -96,9 +98,9 @@ pub fn sector_provider(
     };
     let cfg = IncusConfig {
         url: url.to_owned(),
-        client_cert_pem: read(&cert)?,
-        client_key_pem: read(&key)?,
-        server_cert_pem: read(&server)?,
+        client_cert_pem: read(&cert_file_var)?,
+        client_key_pem: read(&key_file_var)?,
+        server_cert_pem: read(&server_file_var)?,
         tls_server_name: get(&apelora_domain::sites::tls_name_var(credentials))
             .filter(|n| !n.trim().is_empty()),
     };
@@ -107,11 +109,13 @@ pub fn sector_provider(
         .map_err(|e| e.to_string())
 }
 
+/// `cert_file_var` and `key_file_var` are the names of the variables that hold the identity's
+/// file paths. Errors name the variable and the path, never what the files contain.
 fn connect(
     get: &impl Fn(&str) -> Option<String>,
     url: String,
-    cert: &str,
-    key: &str,
+    cert_file_var: &str,
+    key_file_var: &str,
 ) -> Result<Provider, String> {
     let read = |k: &str| -> Result<Vec<u8>, String> {
         let path = get(k)
@@ -121,8 +125,8 @@ fn connect(
     };
     let cfg = IncusConfig {
         url,
-        client_cert_pem: read(cert)?,
-        client_key_pem: read(key)?,
+        client_cert_pem: read(cert_file_var)?,
+        client_key_pem: read(key_file_var)?,
         server_cert_pem: read(SERVER_CERT)?,
         tls_server_name: get(TLS_SERVER_NAME).filter(|n| !n.trim().is_empty()),
     };

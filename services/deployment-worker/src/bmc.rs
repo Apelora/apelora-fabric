@@ -394,11 +394,12 @@ impl Mapping {
         b.build().map_err(|e| format!("http client: {e}"))
     }
 
-    fn password(&self, secret_ref: &str) -> Result<String, String> {
+    /// The password in the environment variable named `env_var` (a BMC's `secret_ref`).
+    fn password(&self, env_var: &str) -> Result<String, String> {
         let get = self.secrets.as_ref().ok_or("no secret source")?;
-        get(secret_ref).filter(|p| !p.is_empty()).ok_or_else(|| {
-            format!("the BMC password is not set (environment variable {secret_ref})")
-        })
+        get(env_var)
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| format!("the BMC password is not set (environment variable {env_var})"))
     }
 }
 

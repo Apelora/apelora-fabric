@@ -224,3 +224,110 @@ fn the_client_knows_when_its_certificates_expire() {
     );
     assert!(apelora_incus_adapter::certificate_not_after(b"not a certificate").is_err());
 }
+
+/// Writes the three identity files a configuration names and returns a lookup for them: the home
+/// settings (`APELORA_INCUS_*`, with `url`) and sector `SITE_B`'s.
+fn identity_files(
+    tag: &str,
+    url: &str,
+    files: [&str; 3],
+) -> (std::path::PathBuf, impl Fn(&str) -> Option<String> + use<>) {
+    let dir = std::env::temp_dir().join(format!("apelora-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let names = ["CLIENT_CERT", "CLIENT_KEY", "SERVER_CERT"];
+    for (f, contents) in names.iter().zip(files) {
+        std::fs::write(dir.join(f), contents).expect("write");
+    }
+    let (root, url) = (dir.clone(), url.to_owned());
+    let get = move |k: &str| {
+        if k == apelora_incus_adapter::config::URL {
+            return Some(url.clone());
+        }
+        let f = k
+            .strip_prefix("APELORA_INCUS_")
+            .or_else(|| k.strip_prefix("APELORA_SECTOR_SITE_B_"))?;
+        names
+            .contains(&f)
+            .then(|| root.join(f).display().to_string())
+    };
+    (dir, get)
+}
+
+/// The lines of a PEM file between its BEGIN and END lines: the material itself.
+fn body_lines(pem: &str) -> Vec<&str> {
+    pem.lines()
+        .filter(|l| !l.starts_with("-----") && l.len() > 8)
+        .collect()
+}
+
+/// Startup and sector errors are logged and shown to administrators, so they say what is wrong
+/// and never repeat what the certificate or key files contain. (Code scanning alerts #61-#65 were
+/// about this flow: what reached the messages was the setting names, not the files.)
+#[test]
+fn identity_errors_name_the_problem_and_never_repeat_the_file_contents() {
+    let server = incus_like(&["unspecified"], false);
+    let client = incus_like(&[], true);
+    let url = "https://127.0.0.1:1";
+    let home = Provider::Incus(IncusClient::plain_for_tests("http://127.0.0.1:1"));
+    // A key file damaged in one line: the other lines are real key material.
+    let mut damaged: Vec<String> = client.key.lines().map(str::to_owned).collect();
+    damaged[2] = "!!!! damaged !!!!".to_owned();
+    let damaged = damaged.join("\n");
+    let marker = "apelora-marker-7f3a9c";
+    let not_pem = format!("not a certificate {marker}\n");
+    let cases = [
+        (
+            "key",
+            [client.cert.as_str(), damaged.as_str(), server.cert.as_str()],
+        ),
+        (
+            "cert",
+            [not_pem.as_str(), client.key.as_str(), server.cert.as_str()],
+        ),
+        (
+            "server",
+            [client.cert.as_str(), client.key.as_str(), not_pem.as_str()],
+        ),
+    ];
+    for (tag, files) in cases {
+        let (dir, get) = identity_files(&format!("identity-{tag}"), url, files);
+        let Err(home_err) = apelora_incus_adapter::config::provider_from_env(&get) else {
+            panic!("{tag}: a damaged identity must be refused");
+        };
+        let Err(sector_err) =
+            apelora_incus_adapter::config::sector_provider(&get, "site-b", url, "SITE_B", &home)
+        else {
+            panic!("{tag}: a damaged sector identity must be refused");
+        };
+        for err in [&home_err, &sector_err] {
+            assert!(
+                err.contains("certificate") || err.contains("key"),
+                "{tag}: says what is wrong: {err}"
+            );
+            assert!(!err.contains(marker), "{tag}: repeats a file: {err}");
+            for f in files {
+                for line in body_lines(f) {
+                    assert!(!err.contains(line), "{tag}: repeats PEM material: {err}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A missing or unreadable file is reported by the setting that names it and its path, which is
+/// what an administrator needs to fix it.
+#[test]
+fn an_unreadable_identity_file_is_reported_by_its_setting_and_path() {
+    let get = |k: &str| match k {
+        "APELORA_INCUS_URL" => Some("https://127.0.0.1:1".to_owned()),
+        _ => Some("/nonexistent/apelora.pem".to_owned()),
+    };
+    let Err(err) = apelora_incus_adapter::config::provider_from_env(get) else {
+        panic!("must fail");
+    };
+    assert!(
+        err.starts_with("APELORA_INCUS_CLIENT_CERT: cannot read /nonexistent/apelora.pem"),
+        "{err}"
+    );
+}

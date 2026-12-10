@@ -95,22 +95,23 @@ pub fn listening(
     ))
 }
 
-/// Reads the certificate chain and key and builds the TLS settings (HTTP/1.1 only).
-pub fn tls_acceptor(cert: &str, key: &str) -> Result<TlsAcceptor, String> {
+/// Reads the certificate chain and key from the files at `cert_path` and `key_path` and builds the
+/// TLS settings (HTTP/1.1 only). Errors name the setting and the path, never what the files hold.
+pub fn tls_acceptor(cert_path: &str, key_path: &str) -> Result<TlsAcceptor, String> {
     use rustls_pki_types::pem::PemObject;
     use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert)
+    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_path)
         .and_then(|it| it.collect::<Result<_, _>>())
         .map_err(|e| {
-            format!("APELORA_TLS_CERT ({cert}): cannot read a PEM certificate chain: {e}")
+            format!("APELORA_TLS_CERT ({cert_path}): cannot read a PEM certificate chain: {e}")
         })?;
     if chain.is_empty() {
         return Err(format!(
-            "APELORA_TLS_CERT ({cert}): no certificate found (expected PEM \"BEGIN CERTIFICATE\")"
+            "APELORA_TLS_CERT ({cert_path}): no certificate found (expected PEM \"BEGIN CERTIFICATE\")"
         ));
     }
-    let key = PrivateKeyDer::from_pem_file(key)
-        .map_err(|e| format!("APELORA_TLS_KEY ({key}): cannot read a PEM private key: {e}"))?;
+    let key = PrivateKeyDer::from_pem_file(key_path)
+        .map_err(|e| format!("APELORA_TLS_KEY ({key_path}): cannot read a PEM private key: {e}"))?;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

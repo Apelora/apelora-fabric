@@ -1,0 +1,85 @@
+name: Code scanning alerts
+
+# Keeps one tracking issue, labelled security, open while any critical, high or error code
+# scanning alert is open on main, updated with the list, and closes it when they reach zero
+# (scripts/security/code-scanning.sh reads the alerts). Runs daily, after each CodeQL run on main
+# and by hand. It checks out only the script from main and runs no pull request code.
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_run:
+    workflows: [CodeQL]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-scanning-alerts
+  cancel-in-progress: false
+
+jobs:
+  track:
+    name: Track open alerts
+    # After a CodeQL run, only one that analysed a push to main (not a pull request's branch).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      security-events: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Open code scanning alerts on main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts/security
+      - name: List open alerts on main
+        id: alerts
+        run: |
+          status=0
+          bash scripts/security/code-scanning.sh --markdown > "$RUNNER_TEMP/alerts.md" || status=$?
+          cat "$RUNNER_TEMP/alerts.md"
+          # 1 means alerts are open, which the next step reports; anything else is a fault.
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+      - name: Open, update or close the tracking issue
+        env:
+          STATUS: ${{ steps.alerts.outputs.status }}
+          BLOCKING: ${{ steps.alerts.outputs.blocking }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$STATUS" = unreachable ]; then
+            echo "The alerts could not be read; the tracking issue is left as it is."
+            exit 0
+          fi
+          issue=$(gh issue list --state open --label security --limit 100 --json number,title \
+            --jq "map(select(.title == env.TITLE)) | .[0].number // empty")
+          if [ "$STATUS" = alerts ] && [ "${BLOCKING:-0}" -gt 0 ]; then
+            {
+              cat "$RUNNER_TEMP/alerts.md"
+              echo
+              echo "Fix each one in the code, or dismiss a false positive in the Security tab with its reason (docs/development/CI.md, Code scanning). This issue closes by itself when none is left on main."
+              echo
+              echo "Updated $(date -u '+%Y-%m-%d %H:%M UTC') by [the Code scanning alerts workflow]($RUN_URL)."
+            } > "$RUNNER_TEMP/body.md"
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --body-file "$RUNNER_TEMP/body.md"
+              echo "Updated issue #$issue: $BLOCKING alerts."
+            else
+              gh label create security --color B60205 \
+                --description "Security findings and their tracking" 2>/dev/null || true
+              gh issue create --title "$TITLE" --label security --body-file "$RUNNER_TEMP/body.md"
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "No critical, high or error code scanning alert is open on main any more ([run]($RUN_URL))."
+            echo "Closed issue #$issue."
+          else
+            echo "No critical, high or error alert is open and no tracking issue is open."
+          fi
