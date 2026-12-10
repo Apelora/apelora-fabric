@@ -9,14 +9,14 @@ use super::extract::Path;
 use apelora_maas_adapter::{MaasClient, MaasError, Machine as MaasMachine, PowerState};
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
-use super::authz::{allow_platform, audit_scoped, begin, commit};
-use super::cluster_admin::audit_store;
+use super::authz::{allow_platform, audit_scoped, begin, commit, guard};
+use super::cluster_admin::{admin, audit_store};
 use super::{ApiError, AppState, ErrorBody, Principal, Source, source};
 
 /// Where MAAS machines come from.
@@ -391,6 +391,52 @@ async fn known(state: &AppState, system_id: &str) -> Result<MaasMachine, ApiErro
     state.maas.machine(system_id).await.map_err(maas_error)
 }
 
+/// Refuses to reinstall or release a machine that is a live Incus member: either would power it
+/// off or wipe it under its running workloads, with no evacuation and no `hardware.power`
+/// approval. It counts as a member under its MAAS host name or under the Apelora machine
+/// registered for its system id. A `Deployed` machine that was evacuated and removed from the
+/// cluster is no longer a member and may be released. Fails closed: when the members cannot be
+/// read, nothing is done.
+async fn not_a_live_member(
+    state: &AppState,
+    machine: &MaasMachine,
+    action: &str,
+) -> Result<(), ApiError> {
+    let members = admin(state)?.cluster_members().await?;
+    let registered = match &state.auth {
+        super::Auth::Tokens(pool) => apelora_persistence::machines(pool).await?,
+        _ => Vec::new(),
+    };
+    let short = machine.hostname.split('.').next().unwrap_or_default();
+    let names: Vec<&str> = [machine.hostname.as_str(), short]
+        .into_iter()
+        .chain(
+            registered
+                .iter()
+                .filter(|r| {
+                    r.provider == "maas"
+                        && r.provider_ref.as_deref() == Some(machine.system_id.as_str())
+                })
+                .map(|r| r.name.as_str()),
+        )
+        .filter(|n| !n.is_empty())
+        .collect();
+    match members
+        .iter()
+        .find(|m| names.iter().any(|n| n.eq_ignore_ascii_case(&m.name)))
+    {
+        Some(m) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "still_a_member",
+            format!(
+                "{} is the cluster member {}; evacuate it and remove it from the cluster before you {action} it",
+                machine.hostname, m.name
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Starts commissioning. Needs `hardware.commission` and the hostname typed again. The cloud-init
 /// of a later deploy is not part of this. Audited; MAAS is asked first.
 #[utoipa::path(post, path = "/api/v1/provisioners/maas/machines/{systemId}/commission", tag = "cluster",
@@ -543,14 +589,15 @@ pub(super) async fn test(
 }
 
 /// Installs an operating system. Needs `hardware.deploy` and the hostname typed again.
-/// `userData` is sent to MAAS and is not stored or written to the audit log. Audited.
+/// `userData` is sent to MAAS and is not stored or written to the audit log. A live Incus member
+/// is refused (409 `still_a_member`): evacuate it and remove it from the cluster first. Audited.
 #[utoipa::path(post, path = "/api/v1/provisioners/maas/machines/{systemId}/deploy", tag = "cluster",
     operation_id = "maas_deploy",
     params(("systemId" = String, Path, description = "MAAS system id")),
     request_body = MaasDeploy,
     responses((status = 202, body = MaasAccepted), (status = 400, body = ErrorBody),
         (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody),
-        (status = 502, body = ErrorBody), (status = 503, body = ErrorBody)))]
+        (status = 409, body = ErrorBody), (status = 502, body = ErrorBody), (status = 503, body = ErrorBody)))]
 pub(super) async fn deploy(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
@@ -571,6 +618,7 @@ pub(super) async fn deploy(
             ),
         ));
     }
+    not_a_live_member(&state, &machine, "reinstall").await?;
     let bytes = req.user_data.len();
     state
         .maas
@@ -608,18 +656,22 @@ pub(super) async fn deploy(
 }
 
 /// Returns the machine to MAAS's pool. Needs `hardware.deploy` and the hostname typed again.
-/// Disk erasure needs `hardware.delete` as well and is off unless asked. A secure wipe is not offered.
-/// Audited; MAAS is asked first.
+/// Disk erasure is off unless asked; it needs `hardware.delete` as well and another person's
+/// approval of `hardware.delete` on `machine:<hostname>` (header `Apelora-Approval`), as removing
+/// a machine from inventory does. A secure wipe is not offered. A live Incus member is refused
+/// (409 `still_a_member`): evacuate it and remove it from the cluster first. Audited with the
+/// approval; MAAS is asked first.
 #[utoipa::path(post, path = "/api/v1/provisioners/maas/machines/{systemId}/release", tag = "cluster",
     operation_id = "maas_release",
     params(("systemId" = String, Path, description = "MAAS system id")),
     request_body = MaasRelease,
     responses((status = 202, body = MaasAccepted), (status = 400, body = ErrorBody),
         (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody),
-        (status = 502, body = ErrorBody), (status = 503, body = ErrorBody)))]
+        (status = 409, body = ErrorBody), (status = 502, body = ErrorBody), (status = 503, body = ErrorBody)))]
 pub(super) async fn release(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
+    headers: HeaderMap,
     Path(system_id): Path<String>,
     body: Result<Json<MaasRelease>, JsonRejection>,
 ) -> Result<(StatusCode, Json<MaasAccepted>), ApiError> {
@@ -637,6 +689,21 @@ pub(super) async fn release(
             format!("type the hostname ({}) to release it", machine.hostname),
         ));
     }
+    not_a_live_member(&state, &machine, "release").await?;
+    // Wiping a machine needs another person's approval of exactly this machine, as removing it
+    // from inventory does (`machines::remove`). Spent last, after every other check.
+    let approval = if req.erase_disks {
+        guard(
+            &state,
+            &p,
+            &headers,
+            "hardware.delete",
+            &format!("machine:{}", machine.hostname),
+        )
+        .await?
+    } else {
+        None
+    };
     state
         .maas
         .release(&system_id, req.erase_disks)
@@ -651,7 +718,7 @@ pub(super) async fn release(
         &system_id,
         "success",
         None,
-        &json!({ "hostname": machine.hostname, "eraseDisks": req.erase_disks, "role": p.role }),
+        &json!({ "hostname": machine.hostname, "eraseDisks": req.erase_disks, "approval": approval, "role": p.role }),
     )
     .await
     .map_err(|e| {

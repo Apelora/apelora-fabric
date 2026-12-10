@@ -114,7 +114,7 @@ Use these to begin with, and for tools that need a platform-wide role. **Adminis
 
 Some actions run only after a different person approves them. These always need approval:
 
-- deleting or powering a physical machine;
+- deleting or powering a physical machine, or erasing its disks when MAAS releases it;
 - evacuating a server when it is not safe;
 - confirming that a failed server is powered off;
 - changing sensitive cluster settings;

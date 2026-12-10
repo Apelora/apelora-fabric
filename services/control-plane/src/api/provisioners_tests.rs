@@ -546,3 +546,185 @@ async fn a_burn_in_runs_only_on_a_machine_not_in_use_and_is_audited(pool: Pool) 
     .await;
     assert_eq!(b["items"][0]["testingStatus"], "None", "{b}");
 }
+
+// ---- releasing and reinstalling: approvals and live members ------------------------------------
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn erasing_a_machines_disks_needs_another_persons_approval_of_that_machine(pool: Pool) {
+    use super::identity_tests::{code, lab};
+    use super::sessions_tests::call;
+    let l = lab(pool.clone());
+    let (_, admin) = l.super_admin("sub-root", "root").await;
+    let (_, two) = l.super_admin("sub-two", "two").await;
+    let s = l.state.clone().with_maas(fixed(Ok(vec![machine(
+        "abc123",
+        "rack-a-1",
+        "Ready",
+        PowerState::Off,
+    )])));
+    let release = |erase: bool, headers: Vec<(&'static str, String)>| {
+        let (s, admin) = (s.clone(), admin.clone());
+        async move {
+            let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            call(
+                s,
+                "POST",
+                "/api/v1/provisioners/maas/machines/abc123/release",
+                &admin,
+                Some(json!({ "confirm": "rack-a-1", "eraseDisks": erase })),
+                &h,
+            )
+            .await
+        }
+    };
+    // Erasing without an approval is refused, and MAAS is not asked.
+    let (st, b) = release(true, vec![]).await;
+    assert_eq!(
+        (st, code(&b)),
+        (StatusCode::CONFLICT, Some("approval_required")),
+        "{b}"
+    );
+    // An approval of something else does not cover it.
+    let other = "machine:rack-a-9";
+    let (st, a) = l
+        .req(
+            "POST",
+            "/api/v1/approvals",
+            &admin,
+            Some(json!({ "action": "hardware.delete", "target": other, "reason": "wrong one" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{a}");
+    let wrong = a["id"].as_str().expect("id").to_owned();
+    let (st, _) = l
+        .req(
+            "POST",
+            &format!("/api/v1/approvals/{wrong}/approve"),
+            &two,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, b) = release(true, vec![("apelora-approval", wrong)]).await;
+    assert_eq!(
+        (st, code(&b)),
+        (StatusCode::CONFLICT, Some("approval_invalid")),
+        "{b}"
+    );
+    // The approval of exactly this machine, granted by someone else, works once.
+    let (st, a) = l.req("POST", "/api/v1/approvals", &admin, Some(json!({ "action": "hardware.delete", "target": "machine:rack-a-1", "reason": "wipe before reuse" }))).await;
+    assert_eq!(st, StatusCode::CREATED, "{a}");
+    let id = a["id"].as_str().expect("id").to_owned();
+    let (st, _) = l
+        .req(
+            "POST",
+            &format!("/api/v1/approvals/{id}/approve"),
+            &two,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, b) = release(true, vec![("apelora-approval", id.clone())]).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{b}");
+    let (st, b) = release(true, vec![("apelora-approval", id.clone())]).await;
+    assert_eq!(
+        (st, code(&b)),
+        (StatusCode::CONFLICT, Some("approval_invalid")),
+        "an approval is spent once: {b}"
+    );
+    let rows = apelora_persistence::recent_audit(&pool, 20)
+        .await
+        .expect("audit");
+    let released: Vec<_> = rows
+        .iter()
+        .filter(|e| e.action == "maas.machine.release")
+        .collect();
+    assert_eq!(released.len(), 1, "only the approved release is audited");
+    assert_eq!(released[0].detail["approval"], json!(id));
+    // Releasing without erasing needs no approval.
+    let (st, b) = release(false, vec![]).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{b}");
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_live_cluster_member_is_never_released_or_reinstalled_through_maas(pool: Pool) {
+    let admin = apelora_persistence::create_token(&pool, "admin", "fabric-admin", None)
+        .await
+        .expect("token")
+        .0;
+    let s = state(
+        &pool,
+        fixed(Ok(vec![
+            // Its MAAS host name is a member's name.
+            machine("abc123", "mock-member-01", "Deployed", PowerState::On),
+            // Registered in Apelora under a member's name, with another host name at MAAS.
+            machine("def456", "rack-a-2", "Deployed", PowerState::On),
+            // Deployed, but evacuated and removed from the cluster: no longer a member.
+            machine("ghi789", "rack-a-3", "Deployed", PowerState::On),
+        ])),
+    );
+    apelora_persistence::register_machine(
+        &pool,
+        "mock-member-02",
+        "maas",
+        "",
+        Some("def456"),
+        "test",
+        true,
+    )
+    .await
+    .expect("register");
+    let go = async |id: &str, action: &str, body: Value| {
+        send(
+            s.clone(),
+            "POST",
+            &format!("/api/v1/provisioners/maas/machines/{id}/{action}"),
+            &admin,
+            Some(body),
+            None,
+        )
+        .await
+    };
+    for (id, host) in [("abc123", "mock-member-01"), ("def456", "rack-a-2")] {
+        for erase in [false, true] {
+            let (st, b) = go(
+                id,
+                "release",
+                json!({ "confirm": host, "eraseDisks": erase }),
+            )
+            .await;
+            assert_eq!(
+                (st, b["error"]["code"].as_str()),
+                (StatusCode::CONFLICT, Some("still_a_member")),
+                "{id}: {b}"
+            );
+        }
+        let (st, b) = go(
+            id,
+            "deploy",
+            json!({ "confirm": host, "distroSeries": "noble", "userData": "#cloud-config\n" }),
+        )
+        .await;
+        assert_eq!(
+            (st, b["error"]["code"].as_str()),
+            (StatusCode::CONFLICT, Some("still_a_member")),
+            "{id}: {b}"
+        );
+    }
+    let rows = apelora_persistence::recent_audit(&pool, 20)
+        .await
+        .expect("audit");
+    assert!(
+        !rows
+            .iter()
+            .any(|e| e.action == "maas.machine.release" || e.action == "maas.machine.deploy"),
+        "nothing was released or reinstalled"
+    );
+    let (st, b) = go(
+        "ghi789",
+        "release",
+        json!({ "confirm": "rack-a-3", "eraseDisks": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{b}");
+}

@@ -1049,11 +1049,16 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["confirmation_mismatch", "invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("409", &["still_a_member"]),
             ("500", &["store_error"]),
             ("502", &["provisioner_unavailable"]),
             (
                 "503",
-                &["database_not_configured", "provisioner_not_configured"],
+                &[
+                    "cluster_admin_not_configured",
+                    "database_not_configured",
+                    "provisioner_not_configured",
+                ],
             ),
         ],
     ),
@@ -1070,11 +1075,19 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["confirmation_mismatch", "invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            (
+                "409",
+                &["approval_invalid", "approval_required", "still_a_member"],
+            ),
             ("500", &["store_error"]),
             ("502", &["provisioner_unavailable"]),
             (
                 "503",
-                &["database_not_configured", "provisioner_not_configured"],
+                &[
+                    "cluster_admin_not_configured",
+                    "database_not_configured",
+                    "provisioner_not_configured",
+                ],
             ),
         ],
     ),

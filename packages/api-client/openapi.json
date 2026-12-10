@@ -19076,7 +19076,7 @@
         "tags": [
           "cluster"
         ],
-        "summary": "Installs an operating system. Needs `hardware.deploy` and the hostname typed again.\n`userData` is sent to MAAS and is not stored or written to the audit log. Audited.",
+        "summary": "Installs an operating system. Needs `hardware.deploy` and the hostname typed again.\n`userData` is sent to MAAS and is not stored or written to the audit log. A live Incus member\nis refused (409 `still_a_member`): evacuate it and remove it from the cluster first. Audited.",
         "operationId": "maas_deploy",
         "parameters": [
           {
@@ -19150,6 +19150,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `still_a_member`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
             "headers": {
@@ -19189,7 +19199,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `provisioner_not_configured`, `store_unavailable`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `cluster_admin_not_configured`, `database_not_configured`, `provisioner_not_configured`, `store_unavailable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19206,7 +19216,7 @@
         "tags": [
           "cluster"
         ],
-        "summary": "Returns the machine to MAAS's pool. Needs `hardware.deploy` and the hostname typed again.\nDisk erasure needs `hardware.delete` as well and is off unless asked. A secure wipe is not offered.\nAudited; MAAS is asked first.",
+        "summary": "Returns the machine to MAAS's pool. Needs `hardware.deploy` and the hostname typed again.\nDisk erasure is off unless asked; it needs `hardware.delete` as well and another person's\napproval of `hardware.delete` on `machine:<hostname>` (header `Apelora-Approval`), as removing\na machine from inventory does. A secure wipe is not offered. A live Incus member is refused\n(409 `still_a_member`): evacuate it and remove it from the cluster first. Audited with the\napproval; MAAS is asked first.",
         "operationId": "maas_release",
         "parameters": [
           {
@@ -19280,6 +19290,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `still_a_member`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
             "headers": {
@@ -19319,7 +19339,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `provisioner_not_configured`, `store_unavailable`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `cluster_admin_not_configured`, `database_not_configured`, `provisioner_not_configured`, `store_unavailable`.",
             "content": {
               "application/json": {
                 "schema": {

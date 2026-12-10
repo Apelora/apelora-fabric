@@ -5463,9 +5463,9 @@ export type Responses = {
   maas_machines: MaasMachines;
   /** Starts commissioning. Needs `hardware.commission` and the hostname typed again. The cloud-init of a later deploy is not part of this. Audited; MAAS is asked first. */
   maas_commission: MaasAccepted;
-  /** Installs an operating system. Needs `hardware.deploy` and the hostname typed again. `userData` is sent to MAAS and is not stored or written to the audit log. Audited. */
+  /** Installs an operating system. Needs `hardware.deploy` and the hostname typed again. `userData` is sent to MAAS and is not stored or written to the audit log. A live Incus member is refused (409 `still_a_member`): evacuate it and remove it from the cluster first. Audited. */
   maas_deploy: MaasAccepted;
-  /** Returns the machine to MAAS's pool. Needs `hardware.deploy` and the hostname typed again. Disk erasure needs `hardware.delete` as well and is off unless asked. A secure wipe is not offered. Audited; MAAS is asked first. */
+  /** Returns the machine to MAAS's pool. Needs `hardware.deploy` and the hostname typed again. Disk erasure is off unless asked; it needs `hardware.delete` as well and another person's approval of `hardware.delete` on `machine:<hostname>` (header `Apelora-Approval`), as removing a machine from inventory does. A secure wipe is not offered. A live Incus member is refused (409 `still_a_member`): evacuate it and remove it from the cluster first. Audited with the approval; MAAS is asked first. */
   maas_release: MaasAccepted;
   /** Starts a hardware test run (burn-in) through MAAS. Needs `hardware.commission` and the hostname typed again. Only a machine that is `Ready`, `Broken` or `Failed testing`: one that is allocated or deployed (an Incus member, for one) is refused, so tests never load a running server. Audited with the test names; MAAS is asked first. */
   maas_test: MaasAccepted;

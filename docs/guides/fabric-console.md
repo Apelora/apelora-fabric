@@ -123,7 +123,7 @@ Other actions:
 - **Remove…** makes Apelora forget a machine.
 - **Unused join tokens** lists tokens still waiting, with **Revoke**.
 
-With MAAS connected (`APELORA_MAAS_URL`, `APELORA_MAAS_API_KEY`), **Machines MAAS manages** lists its machines with their status, power and hardware. It offers **Register…**, **Commission…**, **Burn-in…**, **Install…** and **Release…** to people who hold the matching hardware permission (`hardware.*`).
+With MAAS connected (`APELORA_MAAS_URL`, `APELORA_MAAS_API_KEY`), **Machines MAAS manages** lists its machines with their status, power and hardware. It offers **Register…**, **Commission…**, **Burn-in…**, **Install…** and **Release…** to people who hold the matching hardware permission (`hardware.*`). **Install…** and **Release…** refuse a machine that is still a cluster member: evacuate it and remove it from the cluster first. Erasing the disks on release needs another person's approval of `hardware.delete` on `machine:<hostname>`; the dialog does not attach one yet, so send that release from a script with the `Apelora-Approval` header.
 
 Step by step: [add a server](../runbooks/member-join.md). The design: [enrolling a server](../design/node-enrolment.md).
 
