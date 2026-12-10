@@ -12,6 +12,7 @@ The installation itself is in [install Apelora](installing-apelora.md). This pag
 | HTTPS served by the control plane itself | `APELORA_TLS_CERT`, `APELORA_TLS_KEY` | Control plane, at start, and again when the files change or on `SIGHUP` | Replace the files: no restart |
 | Your organisation's authorities, for every connection Apelora opens | `APELORA_CA_BUNDLE` | Control plane and worker, at start | Restart both |
 | The Incus cluster Apelora talks to | `APELORA_INCUS_TRUST` (`pin` or `ca`), `APELORA_INCUS_SERVER_CERT` (pinned), `APELORA_INCUS_TLS_SERVER_NAME` | Control plane and worker, at start | Pinned: restart both. By authority: nothing |
+| The connection to PostgreSQL | `DATABASE_URL` with `sslmode=verify-full`; the authority from `sslrootcert` or the trust bundle | Control plane and worker, at start | Restart both (see [PostgreSQL over TLS](#postgresql-over-tls)) |
 | Apelora's own Incus identities | `APELORA_INCUS_CLIENT_CERT`/`_KEY`, `APELORA_INCUS_ADMIN_CLIENT_CERT`/`_KEY` | Control plane (both), worker (deploy only) | [Rotate Apelora's Incus certificates](../runbooks/certificates.md) |
 | Every certificate above, with its expiry | **Administration → System → Certificates**, and two built-in alerts | Control plane, every time the page loads | Nothing to change |
 | Names of the modules an application uses | `APELORA_SERVICE_<MODULE>`, `APELORA_SERVICE_NAME_<MODULE>` | Each module's environment | Set when an instance is created (see [Names inside an application](#names-inside-an-application)) |
@@ -39,7 +40,7 @@ Browsers reach the Studio, the Console and the API over HTTPS. Sign-in tokens cr
 - **Key file (`APELORA_TLS_KEY`):** one PEM private key that matches the first certificate.
 - **Where to keep them:** under `/etc/apelora`, not in a home directory. The example units run the control plane as the `apelora` account and hide home directories from it (`ProtectHome=true`). The process opens both files itself.
 - **Permissions:** the key must be readable by `apelora` and nobody else. For example, owner `root`, group `apelora`, mode `0640`. Or owner `apelora`, mode `0600`.
-- **The environment file** stays owner `root:root`, mode `0600` ([install Apelora](installing-apelora.md#5-configure)).
+- **The environment files** `/etc/apelora/apelora.env` and `/etc/apelora/control-plane.env` stay owner `root:root`, mode `0600`. systemd reads them as root; the `apelora` account never needs them ([install Apelora](installing-apelora.md#5-configure)).
 - The **Administration → Settings** page lists both settings but never shows their values.
 
 ### Install a certificate in the control plane
@@ -52,7 +53,7 @@ Browsers reach the Studio, the Console and the API over HTTPS. Sign-in tokens cr
    install -m 0640 -o root -g apelora $CERT_DIR/api.key /etc/apelora/tls/api.key
    ```
 
-2. Add to `/etc/apelora/apelora.env`:
+2. Add to `/etc/apelora/control-plane.env`, the file only the control plane reads:
 
    ```sh
    APELORA_TLS_CERT=/etc/apelora/tls/api-chain.pem
@@ -96,11 +97,12 @@ The control plane reads a changed `APELORA_TLS_CERT` or `APELORA_TLS_KEY` settin
 
 ## Trusting your own certificate authority
 
-Every connection Apelora opens checks the other side's certificate. No setting turns that check off.
+Every connection Apelora opens to another machine checks the other side's certificate. There is one exception, for PostgreSQL: `APELORA_DATABASE_ALLOW_PLAINTEXT=1` lets the services reach it on another server without the check ([PostgreSQL over TLS](#postgresql-over-tls)). A database on the Apelora host itself needs no TLS.
 
 - By default a connection trusts the operating system's store of trusted authorities, on the host where the service runs.
 - `APELORA_CA_BUNDLE` adds your organisation's authorities to that store, for every connection at once. This file is called the *trust bundle*.
 - Where a setting names an authority for one connection, that connection trusts that authority instead of the trust bundle.
+- PostgreSQL is different: see its row.
 
 | Connection | Who opens it | What it trusts | Setting |
 |---|---|---|---|
@@ -115,7 +117,7 @@ Every connection Apelora opens checks the other side's certificate. No setting t
 | **Fence probe** (SSH to members) | Worker | Pinned host keys | `APELORA_FENCE_PROBE_KNOWN_HOSTS` |
 | **Traces** | Control plane, worker | The system store and the trust bundle, when the address is `https://` | `APELORA_OTLP_ENDPOINT` |
 | **Remote desktop tunnel** | The person's computer | The authority in the file, otherwise that computer's system store | `apelora-desktop-tunnel --ca <file>` ([terminal sessions](terminal-sessions.md)) |
-| **PostgreSQL** | Control plane, worker | Not encrypted: the services are built without TLS for the database connection | None. Keep the database on the same host or a private network |
+| **PostgreSQL** | Control plane, worker | The authority in the `sslrootcert` file or, without one, the trust bundle; plus a list of public authorities built into Apelora. Not the system store. On the Apelora host, the connection may be plain | `sslmode=verify-full`, and `sslrootcert=<file>`, in `DATABASE_URL` ([PostgreSQL over TLS](#postgresql-over-tls)) |
 
 ### Trust your authorities everywhere
 
@@ -179,6 +181,57 @@ A sector is set the same way, with `APELORA_SECTOR_<NAME>_TRUST=ca`.
 
 To go back to pinning, set `APELORA_INCUS_TRUST=pin`, set `APELORA_INCUS_SERVER_CERT` to a self-signed certificate Incus serves, and restart both services.
 
+## PostgreSQL over TLS
+
+Everything Apelora keeps crosses the connection to PostgreSQL: designs, accounts, the audit trail, API token hashes and the database password. The control plane and the worker accept it in two forms:
+
+- **PostgreSQL on the Apelora host** (`127.0.0.1`, `::1`, `localhost` or a Unix socket). The connection never leaves the host, and needs no TLS.
+- **PostgreSQL on another server, over TLS with `sslmode=verify-full`.** The services check that the server's certificate chains to a trusted authority, and that it names the host written in `DATABASE_URL`.
+
+Any other `DATABASE_URL` stops both services at start, with a message that says what to change. This includes `sslmode=require`, which encrypts without checking the certificate, and `sslmode=verify-ca`, which does not check the name. `APELORA_DATABASE_ALLOW_PLAINTEXT=1` accepts such a connection anyway, with a warning at every start. Use it only on a network you trust, while you set up TLS.
+
+TLS to PostgreSQL needs a release newer than `v0.1.0-alpha.12`.
+
+### What the connection trusts
+
+- The authorities in the file that `sslrootcert` names.
+- Without `sslrootcert`: the authorities in the trust bundle (`APELORA_CA_BUNDLE`, [above](#trusting-your-own-certificate-authority)). When your authority is in the bundle already, you need no `sslrootcert`. When you give one, the bundle is not used for PostgreSQL.
+- A list of public authorities built into Apelora. A database certificate from a public authority needs no `sslrootcert`.
+- Not the operating system's store. To use it, name its file: `sslrootcert=/etc/ssl/certs/ca-certificates.crt` on Debian.
+
+The file is read again for each new connection, so a changed file is used without a restart. The services check the trust bundle only at start, though: a bundle that cannot be read then stops them.
+
+### Turn it on
+
+The full procedure, with the PostgreSQL server's side, is in [install Apelora](installing-apelora.md#on-another-server-over-tls). In short:
+
+1. On the PostgreSQL server: install a server certificate that names the server, set `ssl = on`, and allow the Apelora host with a `hostssl` line in `pg_hba.conf`. Restart PostgreSQL.
+2. On every host that runs the control plane or a worker, copy your authority's certificate to `/etc/apelora/db-ca.crt`, mode `0644`. If the trust bundle holds your authority already, skip this step and leave `&sslrootcert=…` out of the URL below.
+3. In `/etc/apelora/apelora.env`, end `DATABASE_URL` with the TLS settings:
+
+   ```text
+   DATABASE_URL="postgres://apelora:PASSWORD@db.example.internal:5432/apelora?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt"
+   ```
+
+   Keep the double quotes: the value contains `&`, which a shell reading the file would otherwise take as the end of a command.
+
+   The host in the URL must be a name on the certificate: a DNS name, or the IP address when you connect by address.
+4. Restart both services: `systemctl restart apelora-control-plane apelora-deployment-worker`. Expected: both `active`, and `curl -fsS http://127.0.0.1:8080/api/v1/health` answers `"status":"ok"`.
+5. Check from the database that Apelora's sessions are encrypted:
+
+   ```sh
+   sudo -u postgres psql -c "select a.application_name, s.ssl, s.version from pg_stat_ssl s join pg_stat_activity a using (pid) where a.usename = 'apelora';"
+   ```
+
+   Expected: `t` and `TLSv1.3` (or `TLSv1.2`) on every row.
+
+### Replace the database certificate
+
+- **Same authority:** replace the server's certificate and key on the PostgreSQL server, then `systemctl reload postgresql`. New connections get the new certificate; Apelora needs nothing.
+- **New authority:** first add the new authority's certificate to `/etc/apelora/db-ca.crt` (or to the trust bundle, if you use it for PostgreSQL) on every Apelora host, next to the old one (one file can hold several). Then replace the server's certificate. Remove the old authority from the file afterwards.
+
+Apelora does not warn before the database certificate expires; track its date yourself.
+
 ## Apelora's Incus client certificates
 
 Apelora signs in to Incus with two client certificates:
@@ -231,10 +284,9 @@ What a cable becomes, and publishing through a gateway: [designing in the Studio
 - **Certificates for deployed applications.** A module's certificate setting, such as NGINX's *Certificate secret reference*, holds only the name of a secret. Apelora passes that name to the instance as a variable. The image does not read it, and no certificate is installed in the module. To serve HTTPS from an application today, end HTTPS outside Apelora, in front of the service address.
 - **Automatic certificates** (ACME, or any other issuing protocol).
 - **DNS names for published applications.** The gateway's *Public DNS name* is kept in the design; no record is created anywhere. Publish the service address under a name in your own DNS.
-- **TLS to PostgreSQL** from the control plane and the worker.
 - **A changed trust bundle without a restart.** The services read `APELORA_CA_BUNDLE` only at start.
 
-A design for certificates and names is in progress: [the design note](../design/certificates-and-names.md), [ADR 0019](../adr/0019-certificates-and-tls.md) and [ADR 0020](../adr/0020-names-for-published-applications.md). Its first part is built: the trust bundle, Incus trusted by authority, the web certificate's reload and the certificate list with its alerts.
+A design for certificates and names is in progress: [the design note](../design/certificates-and-names.md), [ADR 0019](../adr/0019-certificates-and-tls.md) and [ADR 0020](../adr/0020-names-for-published-applications.md). Its first part is built: the trust bundle, Incus trusted by authority, the web certificate's reload and the certificate list with its alerts. So is TLS to PostgreSQL.
 
 ## If it goes wrong
 
@@ -256,6 +308,8 @@ A design for certificates and names is in progress: [the design note](../design/
 | A service does not start and names `APELORA_CA_BUNDLE` | The file is missing, holds no certificate, holds more than 500, or holds a private key | Point it at a PEM file of authority certificates only |
 | A directory says *The certificate is not trusted* | The directory's authority is missing | Paste it into the directory's settings ([signing in](signing-in.md#troubleshooting-directories)) |
 | An identity provider is *Not reachable*, or a webhook or MAAS call fails with a certificate error | Neither the host nor the trust bundle trusts that service's authority | Add the authority to `APELORA_CA_BUNDLE` (or `APELORA_MAAS_CA` for MAAS) and restart both services |
+| A service does not start: *refusing to connect to PostgreSQL at … with sslmode=…* | PostgreSQL is on another server, without `sslmode=verify-full` | [Turn it on](#turn-it-on), or `APELORA_DATABASE_ALLOW_PLAINTEXT=1` on a network you trust |
+| A service does not start: *InvalidCertificate(UnknownIssuer)* or *InvalidCertificate(NotValidForName…)* | The database's certificate is not from the authority in `sslrootcert` (or, without it, in the trust bundle), or does not name the host in `DATABASE_URL` | The PostgreSQL rows of [install Apelora's troubleshooting](installing-apelora.md#if-something-goes-wrong) |
 | The certificate list says *renew it soon* | A certificate expires within 30 days | Renew it: the row's setting says which file. For the Incus identities, [rotate Apelora's Incus certificates](../runbooks/certificates.md) |
 
 ## Before you rely on it
@@ -264,4 +318,5 @@ A design for certificates and names is in progress: [the design note](../design/
 - Incus trusted by authority has been tried in tests and against one standalone Incus server, including a renewal of its certificate. It has not been tried on a cluster of several members.
 - The example proxy with its certificates has run on a test server only.
 - Trusting a private authority has been tried for MAAS and for a directory, in test setups. The trust bundle has been tried in tests against a local HTTPS server. For an identity provider, webhooks and a BMC, it has not been tried against a real one.
+- TLS to PostgreSQL has been tried in a test setup: the control plane and the worker connected with `verify-full` to PostgreSQL 18 on another address, with a private authority's certificate, and a wrong authority and a wrong name were refused. The trust bundle as its authority has been tried in the same test setup. It has not run against a separate database server on the lab, and replacing the database certificate has not been rehearsed.
 - Replacing a pinned Incus cluster certificate has not been rehearsed. Try it on a test cluster before you change the certificate of a cluster that runs applications.

@@ -211,7 +211,7 @@ Not built yet:
 - **Interfaces:** an idle sign-out for identity-provider sign-ins (Apelora's own sessions already end after 1 hour unused). No sensitive data in URLs is a rule, not a check.
 - **API:** `ETag` and `If-Match` on documents (drafts detect conflicts in their own way, with 409 `draft_conflict`). A CORS allow-list. A request size limit of Apelora's own.
 - **Control plane and worker:** reading secrets from a secret-store service rather than environment files. Short-lived credentials for CI. A periodic access-review report. An alarm on emergency access.
-- **PostgreSQL:** separate database roles for the application (no DDL, no superuser), for migrations and for read-only reporting. TLS to the database is recommended, not enforced. Row filters by project inside the database. Encryption at rest.
+- **PostgreSQL:** separate database roles for the application (no DDL, no superuser), for migrations and for read-only reporting. TLS to a database on another host is required (`sslmode=verify-full`, or `APELORA_DATABASE_ALLOW_PLAINTEXT=1`). Row filters by project inside the database. Encryption at rest.
 - **Incus:** certificate rotation on a schedule. Incus-side events correlated with Apelora's audit trail.
 - **Network:** management, storage and BMC networks separated and unreachable from tenant networks is a deployment rule, not something Apelora checks. Egress allow-lists.
 - **Storage:** encryption where the backend supports it. Scheduled restore tests of application volumes.

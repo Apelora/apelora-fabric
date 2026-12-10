@@ -1,6 +1,6 @@
 # ADR 0019 — Certificates and TLS: issuers, an encrypted store, an edge per application, one trust bundle
 
-Status: **accepted** (2026-12-10; the owner took the recommended answers to the design's open questions, §1.6; slice 1 built: the trust bundle, Incus CA mode, the web certificate reload and the certificate list with its alerts) · Design: [certificates and names](../design/certificates-and-names.md)
+Status: **accepted** (2026-12-10; the owner took the recommended answers to the design's open questions, §1.6; slice 1 built: the trust bundle, Incus CA mode, the web certificate reload and the certificate list with its alerts) · Built: TLS to PostgreSQL (amendment 1) · Design: [certificates and names](../design/certificates-and-names.md)
 
 ## Context
 
@@ -35,6 +35,19 @@ Organisations bring their own CAs. Some speak ACME; some only sign requests; som
 - Losing the key-encryption key loses every stored key. ACME certificates are re-issued automatically; the others need a person. The key file must be backed up separately from the database.
 - New permissions: `certificate.view`, `certificate.manage` and `domain.manage`. There are new migrations, a new runtime field (`tls`) for passthrough classes, and one new dependency: an ACME client library, chosen in the ACME slice after a licence check. Key generation and parsing use crates already in the tree.
 - Installations that register no issuer see no change.
+
+## Amendment 1 (2026-12-10): TLS to PostgreSQL, built
+
+The first built piece of decision 4. The PostgreSQL connection carries all of Apelora's state and the database password, and could not use TLS at all.
+
+- **sqlx gains `tls-rustls-aws-lc-rs`.** It uses rustls with aws-lc-rs, the provider everything else in the tree uses. It adds two crates, `webpki-roots` 0.26 and 1.0 (CDLA-Permissive-2.0, data only, already allowed in `deny.toml`). The `ring` variants add no crate, but they turn on rustls's second provider. rustls then cannot choose a process default, and every `ServerConfig::builder()` without a provider panics; the Incus adapter's tests did. The cost: certificates verify against the bundled public roots plus one file, not the system store. That file is `sslrootcert` when the URL names one, else the trust bundle (`APELORA_CA_BUNDLE`), as design §3.5 decided for PostgreSQL: the connection's own setting replaces the bundle, like `APELORA_MAAS_CA`.
+- **The policy, checked before connecting** (`crates/persistence/src/transport.rs`):
+  - a Unix socket, `localhost` or a loopback address: any `sslmode`, so the default installation, the lab, CI and development are unchanged;
+  - another host: `sslmode=verify-full` only. `require` checks no certificate. `verify-ca` checks no name, and with the public roots always trusted, any publicly issued certificate would pass;
+  - anything else refuses to start, unless `APELORA_DATABASE_ALLOW_PLAINTEXT=1`, which logs a warning at every start. This mirrors the refusal to serve bearer tokens over plain HTTP (`serve.rs`).
+  - An `sslrootcert` that cannot be read stops the start with its path.
+- **Refusing breaks no documented setup.** Every `DATABASE_URL` in the scripts, CI, the lab and the development configuration is on loopback. The install guide's only remote setup was a database on another server without TLS, which it described as unsupported. The guide now gives the TLS procedure.
+- Evidence: unit tests for the policy, and an integration test against PostgreSQL 18 with a throwaway CA (`crates/persistence/tests/postgres_tls.rs`, needs docker).
 
 ## Alternatives
 

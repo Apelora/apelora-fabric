@@ -122,6 +122,7 @@ impl Group {
             Group::Database => {
                 "Apelora keeps its state in PostgreSQL: designs, deployments, jobs, people, roles and the audit trail. \
                  Both services connect to the same database and bring its schema up to date at start. \
+                 A database on another host must be reached over TLS with a verified certificate, `sslmode=verify-full`, or the services refuse to start ([certificates and names](../guides/certificates-and-names.md)). \
                  Backing up that database is a separate task, done by scripts ([database backup runbook](../runbooks/apelora-database-backup.md))."
             }
             Group::Incus => {
@@ -139,7 +140,7 @@ impl Group {
             }
             Group::Trust => {
                 "Which certificate authorities Apelora trusts when it connects to other servers ([certificates and names](../guides/certificates-and-names.md)). \
-                 Every connection Apelora makes checks the server's certificate against the system's root certificates. \
+                 Every connection Apelora makes checks the server's certificate against the system's root certificates (PostgreSQL: the public roots built into Apelora). \
                  `APELORA_CA_BUNDLE` adds your organisation's authorities to them, once, for every connection. \
                  A setting for one connection, such as `APELORA_MAAS_CA` or a directory's own authority, replaces the bundle for that connection. \
                  The control plane's own web certificate is under [Serving the API](#serving-the-api)."
@@ -259,10 +260,28 @@ pub const SETTINGS: &[Setting] = &[
         shown: false,
         what: "The PostgreSQL database that holds Apelora's state. Both services bring its schema up to date at start.",
         required: "Yes, except for development on loopback",
-        values: "A PostgreSQL connection URL. It holds a password.",
-        example: "`postgres://apelora:PASSWORD@db.internal:5432/apelora`",
-        wrong: "Unreachable or refused: the service stops at start with the database's error. Not set: the control plane runs without sign-in, every caller acts as an administrator, it listens only on loopback, and anything that needs the database answers 503. The worker logs a warning and exits.",
-        related: &["APELORA_API_ADDR", "APELORA_MOCK_WORKER"],
+        values: "A PostgreSQL connection URL. It holds a password. On this host (a Unix socket, `localhost`, `127.0.0.1` or `::1`), any `sslmode`. On another host, `sslmode=verify-full`: TLS, with the server's certificate and name checked. For a certificate from a private CA, put that CA in `APELORA_CA_BUNDLE`, or add `sslrootcert=` and the path of the CA's PEM file, readable by the services; `sslrootcert` replaces the bundle for this connection. The standard `PGSSLMODE` and `PGSSLROOTCERT` variables count too.",
+        example: "`postgres://apelora:PASSWORD@db.internal:5432/apelora?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt`",
+        wrong: "Another host without `sslmode=verify-full`: the service refuses to start and says why, unless `APELORA_DATABASE_ALLOW_PLAINTEXT=1`. A certificate that is not signed by a trusted CA or does not name the host as written in the URL: the service stops at start with a TLS error. Unreachable or refused: the service stops at start with the database's error. Not set: the control plane runs without sign-in, every caller acts as an administrator, it listens only on loopback, and anything that needs the database answers 503. The worker logs a warning and exits.",
+        related: &[
+            "APELORA_DATABASE_ALLOW_PLAINTEXT",
+            "APELORA_CA_BUNDLE",
+            "APELORA_API_ADDR",
+            "APELORA_MOCK_WORKER",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DATABASE_ALLOW_PLAINTEXT",
+        group: Database,
+        reads: Both,
+        default: Some("0"),
+        what: "Lets the services reach PostgreSQL on another host without a verified certificate (`sslmode` other than `verify-full`). Every start then logs a warning. Use it only on a network you trust, while you set up TLS on the database.",
+        required: "No",
+        values: "`1`, `true` or `yes`; `0`, `false` or `no`.",
+        example: "`1`",
+        wrong: "Another value: the service refuses to start. Set when it is not needed: no effect, since a database on this host or with `verify-full` needs no exception.",
+        related: &["DATABASE_URL"],
         ..BASE
     },
     Setting {
@@ -372,13 +391,13 @@ pub const SETTINGS: &[Setting] = &[
         group: Trust,
         reads: Both,
         shown: false,
-        what: "Certificate authorities to trust besides the system's roots, for every connection Apelora makes: the identity provider, directories, MAAS, BMCs, alert webhooks, image mirrors, traces, and Incus with `APELORA_INCUS_TRUST=ca`. Read at start: after changing the file, restart both services. Certificates renewed by an authority already in it need no restart.",
+        what: "Certificate authorities to trust besides the system's roots, for every connection Apelora makes: the identity provider, directories, MAAS, BMCs, alert webhooks, image mirrors, traces, PostgreSQL when `DATABASE_URL` has no `sslrootcert`, and Incus with `APELORA_INCUS_TRUST=ca`. For PostgreSQL the bundle is added to the public roots built into Apelora, not to the system's. Read at start: after changing the file, restart both services. Certificates renewed by an authority already in it need no restart.",
         unset: "None: the system's root certificates only",
         required: "With `APELORA_INCUS_TRUST=ca`, and when your organisation's authority issued a certificate Apelora checks",
         values: "Path of a PEM file of 1 to 500 CA certificates, with no private key in it.",
         example: "`/etc/apelora/ca-bundle.pem`",
         wrong: "Set but missing or unreadable, with no certificate, with more than 500, or with a private key in it: the service refuses to start and says which. An authority missing from it: connections to the servers it issued certificates for fail with a certificate error.",
-        related: &["APELORA_INCUS_TRUST", "APELORA_MAAS_CA"],
+        related: &["APELORA_INCUS_TRUST", "APELORA_MAAS_CA", "DATABASE_URL"],
         ..BASE
     },
     Setting {
@@ -1505,7 +1524,8 @@ pub fn markdown() -> String {
          ## How settings work\n\n\
          - Every setting is an environment variable.\n\
          - Each service reads its environment once, at start. After a change, restart the service.\n\
-         - The example systemd units give both services the same file, `/etc/apelora/apelora.env` \
+         - The example systemd units give both services `/etc/apelora/apelora.env`, and the control plane also \
+         `/etc/apelora/control-plane.env`, for the settings only it reads, such as the admin identity \
          ([installing Apelora](../guides/installing-apelora.md#5-configure)). A setting both services read must have the same value for both.\n\
          - A setting that is not set takes its default.\n\
          - Most wrong values stop the service at start, with a message that names the setting. \
@@ -2229,6 +2249,7 @@ mod tests {
             "services/control-plane/src",
             "services/deployment-worker/src",
             "crates/incus-adapter/src",
+            "crates/persistence/src",
             "crates/metrics/src",
             "crates/telemetry/src",
             "crates/tls/src",

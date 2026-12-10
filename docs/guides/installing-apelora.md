@@ -10,7 +10,7 @@ You need all of these. Tick them off first.
 
 - [ ] **The Incus cluster**, built with the five Incus pages from [install Incus](install-incus.md) to [the project and identities](apelora-project.md). From the last of them you have, in `/root/apelora-incus/` on the machine where you made them: `cluster.crt`, `deploy.crt`, `deploy.key`, `admin.crt`, `admin.key`, and the name inside `cluster.crt`.
 - [ ] **A machine for Apelora** (the *Apelora host*), described below.
-- [ ] **PostgreSQL**: installed on the Apelora host in step 2 (recommended), or an existing server on a private network (see the warning there).
+- [ ] **PostgreSQL**: installed on the Apelora host in step 2 (recommended), or an existing server reached over TLS with a certificate from your certificate authority (step 2 explains).
 - [ ] **Two DNS names** pointing at the Apelora host, one for the Studio and one for the Console, for example `studio.example.internal` and `console.example.internal`.
 - [ ] **A TLS certificate and key for each name**, from your organisation's certificate authority or a public one. Browsers must trust it.
 - [ ] **Open ports** as listed below.
@@ -35,7 +35,7 @@ You need all of these. Tick them off first.
 | In | TCP 80 | browsers → Apelora host | Only redirects to 443 |
 | In | TCP 22 | administrators → Apelora host | SSH |
 | Out | TCP 8443 | Apelora host → every cluster member | The Incus API, with the client certificates |
-| Out | TCP 5432 | Apelora host → PostgreSQL | Only when PostgreSQL is on another machine |
+| Out | TCP 5432 | Apelora host → PostgreSQL | Only when PostgreSQL is on another machine; over TLS |
 | Out | TCP 443 | Apelora host → `github.com` | Downloading releases (optional) |
 
 Nothing else needs to reach the Apelora host. The control plane listens on `127.0.0.1:8080`, reached only by the web server on the same host. Browsers never reach Incus, OVN or PostgreSQL.
@@ -55,7 +55,8 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 | `SERVICE_RANGE` | `10.0.30.0/28` | The service-address range routed to the uplink (same page). |
 | `STUDIO_HOST` | `studio.example.internal` | The Studio's DNS name. |
 | `CONSOLE_HOST` | `console.example.internal` | The Console's DNS name. |
-| `DB_HOST` | `127.0.0.1` | Where PostgreSQL listens: the host itself, recommended. |
+| `DB_HOST` | `127.0.0.1` | Where PostgreSQL listens: the host itself, recommended. On another server, the name on its certificate, for example `db.example.internal`. |
+| `DB_TLS` | empty | Empty when PostgreSQL is on the Apelora host. On another server: `?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt` ([step 2](#on-another-server-over-tls)). |
 | `DB_NAME`, `DB_USER` | `apelora`, `apelora` | The database and role for Apelora. Any names. |
 | `DB_PASSWORD` | made in step 2 | A random password for that role. |
 | `ADMIN_NAME` | `first-admin` | A label for the first administrator's token; it appears in the audit trail. |
@@ -88,12 +89,14 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 
 Apelora keeps its own records in PostgreSQL: designs, deployments, jobs, accounts and the audit trail, not your applications' data. Development and CI use **PostgreSQL 18**; the lab install used Debian 13's own **PostgreSQL 17**. Use 17 or 18.
 
-**The connection to PostgreSQL is not encrypted.** The control plane and the worker are built without TLS for PostgreSQL, so everything they send to the database, the password included, crosses the network in clear text. A `DATABASE_URL` with `sslmode=require` or `sslmode=verify-full` stops the service at start with `TLS upgrade required by connect options but SQLx was built without TLS support enabled`. [Certificates and names](certificates-and-names.md) says the same.
+Everything Apelora keeps crosses the connection to PostgreSQL, the database password included. So the control plane and the worker accept two places for it:
 
-So put PostgreSQL in one of two places:
+- **On the Apelora host** (recommended). The connection stays on the host: `127.0.0.1`, `::1`, `localhost` or a Unix socket.
+- **On another server, over TLS.** The connection is encrypted, and the services check that the server's certificate comes from your certificate authority and names the server (`sslmode=verify-full`). Follow [on another server](#on-another-server-over-tls).
 
-- **On the Apelora host** (recommended). The connection then stays on loopback.
-- **On a private network segment that only the Apelora host and the database host can reach.** Restrict `pg_hba.conf` to the Apelora host's address and use `scram-sha-256` (see [on another server](#on-another-server-only-on-a-private-network)).
+With any other `DATABASE_URL`, both services refuse to start and say why. To accept an unprotected connection to another server anyway, on a network you trust, set `APELORA_DATABASE_ALLOW_PLAINTEXT=1`. Each start then logs a warning.
+
+TLS to PostgreSQL needs a release newer than `v0.1.0-alpha.12`. Earlier releases cannot encrypt this connection: with them, keep PostgreSQL on the Apelora host.
 
 ### On the Apelora host (recommended)
 
@@ -130,25 +133,75 @@ So put PostgreSQL in one of two places:
 
 Keep `DB_PASSWORD` in this shell until step 5, which writes it into the environment file. It is not needed anywhere else.
 
-### On another server (only on a private network)
+### On another server (over TLS)
 
-On the PostgreSQL server, as well as steps 2 and 3 above:
+You need a server certificate for PostgreSQL from your certificate authority, and that authority's certificate. The certificate must:
 
-1. Listen on its private address. In `/etc/postgresql/17/main/postgresql.conf` (18 for PostgreSQL 18):
+- name the server as the Apelora host will reach it: its DNS name, or its IP address if you connect by address (in the *subject alternative names*);
+- be a server certificate, not a certificate authority (`CA:FALSE`, with `serverAuth`);
+- be signed with SHA-256 or stronger, with an RSA key or an ECDSA key on a named curve.
+
+On the PostgreSQL server, as well as steps 2 and 3 above (the paths are for PostgreSQL 17; write 18 for PostgreSQL 18):
+
+1. Put the certificate and key where PostgreSQL reads them. Put the server's certificate first in `server.crt`, then any intermediate authorities. The key must belong to `postgres` with mode `0600`, or PostgreSQL refuses to start:
+
+   ```sh
+   install -d -m 0750 -o postgres -g postgres /etc/postgresql/tls
+   install -m 0644 -o postgres -g postgres server.crt /etc/postgresql/tls/server.crt
+   install -m 0600 -o postgres -g postgres server.key /etc/postgresql/tls/server.key
+   ```
+
+2. Turn TLS on and listen on the server's private address. In `/etc/postgresql/17/main/postgresql.conf`, set:
 
    ```text
    listen_addresses = 'localhost,10.0.10.20'
+   ssl = on
+   ssl_cert_file = '/etc/postgresql/tls/server.crt'
+   ssl_key_file = '/etc/postgresql/tls/server.key'
    ```
 
-2. Let only the Apelora host in, for this database and role, with password authentication. Add to `/etc/postgresql/17/main/pg_hba.conf`:
+3. Let only the Apelora host in, only over TLS, for this database and role, with password authentication. Add to `/etc/postgresql/17/main/pg_hba.conf`:
 
    ```text
-   host    apelora    apelora    10.0.10.5/32    scram-sha-256
+   hostssl    apelora    apelora    10.0.10.5/32    scram-sha-256
    ```
 
-3. `systemctl restart postgresql`, and allow TCP 5432 from the Apelora host only.
+   `hostssl` refuses the same connection without TLS.
 
-Then set `DB_HOST=10.0.10.20` and check from the Apelora host with the `psql` command above (`apt-get install -y postgresql-client`). *A separate PostgreSQL server has not been tried with these units.*
+4. Restart PostgreSQL, and allow TCP 5432 from the Apelora host only:
+
+   ```sh
+   systemctl restart postgresql
+   systemctl is-active postgresql
+   ```
+
+   Good: `active`. If it is not, `journalctl -u postgresql@17-main -n 20` names the file it could not use.
+
+On the Apelora host:
+
+5. Copy your certificate authority's certificate to `/etc/apelora/db-ca.crt`. It is not secret, and the services must be able to read it:
+
+   ```sh
+   install -m 0644 -o root -g root db-ca.crt /etc/apelora/db-ca.crt
+   ```
+
+6. Set the values for step 5 of this page:
+
+   ```sh
+   DB_HOST=db.example.internal
+   DB_TLS='?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt'
+   ```
+
+7. Check the connection with the same checks Apelora makes (`apt-get install -y postgresql-client`):
+
+   ```sh
+   PGPASSWORD="$DB_PASSWORD" psql "host=$DB_HOST dbname=$DB_NAME user=$DB_USER sslmode=verify-full sslrootcert=/etc/apelora/db-ca.crt" \
+     -c 'select ssl, version from pg_stat_ssl where pid = pg_backend_pid();'
+   ```
+
+   Good: one row, `t` and `TLSv1.3` (or `TLSv1.2`). An error about the certificate means the services would refuse it too: see [if something goes wrong](#if-something-goes-wrong).
+
+*A separate PostgreSQL server has not been tried with these units.*
 
 ### Passwords with other characters
 
@@ -262,50 +315,71 @@ When the files are in place, delete the copies in `/root/apelora-incus` (`shred 
 
 ## 5. Configure
 
-Both services read their settings from environment variables, which systemd loads from one file, `/etc/apelora/apelora.env`.
+Both services read their settings from environment variables, which systemd loads from two files:
 
-Run this in the shell where you set `DB_PASSWORD` (step 2) and `CERT_NAME` (step 4): the file is written from them. Set `DB_HOST` to the PostgreSQL server's address if it is not on this host.
+- `/etc/apelora/apelora.env` holds the settings both services read. Both units load it.
+- `/etc/apelora/control-plane.env` holds the settings only the control plane reads, among them the unrestricted admin identity. Only the control plane's unit loads it, so the worker never receives them.
 
-```sh
-DB_HOST=127.0.0.1 DB_NAME=apelora DB_USER=apelora
-INCUS_URL=https://10.0.10.11:8443
-PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.30.0/28
-umask 077
-cat >/etc/apelora/apelora.env <<EOF
-# Both services
-DATABASE_URL=postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:5432/$DB_NAME
-APELORA_INCUS_URL=$INCUS_URL
-APELORA_INCUS_CLIENT_CERT=/etc/apelora/deploy.crt
-APELORA_INCUS_CLIENT_KEY=/etc/apelora/deploy.key
-APELORA_INCUS_SERVER_CERT=/etc/apelora/cluster.crt
-APELORA_INCUS_TLS_SERVER_NAME=$CERT_NAME
-APELORA_LOG_FORMAT=json
+systemd reads both files as root before it starts a service. So they belong to `root`, with mode `0600`: the `apelora` account never needs to read them.
 
-# The control plane only (the worker ignores these)
-APELORA_INCUS_ADMIN_CLIENT_CERT=/etc/apelora/admin.crt
-APELORA_INCUS_ADMIN_CLIENT_KEY=/etc/apelora/admin.key
-APELORA_API_ADDR=127.0.0.1:8080
-APELORA_DEPLOY_PROJECTS=$PROJECT
-APELORA_NETWORK_UPLINK=$UPLINK
-APELORA_SERVICE_ADDRESSES=$SERVICE_RANGE
-APELORA_VOLUME_POOL=local
-EOF
-chown root:apelora /etc/apelora/apelora.env
-chmod 0640 /etc/apelora/apelora.env
-grep -c = /etc/apelora/apelora.env
-```
+1. Write the two files. Run this in the shell where you set `DB_PASSWORD` (step 2) and `CERT_NAME` (step 4): the files are written from them. `DB_HOST` is `127.0.0.1` and `DB_TLS` is empty unless you set them for [PostgreSQL on another server](#on-another-server-over-tls).
 
-Good: `14` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/apelora.env` prints nothing. Check that no value came out empty: `grep -nE '=$|@:|//:' /etc/apelora/apelora.env` prints nothing. An empty `DB_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start.
+   ```sh
+   DB_HOST=${DB_HOST:-127.0.0.1} DB_NAME=${DB_NAME:-apelora} DB_USER=${DB_USER:-apelora}
+   INCUS_URL=https://10.0.10.11:8443
+   PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.30.0/28
+   umask 077
+   cat >/etc/apelora/apelora.env <<EOF
+   # Read by both services
+   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:5432/$DB_NAME$DB_TLS"
+   APELORA_INCUS_URL=$INCUS_URL
+   APELORA_INCUS_CLIENT_CERT=/etc/apelora/deploy.crt
+   APELORA_INCUS_CLIENT_KEY=/etc/apelora/deploy.key
+   APELORA_INCUS_SERVER_CERT=/etc/apelora/cluster.crt
+   APELORA_INCUS_TLS_SERVER_NAME=$CERT_NAME
+   APELORA_LOG_FORMAT=json
+   EOF
+   cat >/etc/apelora/control-plane.env <<EOF
+   # Read by the control plane only. The worker's unit does not load this file.
+   APELORA_INCUS_ADMIN_CLIENT_CERT=/etc/apelora/admin.crt
+   APELORA_INCUS_ADMIN_CLIENT_KEY=/etc/apelora/admin.key
+   APELORA_API_ADDR=127.0.0.1:8080
+   APELORA_DEPLOY_PROJECTS=$PROJECT
+   APELORA_NETWORK_UPLINK=$UPLINK
+   APELORA_SERVICE_ADDRESSES=$SERVICE_RANGE
+   APELORA_VOLUME_POOL=local
+   EOF
+   chown root:root /etc/apelora/apelora.env /etc/apelora/control-plane.env
+   chmod 0600 /etc/apelora/apelora.env /etc/apelora/control-plane.env
+   grep -c = /etc/apelora/apelora.env /etc/apelora/control-plane.env
+   ```
+
+   Good: `/etc/apelora/apelora.env:7` and `/etc/apelora/control-plane.env:7` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/*.env` prints nothing. Check that no value came out empty: `grep -nE '=$|=""|:@|@:|//:' /etc/apelora/*.env` prints nothing. An empty `DB_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start. The value of `DATABASE_URL` is in double quotes because the TLS settings contain `&`. systemd removes the quotes, and the shell in step 8 reads the file correctly too.
+
+2. Make sure the control plane's unit loads the second file. Units from `v0.1.0-alpha.12` and earlier load only `apelora.env`. For those, this adds the second file with a drop-in. For newer units it does nothing:
+
+   ```sh
+   grep -q control-plane.env /etc/systemd/system/apelora-control-plane.service || {
+     mkdir -p /etc/systemd/system/apelora-control-plane.service.d
+     printf '[Service]\nEnvironmentFile=/etc/apelora/control-plane.env\n' \
+       >/etc/systemd/system/apelora-control-plane.service.d/control-plane-env.conf
+   }
+   systemctl daemon-reload
+   systemctl show apelora-control-plane -p EnvironmentFiles
+   ```
+
+   Good: the line names both `/etc/apelora/apelora.env` and `/etc/apelora/control-plane.env`.
 
 | Setting | Needed | Default | What it does |
 |---|---|---|---|
-| `DATABASE_URL` | **Yes** | none | PostgreSQL connection. Without it the control plane runs in development mode: no sign-in, loopback only. Holds a password: never shown by the Console or the API. |
+| `DATABASE_URL` | **Yes** | none | PostgreSQL connection. Both services read it. Without it the control plane runs in development mode: no sign-in, loopback only. Holds a password: never shown by the Console or the API. To a database on another server, it ends in `?sslmode=verify-full`, with `&sslrootcert=` and the path of your authority's certificate. |
+| `APELORA_DATABASE_ALLOW_PLAINTEXT` | No | `0` | `1` lets both services reach PostgreSQL on another server without a verified certificate, with a warning at every start. Only on a network you trust. |
 | `APELORA_INCUS_URL` | **Yes** | none | Any member's API address. Without it, Apelora uses a simulated cluster. |
 | `APELORA_INCUS_CLIENT_CERT`, `_KEY` | **Yes** | none | The restricted deploy identity. Both services use it. |
 | `APELORA_INCUS_SERVER_CERT` | **Yes** | none | The cluster's certificate. Apelora accepts that exact certificate and nothing else. |
 | `APELORA_INCUS_TLS_SERVER_NAME` | **Yes** when `APELORA_INCUS_URL` is an address | the URL's host | The name to check inside the cluster's certificate, which names the first member's host, not its address. |
 | `APELORA_DEPLOY_PROJECTS` | Recommended | `apelora` | The Incus projects Apelora may deploy into. Control plane only. |
-| `APELORA_INCUS_ADMIN_CLIENT_CERT`, `_KEY` | Recommended | none | The unrestricted admin identity, control plane only: join tokens, evacuation, moves, preparing projects. Without it, those actions are refused. |
+| `APELORA_INCUS_ADMIN_CLIENT_CERT`, `_KEY` | Recommended | none | The unrestricted admin identity, control plane only: join tokens, evacuation, moves, preparing projects. Without it, those actions are refused. The worker never reads these settings. |
 | `APELORA_API_ADDR` | No | `127.0.0.1:8080` | Where the API listens. Keep loopback with the web server on the same host. Any other address needs TLS of its own or a declared proxy (below). |
 | `APELORA_NETWORK_UPLINK` | With OVN | none | The uplink for per-application OVN networks. Without it, applications share their project's network and the connections you draw are not enforced. Control plane only. |
 | `APELORA_SERVICE_ADDRESSES` | With OVN | none | The service-address ranges: IPv4 /16 to /30, or IPv6 /112 to /126, separated by commas. Without it, modules get no service addresses. Control plane only. |
@@ -319,7 +393,7 @@ Good: `14` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc
 
 Every other setting, with its default, is in the [settings reference](../architecture/SETTINGS.md); `apelora-control-plane settings` prints the same list. Sign-in with an identity provider is set up later in the Console ([signing in](signing-in.md)).
 
-The worker ignores the admin settings, but runs as the same account, so it could read the admin key file. To keep it from reading it at all, add a drop-in for the worker only (*not tried*):
+The worker never reads the admin settings, and with them in `control-plane.env` its unit does not load them at all. It still runs as the same account as the control plane, so it could open the admin key file itself. To hide that file from the worker, add a drop-in for the worker only (*not tried*):
 
 ```sh
 mkdir -p /etc/systemd/system/apelora-deployment-worker.service.d
@@ -328,7 +402,7 @@ printf '[Service]\nInaccessiblePaths=/etc/apelora/admin.key\n' >/etc/systemd/sys
 
 ## 6. Start the services
 
-The units (from step 3.6) run each program as `apelora`, read `/etc/apelora/apelora.env`, restart it after a failure, and confine it (read-only system, no access to home directories, private `/tmp`, no new privileges).
+The units (from step 3.6) run each program as `apelora`, load the environment files from step 5, restart it after a failure, and confine it (read-only system, no access to home directories, private `/tmp`, no new privileges).
 
 ```sh
 systemctl daemon-reload
@@ -342,7 +416,7 @@ Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, 
 
 If `systemctl is-active` says `activating` or `failed`, read `journalctl -u apelora-control-plane -n 20`, and see [if something goes wrong](#if-something-goes-wrong).
 
-You can run several workers at once (on this host or others): they share the job queue safely. Never give a worker the admin identity.
+You can run several workers at once (on this host or others): they share the job queue safely. On another host, a worker needs `apelora.env`, the deploy identity, `cluster.crt`, and `db-ca.crt` if PostgreSQL uses TLS. Never copy `control-plane.env` or the admin key to it.
 
 ## 7. Serve the Studio and the Console
 
@@ -699,13 +773,19 @@ Deleting the Incus project (`incus project delete apelora`) is refused while it 
 |---|---|---|
 | `refusing to serve plain HTTP on 0.0.0.0:8080: bearer tokens would cross the network unencrypted …`, and the control plane does not start | `APELORA_API_ADDR` is not a loopback address, and neither TLS nor a proxy is declared | With the web server on this host, set `APELORA_API_ADDR=127.0.0.1:8080`. Otherwise set `APELORA_TLS_CERT` and `APELORA_TLS_KEY`, or `APELORA_BEHIND_PROXY=1` with `APELORA_TRUSTED_PROXIES`. |
 | `Address already in use` for 8080 | Another program has the port (often a second control plane) | `ss -ltnp 'sport = :8080'` names it. Stop it, or move the API with `APELORA_API_ADDR` and change `api-proxy.conf`'s upstream to match. |
-| `TLS upgrade required by connect options but SQLx was built without TLS support enabled` | `DATABASE_URL` asks for TLS (`sslmode=require` or `verify-full`) | Remove `sslmode`; keep PostgreSQL on the host or a private network ([step 2](#2-postgresql)). |
-| Both services stay `activating` and the log says `Error: Database(Configuration(EmptyHost))` | `DATABASE_URL` has no host (`…@:5432/…`): `DB_HOST` was not set when step 5 wrote the file | Edit `/etc/apelora/apelora.env` and put the host between `@` and `:5432`, for example `@127.0.0.1:5432/`. Then `systemctl restart apelora-control-plane apelora-deployment-worker`. |
+| `refusing to connect to PostgreSQL at … with sslmode=…`, and the service does not start | PostgreSQL is on another server, and `DATABASE_URL` does not ask for a verified certificate | Add `?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt` to `DATABASE_URL` ([on another server](#on-another-server-over-tls)). |
+| `sslrootcert … cannot be read` | The authority's file is missing, mistyped, or unreadable by `apelora` | `ls -l /etc/apelora/db-ca.crt`: mode `0644`, under `/etc/apelora`. |
+| `InvalidCertificate(UnknownIssuer)` | The server's certificate is not signed by the authority in `sslrootcert`, or an intermediate is missing | Put the issuing authority's certificate in `sslrootcert`. Put the intermediates after the server certificate in `server.crt`. |
+| `InvalidCertificate(NotValidForName…)` | The certificate does not name the host in `DATABASE_URL` | Use the name on the certificate in `DATABASE_URL`, or get a certificate with that name or address. |
+| `InvalidCertificate(UnsupportedSignatureAlgorithm…)` | The certificate is signed with SHA-1, or its EC key has explicit curve parameters. The `openssl` on macOS makes such certificates by default. | Make the certificate again with `-sha256`, and an RSA key or a named curve. |
+| `Tls("server does not support TLS")` | PostgreSQL has `ssl = off` | Step 2 of [on another server](#on-another-server-over-tls). |
+| `TLS upgrade required by connect options but SQLx was built without TLS support enabled` | The release is `v0.1.0-alpha.12` or earlier, which cannot encrypt this connection | Install a newer release. Or keep PostgreSQL on the Apelora host and remove `sslmode` ([step 2](#2-postgresql)). |
+| Both services stay `activating` and the log says `Error: Database(Configuration(EmptyHost))` | `DATABASE_URL` has no host (`…@:5432/…`), for example after a hand edit or from an older copy of step 5 | Edit `/etc/apelora/apelora.env` and put the host between `@` and `:5432`, for example `@127.0.0.1:5432/`. Then `systemctl restart apelora-control-plane apelora-deployment-worker`. |
 | `503 store_unavailable`, or `the database is not reachable` in the log | PostgreSQL is down, refuses the connection, or the password is wrong | `systemctl status postgresql`; the `psql` check in step 2; percent-encode special characters in the password. |
 | Health says `"incus":{"connected":false}` | Apelora cannot reach Incus or is refused | Signed in, **Administration → System** shows the reason; also `journalctl -u apelora-control-plane | grep -i incus`. Then the rows below. |
 | `HTTP 401` or `403` from Incus, or the project is "not visible" in preflight | The deploy certificate is not trusted, or not granted the project | `incus config trust list -c ntrp` on a member ([the project and identities](apelora-project.md#4-trust-them)); [deploy identity runbook](../runbooks/deploy-identity.md). |
 | `the server certificate is not valid for …`, or `… is valid neither for … nor for "unspecified"; set the TLS server name explicitly` | `APELORA_INCUS_TLS_SERVER_NAME` is missing or does not match the name inside `cluster.crt` | Read the name again ([step 4](#4-put-the-incus-credentials-on-the-host)) and set it. |
-| Permission denied reading `/etc/apelora/…` | The `apelora` group cannot read a certificate or key | `chown root:apelora` and `chmod 0640` them (step 4). |
+| Permission denied reading `/etc/apelora/…` | The `apelora` group cannot read a certificate or key | `chown root:apelora` and `chmod 0640` them (step 4). The environment files stay `root:root`, `0600` (step 5). |
 | The service fails reading a file under `/home` or `/root` | The units set `ProtectHome=true` | Keep every file the services read under `/etc/apelora`. |
 | Port 443 refuses connections after installing NGINX | NGINX started its default site before Apelora's was linked | `nginx -t && systemctl reload nginx`. |
 | `token create` prints `--role is required` or `unknown role` | Roles are `fabric-admin`, `operator`, `studio-designer`, `auditor` | Give `--role fabric-admin` for the first administrator. |
@@ -724,9 +804,10 @@ More, with the log lines to look for: [troubleshooting with logs](../runbooks/tr
 
 ## Before you rely on it
 
-- **What has run:** the control plane and worker against the four-server lab. These units, this environment file layout (`root:apelora`, `0640`) and the NGINX example were started on one lab member from the October draft release with Debian 13's PostgreSQL 17 (`scripts/test-cluster/install-units.sh`): both units active under `apelora`, health connected to Incus, the Studio and Console answering over TLS through the proxy. CI also parses the units (`systemd-analyze verify`) and the NGINX files (`nginx -t`). Steps 8 to 10 match what the lab's screen test does through the Studio and the Console.
+- **What has run:** the control plane and worker against the four-server lab. These units, with one environment file (`root:apelora`, `0640`), and the NGINX example were started on one lab member from the October draft release with Debian 13's PostgreSQL 17 (`scripts/test-cluster/install-units.sh`): both units active under `apelora`, health connected to Incus, the Studio and Console answering over TLS through the proxy. CI also parses the units (`systemd-analyze verify`) and the NGINX files (`nginx -t`). Steps 8 to 10 match what the lab's screen test does through the Studio and the Console.
 - **A published release, by this page:** `v0.1.0-alpha.12` was installed by following steps 1 to 10 as written on a fresh two-server Debian 13 arm64 trial cluster (virtual machines built with the Incus pages), with Apelora on one of the members, Debian's PostgreSQL 17, the step 3.6 files from the tag's raw URLs, and self-signed trial certificates. The attestations were checked on a workstation. Both units ran under `apelora`, the first administrator signed in to the Console in a browser, preflight passed apart from the image-mirrors warning, NGINX ran as two replicas on two members and answered, and everything came back after both machines restarted. The worker's drop-in kept the admin key out of the worker's reach, and the worker ran normally with it.
-- **What has not:** a production host (issue #17): a machine of its own, certificates from a real authority, real DNS names. Also x86-64, a PostgreSQL server on another host, step 3.6 run as written with a published install-files archive (the archive has been packed and listed by the release script on a workstation, not downloaded from a release), uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
+- **TLS to PostgreSQL:** the control plane and the worker have connected with `verify-full` to PostgreSQL 18 on another address, with a certificate from a private authority, in a test setup on a workstation. A wrong authority and a wrong name were refused.
+- **What has not:** a production host (issue #17): a machine of its own, certificates from a real authority, real DNS names. Also x86-64, a PostgreSQL server on another host with these units, the two environment files (`root:root`, `0600`) on the lab or from a release, the control plane's drop-in for older units, step 3.6 run as written with a published install-files archive (the archive has been packed and listed by the release script on a workstation, not downloaded from a release), uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
 - `"version"` in the health answer, and `--version`, give the release without its `v` from the first release after `v0.1.0-alpha.12`. Earlier releases report `0.0.0`; the release you run is then the `TAG` you installed. A build from source that is not a release reports `0.0.0-dev`.
 - Releases so far are early previews (alpha versions). Treat your first installation as an evaluation and report what you find.
 

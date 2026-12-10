@@ -30,6 +30,7 @@ pub mod recovery;
 pub mod sectors;
 pub mod status;
 pub mod tenancy;
+pub mod transport;
 pub mod upgrades;
 pub use health::{HealthRecord, NewHealth, application_health, forget_health, record_health};
 mod tokens;
@@ -115,9 +116,15 @@ pub async fn commit(tx: Tx) -> Result<()> {
 
 /// Connects and applies pending migrations.
 pub async fn connect(database_url: &str) -> Result<PgPool> {
+    connect_with(database_url.parse()?).await
+}
+
+/// Connects with options already read (the services use [`transport::options`], which adds the
+/// trust bundle) and applies pending migrations.
+pub async fn connect_with(options: sqlx::postgres::PgConnectOptions) -> Result<PgPool> {
     let pool = PgPoolOptions::new()
         .max_connections(10)
-        .connect(database_url)
+        .connect_with(options)
         .await?;
     MIGRATOR.run(&pool).await?;
     Ok(pool)

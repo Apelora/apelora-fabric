@@ -15,8 +15,17 @@ getrandom = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.0"
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "json", "time"] }
+# TLS to PostgreSQL (`sslmode=verify-full` in DATABASE_URL; ADR 0019, amendment 2026-12-10) with
+# rustls and aws-lc-rs, the provider the rest of the tree uses. Verified against the bundled
+# public roots (webpki-roots, CDLA-Permissive-2.0, data only) plus the `sslrootcert` file. Not
+# the `ring` variants: a second rustls provider in the build leaves rustls unable to choose a
+# process default, and every `ServerConfig::builder()` without a provider panics. The services'
+# own sqlx entries get the feature through this crate (Cargo unifies features).
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "json", "time", "tls-rustls-aws-lc-rs"] }
 thiserror = "2.0.21"
+# Reads `sslrootcert` from DATABASE_URL to check the file at start (transport.rs); already in
+# the tree through sqlx and the control plane (MIT OR Apache-2.0).
+url = "2.5.8"
 # A bounded wait when sampling the pool for metrics (already in the tree through sqlx).
 tokio = { version = "1.54.1", features = ["time"] }
 time = { version = "0.3.47", features = ["serde-well-known"] }
@@ -26,4 +35,7 @@ uuid = { version = "1.26.1", features = ["v4", "serde"] }
 workspace = true
 
 [dev-dependencies]
+# Throwaway CA and server certificates for the PostgreSQL TLS test (tests/postgres_tls.rs);
+# already in the tree (MIT OR Apache-2.0).
+rcgen = "0.14.10"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

@@ -38,7 +38,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let place = apelora_metrics::Place::from_env(|k| std::env::var(k).ok())?;
     let metrics_addr = apelora_deployment_worker::metrics::listen_addr(|k| std::env::var(k).ok())?;
-    let pool = apelora_persistence::connect(&url).await?;
+    // A database on another host needs a verified TLS connection (sslmode=verify-full), checked
+    // before connecting so the password never leaves in clear text. The trust bundle is the
+    // authority unless the URL names its own.
+    let env = |k: &str| std::env::var(k).ok();
+    let transport = apelora_persistence::transport::transport(&url, env)?;
+    if let Some(warning) = transport.warning() {
+        tracing::warn!("{warning}");
+    }
+    let options = apelora_persistence::transport::options(&url, env)?;
+    let pool = apelora_persistence::connect_with(options).await?;
     let worker = std::env::var("APELORA_WORKER_ID")
         .unwrap_or_else(|_| format!("worker-{}", std::process::id()));
     let provider = apelora_incus_adapter::config::provider_from_env(|k| std::env::var(k).ok())?;

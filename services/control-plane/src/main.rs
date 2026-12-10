@@ -16,7 +16,9 @@
 //! for development and the server only binds to loopback. Inventory comes from Incus when
 //! `APELORA_INCUS_URL` is set, otherwise from labelled mock data. A non-loopback address needs
 //! TLS (`APELORA_TLS_CERT`/`APELORA_TLS_KEY`) or a declared TLS-terminating proxy
-//! (`APELORA_BEHIND_PROXY=1`); see `serve`.
+//! (`APELORA_BEHIND_PROXY=1`); see `serve`. A database on another host needs
+//! `sslmode=verify-full` in `DATABASE_URL` (or `APELORA_DATABASE_ALLOW_PLAINTEXT=1`); see
+//! `apelora_persistence::transport`.
 
 mod api;
 mod serve;
@@ -53,11 +55,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty());
     if args.first().map(String::as_str) == Some("identity") {
         let url = database_url.ok_or("identity commands need DATABASE_URL")?;
-        return identity_command(&args[1..], &apelora_persistence::connect(&url).await?).await;
+        return identity_command(&args[1..], &connect_database(&url).await?).await;
     }
     if args.first().map(String::as_str) == Some("token") {
         let url = database_url.ok_or("token commands need DATABASE_URL")?;
-        return token_command(&args[1..], &apelora_persistence::connect(&url).await?).await;
+        return token_command(&args[1..], &connect_database(&url).await?).await;
     }
     if !args.is_empty() {
         return Err(format!("unknown arguments: {}", args.join(" ")).into());
@@ -82,7 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let auth = match database_url {
-        Some(url) => api::Auth::Tokens(apelora_persistence::connect(&url).await?),
+        Some(url) => api::Auth::Tokens(connect_database(&url).await?),
         None if addr.ip().is_loopback() => {
             tracing::warn!(
                 "DATABASE_URL is not set: authentication is DISABLED (development only, loopback)"
@@ -436,6 +438,22 @@ fn oidc_from_env(
     )?;
     tracing::info!(issuer = %issuer, "OIDC sign-in is enabled (not yet validated against a running identity provider)");
     Ok(Some(verifier))
+}
+
+/// Connects to PostgreSQL once the URL passes the transport policy: a database on another host
+/// needs a verified TLS connection (`apelora_persistence::transport`). Checked before connecting,
+/// so the password never leaves in clear text. The trust bundle is the authority unless the URL
+/// names its own.
+async fn connect_database(
+    url: &str,
+) -> Result<apelora_persistence::Pool, Box<dyn std::error::Error>> {
+    let env = |k: &str| std::env::var(k).ok();
+    let transport = apelora_persistence::transport::transport(url, env)?;
+    if let Some(warning) = transport.warning() {
+        tracing::warn!("{warning}");
+    }
+    let options = apelora_persistence::transport::options(url, env)?;
+    Ok(apelora_persistence::connect_with(options).await?)
 }
 
 async fn identity_command(

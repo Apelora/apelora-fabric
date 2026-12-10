@@ -53,7 +53,7 @@ The rules below hold for every connection in the tables.
 
 | # | From → to | Protocol and port | Authentication | Carries | When it breaks | Built? |
 |---|---|---|---|---|---|---|
-| 6 | Control plane ↔ PostgreSQL | PostgreSQL 5432, TLS recommended | a database user | all Apelora state: designs, desired state, jobs, users, audit | `503 store_unavailable`. Reads that need only Incus keep working. | yes |
+| 6 | Control plane ↔ PostgreSQL | PostgreSQL 5432; on another host, TLS with `sslmode=verify-full` (required) | a database user | all Apelora state: designs, desired state, jobs, users, audit | `503 store_unavailable`. Reads that need only Incus keep working. | yes |
 | 7 | Worker ↔ PostgreSQL | PostgreSQL 5432 | a database user | job claims with leases and fencing generations, schedules, health records, and the supervisor's leader lease. Each worker keeps one extra long-lived connection that listens (`LISTEN`) on the `apelora_jobs` channel. | Jobs wait. A claimed job's lease expires and another worker takes it. The leader lease expires and another worker supervises. A lost listener is re-established, and the 2 s check covers the gap. | yes |
 
 A *lease* is a claim on a job or a role that expires unless it is renewed. A *fencing generation* is a number that grows with each new claim, so a worker whose claim was taken over cannot write any more.

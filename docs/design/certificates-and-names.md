@@ -1,8 +1,8 @@
 # Certificates and names
 
-Status: **accepted** (open questions decided, §1.6); slice 1 built (§3.5) · Date: 2026-12-10 · Decisions: [ADR 0019](../adr/0019-certificates-and-tls.md), [ADR 0020](../adr/0020-names-for-published-applications.md)
+Status: **accepted** (open questions decided, §1.6); slice 1 built (§3.5), and TLS to PostgreSQL (§3.4 item 1) · Date: 2026-12-10 · Decisions: [ADR 0019](../adr/0019-certificates-and-tls.md), [ADR 0020](../adr/0020-names-for-published-applications.md)
 
-How Apelora gets, stores, renews and uses TLS certificates, both for the applications it deploys and for itself, including when an organisation runs its own certificate authority (CA) or PKI. Also how published applications get DNS names. Slice 1, Apelora on your PKI, is built: §3.5 says how, and which questions the design left open were decided while building it. Nothing else on this page is built yet, except what §1.3 lists as existing.
+How Apelora gets, stores, renews and uses TLS certificates, both for the applications it deploys and for itself, including when an organisation runs its own certificate authority (CA) or PKI. Also how published applications get DNS names. Slice 1, Apelora on your PKI, is built: §3.5 says how, and which questions the design left open were decided while building it. TLS to PostgreSQL is built too (§3.4). Nothing else on this page is built yet, except what §1.3 lists as existing.
 
 ## 1. Problem and scope
 
@@ -38,6 +38,7 @@ Each has a trigger for reconsidering it in §4.5.
 | Incus server certificate | Pinned: the file in `APELORA_INCUS_SERVER_CERT` is the only trusted root (`crates/incus-adapter`), with `APELORA_INCUS_TLS_SERVER_NAME` for the name. Since slice 1, also `APELORA_INCUS_TRUST=ca` (§3.5). |
 | Incus client certificates | Deploy and admin identities (ADR 0003), 90 days, rotated by hand ([runbook](../runbooks/certificates.md)). Administration → System warns 30 days ahead. |
 | Private CAs for other services | One setting per integration: MAAS (`APELORA_MAAS_CA`), the directory, a BMC's `ca`. Before slice 1, no shared trust bundle; since slice 1, `APELORA_CA_BUNDLE` (§3.5). |
+| PostgreSQL | Built 2026-12-10: TLS with `sslmode=verify-full`, required for a database on another host (ADR 0019, amendment 1). Verified against the bundled public roots plus `sslrootcert`, or the trust bundle when `sslrootcert` is not given. |
 | Secrets | References only. A secret is the name of an environment variable on the control plane or worker (alert channels, sectors). There is no encrypted store. |
 | Certificates for deployed applications | None. The NGINX class's `cert-secret` and the gateway's *Terminate TLS* are kept in the design. The certificate reference reaches the instance only as the variable `SECRET_CERT_SECRET=<name>`, which the image does not read. |
 | Publishing | Layer 4. A gateway connection opens a module's port through an OVN load balancer or network forward on a service address. TLS, if any, passes through to the module. |
@@ -239,6 +240,8 @@ For published names the organisation's DNS stays authoritative, and Apelora feed
    - other sectors' Incus servers.
    
    The per-integration settings stay, and override the bundle for that integration.
+
+   **Built for PostgreSQL** (ADR 0019, amendment 1): the services connect with `sslmode=verify-full`, and refuse a database on another host without it. The authority is `sslrootcert` in `DATABASE_URL` when it is given, else the trust bundle (§3.5, decision 3).
 2. **Incus in CA mode.** As an alternative to pinning, `APELORA_INCUS_TRUST=ca` verifies the chain against the bundle and the name against `APELORA_INCUS_TLS_SERVER_NAME`, or against the member's address. Incus certificates renewed by the organisation's CA, or by Incus's own ACME support, then need no change in Apelora. Pinning stays the default for the lab and for single-server installations.
 
    The expiry Apelora shows is the expiry of the certificate actually presented in the handshake, not of the file.
@@ -277,7 +280,7 @@ What slice 1 built, and the decisions this design left open that were made while
    | Incus and sectors in CA mode | Only the bundle: no public authority can vouch for an Incus server |
    | Incus and sectors pinned (the default) | Only the pinned certificate; the bundle never widens a pin |
 
-3. PostgreSQL has no TLS on main yet. When it gets TLS, its CA setting overrides the bundle like `APELORA_MAAS_CA`, and the bundle is its default.
+3. PostgreSQL: `sslrootcert` overrides the bundle like `APELORA_MAAS_CA`, and the bundle is its default. Built with the PostgreSQL TLS piece (ADR 0019, amendment 1), next to the public roots built into Apelora rather than the system store.
 
 **Incus CA mode (`APELORA_INCUS_TRUST=ca`, per sector `APELORA_SECTOR_<C>_TRUST`).**
 
