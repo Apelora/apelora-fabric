@@ -48,7 +48,10 @@ fn an_error_response_is_not_logged_where_it_is_made() {
         .extensions()
         .get::<requests::ErrorCode>()
         .expect("error code");
-    assert_eq!(code.detail.as_deref(), Some("relation \"x\" does not exist"));
+    assert_eq!(
+        code.detail.as_deref(),
+        Some("relation \"x\" does not exist")
+    );
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
@@ -86,7 +89,7 @@ async fn a_refused_password_warns_once_and_names_the_username_only_at_debug(pool
     let (_, link) = create(&l.state, &admin, "grace").await;
     assert_eq!(
         set_up(&l.state, &link, "correct horse battery").await.0,
-        StatusCode::OK
+        StatusCode::NO_CONTENT
     );
     let logs = capture("debug");
     for username in ["grace", "nobody-here"] {

@@ -2053,6 +2053,8 @@ mod identity_tests;
 #[cfg(test)]
 mod jobs_tests;
 #[cfg(test)]
+mod logging_tests;
+#[cfg(test)]
 mod manage_tests;
 #[cfg(test)]
 mod metrics_tests;
