@@ -6,7 +6,7 @@
 # listings). The new member is held from placement until it is admitted in Apelora. Get the
 # token by registering and approving the machine:
 #
-#   api() { curl -s -H "Authorization: Bearer $APELORA_TOKEN" -H 'Content-Type: application/json' "$@"; }
+#   api() { curl -s -H @- -H 'Content-Type: application/json' "$@" <<<"Authorization: Bearer $APELORA_TOKEN"; }
 #   api -d '{"name":"apelora-test-4"}' http://127.0.0.1:8080/api/v1/machines >/dev/null
 #   api -X POST http://127.0.0.1:8080/api/v1/machines/apelora-test-4/approve |
 #     jq -r .token | bash scripts/test-cluster/add-member.sh 4

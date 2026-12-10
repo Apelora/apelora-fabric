@@ -171,7 +171,9 @@ DB=apelora_ha_drill_$(date +%s)
 API=http://$API_ADDR/api/v1
 export DATABASE_URL=postgres://apelora:apelora-dev-only@127.0.0.1:15432/$DB
 stopped_vm="" cp_pid="" worker_pid=""
-api() { curl -sS -H "Authorization: Bearer $(cat "$run/token")" -H 'Content-Type: application/json' "$@"; }
+# The token reaches curl on its standard input (-H @-), never on its command line, where any
+# user on this machine could read it with ps.
+api() { curl -sS -H @- -H 'Content-Type: application/json' "$@" <<<"Authorization: Bearer $(cat "$run/token")"; }
 psql_() { docker exec -i apelora-dev-db psql -U apelora -d "$DB" -Atq "$@"; }
 
 cleanup() {

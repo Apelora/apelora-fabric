@@ -31,7 +31,9 @@ say() { printf '%s %s\n' "$(date +%T)" "$*" | tee -a "$log"; }
 fail() { say "FAIL  $*"; exit 1; }
 member() { limactl shell --workdir / "$1" sudo bash -s 2>>"$log"; }
 incus_() { echo "incus $* </dev/null" | member apelora-incus; }
-api() { curl -sS -H "Authorization: Bearer $(cat "$run/token")" -H 'Content-Type: application/json' "$@"; }
+# The token reaches curl on its standard input (-H @-), never on its command line, where any
+# user on this machine could read it with ps.
+api() { curl -sS -H @- -H 'Content-Type: application/json' "$@" <<<"Authorization: Bearer $(cat "$run/token")"; }
 psql_() { docker exec -i apelora-dev-db psql -U apelora -d apelora -qtA -c "$1"; }
 rss_mib() { ps -o rss= -p "$@" | awk '{s += $1} END {printf "%.0f", s / 1024}'; }
 metrics_port() { echo $((9470 + $1)); }

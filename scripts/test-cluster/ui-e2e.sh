@@ -33,7 +33,9 @@ say() { printf '%s %s\n' "$(date +%T)" "$*" | tee -a "$log"; }
 fail() { say "FAIL  $*"; exit 1; }
 member() { limactl shell --workdir / "$1" sudo bash -s 2>>"$log"; }   # script on stdin
 incus_() { echo "incus $* </dev/null" | member apelora-incus; }
-api() { curl -sS -H "Authorization: Bearer $(cat "$run/token")" -H 'Content-Type: application/json' "$@"; }
+# The token reaches curl on its standard input (-H @-), never on its command line, where any
+# user on this machine could read it with ps.
+api() { curl -sS -H @- -H 'Content-Type: application/json' "$@" <<<"Authorization: Bearer $(cat "$run/token")"; }
 free() { ! curl -s -m 2 -o /dev/null "http://$1/"; }
 
 # Background servers get their own process groups: stopping this script's group then leaves them

@@ -25,7 +25,9 @@ umask 077
 say() { printf '%s %s\n' "$(date +%T)" "$*" | tee -a "$log"; }
 pass() { say "PASS  $*"; }
 fail() { say "FAIL  $*"; exit 1; }
-api() { curl -sS -H "Authorization: Bearer $(cat "$run/token")" -H 'Content-Type: application/json' "$@"; }
+# The token reaches curl on its standard input (-H @-), never on its command line, where any
+# user on this machine could read it with ps.
+api() { curl -sS -H @- -H 'Content-Type: application/json' "$@" <<<"Authorization: Bearer $(cat "$run/token")"; }
 sql() { docker exec -i apelora-dev-db psql -U apelora -d apelora -At -c "$1"; }
 incus_() { limactl shell --workdir / apelora-incus sudo incus "$@" </dev/null; }
 jobs_of() { sql "SELECT j.status || ' ' || j.attempts || ' ' || coalesce(j.lease_owner, '-') FROM jobs j JOIN applications a ON a.id = j.application_id WHERE a.name = '$APP' AND j.kind = 'instance.create' ORDER BY j.created_at"; }
