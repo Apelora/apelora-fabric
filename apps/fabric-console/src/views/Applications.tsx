@@ -365,7 +365,7 @@ export function ApplicationsView({ me, onAuth }: { me?: WhoAmI | null; onAuth: (
                   return (
                     <Fragment key={a.name}>
                       <tr data-testid="application-row">
-                        <td className="font-medium">{a.name}<span className="block text-xs font-normal text-base-content/60">{a.latestRevision ? `Revision ${a.latestRevision}` : "No revision"}</span></td>
+                        <td className="font-medium">{a.name}<span className="block text-xs font-normal text-base-content/60">{a.latestRevision ? `Revision ${a.latestRevision}` : "No revision"}{a.sector && <span data-testid="application-sector"> · in sector {a.sector}</span>}</span></td>
                         <td data-testid="application-summary">
                           {!s ? <span className="text-base-content/60">Checking…</span>
                             : "error" in s ? <span className="text-error">{s.error}</span>

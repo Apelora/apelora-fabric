@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiRequestError, followJob, followOperation, newIdempotencyKey, type Job, type OperationDto, type Plan, type PlanAction, type QuotaCheck } from "@apelora/api-client";
+import { ApiRequestError, followJob, followOperation, newIdempotencyKey, type Job, type OperationDto, type Plan, type PlanAction, type QuotaCheck, type SectorChoices } from "@apelora/api-client";
 import { lookupClass } from "@apelora/module-catalog";
 import { budgetIssues, compileNetwork, effectiveValue, type ApplicationAssembly, deploymentModules, publishedPorts, serviceEnvName, usedCustomClasses, validateProperty, withSetup, type NetworkPlan, type PublishedPort } from "@apelora/assembly-model";
 
@@ -44,6 +44,9 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
   const [token, setToken] = useState("");
   const [appName, setAppName] = useState("");
   const [project, setProject] = useState("");
+  // Where the deployment goes (ADR 0018): offered only when there is more than the home sector.
+  const [sectors, setSectors] = useState<SectorChoices | null>(null);
+  const [sector, setSector] = useState("");
   const [removeMissing, setRemoveMissing] = useState(false);
   // A rebuilt singleton or stateful module is down meanwhile: asked for every new preview.
   const [confirmDisruption, setConfirmDisruption] = useState(false);
@@ -74,6 +77,10 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
       await client.get("whoami");
       // The server decides who may deploy this application; people and services have no platform-wide "deploy".
       setProject(target.project);
+      // Older servers, or a refusal here, leave the choice out: the server then keeps the application where it is.
+      const choices = await client.request("application_sectors", { params: { name: target.application }, query: { project: target.project } }).catch(() => null);
+      setSectors(choices);
+      setSector(choices?.current ?? "");
       setStep({ kind: "configure" });
     } catch (e) {
       if (e instanceof ApiRequestError && e.unauthenticated) setStep({ kind: "sign-in", message: e.message });
@@ -120,7 +127,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
     setBusy(true);
     setError(null);
     try {
-      const plan = await client.request("plan_application", { params: { name: appName }, body: { project, modules: desired(), connections: connections(), published: published() } });
+      const plan = await client.request("plan_application", { params: { name: appName }, body: { project, ...chosen, modules: desired(), connections: connections(), published: published() } });
       setConfirmDisruption(false);
       setStep({ kind: "review", plan });
     } catch (e) {
@@ -139,7 +146,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
       const document = { ...base, ...(used.length ? { catalog: { classes: used } } : {}) };
       const res = await client.request("deploy_application", {
         params: { name: appName },
-        body: { project, document, modules: desired(), connections: connections(), published: published(), removeMissing, confirmDisruption, version: target.version },
+        body: { project, ...chosen, document, modules: desired(), connections: connections(), published: published(), removeMissing, confirmDisruption, version: target.version },
         idempotencyKey: newIdempotencyKey(),
       });
       const jobs = res.jobs.map((j) => ({ instance: j.instance, action: j.action }));
@@ -173,6 +180,8 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
   const rebuilt = (plan: Plan) => plan.items.filter((i) => i.action === "rebuild").map((i) => i.module);
   const conflicts = (plan: Plan) => plan.items.some((i) => i.action === "conflict");
   const overQuota = (plan: Plan) => plan.quota?.allowed === false;
+  const sectorShown = !!sectors && (sectors.items.length > 1 || sectors.items.some((i) => i.name === sector && !i.home));
+  const chosen = sectorShown ? { sector } : {};
   const nameError = appName && !NAME.test(appName) ? "Lowercase letters, digits and hyphens, starting with a letter (at most 40)." : null;
 
   return (
@@ -228,6 +237,15 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
                   <option value={target.project}>{target.project}</option>
                 </select>
               </label>
+              {sectorShown && sectors && (
+                <label className="flex flex-col gap-1">
+                  <span>Sector</span>
+                  <select className="select select-sm w-48" value={sector} disabled={sectors.fixed} onChange={(e) => setSector(e.target.value)} aria-describedby="deploy-sector-hint" data-testid="deploy-sector">
+                    {sectors.items.map((i) => <option key={i.name} value={i.name}>{i.name}{i.site === i.name ? "" : ` · ${i.site}`}{i.home ? " (home)" : ""}</option>)}
+                  </select>
+                  <span id="deploy-sector-hint" className="text-xs text-base-content/60">{sectors.fixed ? "Stays where it was first deployed." : "The Incus cluster it runs in. Fixed after the first deployment."}</span>
+                </label>
+              )}
             </div>
             {setupFields.length > 0 && (
               <fieldset className="flex flex-col gap-2" data-testid="deploy-setup">
@@ -272,7 +290,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
 
         {step.kind === "review" && (
           <div className="flex flex-col gap-3 text-sm">
-            <p className="text-base-content/70">What deploying <strong className="font-mono">{appName}</strong> to <strong>{project}</strong> changes. Nothing has changed yet.</p>
+            <p className="text-base-content/70">What deploying <strong className="font-mono">{appName}</strong> to <strong>{project}</strong>{sectorShown && <> in sector <strong data-testid="deploy-review-sector">{sector}</strong></>} changes. Nothing has changed yet.</p>
             <PlanTable plan={step.plan} removeMissing={removeMissing} />
             <NetworkRules plan={compileNetwork(current(), appName, lookupClass)} enforced={!step.plan.warnings.some((w) => w.includes("not enforced"))} published={published()} />
             {step.plan.warnings.map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{w}</p>)}

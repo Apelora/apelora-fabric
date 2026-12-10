@@ -99,6 +99,9 @@ test.describe("deploying from the Studio", () => {
     await expect(dialog.getByTestId("deploy-job").first()).toContainText("succeeded");
     expect(deployed!.key).toBeTruthy();
     expect(deployed!.body).toMatchObject({ project: "apelora", removeMissing: false, document: { apiVersion: "fabric.apelora/v1alpha1", metadata: { name: "commerce-stack" } } });
+    // With only the home sector (here: no answer about sectors) nothing about sectors is shown or sent.
+    expect(deployed!.body.sector).toBeUndefined();
+    await expect(dialog.getByTestId("deploy-sector")).toHaveCount(0);
     await dialog.getByTestId("deploy-done").click();
     // The application's canvas overlays what runs, without changing the design.
     await page.locator("[data-testid=app-card][data-app=commerce-stack]").getByTestId("app-open").click();
@@ -195,6 +198,61 @@ test.describe("deploying from the Studio", () => {
     await expect(page.getByTestId("plan-row").first()).toContainText("not created by Apelora");
     await expect(page.getByTestId("deploy-apply")).toBeDisabled();
     expect(deployCalls).toBe(0);
+  });
+
+  test("a sector that admits the project can be chosen, and the plan and the deployment name it", { tag: "@smoke" }, async ({ page }) => {
+    let planBody: Record<string, unknown> | null = null;
+    let deployBody: Record<string, unknown> | null = null;
+    let asked: string | null = null;
+    await stub(page, {
+      "GET /api/v1/health": () => ({ json: health }),
+      "GET /api/v1/whoami": () => ({ json: operator }),
+      "GET /api/v1/applications/commerce-stack/sectors": (req) => {
+        asked = new URL(req.url()).searchParams.get("project");
+        return { json: { current: "default", fixed: false, items: [{ name: "default", site: "default", home: true }, { name: "rack-b1", site: "site-b", home: false }] } };
+      },
+      "POST /api/v1/applications/commerce-stack/plan": (req) => {
+        planBody = req.postDataJSON() as Record<string, unknown>;
+        return { json: { items: [item("nginx-01", "create"), item("nginx-02", "create")], warnings: [] } };
+      },
+      "POST /api/v1/applications/commerce-stack/deployments": (req) => {
+        deployBody = req.postDataJSON() as Record<string, unknown>;
+        return { status: 202, json: { application: "commerce-stack", revision: 1, plan: { items: [], warnings: [] }, sector: "rack-b1", jobs: [] } };
+      },
+      "GET /api/v1/applications/commerce-stack/status": () => ({ json: { source: { provider: "incus", observedAt: now }, items: [], services: [] } }),
+    });
+    await open(page);
+    await openDeploy(page);
+    const dialog = page.getByTestId("deploy-dialog");
+    const sector = dialog.getByTestId("deploy-sector");
+    await expect(sector).toHaveValue("default");
+    await expect(sector).toBeEnabled();
+    expect(asked).toBe("apelora");
+    await sector.selectOption("rack-b1");
+    await dialog.getByTestId("deploy-preview").click();
+    expect(planBody).toMatchObject({ project: "apelora", sector: "rack-b1" });
+    await expect(dialog.getByTestId("deploy-review-sector")).toHaveText("rack-b1");
+    await dialog.getByTestId("deploy-apply").click();
+    await expect(dialog.getByTestId("deploy-progress")).toBeVisible();
+    expect(deployBody).toMatchObject({ project: "apelora", sector: "rack-b1" });
+  });
+
+  test("an application deployed in a sector stays there: the choice is shown but fixed", async ({ page }) => {
+    let planBody: Record<string, unknown> | null = null;
+    await stub(page, {
+      "GET /api/v1/health": () => ({ json: health }),
+      "GET /api/v1/whoami": () => ({ json: operator }),
+      "GET /api/v1/applications/commerce-stack/sectors": () => ({ json: { current: "rack-b1", fixed: true, items: [{ name: "rack-b1", site: "site-b", home: false }] } }),
+      "POST /api/v1/applications/commerce-stack/plan": (req) => { planBody = req.postDataJSON() as Record<string, unknown>; return { json: { items: [item("nginx-01", "keep", "already deployed (Running)")], warnings: [] } }; },
+    });
+    await open(page);
+    await openDeploy(page);
+    const sector = page.getByTestId("deploy-sector");
+    await expect(sector).toHaveValue("rack-b1");
+    await expect(sector).toBeDisabled();
+    await expect(page.getByTestId("deploy-dialog")).toContainText("Stays where it was first deployed.");
+    await page.getByTestId("deploy-preview").click();
+    expect(planBody).toMatchObject({ sector: "rack-b1" });
   });
 
   test("a changed CPU or memory size is shown as a resize in place and counts as a change", async ({ page }) => {

@@ -48,7 +48,7 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
   );
   return (
     <FormDialog open={open} title="Register a sector" onClose={onClose} testId="sector-dialog">
-      <p className="text-sm text-base-content/80">Another Incus cluster, in this site or another. Apelora reads its state; applications still deploy to the home sector only.</p>
+      <p className="text-sm text-base-content/80">Another Incus cluster, in this site or another. Applications deploy into it once it admits their project.</p>
       {field("name", "Sector", "Lowercase letters, digits and '-', e.g. rack-b1")}
       {field("site", "Site", "The data centre it is in, e.g. site-b")}
       {field("url", "Incus address", "https://host:port of its Incus API", true)}
@@ -66,7 +66,72 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
   );
 }
 
-function Row({ s, canManage, onForget }: { s: SectorInfo; canManage: boolean; onForget: (s: SectorInfo) => void }) {
+const PROJECT = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Sets the Incus projects (environments) a sector admits. Its administrator prepares each project there. */
+function AdmitProjects({ sector, onClose, onSaved, onAuth }: { sector: SectorInfo | null; onClose: () => void; onSaved: () => void; onAuth: (m: string) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  if (sector && shown !== sector.name) {
+    setShown(sector.name);
+    setText(sector.projects.map((p) => p.name).join(", "));
+    setError(null);
+  }
+  const names = text.split(/[\s,]+/).filter(Boolean);
+  const bad = names.find((n) => !PROJECT.test(n));
+  const close = () => { setShown(null); onClose(); };
+  const save = async () => {
+    if (!sector) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.request("change_sector", { params: { name: sector.name }, body: { projects: names } });
+      onSaved();
+      close();
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.unauthenticated) onAuth(e.message);
+      setError(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <FormDialog open={!!sector} title={`Projects ${sector?.name ?? ""} admits`} onClose={close} testId="sector-projects-dialog">
+      <p className="text-sm text-base-content/80">Applications in these Incus projects can be deployed into {sector?.name}. Its administrator creates each project there as a restricted project and gives this control plane's identity access to it.</p>
+      <label className="flex flex-col gap-1 text-sm">
+        <span>Projects</span>
+        <input className="input input-sm w-full font-mono" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" spellCheck={false} aria-invalid={!!bad} aria-describedby="sector-projects-hint" data-testid="sector-projects-input" />
+        <span id="sector-projects-hint" className={`text-xs ${bad ? "text-error" : "text-base-content/60"}`}>{bad ? `${bad} is not a project name.` : "Separated by commas. Leave empty to admit none."}</span>
+      </label>
+      {error && <ErrorPanel message={error} testId="sector-projects-error" />}
+      <div className="modal-action mt-0">
+        <button type="button" className="btn btn-sm btn-outline" onClick={close}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy || !!bad} onClick={() => void save()} data-testid="sector-projects-save">{busy ? "Saving…" : "Save"}</button>
+      </div>
+    </FormDialog>
+  );
+}
+
+function Projects({ s }: { s: SectorInfo }) {
+  if (s.home) return <span className="text-xs text-base-content/60">All of this control plane's</span>;
+  if (!s.projects.length) return <span className="text-xs text-base-content/60">None admitted</span>;
+  return (
+    <ul className="flex flex-col gap-1" data-testid="sector-projects">
+      {s.projects.map((p) => (
+        <li key={p.name} className="text-sm" data-testid="sector-project" data-ready={p.ready}>
+          <span className={`status mr-2 ${p.ready ? "status-success" : "status-warning"}`} aria-hidden="true" />
+          <span className="font-mono">{p.name}</span>
+          <span className="sr-only">{p.ready ? " ready" : " not ready"}</span>
+          {!p.ready && p.detail && <span className="mt-0.5 block text-xs text-base-content/70">{sentence(p.detail)}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Row({ s, canManage, onForget, onProjects }: { s: SectorInfo; canManage: boolean; onForget: (s: SectorInfo) => void; onProjects: (s: SectorInfo) => void }) {
   const st = STATE[s.state];
   return (
     <tr data-testid="sector-row" data-state={s.state}>
@@ -88,9 +153,13 @@ function Row({ s, canManage, onForget }: { s: SectorInfo; canManage: boolean; on
         {s.warning && <span className="mt-1 block text-xs text-warning">{sentence(s.warning)}</span>}
       </td>
       <td className="tabular-nums">{s.incusVersion ?? "—"}</td>
-      <td className="text-right">
+      <td><Projects s={s} /></td>
+      <td className="text-right whitespace-nowrap">
         {canManage && !s.home && (
-          <button type="button" className="btn btn-xs btn-ghost text-error" onClick={() => onForget(s)} aria-label={`Forget ${s.name}`} data-testid="sector-forget">Forget…</button>
+          <>
+            <button type="button" className="btn btn-xs btn-ghost" onClick={() => onProjects(s)} aria-label={`Projects ${s.name} admits`} data-testid="sector-edit-projects">Projects…</button>
+            <button type="button" className="btn btn-xs btn-ghost text-error" onClick={() => onForget(s)} aria-label={`Forget ${s.name}`} data-testid="sector-forget">Forget…</button>
+          </>
         )}
       </td>
     </tr>
@@ -98,15 +167,17 @@ function Row({ s, canManage, onForget }: { s: SectorInfo; canManage: boolean; on
 }
 
 /**
- * Servers → Sectors (ADR 0008): the Incus cluster this control plane runs against and the others
- * it has been told about, each with whether it answers now. Platform administrators register and
- * forget sectors; nothing is changed in any cluster.
+ * Servers → Sectors (ADR 0008, ADR 0018): the Incus cluster this control plane runs against and the
+ * others it has been told about, each with whether it answers now and the projects it admits.
+ * Platform administrators register and forget sectors and set the projects; nothing is changed in
+ * any cluster.
  */
 export function SectorsTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: string) => void }) {
   const [list, reload] = useLoad<SectorList>(() => client.get("sectors"), onAuth);
   const canManage = holdsPlatform(me, "cluster.manage");
   const [adding, setAdding] = useState(false);
   const [forget, setForget] = useState<SectorInfo | null>(null);
+  const [admitting, setAdmitting] = useState<SectorInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmForget = async () => {
@@ -133,10 +204,11 @@ export function SectorsTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
           </SectionHeader>
           <Notice tone="info" testId="sectors-note">{l.note}</Notice>
           <TableFrame>
-            <thead><tr><th>Sector</th><th>Site</th><th>Incus</th><th>State</th><th>Members</th><th>Release</th><th><span className="sr-only">Actions</span></th></tr></thead>
-            <tbody>{l.items.map((s) => <Row key={`${s.home}-${s.name}`} s={s} canManage={canManage} onForget={setForget} />)}</tbody>
+            <thead><tr><th>Sector</th><th>Site</th><th>Incus</th><th>State</th><th>Members</th><th>Release</th><th>Projects</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <tbody>{l.items.map((s) => <Row key={`${s.home}-${s.name}`} s={s} canManage={canManage} onForget={setForget} onProjects={setAdmitting} />)}</tbody>
           </TableFrame>
           {error && <ErrorPanel message={error} testId="sectors-error" />}
+          <AdmitProjects sector={admitting} onClose={() => setAdmitting(null)} onSaved={reload} onAuth={onAuth} />
           <AddSector open={adding} onClose={() => setAdding(false)} onAdded={reload} onAuth={onAuth} />
           <ConfirmDialog
             open={!!forget}
