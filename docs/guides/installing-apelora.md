@@ -481,9 +481,122 @@ The full procedure: [add a server to the cluster](../runbooks/member-join.md).
 
 ## Upgrading Apelora
 
-You upgrade by hand from the release archives, with the steps below. This is the route that works with a published release. `scripts/ops/upgrade.sh` takes only a signed bundle, and releases do not publish one yet (see the end of this section).
+There are two ways to upgrade. Both replace the two programs and the two screens, and both start with a database backup: the control plane upgrades the database when it starts, and that cannot be undone. Every release's notes say what changed and whether a setting changed.
 
-Every release's notes say what changed and whether a setting changed. Apelora's database is upgraded by the control plane when it starts, and that cannot be undone: the backup you take first is the way back.
+- **With the upgrade bundle.** Releases after `v0.1.0-alpha.12` carry one bundle per architecture, `apelora-bundle-<tag>-<arch>.tar.gz`, with the programs and the screens in one archive. A maintainer signs it after the release is published, and the signature is attached next to it as `apelora-bundle-<tag>-<arch>.sig`. `scripts/ops/upgrade.sh` checks that signature against the release keys you trust before it unpacks anything, installs the files, and keeps the previous ones so you can put them back. The same route works without internet access: [update without internet access](../runbooks/offline-update.md).
+- **By hand from the release archives.** This works for every release, including one whose bundle is not signed yet and releases up to `v0.1.0-alpha.12`, which have no bundle.
+
+### Trust the release keys
+
+Do this once. The bundle route needs it.
+
+**No release key is published yet.** The lines below are placeholders, and `verify.sh` refuses them. Until the keys are published in `SECURITY.md`, upgrade by hand.
+
+1. **Copy the release keys** into `/etc/apelora/allowed_signers`. These are the keys that may sign Apelora's bundles, in OpenSSH's `allowed_signers` format:
+
+   <!-- apelora-release-signers:start -->
+   ```text
+   apelora-release-1 namespaces="apelora-release" sk-ssh-ed25519@openssh.com PLACEHOLDER-NOT-A-KEY-primary-release-key-not-published-yet
+   apelora-release-2 namespaces="apelora-release" sk-ssh-ed25519@openssh.com PLACEHOLDER-NOT-A-KEY-backup-release-key-not-published-yet
+   ```
+   <!-- apelora-release-signers:end -->
+
+   The first line is the key the maintainers use. The second is its backup.
+2. **Compare them with `SECURITY.md` in the repository.** This page and that file are published separately, so one changed copy cannot change both:
+
+   ```sh
+   curl -fsS https://raw.githubusercontent.com/Apelora/apelora-fabric/main/SECURITY.md | sed -n '/apelora-release-signers:start/,/apelora-release-signers:end/p'
+   cat /etc/apelora/allowed_signers
+   ```
+
+   Good: the same two key lines. Stop if they differ.
+3. **Install the upgrade scripts.** They are in the install files archive (step 3.6) of releases after `v0.1.0-alpha.12`. Take them from the release you run now. If that is `v0.1.0-alpha.12` or earlier, take them from the new release's install files, after the checks of steps 3.3 and 3.4.
+
+   ```sh
+   SRC=/root/apelora-$TAG/apelora-install-files-$TAG
+   install -D -m 0755 "$SRC/scripts/ops/upgrade.sh" /usr/local/lib/apelora/scripts/ops/upgrade.sh
+   install -D -m 0755 "$SRC/scripts/release/verify.sh" /usr/local/lib/apelora/scripts/release/verify.sh
+   ```
+
+   `upgrade.sh` runs `verify.sh` from the same tree, so keep the two paths as they are.
+
+### With the upgrade bundle
+
+1. **Set the values,** with the new release's tag:
+
+   ```sh
+   TAG=v0.1.0-alpha.13
+   ARCH=$(uname -m)
+   SCRIPTS=/usr/local/lib/apelora/scripts
+   BUNDLE=/srv/apelora-releases/apelora-bundle-$TAG-$ARCH.tar.gz
+   PREFIX=/usr/local/share/apelora
+   APELORA_SIGNERS=/etc/apelora/allowed_signers
+   mkdir -p /srv/apelora-releases "$PREFIX"
+   ```
+
+   `PREFIX` is where `upgrade.sh` keeps the installed files and the previous ones. It is not where the services run from.
+2. **Back up the database** ([back up and restore](../runbooks/apelora-database-backup.md)), and set `BACKUP` to the dump's full path, for example `BACKUP=/srv/apelora-backups/apelora-before-$TAG.dump`.
+3. **Download the bundle, its signature and the checksum file:**
+
+   ```sh
+   cd /srv/apelora-releases
+   BASE=https://github.com/Apelora/apelora-fabric/releases/download/$TAG
+   for f in apelora-bundle-$TAG-$ARCH.tar.gz apelora-bundle-$TAG-$ARCH.sig SHA256SUMS-services-$ARCH; do curl -fLO "$BASE/$f"; done
+   ```
+
+   If `curl` reports `404` for the `.sig`, the maintainers have not signed this release yet. Wait for the signature, or upgrade by hand.
+4. **Check the checksum and where it was built:**
+
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS-services-$ARCH
+   gh attestation verify apelora-bundle-$TAG-$ARCH.tar.gz --repo Apelora/apelora-fabric
+   ```
+
+   Good: `apelora-bundle-…: OK` and `Verification succeeded!`. The `gh` check is the same as in step 3.4.
+5. **Check the signature:**
+
+   ```sh
+   "$SCRIPTS/release/verify.sh" "$BUNDLE" "$APELORA_SIGNERS"
+   ```
+
+   Good: `VERIFIED: <n> files match SHA256SUMS, signed by apelora-release-1 (apelora-release)`. Stop if it says `NOT VERIFIED`: the message names what failed.
+6. **See the plan.** This dry run changes nothing:
+
+   ```sh
+   BUNDLE=$BUNDLE PREFIX=$PREFIX BACKUP=$BACKUP "$SCRIPTS/ops/upgrade.sh"
+   ```
+
+   Good: the steps in order and `version in this bundle: v0.1.0-alpha.13`.
+7. **Stop the worker, then the control plane:**
+
+   ```sh
+   systemctl stop apelora-deployment-worker
+   systemctl stop apelora-control-plane
+   ```
+
+   Running instances are not affected.
+8. **Install the bundle under `PREFIX`:**
+
+   ```sh
+   APPLY=1 APELORA_SIGNERS=$APELORA_SIGNERS BUNDLE=$BUNDLE PREFIX=$PREFIX BACKUP=$BACKUP "$SCRIPTS/ops/upgrade.sh"
+   ```
+
+   It checks the bundle again, on its own copy, and copies nothing if that check fails. Good: `upgrade: installed v0.1.0-alpha.13 under /usr/local/share/apelora …`.
+9. **Put the programs and the screens in place:**
+
+   ```sh
+   install -m 0755 "$PREFIX/bin/apelora-control-plane" "$PREFIX/bin/apelora-deployment-worker" "$PREFIX/bin/apelora-dns" /usr/local/bin/
+   find /srv/apelora/studio /srv/apelora/console -mindepth 1 -delete
+   cp -R "$PREFIX/web/studio/." /srv/apelora/studio/
+   cp -R "$PREFIX/web/console/." /srv/apelora/console/
+   ```
+
+10. **Compare the units and web server files** with the new release's install files, as in step 5 of the route by hand.
+11. **Start the control plane, then the worker, and check the version,** as in steps 6 and 7 of the route by hand.
+
+**To go back:** stop the worker, then the control plane. Restore the database from step 2's backup. Run `APPLY=1 ROLLBACK=1 PREFIX=$PREFIX "$SCRIPTS/ops/upgrade.sh"`, which puts the previous files back under `PREFIX`, and repeat step 9. Then start the control plane and the worker. Restore the database first: an older control plane refuses a database that a newer one has upgraded.
+
+### By hand from the release archives
 
 1. **Back up the database** ([back up and restore](../runbooks/apelora-database-backup.md)), and keep the previous release's archives.
 2. **Download and check** the new release: steps 3.1 to 3.4 with the new `TAG`.
@@ -524,8 +637,6 @@ Every release's notes say what changed and whether a setting changed. Apelora's 
    Good: the same line twice, for example `0.1.0-alpha.13`. The Console shows the same version under **Administration → System**, on the **Apelora control plane** row. A release up to `v0.1.0-alpha.12` always reports `0.0.0`; for those, the `TAG` you installed is the record of the version.
 
 To go back: stop both, put back the previous programs and screens, restore the database from step 1's backup, and start them.
-
-**Signed bundles.** Without internet access, a signed bundle carries the same files, checked against keys you trust; `scripts/ops/upgrade.sh` stages it and can put the previous files back: [update without internet access](../runbooks/offline-update.md). Published releases do not include such a bundle yet, and `upgrade.sh` cannot take the release archives. A bundle is built with `scripts/release/bundle.sh` by whoever holds a signing key.
 
 ## Backups
 

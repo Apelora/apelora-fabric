@@ -4,14 +4,18 @@
 # copies back. Dry-run unless APPLY=1. It only writes under PREFIX. It never stops or
 # starts systemd: the plan prints those commands for the operator (docs/runbooks/offline-update.md).
 #
-#   BUNDLE=/path/to/apelora-<version> PREFIX=/usr/local/share/apelora \
+#   BUNDLE=/srv/apelora-releases/apelora-bundle-<tag>-<arch>.tar.gz PREFIX=/usr/local/share/apelora \
 #     BACKUP=/srv/apelora-backups/apelora-db-<ts>.dump scripts/ops/upgrade.sh
-#   APPLY=1 … scripts/ops/upgrade.sh
+#   APPLY=1 APELORA_SIGNERS=/etc/apelora/allowed_signers … scripts/ops/upgrade.sh
 #   APPLY=1 ROLLBACK=1 PREFIX=/usr/local/share/apelora scripts/ops/upgrade.sh
 #
-# BUNDLE is an unpacked release directory. APPLY runs scripts/release/verify.sh against
-# APELORA_SIGNERS and copies nothing when that check fails. PREFIX is where this installation
-# keeps bin/ and web/ (not the systemd unit paths; copy onwards from here).
+# BUNDLE is a release's bundle archive (apelora-bundle-<tag>-<arch>.tar.gz) with its detached
+# signature next to it (apelora-bundle-<tag>-<arch>.sig, or SIG=<path>), or an unpacked bundle
+# directory signed inside (SHA256SUMS.sig) or by SIG. APPLY copies the archive and the signature
+# into a private temporary directory, checks them there with scripts/release/verify.sh against
+# APELORA_SIGNERS before anything is unpacked, unpacks, checks the unpacked files again, and
+# copies nothing when a check fails. An unsigned bundle is refused. PREFIX is where this
+# installation keeps bin/ and web/ (not the systemd unit paths; copy onwards from here).
 # BACKUP is the database dump taken before APPLY. Migrations cannot be undone, so the dump
 # is the database half of the rollback; this script does not restore PostgreSQL.
 # Exit status: 0 plan or apply done; 1 refused; 2 usage.
@@ -28,6 +32,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 APPLY=${APPLY:-0}
 ROLLBACK=${ROLLBACK:-0}
 BUNDLE=${BUNDLE:-}
+SIG=${SIG:-}
 PREFIX=${PREFIX:-}
 BACKUP=${BACKUP:-}
 [[ $APPLY == 0 || $APPLY == 1 ]] || usage
@@ -40,25 +45,61 @@ abs_dir() {
   (cd "$p" && pwd -P)
 }
 
-need_bundle() {
-  [[ -n $BUNDLE ]] || die "set BUNDLE to the unpacked release directory"
-  BUNDLE=$(abs_dir "$BUNDLE" BUNDLE)
-  case $BUNDLE/ in "$ROOT"/*) die "BUNDLE is inside the repository; unpack the release outside it" ;; esac
-  local f
+WORK=
+cleanup() { if [[ -n $WORK ]]; then rm -rf "$WORK"; fi; }
+trap cleanup EXIT
+
+# The files upgrade.sh copies; checked in an unpacked bundle before anything is copied.
+check_tree() {
+  local dir=$1 f
   for f in bin/apelora-control-plane bin/apelora-deployment-worker web/studio web/console BUILD-INFO; do
-    [[ -e $BUNDLE/$f ]] || die "bundle is missing $f"
+    [[ -e $dir/$f ]] || die "bundle is missing $f"
   done
-  [[ -f $BUNDLE/bin/apelora-control-plane && -f $BUNDLE/bin/apelora-deployment-worker ]] || die "bundle binaries are not files"
-  version=$(sed -n 's/^version: //p' "$BUNDLE/BUILD-INFO" | head -1)
+  [[ -f $dir/bin/apelora-control-plane && -f $dir/bin/apelora-deployment-worker ]] || die "bundle binaries are not files"
+}
+
+unsigned() {
+  die "$BUNDLE is not signed: there is no $1. An unsigned bundle is never installed.
+  Download $(basename "$1") from the same release page and put it next to the bundle (or set SIG).
+  If the release has no .sig yet, its maintainers have not signed it: wait for it, or upgrade by hand
+  from the release archives (docs/guides/installing-apelora.md, Upgrading Apelora)."
+}
+
+need_bundle() {
+  [[ -n $BUNDLE ]] || die "set BUNDLE to the release's bundle archive or an unpacked bundle directory"
+  [[ $BUNDLE == /* ]] || die "BUNDLE must be an absolute path"
+  if [[ -f $BUNDLE ]]; then
+    ARCHIVE=1
+    BUNDLE=$(cd "$(dirname "$BUNDLE")" && pwd -P)/$(basename "$BUNDLE")
+    [[ $BUNDLE == *.tar.gz ]] || die "BUNDLE is a file but not a .tar.gz bundle archive"
+    case $BUNDLE in "$ROOT"/*) die "BUNDLE is inside the repository; keep the release outside it" ;; esac
+    if [[ -z $SIG ]]; then SIG=${BUNDLE%.tar.gz}.sig; fi
+    [[ -f $SIG ]] || unsigned "$SIG"
+    # The version, for the plan; read without unpacking. verify.sh checks the archive before
+    # anything is unpacked for the install.
+    local top
+    top=$(tar -tzf "$BUNDLE" | cut -d/ -f1 | sort -u) || die "$BUNDLE is not a readable .tar.gz"
+    [[ $(wc -l <<<"$top") -eq 1 && $top =~ ^apelora-[A-Za-z0-9._+-]+$ ]] || die "$BUNDLE must hold one apelora-<name>/ directory"
+    version=$(tar -xzOf "$BUNDLE" "$top/BUILD-INFO" 2>/dev/null | sed -n 's/^version: //p' | head -1) || true
+  else
+    ARCHIVE=0
+    BUNDLE=$(abs_dir "$BUNDLE" BUNDLE)
+    case $BUNDLE/ in "$ROOT"/*) die "BUNDLE is inside the repository; unpack the release outside it" ;; esac
+    if [[ -n $SIG ]]; then [[ -f $SIG ]] || die "SIG does not exist: $SIG"; fi
+    check_tree "$BUNDLE"
+    version=$(sed -n 's/^version: //p' "$BUNDLE/BUILD-INFO" | head -1)
+  fi
   [[ -n $version ]] || die "BUILD-INFO has no version line"
 }
 
 copy_tree() {
   local from=$1 to=$2
   mkdir -p "$to"
-  rm -rf "$to/bin" "$to/web"
+  rm -rf "${to:?}/bin" "${to:?}/web"
   mkdir -p "$to/bin" "$to/web"
   cp -p "$from/bin/apelora-control-plane" "$from/bin/apelora-deployment-worker" "$to/bin/"
+  # The name resolver the worker copies into applications; bundles before it was added lack it.
+  if [[ -f $from/bin/apelora-dns ]]; then cp -p "$from/bin/apelora-dns" "$to/bin/"; fi
   cp -R "$from/web/studio" "$from/web/console" "$to/web/"
 }
 
@@ -67,13 +108,14 @@ plan() {
 staged upgrade of Apelora (dry run; nothing is copied or stopped)
 1. Back up the database first. Migrations cannot be undone; the dump is the rollback.
    Keep the file you will pass as BACKUP.
-2. Check the bundle: scripts/release/verify.sh <archive> <allowed_signers>
+2. Check the bundle: scripts/release/verify.sh $BUNDLE <allowed_signers>${SIG:+ $SIG}
    version in this bundle: $version
 3. Stop the worker, then the control plane:
    systemctl stop apelora-deployment-worker
    systemctl stop apelora-control-plane
 4. APPLY=1 with this BUNDLE, PREFIX and BACKUP copies bin/ and web/ into PREFIX
-   and keeps the previous copies in PREFIX/previous.
+   and keeps the previous copies in PREFIX/previous. Then install the programs from
+   PREFIX/bin and the screens from PREFIX/web where the units and the web server use them.
 5. Start the control plane, then the worker:
    systemctl start apelora-control-plane
    systemctl start apelora-deployment-worker
@@ -113,7 +155,25 @@ case $PREFIX/ in "$ROOT"/*) die "PREFIX is inside the repository" ;; esac
 [[ -n $BACKUP && -s $BACKUP ]] || die "BACKUP must be a non-empty database dump taken before this upgrade"
 [[ $BACKUP == /* ]] || die "BACKUP must be an absolute path"
 [[ -n ${APELORA_SIGNERS:-} && -r $APELORA_SIGNERS ]] || die "set APELORA_SIGNERS to the allowed_signers file; an unchecked bundle is never installed"
-"$ROOT/scripts/release/verify.sh" "$BUNDLE" "$APELORA_SIGNERS"
+verify=("$BASH" "$ROOT/scripts/release/verify.sh")
+source_name=$(basename "$BUNDLE")
+if [[ $ARCHIVE == 1 ]]; then
+  # Check a private copy, so the files installed are the files checked.
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/apelora-upgrade.XXXXXX")
+  mkdir "$WORK/unpacked"
+  cp "$BUNDLE" "$WORK/bundle.tar.gz"
+  cp "$SIG" "$WORK/bundle.sig"
+  "${verify[@]}" "$WORK/bundle.tar.gz" "$APELORA_SIGNERS" "$WORK/bundle.sig" || die "the bundle was not verified; nothing was copied"
+  tar -xzf "$WORK/bundle.tar.gz" -C "$WORK/unpacked" --no-same-owner
+  BUNDLE=$(find "$WORK/unpacked" -mindepth 1 -maxdepth 1 -type d)
+  SIG=$WORK/bundle.sig
+  check_tree "$BUNDLE"
+fi
+if [[ -n $SIG ]]; then
+  "${verify[@]}" "$BUNDLE" "$APELORA_SIGNERS" "$SIG" || die "the bundle was not verified; nothing was copied"
+else
+  "${verify[@]}" "$BUNDLE" "$APELORA_SIGNERS" || die "the bundle was not verified; nothing was copied"
+fi
 
 if [[ -f $PREFIX/bin/apelora-control-plane ]]; then
   copy_tree "$PREFIX" "$PREFIX/previous"
@@ -122,6 +182,7 @@ copy_tree "$BUNDLE" "$PREFIX"
 {
   echo "version: $version"
   echo "applied: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "bundle: $source_name"
   echo "backup: $(basename "$BACKUP")"
 } >"$PREFIX/upgrade-record"
 echo "upgrade: installed $version under $PREFIX (previous copies in $PREFIX/previous when they existed)"

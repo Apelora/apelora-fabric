@@ -1,6 +1,6 @@
 # Releasing
 
-Apelora Fabric is released from `main` by pushing a version tag. The release workflow (`.github/workflows/release.yml`) builds every service and screen on its own, for x86-64 and ARM64, plus one archive of the files an installation needs, with SHA-256 checksums and a build-provenance attestation, and publishes them on GitHub.
+Apelora Fabric is released from `main` by pushing a version tag. The release workflow (`.github/workflows/release.yml`) builds every service and screen on its own, for x86-64 and ARM64, one archive of the files an installation needs, and one upgrade bundle per architecture, with SHA-256 checksums and a build-provenance attestation, and publishes them on GitHub. A maintainer then signs the bundles on their own machine ([Sign Apelora's release bundles](RELEASE-SIGNING.md)).
 
 ## What a release holds
 
@@ -9,12 +9,14 @@ Apelora Fabric is released from `main` by pushing a version tag. The release wor
 | `apelora-control-plane-<tag>-linux-<arch>.tar.gz` | The control plane, `LICENSE`, `README.md` |
 | `apelora-deployment-worker-<tag>-linux-<arch>.tar.gz` | The worker and `apelora-dns` (the name resolver it copies into applications), `LICENSE`, `README.md` |
 | `apelora-desktop-tunnel-<tag>-linux-<arch>.tar.gz` | The remote desktop tunnel, `LICENSE`, `README.md` |
-| `SHA256SUMS-services-<arch>` | Checksums of the three archives above, one file per architecture (`x86_64`, `aarch64`) |
+| `apelora-bundle-<tag>-<arch>.tar.gz` | The upgrade bundle that `scripts/ops/upgrade.sh` installs ([ADR 0010](../adr/0010-disconnected-installations.md)): in one `apelora-bundle-<tag>-<arch>/` directory, `bin/` (the control plane, the worker, `apelora-dns`), `web/studio` and `web/console` (the same files as the screens' archives), the database migrations, the documentation, licence notices, a software inventory, `BUILD-INFO` and `SHA256SUMS`. Built by `scripts/release/bundle.sh --unsigned --prebuilt` in each architecture's services job. Published **unsigned** |
+| `apelora-bundle-<tag>-<arch>.sig` | The signature of that bundle's `SHA256SUMS`, made by a maintainer with `scripts/release/sign.sh` after the release is published. Not there until a maintainer has signed |
+| `SHA256SUMS-services-<arch>` | Checksums of the three service archives and the bundle, one file per architecture (`x86_64`, `aarch64`) |
 | `apelora-studio-<tag>.tar.gz`, `apelora-fabric-console-<tag>.tar.gz` | Each screen's built files, unpacked into its web root |
-| `apelora-install-files-<tag>.tar.gz` | At their repository paths: the systemd units and timers (`infra/systemd/`), the NGINX files (`infra/serve/`), the database backup scripts (`scripts/ops/db-*`, `wal-*`), the install guide and `LICENSE` |
+| `apelora-install-files-<tag>.tar.gz` | At their repository paths: the systemd units and timers (`infra/systemd/`), the NGINX files (`infra/serve/`), the database backup scripts (`scripts/ops/db-*`, `wal-*`), the upgrade scripts (`scripts/ops/upgrade.sh`, `scripts/release/verify.sh`), the install guide and `LICENSE` |
 | `SHA256SUMS-apps` | Checksums of the three architecture-independent archives |
 
-Nothing else is attached. Every archive has a build-provenance attestation. `scripts/release/package.sh` packs them; to see what an archive holds without tagging, build and pack locally:
+Nothing else is attached. Every archive has a build-provenance attestation; the signatures do not. `scripts/release/package.sh` packs the service, screen and install-files archives; to see what an archive holds without tagging, build and pack locally:
 
 ```sh
 APELORA_VERSION=0.1.0-alpha.99 npm run build
@@ -22,7 +24,7 @@ APELORA_RELEASE_OUT=/tmp/apelora-pack bash scripts/release/package.sh apps v0.1.
 tar -tzf /tmp/apelora-pack/apelora-install-files-v0.1.0-alpha.99.tar.gz
 ```
 
-`services` works the same way after `cargo build --release` (`package.sh services <tag> <arch>`). CI packs the screens and the install files on every change to the apps or to `scripts/release/`.
+`services` works the same way after `cargo build --release` (`package.sh services <tag> <arch>`). CI packs the screens and the install files on every change to the apps or to `scripts/release/`. A bundle like the workflow's, after both builds: `APELORA_RELEASE_VERSION=v0.1.0-alpha.99 APELORA_RELEASE_NAME=apelora-bundle-v0.1.0-alpha.99-$(uname -m) bash scripts/release/bundle.sh --unsigned --prebuilt`.
 
 **The version the programs report.** The workflow builds with `APELORA_VERSION` set to the tag without its `v`, and `APELORA_BUILD_COMMIT` set to the commit. The programs report that version in `GET /api/v1/health`, `GET /api/v1/system`, the support bundle, the `apelora_build_info` metric and `--version`; the Console's licence page shows it too (`apelora_domain::VERSION`, `scripts/licenses/notices.mjs`). The build step fails if `--version` disagrees with the tag. A build without `APELORA_VERSION` reports the workspace version with `-dev` (`0.0.0-dev`). Releases up to `v0.1.0-alpha.12` report `0.0.0`.
 
@@ -64,11 +66,14 @@ tar -tzf /tmp/apelora-pack/apelora-install-files-v0.1.0-alpha.99.tar.gz
    tar -xzf apelora-control-plane-$TAG-linux-x86_64.tar.gz && file apelora-control-plane-$TAG-linux-x86_64/apelora-control-plane
    ```
 
-   The install files list the two service units, the three NGINX files and the install guide. On an x86-64 Linux machine, `apelora-control-plane --version` from that archive prints `apelora-control-plane` and the tag without its `v`.
+   The install files list the two service units, the three NGINX files, the upgrade scripts (`scripts/ops/upgrade.sh`, `scripts/release/verify.sh`) and the install guide. On an x86-64 Linux machine, `apelora-control-plane --version` from that archive prints `apelora-control-plane` and the tag without its `v`.
 
    `gh attestation` needs GitHub CLI 2.49 or later; older versions print their command list instead. With an older one, at least confirm each archive has its attestation on record: `gh api "repos/Apelora/apelora-fabric/attestations/sha256:$(shasum -a 256 <archive> | cut -d' ' -f1)" -q '.attestations | length'` (1 or more). That does not check the signature; use a current `gh` for that.
 
-6. **A final version** (`v0.1.0`) stops as a draft: read the notes, open the assets, then `gh release edit "$TAG" --draft=false --repo Apelora/apelora-fabric`.
+   The bundles are listed too: `apelora-bundle-$TAG-x86_64.tar.gz` and `apelora-bundle-$TAG-aarch64.tar.gz`, each with a line in its `SHA256SUMS-services-<arch>`, and no `.sig` yet.
+
+6. **Sign the bundles.** On your own machine, with the release signing key on its hardware security key, follow [Sign a release](RELEASE-SIGNING.md#3-sign-a-release): `bash scripts/release/sign.sh "$TAG"` (a dry run that checks and signs), then `bash scripts/release/sign.sh "$TAG" --apply`, which uploads `apelora-bundle-$TAG-<arch>.sig`. A pre-release is public as soon as the workflow ends, and its bundles stay unsigned, so refused by `upgrade.sh`, until you do this; do it the same day. For a final version, sign while it is still a draft.
+7. **A final version** (`v0.1.0`) stops as a draft: read the notes, open the assets, check that both `.sig` files are there, then `gh release edit "$TAG" --draft=false --repo Apelora/apelora-fabric`.
 
 ## Release notes
 
@@ -76,19 +81,24 @@ The workflow writes them from the commit subjects since the previous version tag
 
 When a version changes something an existing installation relies on (a database migration that changes behaviour, a permission, a refused setting), add an **Upgrading from the previous version** section at the top once the release is published: what changes at first start and what an administrator must do. Then `gh release edit "$TAG" --notes-file notes.md --repo Apelora/apelora-fabric`.
 
-## Not yet decided: signed bundles in releases
+## Signed bundles: a maintainer signs offline
 
-`scripts/ops/upgrade.sh` installs only a signed bundle (`scripts/release/bundle.sh`, checked by `scripts/release/verify.sh`, [ADR 0010](../adr/0010-disconnected-installations.md)), and releases do not publish one. Until they do, installations upgrade by hand from the release archives ([Upgrading Apelora](../guides/installing-apelora.md#upgrading-apelora)), and the offline runbook says so.
+Decided by the owner on 2026-12-10 ([ADR 0010](../adr/0010-disconnected-installations.md), amendment): option B of the three that were weighed.
 
-**The key.** A bundle is signed with an OpenSSH private key (`ssh-keygen -Y sign`, namespace `apelora-release`), given to `bundle.sh` as `APELORA_RELEASE_SIGNING_KEY`. `bundle.sh` never creates a key and refuses one inside the repository. No project key exists yet: no public key is published for administrators' `allowed_signers` files, and none is stored anywhere in CI. Publishing signed bundles first needs the owner to decide who holds that key and where.
+- **CI builds, a person signs.** The release workflow builds each architecture's bundle unsigned, with its checksum and attestation, and holds no signing key. A maintainer checks each bundle's checksum and attestation on their own machine, signs its `SHA256SUMS` with `ssh-keygen -Y sign -n apelora-release`, checks the result with `verify.sh`, and uploads the signature as `apelora-bundle-<tag>-<arch>.sig`. `scripts/release/sign.sh` does all of it ([Sign Apelora's release bundles](RELEASE-SIGNING.md)).
+- **The key.** An `ed25519-sk` key on a hardware security key, made with `ssh-keygen -t ed25519-sk -O resident -O application=ssh:apelora-release`, with a backup key on a second security key. It is never in CI, on a server or in this repository. `sign.sh`, like `bundle.sh`, refuses a key inside the repository.
+- **The public keys** are published in `SECURITY.md` and in the install guide's [Trust the release keys](../guides/installing-apelora.md#trust-the-release-keys), as `allowed_signers` lines between `apelora-release-signers` markers. Until the owner makes the keys, both hold placeholders containing `PLACEHOLDER-NOT-A-KEY`: `verify.sh` refuses them, `sign.sh` will not sign while `SECURITY.md` holds them, and `scripts/release/test-sign.sh` (CI, every change) checks that the two copies agree and that each line is either a marked placeholder or a key that parses.
+- **Administrators** download the bundle and its `.sig` side by side. `verify.sh` and `upgrade.sh` check the signature against their `allowed_signers` file before anything is unpacked, and refuse a bundle without one with a message that says where to get it.
 
-| Option | How it works | For | Against |
-|---|---|---|---|
-| **A. The key is a CI secret** | A release job in a protected environment (required reviewer, tags only) builds `bundle.sh` per architecture and signs with the key from an environment secret | Every release gets its bundles with no manual step; pre-releases stay automatic | The release workflow then holds a secret, against its rule of "no secrets beyond the workflow's own token". Anyone who can change the workflow, or a compromised action in that job, can sign. A leak means rotating the key in every installation's `allowed_signers` |
-| **B. A maintainer signs offline** | CI builds each bundle unsigned, with its checksum and attestation. A maintainer checks the attestation, signs `SHA256SUMS` on a machine that is not online (or with a hardware-backed `sk-ssh-ed25519` key), and attaches the signature | The key is never on a runner or online. It fits final versions, which already stop as drafts for a maintainer | A manual step on every release, so a pre-release's bundle arrives late or not at all. `verify.sh` and `upgrade.sh` expect the signature inside the bundle, so they would have to accept a signature file next to it (or the maintainer repacks, and the attestation then covers the unsigned archive only) |
-| **C. No key: use the attestations** | Drop the OpenSSH signature for published bundles and check the build-provenance attestation the release already makes | Nothing to hold or rotate; one trust path for archives and bundles | Checking an attestation without internet access needs trust material fetched beforehand, and it trusts GitHub's signing service instead of a key the organisation holds. That changes ADR 0010's model and `verify.sh` |
+What was weighed:
 
-**Recommendation, for the owner to decide:** B for now, with a hardware-backed key held by the maintainers who already publish final versions, and its public key published in `SECURITY.md` and the install guide. It keeps the release workflow free of secrets. Revisit A if bundles are wanted for every pre-release.
+| Option | How it works | Why not chosen, or why chosen |
+|---|---|---|
+| A. The key is a CI secret | A protected release job signs with a key from an environment secret | Not chosen: the workflow would hold a secret, anyone who can change it or a compromised action in that job could sign, and a leak means every installation changes its `allowed_signers` |
+| **B. A maintainer signs offline** | CI builds unsigned; a maintainer checks the attestation and signs with a hardware-backed key | **Chosen:** the key is never on a runner or online, and final versions already stop for a maintainer. The cost is a manual step after each release, so a pre-release's bundles are unsigned until it is done |
+| C. No key: use the attestations | Check the build-provenance attestation instead of a signature | Not chosen: checking an attestation offline needs trust material fetched beforehand, and it trusts GitHub's signing service instead of a key the project holds |
+
+Revisit A if bundles must be signed the moment every pre-release is published.
 
 ## If a release goes wrong
 

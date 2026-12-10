@@ -94,6 +94,10 @@ jobs:
           APELORA_REQUIRE_INSTALL_CHECKS=1 bash scripts/ci/verify-install-examples.sh
       - name: Example collector compose and dashboard parse
         run: bash scripts/ci/verify-observe-examples.sh
+      # Runs on every change, documentation included: it also checks the release keys that
+      # SECURITY.md and the install guide publish.
+      - name: Release bundles are signed and checked, and the published release keys agree (scripts/release/test-sign.sh)
+        run: bash scripts/release/test-sign.sh
       - name: Rust licences, advisories, bans and sources (deny.toml)
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:

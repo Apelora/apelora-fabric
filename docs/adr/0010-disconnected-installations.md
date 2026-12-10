@@ -1,6 +1,6 @@
 # ADR 0010 — Installations without internet access (air-gapped and disconnected)
 
-Status: **accepted; image mirrors, their preflight and Console page, the signed release bundle, the offline-update runbook and the blocked-egress lab profile built; the lab run with egress blocked is still to do** · Date: 2026-10-21 · Checklist: [disconnected installations](../architecture/DISCONNECTED.md)
+Status: **accepted; image mirrors, their preflight and Console page, the signed release bundle, the offline-update runbook and the blocked-egress lab profile built; amended 2026-12-10: published bundles are built unsigned by CI and signed offline by a maintainer (below); the lab run with egress blocked is still to do** · Date: 2026-10-21 · Checklist: [disconnected installations](../architecture/DISCONNECTED.md)
 
 ## Context
 
@@ -59,7 +59,26 @@ Apelora must install, run, update and recover in all of these, with every featur
   - the blocked-egress lab profile: `scripts/test-cluster/egress.sh`. Its rules pass `nft --check` on the four members.
 - Work left:
   - run the real-Incus tests with egress blocked and a mirror in the lab (point 7);
-  - a published release made this way (no tag or release yet).
+  - a published release made this way (no tag or release yet), and its bundles signed with the project key (see the amendment below).
+
+## Amendment (2026-12-10): who signs published bundles
+
+Point 4 says each release is a signed bundle, but not who holds the key. Until now no published release carried a bundle, because that was not decided. The owner decided:
+
+1. **CI builds each bundle unsigned.** The release workflow builds `apelora-bundle-<tag>-<arch>.tar.gz` per architecture with `scripts/release/bundle.sh --unsigned --prebuilt`, from the same programs and screens as the release's other archives. Its checksum is in `SHA256SUMS-services-<arch>`, and it gets a build-provenance attestation like every archive. The workflow holds no signing key.
+2. **A maintainer signs offline.** On their own machine, `scripts/release/sign.sh <tag>` downloads each bundle, checks its checksum and its attestation (built by `release.yml` in this repository, at this tag, on a GitHub-hosted runner), signs the bundle's `SHA256SUMS` with `ssh-keygen -Y sign -n apelora-release`, checks the whole bundle with `verify.sh`, and with `--apply` uploads `apelora-bundle-<tag>-<arch>.sig` to the release. Nothing is signed unless both checks pass.
+3. **The key is hardware-backed.** An `ed25519-sk` key on a security key (`ssh-keygen -t ed25519-sk -O resident -O application=ssh:apelora-release`), with a backup key on a second one. It is never in CI, on a server or in the repository.
+4. **The public keys are published twice,** in `SECURITY.md` and in the install guide, as `allowed_signers` lines. A test (`scripts/release/test-sign.sh`) keeps the two copies the same. Until the keys exist, both hold a marked placeholder that `verify.sh` refuses.
+5. **The signature is detached.** `verify.sh` and `upgrade.sh` take the archive with its `.sig` next to it (or given as an argument), as well as a bundle signed inside by `bundle.sh`. From an archive, only `SHA256SUMS` is unpacked before its signature is checked; `upgrade.sh` checks its own copy, so the files it installs are the files checked. An unsigned bundle is refused, and the message says where to get the signature.
+
+Consequences:
+
+- The release workflow stays free of secrets. A compromised workflow or action can publish a bad bundle, but cannot sign it; `sign.sh` refuses a bundle whose attestation or checksum does not match.
+- Signing is a manual step after every release. A pre-release is public at once, and its bundles are refused by `upgrade.sh` until a maintainer signs them. A final version stops as a draft, so it is signed before it is published.
+- Administrators trust a key the project holds, not GitHub's signing service, and the check works offline.
+- Replacing or withdrawing a key changes every installation's `allowed_signers` file. The procedure is in [release signing](../development/RELEASE-SIGNING.md).
+
+Rejected for now: a signing key as a CI secret in a protected environment (every pre-release signed at once, but a secret in the workflow), and using the attestations instead of a key (no key to hold, but an offline check needs trust material fetched beforehand, and it trusts GitHub's signing service). [RELEASING.md](../development/RELEASING.md#signed-bundles-a-maintainer-signs-offline) records the comparison.
 
 ## Alternatives considered
 

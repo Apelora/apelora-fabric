@@ -20,6 +20,23 @@ Please include the affected component (Studio, Fabric Console, control plane, de
 
 In scope: all code in this repository, including the control plane API, the deployment worker, the Incus adapter, the Studio and Fabric Console, and the catalog/assembly formats. Out of scope: vulnerabilities in Incus, LXC or QEMU themselves (report those to their upstream security teams), in third-party module images, or in upstream dependencies (report upstream; tell us too if we are affected).
 
+## Release signing keys
+
+Each release has an upgrade bundle per architecture, `apelora-bundle-<tag>-<arch>.tar.gz`. A maintainer signs it after the release is published, on their own machine, with a key held on a hardware security key. The signature is attached to the release as `apelora-bundle-<tag>-<arch>.sig`. The signing key is never stored in CI or on a server.
+
+To check a bundle, put the lines below in an `allowed_signers` file, for example `/etc/apelora/allowed_signers`, and run `scripts/release/verify.sh <bundle> <allowed_signers>`. `scripts/ops/upgrade.sh` runs the same check. Take these lines from this file, and compare them with the copy in the install guide (Upgrading Apelora) on the website. Do not take them from the same place as the bundle.
+
+**No key is published yet.** The lines below are placeholders. `verify.sh` refuses a file that holds them, and every bundle stays unsigned until the keys are published here (the maintainers' procedure is in `docs/development/RELEASE-SIGNING.md`).
+
+<!-- apelora-release-signers:start -->
+```text
+apelora-release-1 namespaces="apelora-release" sk-ssh-ed25519@openssh.com PLACEHOLDER-NOT-A-KEY-primary-release-key-not-published-yet
+apelora-release-2 namespaces="apelora-release" sk-ssh-ed25519@openssh.com PLACEHOLDER-NOT-A-KEY-backup-release-key-not-published-yet
+```
+<!-- apelora-release-signers:end -->
+
+The first line is the key in daily use. The second is its backup, on a second hardware key kept apart from the first. A key that is withdrawn is removed from this list and the change is announced in the next release's notes.
+
 ## Supported versions
 
 There are no stable releases yet. Security fixes are applied to `main`.

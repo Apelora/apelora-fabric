@@ -53,11 +53,13 @@ expect() {
 
 expect 1 "refuses to apply without a database dump" \
   env APPLY=0 BUNDLE="$bundle" PREFIX="$prefix" BACKUP="" "${upgrade[@]}"
-grep -q 'systemctl stop apelora-deployment-worker' "$log" &&
+if grep -q 'systemctl stop apelora-deployment-worker' "$log" &&
   grep -q 'systemctl stop apelora-control-plane' "$log" &&
-  awk '/stop apelora-deployment-worker/{w=NR} /stop apelora-control-plane/{c=NR} END{exit !(w && c && w<c)}' "$log" &&
-  pass "plan stops the worker before the control plane" ||
+  awk '/stop apelora-deployment-worker/{w=NR} /stop apelora-control-plane/{c=NR} END{exit !(w && c && w<c)}' "$log"; then
+  pass "plan stops the worker before the control plane"
+else
   flunk "plan stops the worker before the control plane"
+fi
 
 expect 1 "refuses a bundle inside the repository" \
   env APPLY=0 BUNDLE="$root" PREFIX="$prefix" BACKUP="$backup" "${upgrade[@]}"
@@ -68,7 +70,7 @@ expect 1 "refuses a prefix inside the repository" \
 printf 'tampered\n' >"$bundle/bin/apelora-control-plane"
 expect 1 "refuses a bundle that no longer matches its signature" \
   env APPLY=1 APELORA_SIGNERS="$signers" BUNDLE="$bundle" PREFIX="$prefix" BACKUP="$backup" "${upgrade[@]}"
-[[ $(cat "$prefix/bin/apelora-control-plane") == old-api ]] && pass "a refused upgrade leaves the installation unchanged" || flunk "a refused upgrade leaves the installation unchanged"
+if [[ $(cat "$prefix/bin/apelora-control-plane") == old-api ]]; then pass "a refused upgrade leaves the installation unchanged"; else flunk "a refused upgrade leaves the installation unchanged"; fi
 printf 'new-api\n' >"$bundle/bin/apelora-control-plane"
 sign_bundle "$bundle"
 
@@ -77,15 +79,15 @@ expect 1 "refuses to install without the allowed signers file" \
 
 expect 0 "installs the bundle and keeps the previous binaries" \
   env APPLY=1 APELORA_SIGNERS="$signers" BUNDLE="$bundle" PREFIX="$prefix" BACKUP="$backup" "${upgrade[@]}"
-grep -q 'version: 9.9.9-test' "$prefix/upgrade-record" && pass "record names the installed version" || flunk "record names the installed version"
-[[ $(cat "$prefix/bin/apelora-control-plane") == new-api ]] && pass "control plane binary replaced" || flunk "control plane binary replaced"
-[[ $(cat "$prefix/previous/bin/apelora-deployment-worker") == old-worker ]] && pass "previous worker kept" || flunk "previous worker kept"
+if grep -q 'version: 9.9.9-test' "$prefix/upgrade-record"; then pass "record names the installed version"; else flunk "record names the installed version"; fi
+if [[ $(cat "$prefix/bin/apelora-control-plane") == new-api ]]; then pass "control plane binary replaced"; else flunk "control plane binary replaced"; fi
+if [[ $(cat "$prefix/previous/bin/apelora-deployment-worker") == old-worker ]]; then pass "previous worker kept"; else flunk "previous worker kept"; fi
 
 expect 0 "rollback restores the previous binaries" \
   env APPLY=1 ROLLBACK=1 PREFIX="$prefix" "${upgrade[@]}"
-[[ $(cat "$prefix/bin/apelora-control-plane") == old-api ]] && pass "control plane binary restored" || flunk "control plane binary restored"
-[[ $(cat "$prefix/web/console/index.html") == old-console ]] && pass "console files restored" || flunk "console files restored"
-grep -q '^rolled-back:' "$prefix/upgrade-record" && pass "record says rolled back" || flunk "record says rolled back"
+if [[ $(cat "$prefix/bin/apelora-control-plane") == old-api ]]; then pass "control plane binary restored"; else flunk "control plane binary restored"; fi
+if [[ $(cat "$prefix/web/console/index.html") == old-console ]]; then pass "console files restored"; else flunk "console files restored"; fi
+if grep -q '^rolled-back:' "$prefix/upgrade-record"; then pass "record says rolled back"; else flunk "record says rolled back"; fi
 
 echo
 if [[ $fails -eq 0 ]]; then echo "upgrade self-test: all checks passed"; exit 0; fi

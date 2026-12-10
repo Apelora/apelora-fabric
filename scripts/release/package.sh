@@ -9,10 +9,13 @@
 # services: apelora-{control-plane,deployment-worker,desktop-tunnel}-<tag>-linux-<arch>.tar.gz,
 #           each with its program, LICENSE and README.md (the worker's also apelora-dns),
 #           and SHA256SUMS-services-<arch>. Programs come from APELORA_TARGET_DIR
-#           (default target/release).
+#           (default target/release). When the output directory already holds the upgrade
+#           bundle apelora-bundle-<tag>-<arch>.tar.gz (bundle.sh --unsigned --prebuilt, which
+#           the workflow runs first), its checksum goes into SHA256SUMS-services-<arch> too.
 # apps:     apelora-studio-<tag>.tar.gz and apelora-fabric-console-<tag>.tar.gz (each app's
 #           dist/), apelora-install-files-<tag>.tar.gz (the systemd units, the NGINX files,
-#           the database backup scripts and the install guide, at their paths in the
+#           the database backup scripts, the upgrade scripts (scripts/ops/upgrade.sh and
+#           scripts/release/verify.sh) and the install guide, at their paths in the
 #           repository), and SHA256SUMS-apps for all three.
 #
 # Output goes to APELORA_RELEASE_OUT (default dist/, which git ignores). Publishes nothing.
@@ -58,7 +61,12 @@ services() {
     if [[ $svc == deployment-worker ]]; then cp "$target/apelora-dns" "$dir/"; fi
     tar -C "$OUT/.stage" -czf "$OUT/$name.tar.gz" "$name"
   done
-  (cd "$OUT" && sums apelora-*-"$TAG"-linux-"$arch".tar.gz > "SHA256SUMS-services-$arch")
+  (
+    cd "$OUT"
+    local files=(apelora-*-"$TAG"-linux-"$arch".tar.gz)
+    if [[ -f apelora-bundle-$TAG-$arch.tar.gz ]]; then files+=("apelora-bundle-$TAG-$arch.tar.gz"); fi
+    sums "${files[@]}" > "SHA256SUMS-services-$arch"
+  )
 }
 
 # What an installation needs besides the programs and the screens, at the same paths as in
@@ -72,6 +80,8 @@ INSTALL_FILES=(
   scripts/ops/db-*.sh
   scripts/ops/db-verify.sql
   scripts/ops/wal-*.sh
+  scripts/ops/upgrade.sh
+  scripts/release/verify.sh
 )
 
 apps() {
