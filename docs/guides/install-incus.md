@@ -197,7 +197,7 @@ chmod 0600 /etc/netplan/60-apelora-static.yaml
 netplan try        # applies it, and reverts after 120 seconds unless you press Enter
 ```
 
-If the server came from a cloud image, also stop cloud-init from writing its own network file at boot, and move its file away:
+If the server came from a cloud image, also stop cloud-init from writing its own network file at boot, and move its file away. Read `/etc/netplan/50-cloud-init.yaml` first: if it also configures another card you still need, copy that card's lines into your own file before you move it.
 
 ```sh
 echo 'network: {config: disabled}' >/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
@@ -243,7 +243,13 @@ Good: `System clock synchronized: yes` and `NTP service: active`. If you prefer 
 
 ### 3.4 Firewall
 
-The lab has **no host firewall** of its own: only the nftables tables Incus manages for its networks (`inet incus`, `ip nat`). If your servers need one, the rules below allow what Incus, OVN and Apelora use on the management interface and drop everything else that arrives there. They leave other interfaces (bridges, the uplink, instance traffic) alone, so they do not interfere with Incus's own rules. *These rules have not been tried on our lab.* Add a rule for anything else you run (monitoring agents, backups).
+The lab has **no host firewall** of its own: only the nftables tables Incus manages for its networks (`inet incus`, `ip nat`). If your servers need one, the rules below allow what Incus, OVN and Apelora use on the management interface and drop everything else that arrives there. They leave other interfaces (bridges, the uplink, instance traffic) alone, so they do not interfere with Incus's own rules. Add a rule for anything else you run (monitoring agents, backups).
+
+If this server will also run Apelora (the control plane and its web server), browsers must reach it on ports 80 and 443. Add this line just before the final `drop`:
+
+```text
+    tcp dport { 80, 443 } accept                                 # only on the Apelora host: browsers
+```
 
 ```sh
 apt-get install -y nftables
@@ -270,7 +276,7 @@ EOF
 nft -c -f /etc/nftables.conf && systemctl enable --now nftables && nft list table inet apelora_host
 ```
 
-Good: `nft -c` prints nothing, and the last command prints the table. The file replaces Debian's default `/etc/nftables.conf` on purpose: the default starts with `flush ruleset`, which would also delete the rules Incus creates for its networks whenever the `nftables` service starts. Test from another server and from the Apelora host that `nc -zv $SERVER_IP 8443` connects once Incus runs. The full list of ports, including optional ones (iSCSI, the fence probe, metrics), is in [servers and network](servers-and-network.md#network-layouts).
+Good: `nft -c` prints nothing, and the last command prints the table. Once Incus has networks, `nft list tables` shows `inet apelora_host` next to Incus's `inet incus` and `ip nat`, also after a restart. The file replaces Debian's default `/etc/nftables.conf` on purpose: the default starts with `flush ruleset`, which would also delete the rules Incus creates for its networks whenever the `nftables` service starts. Test from another server and from the Apelora host that `nc -zv $SERVER_IP 8443` connects once Incus runs. The full list of ports, including optional ones (iSCSI, the fence probe, metrics), is in [servers and network](servers-and-network.md#network-layouts).
 
 ### 3.5 The disk for the storage pool
 
@@ -281,7 +287,17 @@ ls -l /dev/disk/by-id/ | grep -v -- -part
 lsblk -o NAME,SIZE,TYPE,MODEL,SERIAL,MOUNTPOINTS
 ```
 
-Choose the entry whose model and serial match the empty disk, for example `/dev/disk/by-id/nvme-SAMSUNG_MZ7L3960_S6ABC123`. Check it is not mounted and holds nothing you need, then clear old signatures:
+Choose the entry whose model and serial match the empty disk, for example `/dev/disk/by-id/nvme-SAMSUNG_MZ7L3960_S6ABC123`.
+
+A virtual disk often has no serial number. Then `/dev/disk/by-id/` does not list it, or does not exist at all (`ls: cannot access '/dev/disk/by-id/': No such file or directory`). Use the disk's slot name instead, which also stays the same between boots:
+
+```sh
+ls -l /dev/disk/by-path/ | grep -v -- -part
+```
+
+Choose the entry that points at the empty disk, for example `/dev/disk/by-path/virtio-pci-0000:00:07.0 -> ../../vdb`.
+
+Check it is not mounted and holds nothing you need, then clear old signatures:
 
 ```sh
 POOL_DISK=/dev/disk/by-id/nvme-SAMSUNG_MZ7L3960_S6ABC123
@@ -289,7 +305,7 @@ lsblk "$POOL_DISK"                   # no MOUNTPOINTS, no partitions you want
 wipefs --all "$POOL_DISK"            # erases partition tables and file system signatures
 ```
 
-**`wipefs` destroys what is on the disk.** Check the name twice. [Storage pools](incus-storage.md) explains which driver to use; the pool itself is created when the cluster is formed. *The lab uses a file-backed pool instead of a disk, so this step has not been run on it.*
+**`wipefs` destroys what is on the disk.** Check the name twice. It lists each signature it erases, and prints nothing for a disk that was already empty. [Storage pools](incus-storage.md) explains which driver to use; the pool itself is created when the cluster is formed.
 
 ## 4. Install Incus
 
@@ -340,7 +356,7 @@ Do this on every server. It takes about two minutes.
    apt-cache policy incus | head -3
    ```
 
-   Good: `Client version: 7.7` and `Server version: 7.7`, and the installed package comes from `pkgs.zabbly.com/incus/stable`. The `stable` channel keeps only its newest release, so a server installed days after a new release may get a newer one than the pin. That works: install the **same release on every server**, and the Fabric Console says it is newer than the tested one.
+   Good: `Client version: 7.7` and `Server version: 7.7`, and the installed package comes from `pkgs.zabbly.com/incus/stable`. On a new server `incus version` also suggests running `incus admin init` and launching a first container: ignore that, the next page initialises Incus. The `stable` channel keeps only its newest release, so a server installed days after a new release may get a newer one than the pin. That works: install the **same release on every server**, and the Fabric Console says it is newer than the tested one.
 
 5. Hold the packages, so that an unattended `apt upgrade` never upgrades one server alone:
 
@@ -349,7 +365,7 @@ Do this on every server. It takes about two minutes.
    apt-mark showhold
    ```
 
-   Good: the three names. You upgrade all servers together, on purpose ([upgrades](incus-troubleshooting.md#upgrading-incus-later)). *The lab's packages are not held; the hold has not been tried there.*
+   Good: `incus set on hold.` for each package, then the three names. You upgrade all servers together, on purpose ([upgrades](incus-troubleshooting.md#upgrading-incus-later)). The lab's own packages are not held.
 
 Incus is now installed but not configured. Do not run `incus admin init` yet: the next page does it with the right answers.
 
@@ -371,5 +387,5 @@ Next: [form the cluster](form-the-cluster.md).
 
 ## Before you rely on it
 
-- Every step was run on the lab (Debian 13 arm64 virtual machines, one network card each) except these, which have not been tried there: the static address (the lab's addresses come from a DHCP server that keeps them fixed), the host firewall rules, wiping a real disk, holding the packages, amd64 servers, other distributions and IncusOS.
+- Every step was run on the lab (Debian 13 arm64 virtual machines, one network card each). The static address with netplan, the host firewall rules, wiping a second disk and holding the packages were run as written on two fresh Debian 13 arm64 virtual machines that then formed a cluster, ran OVN and Apelora, and came back after a restart with their names, addresses and firewall intact. Not tried: amd64 servers, other distributions and IncusOS.
 - Physical servers and physical network cards have not been tried. Plan a trial on your own servers before production.

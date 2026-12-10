@@ -163,4 +163,5 @@ Next: [application networks with OVN](ovn-networking.md).
 ## Before you rely on it
 
 - The lab runs all three pools: `local` is btrfs on a 20 GiB file per member, not on a disk; `backup` is `dir`; `shared` is `lvmcluster` with `sanlock` on the lab SAN's iSCSI LUN, made with these steps, and a module's root disk and volume on it moved to another member in 2.5 s without copying.
-- Not tried: ZFS, btrfs on a real disk, a hardware watchdog, iSCSI with authentication, Fibre Channel and NVMe over Fabrics, and a storage array other than the lab's virtual one.
+- Steps 1 and 2 were also run as written on a fresh two-server trial whose `local` pool is btrfs on a second, empty virtual disk per server.
+- Not tried: ZFS, btrfs on a physical disk, a hardware watchdog, iSCSI with authentication, Fibre Channel and NVMe over Fabrics, and a storage array other than the lab's virtual one.

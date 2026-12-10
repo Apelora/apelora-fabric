@@ -8,7 +8,7 @@ No cluster yet? [Testing without hardware](testing-without-hardware.md) runs eve
 
 ## 1. Sign in to the Studio
 
-1. Open the Studio. The header chip says **This browser · not connected**.
+1. Open the Studio's applications page: the Studio's address followed by `/studio/applications`, for example `https://studio.example.internal/studio/applications`. The Studio's own home page is the **Assembly library**, a canvas kept in this browser; from there, choose **Applications** in the breadcrumb. On the applications page the header chip says **This browser · not connected**.
 2. Choose the chip. The dialog **Connect to a control plane** opens.
 3. Sign in with your organisation's identity provider or your Apelora account. Or choose **Use an access token instead** and paste your token.
 4. Choose **Connect**.

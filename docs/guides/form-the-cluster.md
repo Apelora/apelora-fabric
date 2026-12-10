@@ -14,6 +14,8 @@ SERVER_IP=10.0.10.11
 POOL_DISK=/dev/disk/by-id/nvme-SAMSUNG_MZ7L3960_S6ABC123
 ```
 
+`POOL_DISK` is the disk you chose in [install Incus, step 3.5](install-incus.md#35-the-disk-for-the-storage-pool): a `/dev/disk/by-id/` name, or a `/dev/disk/by-path/` name for a virtual disk without a serial number.
+
 Write the answers to `incus admin init` as a preseed and apply it:
 
 ```sh
@@ -147,33 +149,30 @@ Servers you add **after Apelora is installed** are better enrolled through Apelo
 incus cluster list
 ```
 
-The lab's four members look like this:
+A two-server trial on Incus 7.7 looks like this. Incus 7.7 shows the roles and the architecture before the state:
 
 ```text
-┌────────────────┬────────────────────────────┬────────┬──────────────────┬────────────────┬─────────────┬───────────────────┐
-│      NAME      │            URL             │ STATE  │      ROLES       │ FAILURE DOMAIN │ DESCRIPTION │      MESSAGE      │
-├────────────────┼────────────────────────────┼────────┼──────────────────┼────────────────┼─────────────┼───────────────────┤
-│ apelora-test-1 │ https://192.168.104.1:8443 │ ONLINE │ database-leader  │ default        │             │ Fully operational │
-│                │                            │        │ database         │                │             │                   │
-├────────────────┼────────────────────────────┼────────┼──────────────────┼────────────────┼─────────────┼───────────────────┤
-│ apelora-test-2 │ https://192.168.104.3:8443 │ ONLINE │ database         │ default        │             │ Fully operational │
-├────────────────┼────────────────────────────┼────────┼──────────────────┼────────────────┼─────────────┼───────────────────┤
-│ apelora-test-3 │ https://192.168.104.4:8443 │ ONLINE │ database         │ default        │             │ Fully operational │
-├────────────────┼────────────────────────────┼────────┼──────────────────┼────────────────┼─────────────┼───────────────────┤
-│ apelora-test-4 │ https://192.168.104.5:8443 │ ONLINE │ database-standby │ default        │             │ Fully operational │
-└────────────────┴────────────────────────────┴────────┴──────────────────┴────────────────┴─────────────┴───────────────────┘
+┌────────┬────────────────────────────┬──────────────────┬──────────────┬────────────────┬─────────────┬────────┬───────────────────┐
+│  NAME  │            URL             │      ROLES       │ ARCHITECTURE │ FAILURE DOMAIN │ DESCRIPTION │ STATE  │      MESSAGE      │
+├────────┼────────────────────────────┼──────────────────┼──────────────┼────────────────┼─────────────┼────────┼───────────────────┤
+│ walk-1 │ https://192.168.108.1:8443 │ database-leader  │ aarch64      │ default        │             │ ONLINE │ Fully operational │
+│        │                            │ database         │              │                │             │        │                   │
+├────────┼────────────────────────────┼──────────────────┼──────────────┼────────────────┼─────────────┼────────┼───────────────────┤
+│ walk-2 │ https://192.168.108.3:8443 │ database-standby │ aarch64      │ default        │             │ ONLINE │ Fully operational │
+└────────┴────────────────────────────┴──────────────────┴──────────────┴────────────────┴─────────────┴────────┴───────────────────┘
 ```
 
-Good: every member `ONLINE` and `Fully operational`; three with `database` (one of them also `database-leader`); the fourth and fifth `database-standby`.
+Good: every member `ONLINE` and `Fully operational`. With three or more servers, three have `database` (one of them also `database-leader`), and the fourth and fifth have `database-standby`, as on the lab's four members. With two servers, as above, the second is a stand-by.
 
-Also check that every member runs the same release, and that the pool exists everywhere:
+Also check that every member runs the same release, and that the pool exists everywhere. The first command installs `jq`, which reads the version out of Incus's answer:
 
 ```sh
+apt-get install -y jq
 for m in $(incus cluster list -f csv -c n); do echo "$m $(incus query "/1.0?target=$m" | jq -r .environment.server_version)"; done
 incus storage list
 ```
 
-Good: the same version on every line (install `jq` with `apt-get install -y jq` if needed), and `local` with state `CREATED`.
+Good: the same version on every line, for example `srv1 7.7`, and `local` with state `CREATED`.
 
 ## 5. The database roles
 
@@ -203,5 +202,6 @@ Next: [storage pools](incus-storage.md).
 
 ## Before you rely on it
 
-- The first member's preseed and the joins are those the lab's four members were built with, except: the lab's pool is a 20 GiB file (so `source` on a real disk has not been run), and the lab's first member answers its API on `[::]:8443` because the workstation reaches it on a second network; its cluster address is specific, as here.
+- The first member's preseed and the joins are those the lab's four members were built with. The lab's pool is a 20 GiB file, and the lab's first member answers its API on `[::]:8443` because the workstation reaches it on a second network; its cluster address is specific, as here.
+- The preseeds on this page, with `source` on a dedicated disk, were run as written on two fresh virtual machines, each with a second, empty virtual disk named by `/dev/disk/by-path/`. Three or more fresh servers have not been formed this way.
 - Physical servers have not been tried. Plan a trial on your own servers before production.

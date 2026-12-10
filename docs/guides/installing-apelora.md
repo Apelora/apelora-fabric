@@ -200,7 +200,7 @@ jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
    for f in *.tar.gz; do gh attestation verify "$f" --repo Apelora/apelora-fabric; done
    ```
 
-   Good: `Verification succeeded!` for each. An older `gh` prints its list of commands instead: install a current one from GitHub's own package repository, or run this check on a workstation that has it. Without `gh`, the checksums prove only that the files match the checksum files published next to them, not who built them; say so in your records.
+   Good: `Verification succeeded!` for each. An older `gh` prints its list of commands instead. Debian 13's own `gh` package is 2.46, which is too old: install a current one from GitHub's own package repository, or copy the archives to a workstation that has it and run the check there. Without `gh`, the checksums prove only that the files match the checksum files published next to them, not who built them; say so in your records.
 
 5. **Unpack and install the programs.** The control plane's archive holds the program, `LICENSE` and `README.md`; the worker's also holds `apelora-dns`, the name resolver the worker copies into applications that include the resolver module (it looks for it next to itself):
 
@@ -215,9 +215,9 @@ jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
    /usr/local/bin/apelora-deployment-worker --version
    ```
 
-   Good: three programs, and each program's name followed by the release without its `v`, for example `apelora-control-plane 0.1.0-alpha.13`. Releases up to `v0.1.0-alpha.12` do not know `--version` and print `unknown arguments: --version` instead; the `ls` line is the check for them.
+   Good: three programs, and each program's name followed by the release without its `v`, for example `apelora-control-plane 0.1.0-alpha.13`. Releases up to `v0.1.0-alpha.12` do not know `--version`: the control plane prints `Error: "unknown arguments: --version"`, and the worker prints a warning that `DATABASE_URL is not set` and stops. Both are harmless, and the `ls` line is the check for those releases.
 
-6. **Install the service units and web server files.** They are in `apelora-install-files-$TAG.tar.gz`, at the same paths as in the source repository. The checksums and the attestations of steps 3 and 4 cover this archive too.
+6. **Install the service units and web server files.** They are in `apelora-install-files-$TAG.tar.gz`, at the same paths as in the source repository. The checksums and the attestations of steps 3 and 4 cover this archive too. **If your `TAG` is `v0.1.0-alpha.12` or earlier**, there is no such archive: skip the next block and use the one for those releases below it.
 
    ```sh
    tar -xzf apelora-install-files-$TAG.tar.gz
@@ -230,7 +230,7 @@ jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
 
    Good: the two units and the three `.conf` files, each `-rw-r--r--`. The same archive also holds the database backup units and scripts that [Backups](#backups) uses (`infra/systemd/apelora-db-*`, `scripts/ops/`).
 
-   **Releases up to `v0.1.0-alpha.12`** have no install-files archive. For them, take the same files from the tag in the source repository. The checksums and attestations do not cover these files, so read them before you use them; they are short.
+   **Releases up to `v0.1.0-alpha.12`** have no install-files archive. For them, take the same files from the tag in the source repository. The checksums and attestations do not cover these files, so read them before you use them. They are short. The block prints nothing when it succeeds; check with the `ls` line above.
 
    ```sh
    RAW=https://raw.githubusercontent.com/Apelora/apelora-fabric/$TAG
@@ -264,7 +264,10 @@ When the files are in place, delete the copies in `/root/apelora-incus` (`shred 
 
 Both services read their settings from environment variables, which systemd loads from one file, `/etc/apelora/apelora.env`.
 
+Run this in the shell where you set `DB_PASSWORD` (step 2) and `CERT_NAME` (step 4): the file is written from them. Set `DB_HOST` to the PostgreSQL server's address if it is not on this host.
+
 ```sh
+DB_HOST=127.0.0.1 DB_NAME=apelora DB_USER=apelora
 INCUS_URL=https://10.0.10.11:8443
 PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.30.0/28
 umask 077
@@ -292,7 +295,7 @@ chmod 0640 /etc/apelora/apelora.env
 grep -c = /etc/apelora/apelora.env
 ```
 
-Good: `14` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/apelora.env` prints nothing.
+Good: `14` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/apelora.env` prints nothing. Check that no value came out empty: `grep -nE '=$|@:|//:' /etc/apelora/apelora.env` prints nothing. An empty `DB_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start.
 
 | Setting | Needed | Default | What it does |
 |---|---|---|---|
@@ -334,7 +337,9 @@ systemctl is-active apelora-control-plane apelora-deployment-worker
 curl -fsS http://127.0.0.1:8080/api/v1/health; echo
 ```
 
-Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, `"auth":"tokens"` and `"incus":{"connected":true}`. If Incus is not connected yet, wait 15 seconds (the answer is cached) and ask again. `journalctl -u apelora-control-plane -n 20` should show `control plane listening`; the first start also creates the database tables.
+Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, `"auth":"tokens"` and `"incus":{"connected":true}`. If Incus is not connected yet, wait 15 seconds (the answer is cached) and ask again. `journalctl -u apelora-control-plane -n 20` should show `control plane listening`; the first start also creates the database tables. On a new installation the first start also logs a warning that `group mappings made before sources were recorded were left without a source`. There are no such mappings yet, so ignore it.
+
+If `systemctl is-active` says `activating` or `failed`, read `journalctl -u apelora-control-plane -n 20`, and see [if something goes wrong](#if-something-goes-wrong).
 
 You can run several workers at once (on this host or others): they share the job queue safely. Never give a worker the admin identity.
 
@@ -352,31 +357,34 @@ The two screens are static files. NGINX serves them over HTTPS, each on its own 
    ls /srv/apelora/studio/index.html /srv/apelora/console/index.html
    ```
 
-2. **The TLS certificates.** Put each name's certificate and key in `/etc/apelora/tls/`, named as the example configuration expects:
-
-   ```text
-   /etc/apelora/tls/studio.example.internal.crt     root:root 0644   the certificate, then any intermediate certificates
-   /etc/apelora/tls/studio.example.internal.key     root:root 0600
-   /etc/apelora/tls/console.example.internal.crt    root:root 0644
-   /etc/apelora/tls/console.example.internal.key    root:root 0600
-   ```
-
-   With your **organisation's own certificate authority**: the `.crt` file holds the server certificate followed by the intermediate certificates (not the root), and people's browsers must trust your root, as they do for your other internal sites. Apelora itself does not need it. Managing these certificates inside Apelora is [proposed, not built](../design/certificates-and-names.md). For a trial only, a self-signed certificate (browsers will warn):
-
-   ```sh
-   for h in studio.example.internal console.example.internal; do
-     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=$h" \
-       -addext "subjectAltName=DNS:$h" -keyout /etc/apelora/tls/$h.key -out /etc/apelora/tls/$h.crt
-   done
-   chmod 0644 /etc/apelora/tls/*.crt; chmod 0600 /etc/apelora/tls/*.key
-   ```
-
-3. **Your host names.** The example uses `studio.example.internal` and `console.example.internal`. With other names, replace them everywhere in the file, and name the certificate files to match:
+2. **Your host names.** The example configuration uses `studio.example.internal` and `console.example.internal`. Set your two names, and put them in the file. With the example names, the `sed` line changes nothing:
 
    ```sh
    STUDIO_HOST=studio.example.internal CONSOLE_HOST=console.example.internal
    sed -i "s/studio\.example\.internal/$STUDIO_HOST/g; s/console\.example\.internal/$CONSOLE_HOST/g" /etc/apelora/serve/apelora.conf
    grep -n 'server_name\|ssl_certificate' /etc/apelora/serve/apelora.conf
+   ```
+
+   Good: your names after `server_name`, and certificate files named after them, for example `/etc/apelora/tls/console.example.internal.crt`.
+
+3. **The TLS certificates.** Put each name's certificate and key in `/etc/apelora/tls/`, named after the host name, as the configuration now expects:
+
+   ```text
+   /etc/apelora/tls/<STUDIO_HOST>.crt     root:root 0644   the certificate, then any intermediate certificates
+   /etc/apelora/tls/<STUDIO_HOST>.key     root:root 0600
+   /etc/apelora/tls/<CONSOLE_HOST>.crt    root:root 0644
+   /etc/apelora/tls/<CONSOLE_HOST>.key    root:root 0600
+   ```
+
+   With your **organisation's own certificate authority**: the `.crt` file holds the server certificate followed by the intermediate certificates (not the root), and people's browsers must trust your root, as they do for your other internal sites. Apelora itself does not need it. Managing these certificates inside Apelora is [proposed, not built](../design/certificates-and-names.md). For a trial only, a self-signed certificate (browsers will warn), in the same shell as step 2:
+
+   ```sh
+   for h in "$STUDIO_HOST" "$CONSOLE_HOST"; do
+     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=$h" \
+       -addext "subjectAltName=DNS:$h" -keyout /etc/apelora/tls/$h.key -out /etc/apelora/tls/$h.crt
+   done
+   chmod 0644 /etc/apelora/tls/*.crt; chmod 0600 /etc/apelora/tls/*.key
+   ls -l /etc/apelora/tls
    ```
 
 4. **Turn the site on.** Debian's NGINX reads every file in `/etc/nginx/sites-enabled/` (its `nginx.conf` has `include /etc/nginx/sites-enabled/*;`). Link Apelora's file there and remove the default site:
@@ -387,9 +395,11 @@ The two screens are static files. NGINX serves them over HTTPS, each on its own 
    nginx -t && systemctl reload nginx
    ```
 
-   Good: `syntax is ok` and `test is successful`. Reload even if NGINX was already running: the package starts its default site when it is installed, and only a reload brings port 443 up.
+   Good: `syntax is ok` and `test is successful`. Reload even if NGINX was already running: the package starts its default site when it is installed, and only a reload brings port 443 up. If `nginx -t` says `cannot load certificate "/etc/apelora/tls/….crt"`, the certificate files are not named after your host names: go back to steps 2 and 3.
 
-5. **DNS.** Create `A` (and `AAAA`, if you use IPv6) records for both names pointing at the Apelora host's address, in your DNS. Check: `getent hosts $CONSOLE_HOST`.
+   If this host is a cluster member with the host firewall from [install Incus, step 3.4](install-incus.md#34-firewall), that firewall drops ports 80 and 443. Add the line for the Apelora host that the step gives, then `nft -c -f /etc/nftables.conf && systemctl reload nftables`.
+
+5. **DNS.** Create `A` (and `AAAA`, if you use IPv6) records for both names pointing at the Apelora host's address, in your DNS. Check: `getent hosts $CONSOLE_HOST`. For a trial without DNS records, add a line with the host's address and both names to `/etc/hosts` on each machine whose browser will be used, for example `10.0.10.5 studio.example.internal console.example.internal`.
 
 What the three files do:
 
@@ -418,10 +428,10 @@ Good:
 
 ```text
 Created token 6f1c… (first-admin, role fabric-admin, expires in 30 days). It is shown only once:
-aps_…
+apl_…
 ```
 
-Copy the token on the last line straight into the sign-in page; it is not shown again. (Loading the file with `.` works because step 5 used a password with no characters the shell treats specially.)
+With `APELORA_LOG_FORMAT=json`, a log line in JSON may come first; the token is still the last line. Copy it straight into the sign-in page; it is not shown again. (Loading the file with `.` works because step 5 used a password with no characters the shell treats specially.)
 
 1. Open `https://console.example.internal/` (your `CONSOLE_HOST`). The sign-in page asks for an **API token**:
 
@@ -429,8 +439,9 @@ Copy the token on the last line straight into the sign-in page; it is not shown 
      <img src="../screenshots/22-console-sign-in-1440x900.png" alt="Fabric Console sign-in page with an API token field and a Sign in button" width="720">
    </p>
 
-2. Paste the token and choose **Sign in**. The Console opens on its overview, and the header says **Connected · Incus 7.7** (your release).
-3. Set up how people sign in from now on, an identity provider, a directory or local accounts, and give yourself a personal account with the administrator role: [signing in](signing-in.md). Then revoke the bootstrap token: `apelora-control-plane token list` shows its id; `… token revoke <id>` revokes it (run both the same way as `token create`).
+2. Paste the token and choose **Sign in**. The Console opens on its overview. The header says **Connected**, and the overview's **Incus cluster** row says **Connected · Incus 7.7** (your release). The **Cluster members** table lists every member as **Online**.
+
+Keep the token for steps 9 and 10. Step 10 ends with revoking it.
 
 ## 9. Run preflight
 
@@ -441,7 +452,7 @@ read -rs -p 'Token: ' TOKEN; echo
 curl -fsS -H "Authorization: Bearer $TOKEN" "https://$CONSOLE_HOST/api/v1/preflight" | jq -r '.overall, (.checks[] | "\(.status)\t\(.id)\t\(.detail)")'
 ```
 
-Good: overall `pass`, or `warn` only for checks you expect, and `not-checked` for the two that cannot be measured through Incus.
+Good: overall `pass`, or `warn` only for checks you expect, and `not-checked` for the two that cannot be measured through Incus. With internet access and no image mirrors, the overall answer is `warn` because of `image-mirrors`. Add `-k` to `curl` for a self-signed trial certificate, as in step 7.
 
 | Check | Passes when | If not |
 |---|---|---|
@@ -459,7 +470,7 @@ Good: overall `pass`, or `warn` only for checks you expect, and `not-checked` fo
 
 ## 10. Deploy a first application
 
-Prove the whole chain, Studio to Incus, by deploying NGINX. Follow [your first application](first-application.md) on `https://studio.example.internal/` (your `STUDIO_HOST`), signed in with your token, through **step 8, Watch it run**. In short: **New application** named `hello-web` from **A blank canvas**; drag **NGINX** onto the canvas; publish a version; **Deploy…**, **Review deployment**, **Preview changes**, **Deploy 2 changes**.
+Prove the whole chain, Studio to Incus, by deploying NGINX. Follow [your first application](first-application.md) on `https://studio.example.internal/studio/applications` (your `STUDIO_HOST`), signed in with your token, through **step 8, Watch it run**. In short: connect with the header chip **This browser · not connected** and your token; **New application** named `hello-web` from **A blank canvas**; drag **NGINX** onto the canvas; set its **Replicas** to `2`; publish a version; **Deploy…**, **Review deployment**, **Preview changes**, **Deploy 2 changes**.
 
 Good: both jobs `succeeded`, and the application **Running**. Check it from Incus too, on any member:
 
@@ -467,7 +478,20 @@ Good: both jobs `succeeded`, and the application **Running**. Check it from Incu
 incus list --project apelora -c nsL4
 ```
 
-Good: `hello-web-nginx-01` and `hello-web-nginx-01-r2`, both `RUNNING`, on two different members, each with an address. Then remove it, as in the tutorial's step 10.
+Good: `hello-web-nginx-01` and `hello-web-nginx-01-r2`, both `RUNNING`, on two different members, each with an address. Then shut it down and archive it, as in the tutorial's step 10. Archiving keeps its two instances in Incus, stopped.
+
+Then hand over to personal accounts:
+
+1. **Set up how people sign in** from now on (an identity provider, a directory or local accounts), and give yourself a personal account with the administrator role: [signing in](signing-in.md).
+2. **Revoke the bootstrap token.** Find its id, then revoke it, with the settings loaded the same way as `token create`:
+
+   ```sh
+   bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane token list'
+   ID=885518ca-5144-40ac-b357-d5fc3073757d     # the id on the first-admin line
+   bash -c "set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane token revoke $ID"
+   ```
+
+   Good: `Revoked token <id>`. The token is refused from then on (`401`).
 
 If a job fails with an Incus error, the deploy identity cannot use its project or a pool is missing: run preflight again, and see [troubleshooting](#if-something-goes-wrong).
 
@@ -625,7 +649,7 @@ Do this once. The bundle route needs it.
    for f in apelora.conf api-proxy.conf web-security-headers.conf; do diff -u "/etc/apelora/serve/$f" "$SRC/infra/serve/$f"; done
    ```
 
-   No output means nothing changed. `apelora.conf` always differs by the host names you set in step 7.3. Where a file changed, install the new one as in step 3.6, and for `apelora.conf` set your host names again (step 7.3). After a unit changed, run `systemctl daemon-reload`. For releases up to `v0.1.0-alpha.12`, take the files from the raw URLs in step 3.6 into a directory of your own and compare against that.
+   No output means nothing changed. `apelora.conf` always differs by the host names you set in step 7.2. Where a file changed, install the new one as in step 3.6, and for `apelora.conf` set your host names again (step 7.2). After a unit changed, run `systemctl daemon-reload`. For releases up to `v0.1.0-alpha.12`, take the files from the raw URLs in step 3.6 into a directory of your own and compare against that.
 6. **Start the control plane, then the worker**, and check them (step 6). Reload the browser tabs.
 7. **Check the version** the control plane reports:
 
@@ -675,6 +699,7 @@ Deleting the Incus project (`incus project delete apelora`) is refused while it 
 | `refusing to serve plain HTTP on 0.0.0.0:8080: bearer tokens would cross the network unencrypted …`, and the control plane does not start | `APELORA_API_ADDR` is not a loopback address, and neither TLS nor a proxy is declared | With the web server on this host, set `APELORA_API_ADDR=127.0.0.1:8080`. Otherwise set `APELORA_TLS_CERT` and `APELORA_TLS_KEY`, or `APELORA_BEHIND_PROXY=1` with `APELORA_TRUSTED_PROXIES`. |
 | `Address already in use` for 8080 | Another program has the port (often a second control plane) | `ss -ltnp 'sport = :8080'` names it. Stop it, or move the API with `APELORA_API_ADDR` and change `api-proxy.conf`'s upstream to match. |
 | `TLS upgrade required by connect options but SQLx was built without TLS support enabled` | `DATABASE_URL` asks for TLS (`sslmode=require` or `verify-full`) | Remove `sslmode`; keep PostgreSQL on the host or a private network ([step 2](#2-postgresql)). |
+| Both services stay `activating` and the log says `Error: Database(Configuration(EmptyHost))` | `DATABASE_URL` has no host (`…@:5432/…`): `DB_HOST` was not set when step 5 wrote the file | Edit `/etc/apelora/apelora.env` and put the host between `@` and `:5432`, for example `@127.0.0.1:5432/`. Then `systemctl restart apelora-control-plane apelora-deployment-worker`. |
 | `503 store_unavailable`, or `the database is not reachable` in the log | PostgreSQL is down, refuses the connection, or the password is wrong | `systemctl status postgresql`; the `psql` check in step 2; percent-encode special characters in the password. |
 | Health says `"incus":{"connected":false}` | Apelora cannot reach Incus or is refused | Signed in, **Administration → System** shows the reason; also `journalctl -u apelora-control-plane | grep -i incus`. Then the rows below. |
 | `HTTP 401` or `403` from Incus, or the project is "not visible" in preflight | The deploy certificate is not trusted, or not granted the project | `incus config trust list -c ntrp` on a member ([the project and identities](apelora-project.md#4-trust-them)); [deploy identity runbook](../runbooks/deploy-identity.md). |
@@ -699,7 +724,8 @@ More, with the log lines to look for: [troubleshooting with logs](../runbooks/tr
 ## Before you rely on it
 
 - **What has run:** the control plane and worker against the four-server lab. These units, this environment file layout (`root:apelora`, `0640`) and the NGINX example were started on one lab member from the October draft release with Debian 13's PostgreSQL 17 (`scripts/test-cluster/install-units.sh`): both units active under `apelora`, health connected to Incus, the Studio and Console answering over TLS through the proxy. CI also parses the units (`systemd-analyze verify`) and the NGINX files (`nginx -t`). Steps 8 to 10 match what the lab's screen test does through the Studio and the Console.
-- **What has not:** a published release on a production host (issue #17), x86-64, a PostgreSQL server on another host, the worker's drop-in, step 3.6 run as written with a published install-files archive (the archive has been packed and listed by the release script on a workstation, not downloaded from a release), uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
+- **A published release, by this page:** `v0.1.0-alpha.12` was installed by following steps 1 to 10 as written on a fresh two-server Debian 13 arm64 trial cluster (virtual machines built with the Incus pages), with Apelora on one of the members, Debian's PostgreSQL 17, the step 3.6 files from the tag's raw URLs, and self-signed trial certificates. The attestations were checked on a workstation. Both units ran under `apelora`, the first administrator signed in to the Console in a browser, preflight passed apart from the image-mirrors warning, NGINX ran as two replicas on two members and answered, and everything came back after both machines restarted. The worker's drop-in kept the admin key out of the worker's reach, and the worker ran normally with it.
+- **What has not:** a production host (issue #17): a machine of its own, certificates from a real authority, real DNS names. Also x86-64, a PostgreSQL server on another host, step 3.6 run as written with a published install-files archive (the archive has been packed and listed by the release script on a workstation, not downloaded from a release), uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
 - `"version"` in the health answer, and `--version`, give the release without its `v` from the first release after `v0.1.0-alpha.12`. Earlier releases report `0.0.0`; the release you run is then the `TAG` you installed. A build from source that is not a release reports `0.0.0-dev`.
 - Releases so far are early previews (alpha versions). Treat your first installation as an evaluation and report what you find.
 

@@ -91,7 +91,7 @@ They last 90 days. Replacing them has its own runbook: [rotate Apelora's Incus c
 
 ## 4. Trust them
 
-Copy the two **certificates** (not the keys) to a member, and add them to Incus's trust store:
+Copy the two **certificates** (not the keys) to a member, and add them to Incus's trust store. If you made them on a member, copy them with `cp` instead of `scp`:
 
 ```sh
 scp /root/apelora-incus/deploy.crt /root/apelora-incus/admin.crt root@10.0.10.11:/root/    # from where you made them
@@ -125,7 +125,7 @@ Good, as on the lab (where the deploy identity is called `apelora-test`):
 ## 5. Collect what Apelora needs
 
 1. **A member's address:** `https://10.0.10.11:8443`. Any member works.
-2. **The cluster certificate**, which Apelora pins: `/var/lib/incus/cluster.crt` on any member (it is the same on all). Copy it to where you made the client certificates:
+2. **The cluster certificate**, which Apelora pins: `/var/lib/incus/cluster.crt` on any member (it is the same on all). Copy it to where you made the client certificates. On a member, `cp /var/lib/incus/cluster.crt /root/apelora-incus/cluster.crt` does the same:
 
    ```sh
    scp root@10.0.10.11:/var/lib/incus/cluster.crt /root/apelora-incus/cluster.crt
@@ -164,4 +164,4 @@ You now have everything Apelora needs from Incus. Next: [install Apelora Fabric]
 ## Before you rely on it
 
 - The project settings, the certificates, the trust commands and the checks are the lab's (the lab's project was made by `scripts/test-cluster/up.sh` and `ovn.sh`, and its identities are those of `up.sh`). The check commands were run against the lab as written.
-- On the lab the certificates were made on the workstation, not on the Apelora host.
+- On the lab the certificates were made on the workstation. On a fresh two-server trial, every step of this page was run as written with the certificates made on the Apelora host, which was also a member, and the checks gave the answers shown.

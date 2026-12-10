@@ -70,11 +70,11 @@ issue incus incus-ovn DNS:incus              # Incus's client certificate
 ls
 ```
 
-Good: `ca.crt`, `ca.key`, and a `.crt` and `.key` per server and for `incus`. Keep `-sha256`: some `openssl` builds (macOS's) sign with SHA-1 otherwise, and Debian's OpenSSL refuses such a certificate, so OVN never starts TLS. Check with `openssl x509 -in srv1.crt -noout -text | grep 'Signature Algorithm'`, which should say `ecdsa-with-SHA256`.
+Good: `ca.crt`, `ca.key`, `ca.srl` (the CA's serial-number counter), and a `.crt` and `.key` per server and for `incus`. Keep `-sha256`: some `openssl` builds (macOS's) sign with SHA-1 otherwise, and Debian's OpenSSL refuses such a certificate, so OVN never starts TLS. Check with `openssl x509 -in srv1.crt -noout -text | grep 'Signature Algorithm'`, which should say `ecdsa-with-SHA256`.
 
 These certificates expire after 90 days, the same as the lab's. Choose a longer life if you prefer, and plan to replace them before they expire. *Replacing OVN certificates on a running cluster has not been tried.*
 
-Copy each server's files to it, then install them on the server:
+Copy each server's files to it, then install them on the server. If the server does not accept SSH logins as root, copy the files to your own account's home directory instead, and change `/root/` in the `install` and `rm` lines to that directory:
 
 ```sh
 scp ca.crt srv1.crt srv1.key root@10.0.10.11:/root/       # from the workstation; same for each server
@@ -179,6 +179,8 @@ EOF
    systemctl enable ovn-central ovn-ovsdb-server-nb ovn-ovsdb-server-sb ovn-northd
    ```
 
+   On `DB1` the start turns the empty database that the package created into a one-server cluster. It keeps the old files next to the new ones (`ls /var/lib/ovn` shows `ovnnb_db.db.backup…` and `ovnsb_db.db.backup…`); leave them.
+
 2. **On `DB2`, then on `DB3`**, do the same, but delete the empty databases the package created first. A server joins a cluster only when it starts without database files:
 
    ```sh
@@ -207,7 +209,7 @@ ovn-appctl -t /var/run/ovn/ovnsb_db.ctl cluster/status OVN_Southbound
 ovn-nbctl --no-leader-only get-connection
 ```
 
-Good: `Status: cluster member`, a `Role` (one server is `leader`, the others `follower`), and three entries under `Servers:`, each `at ssl:…:6643` (northbound) or `:6644` (southbound). The lab's northbound, on its leader:
+Good: `Status: cluster member`, a `Role` (one server is `leader`, the others `follower`), and three entries under `Servers:`, each `at ssl:…:6643` (northbound) or `:6644` (southbound). The answer starts with the server's short id on a line of its own. The lab's northbound, on its leader:
 
 ```text
 Name: OVN_Northbound
@@ -418,5 +420,6 @@ Next: [the project and identities for Apelora](apelora-project.md).
 
 ## Before you rely on it
 
-- The three-database OVN cluster with TLS (steps 2 to 7) is what the lab runs, with OVN 25.03: stopping the leader's databases elected another server, existing access rules were unchanged, and an instance kept reaching its router. The lab built it by converting the single-database layout (`scripts/test-cluster/ovn-ha.sh`); following these steps on freshly installed packages has not been run as such. Step 9 was run on the lab as written.
+- The three-database OVN cluster with TLS (steps 2 to 7) is what the lab runs, with OVN 25.03: stopping the leader's databases elected another server, existing access rules were unchanged, and an instance kept reaching its router. The lab built it by converting the single-database layout (`scripts/test-cluster/ovn-ha.sh`). Step 9 was run on the lab as written.
+- Steps 1 to 9, with the bridge uplink of 8b, were also run as written on freshly installed packages on a two-server trial, with the certificates made by macOS's `openssl`. That trial had two database servers, not three: the second joined the first over TLS, both controllers registered, Incus connected to both databases, and step 9 passed. A third database server joining a fresh cluster has not been run.
 - Not tried: a physical uplink (8a), a bridge on a single physical card, BGP, replacing OVN's certificates, and IPv6 for the servers' own addresses. The lab's uplink is the managed bridge of 8b.
