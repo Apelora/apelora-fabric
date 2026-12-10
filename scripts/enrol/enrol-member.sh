@@ -103,7 +103,9 @@ fi
 if [ -n "$ovn_remote" ]; then
   command -v ovs-vsctl >/dev/null || die "--ovn-remote needs Open vSwitch and the OVN host package installed"
   ovs-vsctl set open_vswitch . "external_ids:ovn-remote=$ovn_remote" \
-    external_ids:ovn-encap-type=geneve "external_ids:ovn-encap-ip=$encap_ip"
+    external_ids:ovn-encap-type=geneve "external_ids:ovn-encap-ip=$encap_ip" ||
+    die "could not configure the OVN controller; this server has NOT joined the cluster and the join token is unused.
+  Fix Open vSwitch (is ovs-vswitchd running? 'systemctl status openvswitch-switch'), then run this script again with the same token."
   echo "enrol: OVN controller points at $ovn_remote (tunnel endpoint $encap_ip)"
 fi
 
@@ -115,10 +117,22 @@ fi
     printf '  member_config:\n'
     sed 's/^/    /' "$member_config"
   fi
-} | incus admin init --preseed
+} | incus admin init --preseed ||
+  die "the join failed; check 'incus cluster list' on this server.
+  If it says this server is not clustered, nothing joined: ask Apelora for a new join token (Approve again) and run this script again.
+  If it lists $name, the join went through: hold the member by hand with
+    incus cluster set $name scheduler.instance=manual
+  and admit it in Apelora (Fabric Console → Servers → Machines and join tokens)."
 unset token
 echo "enrol: joined the cluster as $name"
 
-# Incus places nothing on a held member unless an instance is targeted at it.
-incus cluster set "$name" scheduler.instance=manual
+# Incus places nothing on a held member unless an instance is targeted at it. If this fails, the
+# member has joined but is NOT held: Incus may place new instances on it before it is admitted.
+incus cluster set "$name" scheduler.instance=manual ||
+  die "$name HAS JOINED the cluster but is NOT held from placement: Incus may place new instances on it now.
+  Hold it at once, from this server or any member:
+    incus cluster set $name scheduler.instance=manual
+  check it with
+    incus cluster get $name scheduler.instance    (expect: manual)
+  then admit it in Apelora (Fabric Console → Servers → Machines and join tokens)."
 echo "enrol: $name is held from placement; admit it in Apelora (Fabric Console → Servers → Machines and join tokens)"
