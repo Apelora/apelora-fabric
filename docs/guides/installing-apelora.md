@@ -412,7 +412,7 @@ systemctl is-active apelora-control-plane apelora-deployment-worker
 curl -fsS http://127.0.0.1:8080/api/v1/health; echo
 ```
 
-Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, `"auth":"tokens"` and `"incus":{"connected":true}`. If Incus is not connected yet, wait 15 seconds (the answer is cached) and ask again. `journalctl -u apelora-control-plane -n 20` should show `control plane listening`; the first start also creates the database tables. On a new installation the first start also logs a warning that `group mappings made before sources were recorded were left without a source`. There are no such mappings yet, so ignore it.
+Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, `"auth":"tokens"` and `"incus":{"connected":true}`. If Incus is not connected yet, wait 15 seconds (the answer is cached) and ask again. `journalctl -u apelora-control-plane -n 20` should show `control plane listening`; the first start also creates the database tables.
 
 If `systemctl is-active` says `activating` or `failed`, read `journalctl -u apelora-control-plane -n 20`, and see [if something goes wrong](#if-something-goes-wrong).
 
