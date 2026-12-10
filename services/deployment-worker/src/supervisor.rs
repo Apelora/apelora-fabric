@@ -2106,8 +2106,9 @@ mod tests {
             .lock()
             .expect("lock")
             .insert(db.into(), ProbeBehaviour::TimesOut);
+        // A hold is an expected wait: the sync runs again, and fails only when attempts run out.
         match sync().await {
-            Outcome::Failed(m) => {
+            Outcome::Retry(m) => {
                 assert!(m.contains(r1) && m.contains(db), "{m}");
                 assert!(m.contains("mock-member-03"), "names the member: {m}");
             }
@@ -2141,7 +2142,7 @@ mod tests {
             .lock()
             .expect("lock")
             .insert(db.into(), ProbeBehaviour::Exit(1));
-        assert!(matches!(sync().await, Outcome::Failed(_)));
+        assert!(matches!(sync().await, Outcome::Retry(_)));
         assert_eq!(backends().await, ["r2"]);
         crate::network::end_rejoin_hold(PROJECT, r1, "mock-member-01");
         assert_eq!(sync().await, Outcome::Succeeded, "joins after the hold");
