@@ -6,7 +6,9 @@
 //! **Values are shown by allow-list.** A value appears only when [`SETTINGS`] marks the setting
 //! `shown` *and* its name does not suggest a secret ([`secret_name`]) *and* [`scrub`] leaves it
 //! unchanged (it does not contain anything that looks like a token, key or password). Everything
-//! else, and every `APELORA_*` variable this version does not know, says only that it is set.
+//! else, every variable whose name the administrator chooses ([`OTHER_SETTINGS`]: BMC passwords,
+//! webhook secrets, a sector's identity files) and every `APELORA_*` variable this version does
+//! not know, says only that it is set.
 //! Paths to certificate and key files are not shown either.
 //!
 //! The control plane reads its environment once at start; this view shows that snapshot
@@ -1036,7 +1038,7 @@ pub const SETTINGS: &[Setting] = &[
         unset: "The system's root certificates",
         values: "Path of a PEM certificate file.",
         example: "`/etc/apelora/maas-ca.crt`",
-        wrong: "Missing or not PEM: the service refuses to start. An empty value stops the worker when the BMC map has a `maas` entry.",
+        wrong: "Missing or not PEM: the service refuses to start. An empty value counts as not set.",
         related: &["APELORA_MAAS_URL"],
         ..BASE
     },
@@ -1314,9 +1316,10 @@ pub const SETTINGS: &[Setting] = &[
     },
 ];
 
-/// Settings that are documented but not reported by `GET /api/v1/settings`: variables whose
-/// names an administrator chooses (their values are secrets), and those of the DNS resolver,
-/// which runs inside a module.
+/// Settings that are documented but not listed one by one by `GET /api/v1/settings`: variables
+/// whose names an administrator chooses (their values are secrets; one that is set is listed
+/// under its own name as one of its family, never shown), and those of the DNS resolver, which
+/// runs inside a module.
 pub const OTHER_SETTINGS: &[Setting] = &[
     Setting {
         name: "APELORA_BMC_SECRET_<NAME>",
@@ -1693,8 +1696,9 @@ pub struct SettingsWorker {
 #[derive(Serialize, ToSchema, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveSettings {
-    /// Environment settings of this control plane, in name order, then unknown `APELORA_*`
-    /// variables.
+    /// Environment settings of this control plane, in name order, then the variables set whose
+    /// name the administrator chose (BMC passwords, webhook secrets, a sector's identity files:
+    /// known, never shown) and unknown `APELORA_*` variables.
     pub items: Vec<EffectiveSetting>,
     /// Sign-in settings saved in the Console.
     pub saved: Vec<EffectiveSetting>,
@@ -1746,10 +1750,27 @@ pub fn effective(env: &[(String, String)]) -> Vec<EffectiveSetting> {
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    // Variables that look like settings but are not read: listed (a typo is a common cause of
-    // "the setting does nothing"), never shown.
+    // Variables whose name the administrator chooses: listed as their family, never shown (they
+    // are secrets or paths to secrets). Variables that look like settings but are not read:
+    // listed (a typo is a common cause of "the setting does nothing"), never shown.
     for (k, _) in env {
-        if k.starts_with("APELORA_") && !SETTINGS.iter().any(|d| d.name == k) {
+        if !k.starts_with("APELORA_") || SETTINGS.iter().any(|d| d.name == k) {
+            continue;
+        }
+        if let Some(d) = family(k) {
+            out.push(EffectiveSetting {
+                name: k.clone(),
+                value: None,
+                set: true,
+                is_default: false,
+                default: None,
+                source: "environment".into(),
+                hidden: Some("secret".into()),
+                read_by: d.reads.names(),
+                description: format!("One of {}. {}", d.name, d.what),
+                known: true,
+            });
+        } else {
             out.push(EffectiveSetting {
                 name: k.clone(),
                 value: None,
@@ -1765,6 +1786,29 @@ pub fn effective(env: &[(String, String)]) -> Vec<EffectiveSetting> {
         }
     }
     out
+}
+
+/// The family in [`OTHER_SETTINGS`] a variable whose name the administrator chooses belongs to:
+/// `APELORA_BMC_SECRET_RACK1` is one of `APELORA_BMC_SECRET_<NAME>`. The part in angle brackets
+/// is one or more capital letters, digits and `_`; each family's length limit is checked where
+/// the name is used (the BMC map, the alert channel, the sector's registration).
+fn family(name: &str) -> Option<&'static Setting> {
+    OTHER_SETTINGS.iter().find(|d| {
+        let Some((prefix, rest)) = d.name.split_once('<') else {
+            return false;
+        };
+        let Some((_, suffix)) = rest.split_once('>') else {
+            return false;
+        };
+        name.strip_prefix(prefix)
+            .and_then(|n| n.strip_suffix(suffix))
+            .is_some_and(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+            })
+    })
 }
 
 /// The settings this control plane runs with: every setting the control plane and the worker
@@ -1785,8 +1829,9 @@ pub(super) async fn effective_settings(
 /// The report, also written into the support bundle.
 pub(super) async fn report(state: &AppState) -> Result<EffectiveSettings, ApiError> {
     let saved = vec![
+        // Named by the keys they are stored under.
         saved(
-            "auth.local_accounts",
+            super::sessions_auth::LOCAL_ACCOUNTS,
             if state.local_accounts_enabled() {
                 "on"
             } else {
@@ -1796,7 +1841,7 @@ pub(super) async fn report(state: &AppState) -> Result<EffectiveSettings, ApiErr
             "Sign-in with local accounts (Identity & Access → Sign-in)",
         ),
         saved(
-            "identity.api_tokens",
+            super::auth_config::API_TOKENS,
             if state.api_tokens_accepted() {
                 "accepted"
             } else {
@@ -1930,6 +1975,56 @@ mod tests {
         ] {
             assert!(!all.contains(planted), "{planted} leaked");
         }
+    }
+
+    /// Variables whose name the administrator chooses (BMC passwords, webhook secrets, a
+    /// sector's identity files) are recognised as their family, never shown, and never reported
+    /// as unknown; a name outside the family's shape still is.
+    #[test]
+    fn variables_named_by_the_administrator_are_known_and_never_shown() {
+        let items = effective(&env(&[
+            ("APELORA_BMC_SECRET_RACK1", "planted-bmc-password"),
+            ("APELORA_ALERT_SECRET_OPS", "planted-hmac-key"),
+            ("APELORA_SECTOR_SITE_B_CLIENT_CERT", "/srv/planted/b.crt"),
+            ("APELORA_SECTOR_SITE_B_CLIENT_KEY", "/srv/planted/b.key"),
+            ("APELORA_SECTOR_DC2_SERVER_CERT", "/srv/planted/dc2.crt"),
+            ("APELORA_BMC_SECRET_", "planted-empty-name"),
+            ("APELORA_ALERT_SECRET_ops", "planted-lower-case"),
+            ("APELORA_SECTOR__CLIENT_CERT", "planted-no-credentials"),
+        ]));
+        for (name, family) in [
+            ("APELORA_BMC_SECRET_RACK1", "APELORA_BMC_SECRET_<NAME>"),
+            ("APELORA_ALERT_SECRET_OPS", "APELORA_ALERT_SECRET_<NAME>"),
+            (
+                "APELORA_SECTOR_SITE_B_CLIENT_CERT",
+                "APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT",
+            ),
+            (
+                "APELORA_SECTOR_SITE_B_CLIENT_KEY",
+                "APELORA_SECTOR_<CREDENTIALS>_CLIENT_KEY",
+            ),
+            (
+                "APELORA_SECTOR_DC2_SERVER_CERT",
+                "APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT",
+            ),
+        ] {
+            let s = find(&items, name);
+            assert!(s.known, "{name} is a known family");
+            assert!(s.set && s.value.is_none(), "{name}");
+            assert_eq!(s.hidden.as_deref(), Some("secret"), "{name}");
+            assert_eq!(s.source, "environment", "{name}");
+            assert!(s.description.contains(family), "{name}: {}", s.description);
+            assert!(!s.read_by.is_empty(), "{name}");
+        }
+        for name in [
+            "APELORA_BMC_SECRET_",
+            "APELORA_ALERT_SECRET_ops",
+            "APELORA_SECTOR__CLIENT_CERT",
+        ] {
+            assert!(!find(&items, name).known, "{name} is not a valid name");
+        }
+        let all = serde_json::to_string(&items).expect("json");
+        assert!(!all.contains("planted"), "a value leaked: {all}");
     }
 
     #[test]

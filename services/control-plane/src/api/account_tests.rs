@@ -538,6 +538,7 @@ fn planted_environment() -> Vec<(String, String)> {
         ("APELORA_INCUS_CLIENT_KEY", "/srv/planted/client.key"),
         ("APELORA_OIDC_LABEL", token.as_str()),
         ("APELORA_HOOK_SECRET", "hook-secret-planted"),
+        ("APELORA_BMC_SECRET_RACK1", "bmc-password-planted"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -564,6 +565,11 @@ async fn effective_settings_show_values_only_by_allow_list(pool: Pool) {
     assert_eq!(item("APELORA_API_ADDR")["isDefault"], true);
     assert_eq!(item("DATABASE_URL")["hidden"], "secret");
     assert_eq!(item("APELORA_HOOK_SECRET")["known"], false);
+    let bmc = item("APELORA_BMC_SECRET_RACK1");
+    assert_eq!(
+        (&bmc["known"], &bmc["hidden"]),
+        (&json!(true), &json!("secret"))
+    );
     assert_eq!(v["saved"][0]["name"], "auth.local_accounts");
     let text = v.to_string();
     let token = planted_token();
@@ -572,6 +578,7 @@ async fn effective_settings_show_values_only_by_allow_list(pool: Pool) {
         "db-password-planted",
         "/srv/planted",
         "hook-secret-planted",
+        "bmc-password-planted",
     ] {
         assert!(!text.contains(planted), "{planted} leaked");
     }
@@ -699,6 +706,7 @@ async fn the_support_bundle_holds_the_parts_and_never_a_planted_secret(pool: Poo
         "db-password-planted",
         "/srv/planted",
         "hook-secret-planted",
+        "bmc-password-planted",
         "payload-password-planted",
         "bearer-planted-value",
         "MIIEplantedkeymaterial",

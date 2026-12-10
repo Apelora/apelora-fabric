@@ -851,7 +851,7 @@ The certificate authority that signed MAAS's certificate, when the system's root
 - **Default:** The system's root certificates
 - **Allowed values:** Path of a PEM certificate file.
 - **Example:** `/etc/apelora/maas-ca.crt`
-- **If it is wrong:** Missing or not PEM: the service refuses to start. An empty value stops the worker when the BMC map has a `maas` entry.
+- **If it is wrong:** Missing or not PEM: the service refuses to start. An empty value counts as not set.
 - **Related:** `APELORA_MAAS_URL`
 
 ### `APELORA_BMC_SECRET_<NAME>`

@@ -31,7 +31,7 @@ use super::deploy::{bad_request, store};
 use super::{ApiError, AppState, ErrorBody, OidcSignIn, Principal};
 
 /// The saved key for "API tokens are accepted".
-const API_TOKENS: &str = "auth.api_tokens";
+pub(super) const API_TOKENS: &str = "auth.api_tokens";
 
 /// A provider saved in the Console, with its verifier (or why it has none).
 #[derive(Clone)]

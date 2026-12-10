@@ -334,7 +334,7 @@ It needs the `support.bundle` permission, which Fabric Administrator and Platfor
 - whether it is the default;
 - where it came from: the environment, the default, not set, or saved in the Console.
 
-Values are shown only from an allow-list. Secrets, `DATABASE_URL`, the paths of key and certificate files, and any value that looks like a credential show only as **Set, not shown**. An `APELORA_*` variable this version does not read is marked **Not a setting this version reads**: a misspelt name is a common reason why "the setting does nothing". The worker does not report its settings; its own environment is what it runs with.
+Values are shown only from an allow-list. Secrets, `DATABASE_URL`, the paths of key and certificate files, and any value that looks like a credential show only as **Set, not shown**. Variables whose name you choose show the same way, as one of their kind: `APELORA_BMC_SECRET_<NAME>`, `APELORA_ALERT_SECRET_<NAME>` and a sector's `APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT`, `_CLIENT_KEY` and `_SERVER_CERT`. Any other `APELORA_*` variable this version does not read is marked **Not a setting this version reads**: a misspelt name is a common reason why "the setting does nothing". The worker does not report its settings; its own environment is what it runs with.
 
 ## Details
 

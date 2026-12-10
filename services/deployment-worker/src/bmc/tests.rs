@@ -595,5 +595,20 @@ fn a_maas_entry_needs_its_own_settings_and_a_valid_identity() {
     ]))
     .expect("configured");
     assert_eq!(b.members(), vec!["m1".to_owned()]);
+    // An empty CA means none, as on the control plane: the system's roots are used.
+    let (b, _) = bmc_from_env(env(&[
+        ("APELORA_MAAS_API_KEY", "c:t:s"),
+        ("APELORA_MAAS_URL", "https://maas.example/MAAS"),
+        ("APELORA_MAAS_CA", " "),
+    ]))
+    .expect("an empty CA is unset");
+    assert_eq!(b.members(), vec!["m1".to_owned()]);
+    let e = bmc_from_env(env(&[
+        ("APELORA_MAAS_API_KEY", "c:t:s"),
+        ("APELORA_MAAS_URL", "https://maas.example/MAAS"),
+        ("APELORA_MAAS_CA", "/nonexistent/maas-ca.pem"),
+    ]))
+    .expect_err("a CA that is set must be readable");
+    assert!(e.contains("/nonexistent/maas-ca.pem"), "{e}");
     let _ = std::fs::remove_dir_all(dir);
 }

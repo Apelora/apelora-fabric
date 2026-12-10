@@ -350,15 +350,16 @@ pub fn bmc_from_env(get: impl Fn(&str) -> Option<String>) -> Result<(Bmc, i64), 
         .values()
         .any(|t| matches!(t.entry, Entry::Maas { .. }))
     {
-        let need = |k: &str| {
+        // Empty means unset, as on the control plane (`provisioners::from_env`).
+        let val = |k: &str| {
             get(k)
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
-                .ok_or_else(|| format!("a `maas` entry needs {k}"))
         };
+        let need = |k: &str| val(k).ok_or_else(|| format!("a `maas` entry needs {k}"));
         let key = apelora_maas_adapter::ApiKey::parse(&need("APELORA_MAAS_API_KEY")?)
             .map_err(|e| e.to_string())?;
-        let ca = get("APELORA_MAAS_CA").map(PathBuf::from);
+        let ca = val("APELORA_MAAS_CA").map(PathBuf::from);
         mapping.maas = Some(
             apelora_maas_adapter::MaasClient::new(&need("APELORA_MAAS_URL")?, key, ca.as_deref())
                 .map_err(|e| e.to_string())?,

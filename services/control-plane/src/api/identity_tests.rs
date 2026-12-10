@@ -2866,6 +2866,25 @@ async fn identity_providers_are_configured_in_the_console_applied_at_once_and_no
         StatusCode::UNAUTHORIZED,
         "API tokens are refused now"
     );
+    // Administration → Settings names the saved row by the key it is stored under.
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM platform_settings WHERE key LIKE '%api_tokens'")
+            .fetch_all(&pool)
+            .await
+            .expect("stored keys");
+    assert_eq!(stored, ["auth.api_tokens"]);
+    let (status, s) = req(person.clone(), "GET", "/api/v1/settings", None).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let row = s["saved"]
+        .as_array()
+        .expect("saved")
+        .iter()
+        .find(|r| r["name"] == stored[0].as_str())
+        .unwrap_or_else(|| panic!("no saved row named {}: {s}", stored[0]));
+    assert_eq!(
+        (&row["value"], &row["source"]),
+        (&json!("refused"), &json!("console"))
+    );
 
     // The last way in cannot be disabled or removed.
     let path = format!("/api/v1/identity/sign-in/providers/{id}");

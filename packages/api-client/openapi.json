@@ -24875,7 +24875,7 @@
             "items": {
               "$ref": "#/components/schemas/EffectiveSetting"
             },
-            "description": "Environment settings of this control plane, in name order, then unknown `APELORA_*`\nvariables."
+            "description": "Environment settings of this control plane, in name order, then the variables set whose\nname the administrator chose (BMC passwords, webhook secrets, a sector's identity files:\nknown, never shown) and unknown `APELORA_*` variables."
           },
           "readAt": {
             "type": "string",

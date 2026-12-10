@@ -1343,7 +1343,7 @@ export type EffectiveSetting = {
 
 /** The settings this control plane runs with, and the workers it has seen. */
 export type EffectiveSettings = {
-  /** Environment settings of this control plane, in name order, then unknown `APELORA_*` variables. */
+  /** Environment settings of this control plane, in name order, then the variables set whose name the administrator chose (BMC passwords, webhook secrets, a sector's identity files: known, never shown) and unknown `APELORA_*` variables. */
   items: EffectiveSetting[];
   /** RFC 3339: when this control plane read its environment. */
   readAt: string;

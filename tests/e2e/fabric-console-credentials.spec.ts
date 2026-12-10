@@ -31,8 +31,13 @@ const SETTINGS = {
     setting("APELORA_TLS_KEY", { set: true, isDefault: false, source: "environment", hidden: "secret" }),
     setting("APELORA_VOLUME_POOL"),
     setting("APELORA_TYPO", { set: true, isDefault: false, source: "environment", hidden: "unknown setting", known: false, readBy: [] }),
+    // A name the administrator chose: known as its family, never shown.
+    setting("APELORA_BMC_SECRET_RACK1", { set: true, isDefault: false, source: "environment", hidden: "secret", readBy: ["worker"], description: "One of APELORA_BMC_SECRET_<NAME>. The password of a BMC." }),
   ],
-  saved: [setting("auth.local_accounts", { value: "on", set: true, isDefault: false, default: "off", source: "console" })],
+  saved: [
+    setting("auth.local_accounts", { value: "on", set: true, isDefault: false, default: "off", source: "console" }),
+    setting("auth.api_tokens", { value: "refused", set: true, isDefault: false, default: "accepted", source: "console" }),
+  ],
   workers: [{ id: "worker-1", host: "node-1", version: "0.0.0", lastSeen: T }],
   readAt: T,
 };
@@ -204,7 +209,7 @@ test.describe("Administration: settings, support bundle, licences", () => {
     await rig(page, ME, ADMIN_PAGE);
     await page.goto("/#/administration");
     const section = page.getByTestId("settings");
-    await expect(section.getByTestId("setting-row")).toHaveCount(5 + 1);
+    await expect(section.getByTestId("setting-row")).toHaveCount(6 + 2);
     const addr = section.locator("[data-name=APELORA_API_ADDR]");
     await expect(addr).toContainText("0.0.0.0:8080");
     await expect(addr.locator("code")).toHaveClass(/font-semibold/);
@@ -212,8 +217,14 @@ test.describe("Administration: settings, support bundle, licences", () => {
     await expect(section.locator("[data-name=APELORA_TLS_KEY]")).toContainText("not shown: a secret");
     await expect(section.locator("[data-name=APELORA_TYPO]")).toContainText("Not a setting this version reads");
     await expect(section.locator("[data-name=APELORA_VOLUME_POOL]")).toContainText("Off");
+    const bmc = section.locator("[data-name=APELORA_BMC_SECRET_RACK1]");
+    await expect(bmc).toContainText("not shown: a secret");
+    await expect(bmc).toContainText("read by the worker");
+    await expect(bmc).not.toContainText("Not a setting this version reads");
+    await expect(section.locator("[data-name='auth.api_tokens']")).toContainText("refused");
+    await expect(section.locator("[data-name='auth.api_tokens']")).toContainText("Saved in the Console");
     await section.getByTestId("settings-changed").check();
-    await expect(section.locator("table").first().getByTestId("setting-row")).toHaveCount(3);
+    await expect(section.locator("table").first().getByTestId("setting-row")).toHaveCount(4);
     await section.getByTestId("settings-filter").fill("tls");
     await expect(section.locator("table").first().getByTestId("setting-row")).toHaveCount(1);
     await section.getByTestId("settings-filter").fill("nothing like this");
