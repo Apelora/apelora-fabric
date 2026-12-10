@@ -42,9 +42,13 @@ sudo install -m 0755 /bin/true /usr/local/bin/apelora-deployment-worker
 sudo install -m 0755 /bin/true /opt/apelora/ops/db-backup.sh
 sudo install -m 0755 /bin/true /opt/apelora/ops/db-restore-drill.sh
 printf 'DATABASE_URL=postgres://apelora@127.0.0.1/apelora\n' | sudo tee /etc/apelora/apelora.env >/dev/null
+printf 'APELORA_API_ADDR=127.0.0.1:8080\n' | sudo tee /etc/apelora/control-plane.env >/dev/null
 printf '%s\n' "$backup_env" | sudo tee /etc/apelora/db-backup.env >/dev/null
-sudo chmod 0640 /etc/apelora/apelora.env /etc/apelora/db-backup.env
-sudo chown root:apelora /etc/apelora/apelora.env /etc/apelora/db-backup.env
+# As the install guide has them: systemd reads the services' files as root.
+sudo chmod 0600 /etc/apelora/apelora.env /etc/apelora/control-plane.env
+sudo chown root:root /etc/apelora/apelora.env /etc/apelora/control-plane.env
+sudo chmod 0640 /etc/apelora/db-backup.env
+sudo chown root:apelora /etc/apelora/db-backup.env
 sudo chown apelora:apelora /srv/apelora-backups
 
 tmp=$(mktemp -d)

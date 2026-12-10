@@ -98,7 +98,7 @@ limactl copy "$DIR/admin.key" "$VM:/tmp/admin.key"
 limactl copy "$DIR/server.crt" "$VM:/tmp/cluster.crt"
 
 pw=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
-# The password lives only in /etc/apelora/apelora.env on the VM (0600, root:apelora).
+# The password lives only in /etc/apelora/apelora.env on the VM (0600, root:root; systemd reads it).
 echo "
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -141,17 +141,19 @@ APELORA_INCUS_CLIENT_CERT=/etc/apelora/deploy.crt
 APELORA_INCUS_CLIENT_KEY=/etc/apelora/deploy.key
 APELORA_INCUS_SERVER_CERT=/etc/apelora/cluster.crt
 APELORA_INCUS_TLS_SERVER_NAME=lima-apelora-incus
+APELORA_LOG_FORMAT=json
+ENV
+cat >/etc/apelora/control-plane.env <<ENV
 APELORA_DEPLOY_PROJECTS=$PROJECT
 APELORA_INCUS_ADMIN_CLIENT_CERT=/etc/apelora/admin.crt
 APELORA_INCUS_ADMIN_CLIENT_KEY=/etc/apelora/admin.key
 APELORA_API_ADDR=127.0.0.1:8080
 APELORA_NETWORK_UPLINK=incusbr0
 APELORA_SERVICE_ADDRESSES=198.18.100.0/28
-APELORA_LOG_FORMAT=json
 APELORA_METRICS_ADDR=127.0.0.1:9470
 ENV
-chown root:apelora /etc/apelora/apelora.env
-chmod 0640 /etc/apelora/apelora.env
+chown root:root /etc/apelora/apelora.env /etc/apelora/control-plane.env
+chmod 0600 /etc/apelora/apelora.env /etc/apelora/control-plane.env
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \\
   -subj '/CN=studio.example.internal' -addext 'subjectAltName=DNS:studio.example.internal' \\
   -keyout /etc/apelora/tls/studio.example.internal.key -out /etc/apelora/tls/studio.example.internal.crt 2>/dev/null

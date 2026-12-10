@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Example unit. Install as /etc/systemd/system/apelora-control-plane.service.
-# The dedicated account must be able to read /etc/apelora/apelora.env and the Incus
-# certificates named there. Not run on a production host (issue #17).
+# systemd reads the environment files as root: keep them root:root, mode 0600.
+# /etc/apelora/apelora.env holds what both services read; /etc/apelora/control-plane.env
+# (optional) what only the control plane reads, such as the administrator Incus identity.
+# The dedicated account must be able to read the certificates and keys named there.
+# Not run on a production host (issue #17).
 [Unit]
 Description=Apelora control plane
 Documentation=file:///usr/local/share/doc/apelora/installing-apelora.md
@@ -13,6 +16,7 @@ Type=simple
 User=apelora
 Group=apelora
 EnvironmentFile=/etc/apelora/apelora.env
+EnvironmentFile=-/etc/apelora/control-plane.env
 ExecStart=/usr/local/bin/apelora-control-plane
 # Reads the web certificate (APELORA_TLS_CERT) again without a restart; open connections carry on.
 ExecReload=/bin/kill -HUP $MAINPID

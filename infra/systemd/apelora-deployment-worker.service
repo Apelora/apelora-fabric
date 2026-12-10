@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Example unit. Install as /etc/systemd/system/apelora-deployment-worker.service.
-# Use the same environment file as the control plane, without the administrator Incus
-# identity (APELORA_INCUS_ADMIN_CLIENT_CERT / KEY). Several workers may run at once.
+# It loads only /etc/apelora/apelora.env (root:root, 0600), the file both services read.
+# The administrator Incus identity (APELORA_INCUS_ADMIN_CLIENT_CERT / KEY) belongs in
+# /etc/apelora/control-plane.env, which this unit does not load. Several workers may run at once.
 # Not run on a production host (issue #17).
 [Unit]
 Description=Apelora deployment worker
