@@ -37,8 +37,10 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
   const nameOk = name.trim().length >= 1 && name.trim().length <= 80;
   const paramsOk = kind === "mfa" ? envs.length > 0 || infra : actions.length > 0;
   const q = filter.trim().toLowerCase();
-  // Actions that always need approval are already covered; a policy adds the others.
-  const candidates = catalogue.filter((p) => !p.needsApproval && (!q || p.id.includes(q) || p.description.toLowerCase().includes(q)));
+  // Actions that always need approval are already covered; a policy adds those the API asks an
+  // approval for wherever they are carried out (the API refuses others). One the policy already
+  // names stays listed, so it can be unticked.
+  const candidates = catalogue.filter((p) => ((p.approvalPolicy && !p.needsApproval) || actions.includes(p.id)) && (!q || p.id.includes(q) || p.description.toLowerCase().includes(q)));
   const submit = () => void run(async () => onSaved(await client.request("save_policy", {
     body: { name: name.trim(), kind, enabled, parameters: kind === "mfa" ? { environments: envs, infrastructure: infra } : { actions } },
   })));
@@ -75,7 +77,7 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
         </fieldset>
       ) : (
         <div className="flex flex-col gap-2">
-          <p className="text-sm text-base-content/70">Choose extra actions that need another person&apos;s approval, where the API already asks for it. Actions that always need approval are not listed.</p>
+          <p className="text-sm text-base-content/70">Choose extra actions that need another person&apos;s approval. Only actions the API asks an approval for wherever they are carried out are listed; actions that always need approval are not.</p>
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor={filterId}>Filter actions</label>
             <input id={filterId} type="search" className="input input-sm w-full max-w-sm" value={filter} onChange={(e) => setFilter(e.target.value)} autoComplete="off" data-testid="policy-filter" />

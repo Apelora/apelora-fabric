@@ -504,6 +504,8 @@ Run it from a scheduler with an *Auditor* identity. Keep the files where the peo
 
 An access policy can ask for another person's approval before a risky action. The call then answers `409 approval_required`, naming the permission and the target.
 
+A policy may name only actions that every route carrying them out asks an approval for (`approvalPolicy` in `GET /api/v1/identity/permissions`). Saving one on another action answers `400 approval_not_enforceable`.
+
 1. Ask for the approval: `json /api/v1/approvals -X POST -d '{"action": "<permission>", "target": "<target>", "reason": "<why>"}'`. Expected: the request, with its `id`. Keep the `id`.
 2. Someone else approves it. They must hold permission to approve (`approval.grant`) and be signed in as a person. They use the Console under **Identity & Access → Access policies → Approvals**, or `POST /api/v1/approvals/{id}/approve`.
 3. Repeat the original call with the header `Apelora-Approval: <id>`. In TypeScript, pass `approvalId`. Expected: the call succeeds.

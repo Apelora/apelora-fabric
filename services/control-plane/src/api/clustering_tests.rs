@@ -559,3 +559,71 @@ async fn an_upgrade_walks_evacuate_package_and_restore(pool: Pool) {
         assert!(rows.iter().any(|e| e.action == action), "missing {action}");
     }
 }
+
+/// A policy that asks an approval for evacuating a server is asked for in the rolling upgrade's
+/// evacuate step too, with the same target as the evacuate route (security review, MEDIUM).
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_approval_policy_on_evacuating_covers_the_upgrades_evacuate_step(pool: Pool) {
+    use apelora_incus_adapter::Provider;
+    let l = lab(pool.clone());
+    let w = world(&l).await;
+    let Provider::Mock(mock) = &*l.state.provider else {
+        unreachable!("lab")
+    };
+    for m in ["mock-member-01", "mock-member-02", "mock-member-03"] {
+        mock.member_versions
+            .lock()
+            .expect("lock")
+            .insert(m.into(), "7.0.1".into());
+    }
+    let (st, b) = l
+        .req(
+            "PUT",
+            "/api/v1/identity/policies",
+            &w.admin,
+            Some(json!({ "name": "evacuations", "kind": "approval", "parameters": { "actions": ["cluster.evacuate"] } })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, r) = l
+        .req(
+            "POST",
+            "/api/v1/cluster/upgrade",
+            &w.admin,
+            Some(json!({ "action": "start", "confirm": "upgrade" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let member = r["member"].as_str().expect("member").to_owned();
+    let (st, r) = l
+        .req(
+            "POST",
+            "/api/v1/cluster/upgrade",
+            &w.admin,
+            Some(json!({ "action": "evacuate", "member": member, "confirm": member })),
+        )
+        .await;
+    assert_eq!(
+        (st, code(&r)),
+        (StatusCode::CONFLICT, Some("approval_required")),
+        "{r}"
+    );
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&format!("cluster.evacuate on evacuate:{member}"))),
+        "{r}"
+    );
+    // Nothing moved on: the member's step is not recorded as evacuated.
+    let run = apelora_persistence::upgrades::running(&pool)
+        .await
+        .expect("db")
+        .expect("running");
+    assert!(
+        run.steps()
+            .iter()
+            .any(|s| s.member == member && s.phase == "pending"),
+        "{:?}",
+        run.steps()
+    );
+}

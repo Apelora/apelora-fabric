@@ -34,7 +34,9 @@ export const SVC_INCUS = { id: uid(51), name: "tenant-deployer", kind: "workload
 
 // Permission catalogue (a representative subset; `class` and `floor` drive the pages).
 type Level = "platform" | "organization" | "project" | "application" | "pool";
-const perm = (id: string, cls: string, floor: Level, description: string, needsApproval = false) => ({ id, class: cls, floor, description, needsApproval });
+// The permissions an approval policy may name (every route that carries them out asks).
+const POLICY_APPROVALS = ["cluster.evacuate", "instance.console", "instance.desktop"];
+const perm = (id: string, cls: string, floor: Level, description: string, needsApproval = false) => ({ id, class: cls, floor, description, needsApproval, approvalPolicy: needsApproval || POLICY_APPROVALS.includes(id) });
 export const PERMISSIONS = [
   perm("organization.view", "tenant", "organization", "See an organization and its projects"),
   perm("project.view", "tenant", "project", "See a project and its environments"),
@@ -50,6 +52,7 @@ export const PERMISSIONS = [
   perm("approval.grant", "tenant", "project", "Approve or reject another person's request"),
   perm("cluster.view", "infrastructure", "platform", "See the Incus cluster"),
   perm("cluster.manage", "infrastructure", "platform", "Join tokens, enrolment holds and other cluster changes"),
+  perm("cluster.evacuate", "infrastructure", "platform", "Evacuate a member whose workloads can all move"),
   perm("cluster.evacuate_unsafe", "infrastructure", "platform", "Evacuate a member although a workload would lose service", true),
   perm("hardware.view", "infrastructure", "pool", "See physical machines"),
   perm("hardware.power", "infrastructure", "pool", "Power a physical machine on, off or restart it", true),

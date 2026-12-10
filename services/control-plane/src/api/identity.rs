@@ -29,8 +29,8 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::authz::{
-    CallerKind, allow, allow_any, allow_platform, audit_alone, audit_scoped, begin, commit,
-    filter_for, now,
+    CallerKind, POLICY_APPROVALS, allow, allow_any, allow_platform, approval_policy_enforced,
+    audit_alone, audit_scoped, begin, commit, filter_for, now,
 };
 use super::deploy::store;
 use super::{ApiError, AppState, AuditList, ErrorBody, Principal};
@@ -443,6 +443,10 @@ pub struct PermissionDto {
     pub floor: Level,
     /// True when using it needs another person's approval first.
     pub needs_approval: bool,
+    /// True when an approval policy may name it: every route that carries it out asks for an
+    /// approval when a policy does (or it always needs one). A policy on any other permission is
+    /// refused with `400 approval_not_enforceable`.
+    pub approval_policy: bool,
     /// What it allows, in a sentence.
     pub description: String,
 }
@@ -1897,6 +1901,7 @@ pub(super) async fn permissions() -> Json<PermissionList> {
                 class: d.class,
                 floor: d.floor,
                 needs_approval: d.approval,
+                approval_policy: approval_policy_enforced(d.id),
                 description: d.description.into(),
             })
             .collect(),
@@ -2626,6 +2631,25 @@ pub(super) async fn save_policy(
             if !ok {
                 return Err(bad(
                     "an approval policy lists actions (permission ids) that need approval",
+                ));
+            }
+            // Fail closed: a policy on an action no route asks an approval for would be saved
+            // and protect nothing.
+            let unenforced = req.parameters["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|a| !approval_policy_enforced(a));
+            if let Some(action) = unenforced {
+                let policy_able: Vec<&str> = POLICY_APPROVALS.iter().map(|(p, _)| *p).collect();
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "approval_not_enforceable",
+                    format!(
+                        "nothing was saved: {action} is not asked for an approval wherever it is carried out, so a policy on it would protect nothing; an approval policy may name {}",
+                        policy_able.join(", ")
+                    ),
                 ));
             }
         }

@@ -519,6 +519,7 @@ pub struct UpgradeCommand {
 pub(super) async fn upgrade(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
+    headers: HeaderMap,
     body: Result<Json<UpgradeCommand>, JsonRejection>,
 ) -> Result<(StatusCode, Json<UpgradeView>), ApiError> {
     allow_platform(&p, "cluster.evacuate")?;
@@ -650,6 +651,7 @@ pub(super) async fn upgrade(
                     current.summary,
                 ));
             }
+            let mut approval = None;
             if cmd.action == "evacuate" {
                 let (plan, _) = super::cluster_admin::evacuation_plan(&state, &cmd.member).await?;
                 if !plan.blocked.is_empty() {
@@ -659,6 +661,15 @@ pub(super) async fn upgrade(
                         format!("nothing was changed: {}", plan.blocked.join("; ")),
                     ));
                 }
+                // The same approval as evacuating the member on its own, when a policy asks.
+                approval = guard(
+                    &state,
+                    &p,
+                    &headers,
+                    "cluster.evacuate",
+                    &format!("evacuate:{}", cmd.member),
+                )
+                .await?;
                 let provider = super::cluster_admin::admin(&state)?;
                 provider.member_state(&cmd.member, false).await?;
             }
@@ -706,7 +717,7 @@ pub(super) async fn upgrade(
                 &cmd.member,
                 "success",
                 None,
-                &json!({ "phase": phase, "role": p.role }),
+                &json!({ "phase": phase, "role": p.role, "approval": approval }),
             )
             .await?;
             commit(tx).await?;

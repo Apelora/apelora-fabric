@@ -115,7 +115,7 @@ Permissions are fine-grained, so a team can hold exactly what it needs:
 - storage and network teams need not be full administrators: `storage.manage` and `network.manage` are separate permissions;
 - operating an application (`application.operate`: start, stop, restart, recover) is separate from deploying it (`application.deploy`) and from removing it (`application.delete`);
 - risky actions need a second person's approval: evacuating a server although a workload would lose service, confirming a failed server is off, sensitive cluster settings, powering or removing hardware, and creating an administrator token;
-- an access policy can ask for an approval on any other permission, for example on `application.deploy` for four-eyes release control;
+- an access policy can ask for an approval on a few more permissions, those whose every route asks for one: evacuating a server (`cluster.evacuate`, also the evacuate step of a rolling upgrade) and opening a terminal or remote desktop outside production (`instance.console`, `instance.desktop`). A policy on any other permission is refused (`400 approval_not_enforceable`), because nothing would ask for the approval and the policy would protect nothing. `GET /api/v1/identity/permissions` marks the permissions a policy may name (`approvalPolicy`);
 - an access policy can require multi-factor sign-in for infrastructure permissions, or for environments of a given kind such as production.
 
 ## 3. Scope: who may do it where

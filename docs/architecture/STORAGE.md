@@ -186,7 +186,7 @@ sequenceDiagram
 
 ### 5.1 Snapshots
 
-A snapshot is named after the time it was taken: `snap-YYYYMMDD-HHMMSS`. A snapshot taken while an instance runs is only crash-consistent, and the response says whether it was `crash-consistent` or taken `stopped`. Restoring a snapshot needs its name typed again, and every instance using the volume must be stopped. A policy can also ask for an approval.
+A snapshot is named after the time it was taken: `snap-YYYYMMDD-HHMMSS`. A snapshot taken while an instance runs is only crash-consistent, and the response says whether it was `crash-consistent` or taken `stopped`. Restoring a snapshot needs its name typed again, and every instance using the volume must be stopped.
 
 A restricted project allows snapshots only when an administrator sets `restricted.snapshots=allow`. Apelora reports a project without it as such.
 
@@ -306,7 +306,7 @@ What follows for Apelora:
 
 ## 11. API reference
 
-Every change is audited. Where an action is protected by a policy, it also needs another person's approval.
+Every change is audited.
 
 | Operation | Endpoint | Permission | Audit action |
 |---|---|---|---|

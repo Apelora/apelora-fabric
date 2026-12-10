@@ -3352,6 +3352,8 @@ export type Permission = "read-inventory" | "read-audit" | "manage-tokens" | "ma
 
 /** One permission: what it allows, its class and how it can be granted. */
 export type PermissionDto = {
+  /** True when an approval policy may name it: every route that carries it out asks for an approval when a policy does (or it always needs one). A policy on any other permission is refused with `400 approval_not_enforceable`. */
+  approvalPolicy: boolean;
   /** `tenant` (applications, projects, organisations), `infrastructure` (cluster, networks, storage, hardware) or `security` (identity, credentials, policy). */
   class: Class;
   /** What it allows, in a sentence. */

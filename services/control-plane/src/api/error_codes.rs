@@ -1620,7 +1620,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     (
         "save_policy",
         &[
-            ("400", &["invalid_request"]),
+            ("400", &["approval_not_enforceable", "invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
             ("409", &["conflict"]),
@@ -1857,6 +1857,8 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             (
                 "409",
                 &[
+                    "approval_invalid",
+                    "approval_required",
                     "evacuation_blocked",
                     "no_upgrade",
                     "not_upgraded",

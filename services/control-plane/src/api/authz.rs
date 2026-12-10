@@ -268,6 +268,72 @@ pub(super) fn holds_anywhere(p: &Principal, permission: &str) -> bool {
     }
 }
 
+/// Permissions an approval policy (`PUT /api/v1/identity/policies`, kind `approval`) may name,
+/// besides those the catalogue already makes need approval, with every route that carries out
+/// the action. Each of those routes calls `guard` (or `guard_on`) with the permission, so the
+/// policy is asked for wherever the action happens. Any other permission is refused with
+/// `400 approval_not_enforceable`: nothing would ask for the approval, and the policy would
+/// fail open. To add one, call `guard` in every route that carries the action out, list them
+/// here, and list the routes the permission opens that do not carry it out in
+/// `POLICY_APPROVAL_EXEMPT` (the test `approval_policies_name_only_permissions_every_route_asks_for`
+/// compares both lists with [`GATES`]).
+pub(super) const POLICY_APPROVALS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "cluster.evacuate",
+        &[
+            ("POST", "/api/v1/cluster/members/{member}/evacuate"),
+            // Its `evacuate` step.
+            ("POST", "/api/v1/cluster/upgrade"),
+        ],
+    ),
+    (
+        "instance.console",
+        &[(
+            "POST",
+            "/api/v1/applications/{name}/instances/{instance}/sessions",
+        )],
+    ),
+    (
+        "instance.desktop",
+        &[(
+            "POST",
+            "/api/v1/applications/{name}/instances/{instance}/sessions",
+        )],
+    ),
+];
+
+/// Changing routes that a permission in [`POLICY_APPROVALS`] opens but that do not carry out its
+/// action: (method, path, permission, why). Read only by the test that compares both with
+/// [`GATES`].
+#[cfg(test)]
+pub(super) const POLICY_APPROVAL_EXEMPT: &[(&str, &str, &str, &str)] = &[
+    (
+        "POST",
+        "/api/v1/cluster/members/{member}/restore",
+        "cluster.evacuate",
+        "brings the member's workloads back; evacuates nothing",
+    ),
+    (
+        "DELETE",
+        "/api/v1/sessions/{id}",
+        "instance.console",
+        "ends a session; opens none",
+    ),
+    (
+        "DELETE",
+        "/api/v1/sessions/{id}",
+        "instance.desktop",
+        "ends a session; opens none",
+    ),
+];
+
+/// Whether an approval policy on `permission` would be enforced: the catalogue already makes it
+/// need approval, or every route that carries it out asks ([`POLICY_APPROVALS`]).
+pub(super) fn approval_policy_enforced(permission: &str) -> bool {
+    apelora_auth::needs_approval(permission)
+        || POLICY_APPROVALS.iter().any(|(p, _)| *p == permission)
+}
+
 /// Routes and the permissions that open them. A person or service identity needs at least one
 /// of the listed permissions at some scope to get past the gate; the handler then checks the
 /// exact resource. An empty list means any signed-in caller. **A route that is not here is
@@ -1384,5 +1450,52 @@ mod tests {
             assert!(legacy_requirement(p).is_none(), "{p}");
             assert!(!may(Role::FabricAdmin, p), "{p}");
         }
+    }
+
+    /// Every permission an approval policy may name is asked for on every changing route that
+    /// opens it, or that route is listed as not carrying the action out; every listed route is
+    /// one the permission opens. Adding a route for one of these permissions without its `guard`
+    /// fails here.
+    #[test]
+    fn approval_policies_name_only_permissions_every_route_asks_for() {
+        for (perm, routes) in POLICY_APPROVALS {
+            assert!(apelora_auth::permission(perm).is_some(), "{perm}");
+            for (m, path) in *routes {
+                assert!(
+                    GATES
+                        .iter()
+                        .any(|(gm, gp, ps)| gm == m && gp == path && ps.contains(perm)),
+                    "{perm}: {m} {path} is not a route it opens"
+                );
+            }
+            for (m, path, ps) in GATES {
+                if *m == "GET" || !ps.contains(perm) {
+                    continue;
+                }
+                let listed = routes.iter().any(|(rm, rp)| rm == m && rp == path);
+                let exempt = POLICY_APPROVAL_EXEMPT
+                    .iter()
+                    .any(|(em, ep, epm, _)| em == m && ep == path && epm == perm);
+                assert!(
+                    listed || exempt,
+                    "{perm}: {m} {path} opens it but neither asks for an approval nor is exempt"
+                );
+            }
+        }
+        for (m, path, perm, why) in POLICY_APPROVAL_EXEMPT {
+            assert!(!why.is_empty(), "{m} {path}");
+            assert!(
+                POLICY_APPROVALS.iter().any(|(p, _)| p == perm),
+                "{perm} is not policy-able"
+            );
+            assert!(
+                GATES
+                    .iter()
+                    .any(|(gm, gp, ps)| gm == m && gp == path && ps.contains(perm)),
+                "{m} {path} does not open {perm}"
+            );
+        }
+        assert!(!approval_policy_enforced("application.deploy"));
+        assert!(approval_policy_enforced("hardware.delete"));
     }
 }

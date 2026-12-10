@@ -8481,7 +8481,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `evacuation_blocked`, `no_upgrade`, `not_upgraded`, `upgrade_blocked`, `upgrade_in_progress`, `upgrade_step`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `evacuation_blocked`, `no_upgrade`, `not_upgraded`, `upgrade_blocked`, `upgrade_in_progress`, `upgrade_step`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11302,7 +11302,7 @@
             }
           },
           "400": {
-            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "description": "The request is not valid; the error says which part. `error.code`: `approval_not_enforceable`, `invalid_request`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30772,9 +30772,14 @@
           "class",
           "floor",
           "needsApproval",
+          "approvalPolicy",
           "description"
         ],
         "properties": {
+          "approvalPolicy": {
+            "type": "boolean",
+            "description": "True when an approval policy may name it: every route that carries it out asks for an\napproval when a policy does (or it always needs one). A policy on any other permission is\nrefused with `400 approval_not_enforceable`."
+          },
           "class": {
             "$ref": "#/components/schemas/Class",
             "description": "`tenant` (applications, projects, organisations), `infrastructure` (cluster, networks,\nstorage, hardware) or `security` (identity, credentials, policy)."

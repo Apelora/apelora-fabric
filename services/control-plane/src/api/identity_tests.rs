@@ -3194,3 +3194,86 @@ async fn at_start_old_mappings_go_to_the_only_identity_provider_and_not_to_a_dir
     .expect("audit");
     assert_eq!(rows, 1);
 }
+
+/// An approval policy names only actions that every route carrying them out asks an approval
+/// for; on any other permission it would be saved, listed as enabled and protect nothing
+/// (security review, MEDIUM). Walks every permission in the catalogue.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_approval_policy_names_only_actions_whose_approval_is_asked_for(pool: Pool) {
+    let l = lab(pool);
+    let w = world(&l).await;
+    let policy = |actions: Value| json!({ "name": "four eyes", "kind": "approval", "enabled": true, "parameters": { "actions": actions } });
+    for d in apelora_auth::PERMISSIONS {
+        let (s, b) = l
+            .req(
+                "PUT",
+                "/api/v1/identity/policies",
+                &w.admin,
+                Some(policy(json!([d.id]))),
+            )
+            .await;
+        if super::authz::approval_policy_enforced(d.id) {
+            assert_eq!(s, StatusCode::OK, "{}: {b}", d.id);
+        } else {
+            assert_eq!(
+                (s, code(&b)),
+                (StatusCode::BAD_REQUEST, Some("approval_not_enforceable")),
+                "{}: {b}",
+                d.id
+            );
+        }
+    }
+    // The finding: a policy on deploying is refused, alone or next to one that is enforced, and
+    // the list of permissions says which a policy may name.
+    for actions in [
+        json!(["application.deploy"]),
+        json!(["cluster.evacuate", "application.deploy"]),
+    ] {
+        let (s, b) = l
+            .req(
+                "PUT",
+                "/api/v1/identity/policies",
+                &w.admin,
+                Some(policy(actions)),
+            )
+            .await;
+        assert_eq!(
+            (s, code(&b)),
+            (StatusCode::BAD_REQUEST, Some("approval_not_enforceable")),
+            "{b}"
+        );
+        assert!(
+            b["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("application.deploy") && m.contains("cluster.evacuate")),
+            "{b}"
+        );
+    }
+    let (_, policies) = l
+        .req("GET", "/api/v1/identity/policies", &w.admin, None)
+        .await;
+    assert!(
+        !policies["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|p| p["parameters"]["actions"]
+                .to_string()
+                .contains("application.deploy")),
+        "{policies}"
+    );
+    let (_, perms) = l
+        .req("GET", "/api/v1/identity/permissions", &w.admin, None)
+        .await;
+    let flag = |id: &str| {
+        perms["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|p| p["id"] == id)
+            .map(|p| p["approvalPolicy"].clone())
+    };
+    assert_eq!(flag("application.deploy"), Some(json!(false)));
+    assert_eq!(flag("cluster.evacuate"), Some(json!(true)));
+    assert_eq!(flag("hardware.delete"), Some(json!(true)));
+}

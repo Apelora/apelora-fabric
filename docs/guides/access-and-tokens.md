@@ -147,7 +147,7 @@ A request that nobody decides ends after 24 hours. **Cancel request** withdraws 
 1. Open **Identity & Access → Access policies** and choose **Create policy**.
 2. Choose the **Kind**:
    - *Multi-factor sign-in*: tick the environment kinds, and optionally **Infrastructure actions (cluster, networks, storage, hardware)**, under **Require multi-factor sign-in for**.
-   - *Approval*: tick the **Actions that need approval**.
+   - *Approval*: tick the **Actions that need approval**. Only actions that Apelora asks an approval for wherever they are carried out are listed: evacuating a server (`cluster.evacuate`, also the evacuate step of a rolling upgrade) and opening a terminal or a remote desktop (`instance.console`, `instance.desktop`, which need an approval in production anyway). The API refuses a policy on any other action with `400 approval_not_enforceable`, since the approval would never be asked for.
 3. Give it a **Name** and keep **Enabled** ticked. Saving with the same name updates the policy.
 
 A person who signed in without multi-factor authentication is then refused those actions. The refusal says multi-factor sign-in is required.

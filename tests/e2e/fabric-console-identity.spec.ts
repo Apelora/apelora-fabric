@@ -635,7 +635,7 @@ test.describe("roles and permissions", () => {
     await stub(page, base());
     await page.goto("/#/identity/roles");
     const rows = page.getByTestId("catalogue-row");
-    await expect(rows).toHaveCount(24);
+    await expect(rows).toHaveCount(25);
     await page.getByTestId("catalogue-class").selectOption("security");
     await expect(rows).toHaveCount(7);
     await expect(rows.first()).toContainText("Security");
@@ -956,7 +956,7 @@ test.describe("sign-in settings", () => {
 
 test.describe("access policies and approvals", () => {
   const mfa = { id: uid(80), name: "Production needs MFA", kind: "mfa", parameters: { environments: ["production"], infrastructure: true }, enabled: true, updatedBy: `user:${ME}`, updatedAt: NOW };
-  const approvalPolicy = { id: uid(81), name: "Evacuations", kind: "approval", parameters: { actions: ["application.deploy"] }, enabled: false, updatedBy: "development", updatedAt: NOW };
+  const approvalPolicy = { id: uid(81), name: "Evacuations", kind: "approval", parameters: { actions: ["cluster.evacuate"] }, enabled: false, updatedBy: "development", updatedAt: NOW };
 
   test("lists policies in words; creates and deletes them with validated forms", async ({ page }) => {
     let list = [mfa, approvalPolicy];
@@ -970,7 +970,7 @@ test.describe("access policies and approvals", () => {
     const rows = page.getByTestId("policy-row");
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText("Needs multi-factor sign-in for actions in production environments and infrastructure actions.");
-    await expect(rows.nth(1)).toContainText("Extra actions that need approval: application.deploy.");
+    await expect(rows.nth(1)).toContainText("Extra actions that need approval: cluster.evacuate.");
     await expect(rows.nth(1)).toContainText("Disabled");
 
     await page.getByTestId("policy-open").click();
@@ -985,15 +985,18 @@ test.describe("access policies and approvals", () => {
 
     await page.getByTestId("policy-open").click();
     await dialog.getByTestId("policy-kind").selectOption("approval");
-    await dialog.getByTestId("policy-name").fill("Deploys");
+    await dialog.getByTestId("policy-name").fill("Evacuating");
+    // Only actions the API asks an approval for are offered: not those that always need one,
+    // and not those a policy could not protect (the API would refuse them).
     await expect(dialog.getByTestId("policy-action-hardware.power")).toHaveCount(0);
-    await dialog.getByTestId("policy-action-application.deploy").check();
+    await expect(dialog.getByTestId("policy-action-application.deploy")).toHaveCount(0);
+    await dialog.getByTestId("policy-action-cluster.evacuate").check();
     await dialog.getByTestId("policy-enabled").uncheck();
     await dialog.getByTestId("policy-submit").click();
     await expect(rows).toHaveCount(4);
     expect(bodyOf(calls, "PUT /api/v1/identity/policies")).toEqual([
       { name: "Staging needs MFA", kind: "mfa", enabled: true, parameters: { environments: ["staging"], infrastructure: false } },
-      { name: "Deploys", kind: "approval", enabled: false, parameters: { actions: ["application.deploy"] } },
+      { name: "Evacuating", kind: "approval", enabled: false, parameters: { actions: ["cluster.evacuate"] } },
     ]);
 
     await page.getByRole("button", { name: "Delete Evacuations" }).click();
