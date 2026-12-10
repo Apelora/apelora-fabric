@@ -53,7 +53,7 @@ Data crosses the boundary in one direction only: in, on approved media. Nothing 
 | Names | DNS inside the site | you |
 | Certificates | an internal certificate authority for the API, Incus and OVN | you. The Console shows when certificates expire. |
 | Apelora itself | the release bundle, carried in on approved media and checked offline (§4) | Apelora's release scripts |
-| Updates | the next release bundle, verified and then installed. Migrations run when the services start. | the [offline-update runbook](../runbooks/offline-update.md) |
+| Updates | the next release bundle, verified and then installed. `apelora-control-plane migrate` upgrades the tables before the services start. | the [offline-update runbook](../runbooks/offline-update.md) |
 | Monitoring | a metrics collector, its storage and its alerting, inside the site. It scrapes Apelora's `/metrics`, every Incus server's `/1.0/metrics` with a metrics-only certificate, PostgreSQL and the members ([monitoring](MONITORING.md)). | Apelora serves its endpoints. You run the collector. |
 
 ## 2. What Apelora never does

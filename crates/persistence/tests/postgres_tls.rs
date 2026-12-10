@@ -22,6 +22,10 @@ use rcgen::{
 
 const PASSWORD: &str = "tls-test-only";
 
+/// The services' connection with migrations at start on, so an empty database gets its schema.
+const MIGRATE: apelora_persistence::schema::OnConnect =
+    apelora_persistence::schema::OnConnect::Migrate;
+
 /// A CA: its PEM certificate and what signs leaves with it.
 struct Ca {
     pem: String,
@@ -193,7 +197,7 @@ async fn verify_full_connects_over_tls_with_a_private_ca() {
     // an IP address.
     for host in ["localhost", "127.0.0.1"] {
         let url = pg.url(host, &root_cert("sslmode=verify-full", &ca_file));
-        let pool = apelora_persistence::connect(&url)
+        let pool = apelora_persistence::connect(&url, MIGRATE)
             .await
             .unwrap_or_else(|e| panic!("verify-full to {host}: {e}"));
         assert!(
@@ -211,7 +215,7 @@ async fn verify_full_connects_over_tls_with_a_private_ca() {
         (k == apelora_persistence::transport::CA_BUNDLE).then(|| bundle.clone())
     })
     .expect("options");
-    let pool = apelora_persistence::connect_with(options)
+    let pool = apelora_persistence::connect_with(options, MIGRATE)
         .await
         .expect("verify-full with the trust bundle");
     assert!(ssl_in_use(&pool).await);
@@ -219,12 +223,13 @@ async fn verify_full_connects_over_tls_with_a_private_ca() {
 
     // Unchanged on this host: the default (prefer) takes TLS when the server offers it, without
     // verifying, as before; and sslmode=disable stays plain.
-    let pool = apelora_persistence::connect(&pg.url("127.0.0.1", "application_name=prefer"))
-        .await
-        .expect("default sslmode");
+    let pool =
+        apelora_persistence::connect(&pg.url("127.0.0.1", "application_name=prefer"), MIGRATE)
+            .await
+            .expect("default sslmode");
     assert!(ssl_in_use(&pool).await);
     pool.close().await;
-    let pool = apelora_persistence::connect(&pg.url("127.0.0.1", "sslmode=disable"))
+    let pool = apelora_persistence::connect(&pg.url("127.0.0.1", "sslmode=disable"), MIGRATE)
         .await
         .expect("sslmode=disable");
     assert!(!ssl_in_use(&pool).await);
@@ -251,6 +256,7 @@ async fn a_wrong_ca_or_a_wrong_name_is_refused() {
     let started = Instant::now();
     let e = apelora_persistence::connect(
         &pg.url("127.0.0.1", &root_cert("sslmode=verify-full", &wrong)),
+        MIGRATE,
     )
     .await
     .expect_err("a CA that did not sign the server's certificate");
@@ -263,6 +269,7 @@ async fn a_wrong_ca_or_a_wrong_name_is_refused() {
 
     let e = apelora_persistence::connect(
         &pg.url("127.0.0.1", &root_cert("sslmode=verify-full", &right)),
+        MIGRATE,
     )
     .await
     .expect_err("a certificate that does not name 127.0.0.1");
@@ -270,7 +277,7 @@ async fn a_wrong_ca_or_a_wrong_name_is_refused() {
     assert!(text.contains("not valid for name \"127.0.0.1\""), "{text}");
 
     // With no sslrootcert, only the public roots: a private CA is not trusted.
-    let e = apelora_persistence::connect(&pg.url("127.0.0.1", "sslmode=verify-full"))
+    let e = apelora_persistence::connect(&pg.url("127.0.0.1", "sslmode=verify-full"), MIGRATE)
         .await
         .expect_err("no sslrootcert");
     assert!(e.to_string().contains("UnknownIssuer"), "{e}");
@@ -283,7 +290,7 @@ async fn a_wrong_ca_or_a_wrong_name_is_refused() {
         (k == apelora_persistence::transport::CA_BUNDLE).then(|| bundle.clone())
     })
     .expect("options");
-    let e = apelora_persistence::connect_with(options)
+    let e = apelora_persistence::connect_with(options, MIGRATE)
         .await
         .expect_err("sslrootcert replaces the bundle");
     assert!(e.to_string().contains("UnknownIssuer"), "{e}");

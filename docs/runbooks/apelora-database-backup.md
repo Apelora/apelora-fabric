@@ -238,7 +238,7 @@ Use this when the control plane's host or its database is lost. In a small insta
 
 1. **Prepare the host.** Any Linux host that can reach the Incus API of the members (port 8443) and the backup storage. Install:
    - PostgreSQL of the same or a newer major version than `server_version` in the backup's manifest;
-   - the Apelora control plane and worker at **the same release as the backup, or newer**. The manifest's `migrations.latest` must not be above what the binaries know. A newer binary migrates the database forward when it starts.
+   - the Apelora control plane and worker at **the same release as the backup, or newer**. The manifest's `migrations.latest` must not be above what the binaries know: an older binary refuses to start on it. A newer release upgrades the restored database with `apelora-control-plane migrate` (step 7).
 2. **Fetch the secrets** from the secret store:
    - the database password;
    - the Incus deploy and admin client certificates and keys;
@@ -252,12 +252,15 @@ Use this when the control plane's host or its database is lost. In a small insta
    ```
 
    You should see `apelora-db-<time>.dump: OK`.
-4. **Create an empty database and its role** on the new host, as the PostgreSQL superuser:
+4. **Create an empty database and its two roles** on the new host, as the PostgreSQL superuser. `apelora` owns the database. The services sign in as `apelora_service` ([installing Apelora, step 2](../guides/installing-apelora.md#2-postgresql)):
 
    ```sh
    createuser --login apelora          # then set its password from the secret store
+   createuser --login apelora_service  # the same
    createdb --owner apelora apelora
    ```
+
+   An installation whose services signed in as the owner had no `apelora_service`: leave it out.
 
 5. **Restore the backup.** Set the addresses first. `DATABASE_URL` names the old, live database: the script only compares its host and port, to refuse restoring onto that server, and never connects to it.
 
@@ -272,7 +275,13 @@ Use this when the control plane's host or its database is lost. In a small insta
 6. **Check the restored database** the way the drill does:
    - `SELECT count(*), max(version) FROM _sqlx_migrations WHERE success` equals `migrations` in the manifest;
    - the audit trigger is present: `SELECT tgname FROM pg_trigger WHERE tgname = 'audit_events_no_change'` returns one row.
-7. **Restore the configuration.** Put back the environment file from configuration management and the secrets from the store. Set `DATABASE_URL` to the new database.
+7. **Restore the configuration.** Put back the environment files (`apelora.env`, `control-plane.env` and `migrate.env`) from configuration management and the secrets from the store. Set `DATABASE_URL` to the new database in `apelora.env` and in `migrate.env`. Then give the service role its rights again, because the restore leaves out every right (`--no-privileges`):
+
+   ```sh
+   bash -c 'set -a; . /etc/apelora/migrate.env; set +a; exec /usr/local/bin/apelora-control-plane migrate'
+   ```
+
+   You should see `Granted the services' privileges to apelora_service …`. With binaries newer than the backup, it also upgrades the tables. Without `migrate.env` (services that sign in as the owner), skip this.
 8. **Start the control plane.** Do not start the worker yet. `GET /api/v1/health` should answer, and the Fabric Console should show the members and instances, read live from Incus.
 9. **Review the jobs the backup recorded as unfinished.** The worker claims them again when it starts, although some may have finished after the backup:
 

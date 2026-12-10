@@ -40,8 +40,12 @@ BUNDLE=/srv/apelora-releases/apelora-bundle-$VERSION-$ARCH.tar.gz   # its .sig n
 PREFIX=/usr/local/share/apelora                        # where upgrade.sh keeps bin/ and web/
 BACKUP=/srv/apelora-backups/apelora-before-$VERSION.dump
 APELORA_SIGNERS=/etc/apelora/allowed_signers
-set -a; . /etc/apelora/apelora.env; set +a              # DATABASE_URL, as the services use it
+ENVFILE=/etc/apelora/migrate.env                       # the database owner's DATABASE_URL
+[ -f "$ENVFILE" ] || ENVFILE=/etc/apelora/apelora.env  # older installations: the services sign in as the owner
+set -a; . "$ENVFILE"; set +a
 ```
+
+`migrate.env` holds the connection of the role that owns the database ([installing Apelora, step 5](../guides/installing-apelora.md#5-configure)). An installation made before that file existed has none: its services sign in as the owner, so `apelora.env` holds the same connection.
 
 ## 1. Check the bundle
 
@@ -64,7 +68,7 @@ set -a; . /etc/apelora/apelora.env; set +a              # DATABASE_URL, as the s
 
 ## 2. Back up the database
 
-Migrations run when either service starts, and they cannot be undone. This backup is your way back.
+Section 5 upgrades the database's tables, and that cannot be undone. This backup is your way back.
 
 1. **Take the backup:**
 
@@ -123,16 +127,23 @@ While the control plane is down, deployments are refused, not lost: the Studio s
 5. **If the host has `apelora-dns` next to the worker** (or where `APELORA_DNS_BINARY` points), replace it with `$PREFIX/bin/apelora-dns`. The worker copies that program into application resolvers. For example: `install -m 0755 "$PREFIX/bin/apelora-dns" /usr/local/bin/`.
 6. **Leave the configuration as it is:** the environment, the certificates and `APELORA_IMAGE_MIRRORS`. Change a setting only if the release notes say it changed. Never copy configuration from the bundle; it has none.
 
-## 5. Start the control plane, then the worker
+## 5. Upgrade the tables, then start the control plane and the worker
 
-1. **Start the control plane:**
+1. **Upgrade the tables** with the new control plane. It signs in with the owner's connection you loaded at the top of this page:
+
+   ```sh
+   /usr/local/bin/apelora-control-plane migrate
+   ```
+
+   You should see `Applied <n> migration(s) …` and `Granted the services' privileges to apelora_service …`, or `The database schema is current …` when the release has no new migrations. The bundle's `migrations/` directory lists them. On an installation whose services still sign in as the owner, the second line is `No service role named …`: that is expected until you [give the services a role of their own](../guides/installing-apelora.md#give-the-services-a-role-of-their-own). If a migration fails, `migrate` stops with the error and the database keeps the migrations applied before it. Then go to section 7.
+2. **Start the control plane:**
 
    ```sh
    systemctl start apelora-control-plane
    ```
 
-   It applies the new migrations before it serves. The bundle's `migrations/` directory lists them. If a migration fails, the control plane does not start, and the error is in its log (`journalctl -u apelora-control-plane`). Then go to section 7.
-2. **Start the worker:**
+   It checks that the database's tables are the ones it was built for before it serves. If you skipped step 1, it stops and its log (`journalctl -u apelora-control-plane`) says to run `apelora-control-plane migrate`.
+3. **Start the worker:**
 
    ```sh
    systemctl start apelora-deployment-worker
@@ -163,13 +174,15 @@ If every check passes, the update is done. If one fails, roll back.
    systemctl stop apelora-control-plane
    ```
 
-2. **Restore the database from section 2.**
+2. **Restore the database from section 2,** with the owner's connection you loaded at the top of this page. The service role cannot replace tables.
 
    > **Warning:** this replaces the database. Changes made after the backup, such as new deployments and audit entries, are lost. Record what they were first.
 
    ```sh
    pg_restore --clean --if-exists --dbname="$DATABASE_URL" "$BACKUP"
    ```
+
+   The backup holds the service role's rights as they were, and the restore puts them back.
 
 3. **Put back the previous files** under `PREFIX`:
 
@@ -179,9 +192,10 @@ If every check passes, the update is done. If one fails, roll back.
 
    You should see `upgrade: restored bin/ and web/ from <PREFIX>/previous`.
 4. **Copy them onto the unit paths and web roots again,** as in section 4, steps 3 to 5.
-5. **Start the control plane, then the worker,** and run the checks in section 6.
+5. **If the previous release is `v0.1.0-alpha.13` or earlier,** sign the services in as the owner again. Those releases change the tables when they start, and the service role may not. In `/etc/apelora/apelora.env`, put the line `DATABASE_URL=…` from `/etc/apelora/migrate.env` in place of its own. Keep a copy of the service role's line for the next upgrade.
+6. **Start the control plane, then the worker,** and run the checks in section 6.
 
-Restore the database before you start the old programs: an older control plane refuses to start on a database that a newer one has migrated.
+Restore the database before you start the old programs: an older control plane refuses to start on a database that a newer one has migrated, and says so (`the database's schema is newer than this program`).
 
 ## If something goes wrong
 
@@ -193,13 +207,15 @@ Restore the database before you start the old programs: an older control plane r
 | `NOT VERIFIED: … holds the documentation's placeholder, not a key …` | `allowed_signers` was copied from a page that had no published key yet | Copy the keys from `SECURITY.md` ([Trust the release keys](../guides/installing-apelora.md#trust-the-release-keys)). If it still shows placeholders, no release can be checked yet: use the release archives. |
 | `NOT VERIFIED: … does not match its checksum`, `files not listed in SHA256SUMS: …`, `the archive holds links or special files` | The bundle was changed after it was signed, or is damaged | Do not install it. Get a new copy. |
 | `upgrade: refused to apply until BACKUP is a non-empty database dump` | No backup, or an empty file | Take the backup (section 2). |
+| The control plane or the worker stops at start with `the database's schema is older than this program needs … Run apelora-control-plane migrate` | The tables were not upgraded | Run section 5, step 1, then start them again. |
+| `migrate` stops with `the database role … may not create tables` | The connection loaded at the top is the service role's | Load `/etc/apelora/migrate.env`, which holds the owner's. |
+| The old control plane stops after a rollback with `the database's schema is newer than this program` | The database was not restored | Restore it (section 7, step 2) before you start it. |
 | `upgrade: set APELORA_SIGNERS to the allowed_signers file; an unchecked bundle is never installed` | `APPLY=1` without the signers file | Set `APELORA_SIGNERS`. |
 | `upgrade: BUNDLE is inside the repository; …` | The bundle is inside the directory that holds the scripts | Keep it elsewhere, for example in `/srv/apelora-releases`. |
 | `upgrade: BUNDLE must be an absolute path`, or `upgrade: BACKUP must be an absolute path` | A relative path | Use the full path. |
 | `upgrade: bundle is missing …` | Not a release bundle | Point `BUNDLE` at the bundle archive, or at an unpacked bundle directory. |
 | `upgrade: PREFIX/previous has no binaries to put back` | `upgrade.sh` has not installed a release under `PREFIX` before | Put the previous programs back from the previous bundle's directory. |
 | The control plane does not start after the update | A migration failed | Read its log. Roll back (section 7). |
-| The old control plane does not start after a rollback | The database is still the migrated one | Restore the database (section 7, step 2) before you start it. |
 
 ## Details
 

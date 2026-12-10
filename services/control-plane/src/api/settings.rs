@@ -258,13 +258,14 @@ pub const SETTINGS: &[Setting] = &[
         group: Database,
         reads: Both,
         shown: false,
-        what: "The PostgreSQL database that holds Apelora's state. Both services bring its schema up to date at start.",
+        what: "The PostgreSQL database that holds Apelora's state. Both services check at start that its schema is the one they were built for. For `apelora-control-plane migrate`, the URL of the role that owns the database.",
         required: "Yes, except for development on loopback",
         values: "A PostgreSQL connection URL. It holds a password. On this host (a Unix socket, `localhost`, `127.0.0.1` or `::1`), any `sslmode`. On another host, `sslmode=verify-full`: TLS, with the server's certificate and name checked. For a certificate from a private CA, put that CA in `APELORA_CA_BUNDLE`, or add `sslrootcert=` and the path of the CA's PEM file, readable by the services; `sslrootcert` replaces the bundle for this connection. The standard `PGSSLMODE` and `PGSSLROOTCERT` variables count too.",
         example: "`postgres://apelora:PASSWORD@db.internal:5432/apelora?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt`",
         wrong: "Another host without `sslmode=verify-full`: the service refuses to start and says why, unless `APELORA_DATABASE_ALLOW_PLAINTEXT=1`. A certificate that is not signed by a trusted CA or does not name the host as written in the URL: the service stops at start with a TLS error. Unreachable or refused: the service stops at start with the database's error. Not set: the control plane runs without sign-in, every caller acts as an administrator, it listens only on loopback, and anything that needs the database answers 503. The worker logs a warning and exits.",
         related: &[
             "APELORA_DATABASE_ALLOW_PLAINTEXT",
+            "APELORA_DATABASE_MIGRATE_ON_START",
             "APELORA_CA_BUNDLE",
             "APELORA_API_ADDR",
             "APELORA_MOCK_WORKER",
@@ -282,6 +283,31 @@ pub const SETTINGS: &[Setting] = &[
         example: "`1`",
         wrong: "Another value: the service refuses to start. Set when it is not needed: no effect, since a database on this host or with `verify-full` needs no exception.",
         related: &["DATABASE_URL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DATABASE_MIGRATE_ON_START",
+        group: Database,
+        reads: Both,
+        default: Some("1"),
+        what: "Whether a service applies schema changes when it starts. With `0`, only `apelora-control-plane migrate`, run by the administrator as the database owner, changes the schema; a service whose database is older than it needs refuses to start and says to run it. A schema newer than the service is refused either way. The default `1` is deprecated and becomes `0` in the first beta: while it is not set, each start logs a warning.",
+        required: "Recommended: `0`, with the services connecting as a role that cannot change the schema (ADR 0023)",
+        values: "`1`, `true` or `yes`; `0`, `false` or `no`.",
+        example: "`0`",
+        wrong: "Another value: the service refuses to start. `1` with a role that may not change the schema: a pending schema change stops the service at start with the command to run, as with `0`.",
+        related: &["DATABASE_URL", "APELORA_DATABASE_SERVICE_ROLE"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DATABASE_SERVICE_ROLE",
+        group: Database,
+        what: "The PostgreSQL role the services connect as. `apelora-control-plane migrate` grants it what they need after it applies the schema changes: read and write Apelora's tables, read and append to the audit trail, and nothing that changes the schema. Read only by `migrate` (`--service-role` replaces it).",
+        unset: "None: `migrate` grants nothing, and the services must connect as the database owner",
+        required: "With a separate role for the services (recommended)",
+        values: "An existing role name of lowercase letters, digits and `_`. Not the owner, not a superuser and not a member of the owner's role: `migrate` refuses those.",
+        example: "`apelora_service`",
+        wrong: "A role that does not exist, or one `migrate` refuses: `migrate` stops before changing anything and says why. Not set while the services use their own role: they refuse to start, naming the tables they cannot use.",
+        related: &["APELORA_DATABASE_MIGRATE_ON_START", "DATABASE_URL"],
         ..BASE
     },
     Setting {

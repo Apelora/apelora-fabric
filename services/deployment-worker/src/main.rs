@@ -99,7 +99,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("{warning}");
     }
     let options = apelora_persistence::transport::options(&url, env)?;
-    let pool = apelora_persistence::connect_with(options).await?;
+    // A schema newer than this build is refused; an older one is applied only while
+    // APELORA_DATABASE_MIGRATE_ON_START is on (the deprecated default) and the role may (ADR 0023).
+    let (on_start, default) = apelora_persistence::schema::on_start(env)?;
+    if default {
+        tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
+    }
+    let pool = apelora_persistence::connect_with(options, on_start).await?;
     let worker = std::env::var("APELORA_WORKER_ID")
         .unwrap_or_else(|_| format!("worker-{}", std::process::id()));
     let provider = apelora_incus_adapter::config::provider_from_env(|k| std::env::var(k).ok())?;

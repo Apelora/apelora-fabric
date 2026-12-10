@@ -60,6 +60,12 @@ if grep -q 'systemctl stop apelora-deployment-worker' "$log" &&
 else
   flunk "plan stops the worker before the control plane"
 fi
+# ADR 0023: the schema is upgraded by `migrate`, after both services stop and before either starts.
+if awk '/systemctl stop apelora-control-plane/{s=NR} /apelora-control-plane migrate/{m=NR} /systemctl start apelora-control-plane/{c=NR} END{exit !(s && m && c && s<m && m<c)}' "$log"; then
+  pass "plan runs migrate between stopping and starting the services"
+else
+  flunk "plan runs migrate between stopping and starting the services"
+fi
 
 expect 1 "refuses a bundle inside the repository" \
   env APPLY=0 BUNDLE="$root" PREFIX="$prefix" BACKUP="$backup" "${upgrade[@]}"

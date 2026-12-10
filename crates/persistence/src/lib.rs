@@ -27,6 +27,7 @@ pub mod monitoring;
 pub mod outbox;
 pub mod personal_tokens;
 pub mod recovery;
+pub mod schema;
 pub mod sectors;
 pub mod status;
 pub mod tenancy;
@@ -44,7 +45,7 @@ pub use machines::{
     MachineRecord, admit_machine, approve_machine, machine, machines, register_machine,
     remove_machine, withdraw_approval,
 };
-pub use sqlx::postgres::PgListener;
+pub use sqlx::postgres::{PgConnectOptions, PgListener};
 pub use sqlx::{PgConnection, PgExecutor};
 pub use tokens::{TokenRecord, authenticate, create_token, list_tokens, revoke_token};
 pub use volumes::{
@@ -71,6 +72,9 @@ pub enum StoreError {
     NotFound(String),
     #[error("conflict: {0}")]
     Conflict(String),
+    /// The schema is not the one this build needs, or the role may not use it (`schema`).
+    #[error("{0}")]
+    Schema(String),
 }
 
 impl StoreError {
@@ -91,7 +95,10 @@ impl StoreError {
                 }),
                 _ => false,
             },
-            StoreError::Migration(_) | StoreError::NotFound(_) | StoreError::Conflict(_) => false,
+            StoreError::Migration(_)
+            | StoreError::NotFound(_)
+            | StoreError::Conflict(_)
+            | StoreError::Schema(_) => false,
         }
     }
 }
@@ -114,20 +121,30 @@ pub async fn commit(tx: Tx) -> Result<()> {
     Ok(tx.commit().await?)
 }
 
-/// Connects and applies pending migrations.
-pub async fn connect(database_url: &str) -> Result<PgPool> {
-    connect_with(database_url.parse()?).await
+/// Connects, then checks the schema ([`schema::prepare`]): `on` says whether an older schema is
+/// brought up to date or refused. A newer schema is always refused.
+pub async fn connect(database_url: &str, on: schema::OnConnect) -> Result<PgPool> {
+    connect_with(database_url.parse()?, on).await
 }
 
-/// Connects with options already read (the services use [`transport::options`], which adds the
-/// trust bundle) and applies pending migrations.
-pub async fn connect_with(options: sqlx::postgres::PgConnectOptions) -> Result<PgPool> {
-    let pool = PgPoolOptions::new()
+/// [`connect`] with options already read (the services use [`transport::options`], which adds
+/// the trust bundle).
+pub async fn connect_with(
+    options: sqlx::postgres::PgConnectOptions,
+    on: schema::OnConnect,
+) -> Result<PgPool> {
+    let pool = open_with(options).await?;
+    schema::prepare(&pool, on).await?;
+    Ok(pool)
+}
+
+/// Connects without looking at the schema: for `apelora-control-plane migrate`, which then
+/// calls [`schema::migrate`].
+pub async fn open_with(options: sqlx::postgres::PgConnectOptions) -> Result<PgPool> {
+    Ok(PgPoolOptions::new()
         .max_connections(10)
         .connect_with(options)
-        .await?;
-    MIGRATOR.run(&pool).await?;
-    Ok(pool)
+        .await?)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, FromRow)]
@@ -1161,5 +1178,7 @@ pub async fn audit_outcome<'e>(
 
 #[cfg(test)]
 mod identity_tests;
+#[cfg(test)]
+mod schema_tests;
 #[cfg(test)]
 mod tests;

@@ -57,7 +57,9 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 | `CONSOLE_HOST` | `console.example.internal` | The Console's DNS name. |
 | `DB_HOST` | `127.0.0.1` | Where PostgreSQL listens: the host itself, recommended. On another server, the name on its certificate, for example `db.example.internal`. |
 | `DB_TLS` | empty | Empty when PostgreSQL is on the Apelora host. On another server: `?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt` ([step 2](#on-another-server-over-tls)). |
-| `DB_NAME`, `DB_USER` | `apelora`, `apelora` | The database and role for Apelora. Any names. |
+| `DB_NAME`, `DB_OWNER` | `apelora`, `apelora` | The database, and the role that owns it. Only `apelora-control-plane migrate` uses that role. Any names. |
+| `DB_OWNER_PASSWORD` | made in step 2 | A random password for the owner. |
+| `DB_USER` | `apelora_service` | The role both services connect as. It cannot change the tables or the audit trail. Any name of lowercase letters, digits and `_`. |
 | `DB_PASSWORD` | made in step 2 | A random password for that role. |
 | `ADMIN_NAME` | `first-admin` | A label for the first administrator's token; it appears in the audit trail. |
 
@@ -110,28 +112,38 @@ TLS to PostgreSQL needs `v0.1.0-alpha.13` or newer. Earlier releases cannot encr
 
    Good: `active`, and `127.0.0.1:5432` (and `[::1]:5432`).
 
-2. Make a strong password of hexadecimal digits (they need no escaping anywhere), create the role and the database. The password goes to `psql` on standard input, not on a command line:
+2. Create the database and two roles, each with a strong password of hexadecimal digits (they need no escaping anywhere). The passwords go to `psql` on standard input, not on a command line:
 
    ```sh
-   DB_NAME=apelora DB_USER=apelora
+   DB_NAME=apelora DB_OWNER=apelora DB_USER=apelora_service
+   DB_OWNER_PASSWORD=$(openssl rand -hex 24)
    DB_PASSWORD=$(openssl rand -hex 24)
    sudo -u postgres psql -v ON_ERROR_STOP=1 <<EOF
+   CREATE ROLE $DB_OWNER LOGIN PASSWORD '$DB_OWNER_PASSWORD';
    CREATE ROLE $DB_USER LOGIN PASSWORD '$DB_PASSWORD';
-   CREATE DATABASE $DB_NAME OWNER $DB_USER;
+   CREATE DATABASE $DB_NAME OWNER $DB_OWNER;
    EOF
    ```
 
-   Good: `CREATE ROLE` and `CREATE DATABASE`. Apelora creates and upgrades its tables itself whenever it connects, so the role owns its database and needs nothing more.
+   Good: `CREATE ROLE` twice, then `CREATE DATABASE`.
 
-3. Check that the role can sign in over TCP, as Apelora will:
+   The two roles have different jobs:
+
+   - **The owner** (`apelora`) owns the database. Only the command `apelora-control-plane migrate` signs in as it, to create and upgrade Apelora's tables (step 6 and every upgrade).
+   - **The service role** (`apelora_service`) is what the control plane and the worker sign in as. It can read and write Apelora's records and add entries to the audit trail. It cannot change the tables, and it cannot change or delete audit entries. `migrate` gives it these rights in step 6.
+
+   Someone who learns the services' password therefore still cannot rewrite the audit trail.
+
+3. Check that both roles can sign in over TCP, as Apelora will:
 
    ```sh
+   PGPASSWORD="$DB_OWNER_PASSWORD" psql -h 127.0.0.1 -U "$DB_OWNER" -d "$DB_NAME" -c 'select current_user;'
    PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -c 'select current_user, version();'
    ```
 
-   Good: one row with `apelora` and `PostgreSQL 17…`.
+   Good: one row with `apelora`, then one row with `apelora_service` and `PostgreSQL 17…`.
 
-Keep `DB_PASSWORD` in this shell until step 5, which writes it into the environment file. It is not needed anywhere else.
+Keep `DB_OWNER_PASSWORD` and `DB_PASSWORD` in this shell until step 5, which writes them into the environment files. They are not needed anywhere else.
 
 ### On another server (over TLS)
 
@@ -160,10 +172,10 @@ On the PostgreSQL server, as well as steps 2 and 3 above (the paths are for Post
    ssl_key_file = '/etc/postgresql/tls/server.key'
    ```
 
-3. Let only the Apelora host in, only over TLS, for this database and role, with password authentication. Add to `/etc/postgresql/17/main/pg_hba.conf`:
+3. Let only the Apelora host in, only over TLS, for this database and its two roles, with password authentication. Add to `/etc/postgresql/17/main/pg_hba.conf`:
 
    ```text
-   hostssl    apelora    apelora    10.0.10.5/32    scram-sha-256
+   hostssl    apelora    apelora,apelora_service    10.0.10.5/32    scram-sha-256
    ```
 
    `hostssl` refuses the same connection without TLS.
@@ -315,23 +327,25 @@ When the files are in place, delete the copies in `/root/apelora-incus` (`shred 
 
 ## 5. Configure
 
-Both services read their settings from environment variables, which systemd loads from two files:
+Both services read their settings from environment variables, which systemd loads from two files. A third file holds the database owner's connection for the `migrate` command:
 
 - `/etc/apelora/apelora.env` holds the settings both services read. Both units load it.
 - `/etc/apelora/control-plane.env` holds the settings only the control plane reads, among them the unrestricted admin identity. Only the control plane's unit loads it, so the worker never receives them.
+- `/etc/apelora/migrate.env` holds the database owner's connection, for `apelora-control-plane migrate`. No unit loads it, so the services never receive the owner's password.
 
-systemd reads both files as root before it starts a service. So they belong to `root`, with mode `0600`: the `apelora` account never needs to read them.
+systemd reads the files as root before it starts a service. So they belong to `root`, with mode `0600`: the `apelora` account never needs to read them.
 
-1. Write the two files. Run this in the shell where you set `DB_PASSWORD` (step 2) and `CERT_NAME` (step 4): the files are written from them. `DB_HOST` is `127.0.0.1` and `DB_TLS` is empty unless you set them for [PostgreSQL on another server](#on-another-server-over-tls).
+1. Write the three files. Run this in the shell where you set `DB_OWNER_PASSWORD` and `DB_PASSWORD` (step 2) and `CERT_NAME` (step 4): the files are written from them. `DB_HOST` is `127.0.0.1` and `DB_TLS` is empty unless you set them for [PostgreSQL on another server](#on-another-server-over-tls).
 
    ```sh
-   DB_HOST=${DB_HOST:-127.0.0.1} DB_NAME=${DB_NAME:-apelora} DB_USER=${DB_USER:-apelora}
+   DB_HOST=${DB_HOST:-127.0.0.1} DB_NAME=${DB_NAME:-apelora} DB_OWNER=${DB_OWNER:-apelora} DB_USER=${DB_USER:-apelora_service}
    INCUS_URL=https://10.0.10.11:8443
    PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.30.0/28
    umask 077
    cat >/etc/apelora/apelora.env <<EOF
    # Read by both services
    DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:5432/$DB_NAME$DB_TLS"
+   APELORA_DATABASE_MIGRATE_ON_START=0
    APELORA_INCUS_URL=$INCUS_URL
    APELORA_INCUS_CLIENT_CERT=/etc/apelora/deploy.crt
    APELORA_INCUS_CLIENT_KEY=/etc/apelora/deploy.key
@@ -349,12 +363,17 @@ systemd reads both files as root before it starts a service. So they belong to `
    APELORA_SERVICE_ADDRESSES=$SERVICE_RANGE
    APELORA_VOLUME_POOL=local
    EOF
-   chown root:root /etc/apelora/apelora.env /etc/apelora/control-plane.env
-   chmod 0600 /etc/apelora/apelora.env /etc/apelora/control-plane.env
-   grep -c = /etc/apelora/apelora.env /etc/apelora/control-plane.env
+   cat >/etc/apelora/migrate.env <<EOF
+   # Read by apelora-control-plane migrate only. No unit loads this file.
+   DATABASE_URL="postgres://$DB_OWNER:$DB_OWNER_PASSWORD@$DB_HOST:5432/$DB_NAME$DB_TLS"
+   APELORA_DATABASE_SERVICE_ROLE=$DB_USER
+   EOF
+   chown root:root /etc/apelora/apelora.env /etc/apelora/control-plane.env /etc/apelora/migrate.env
+   chmod 0600 /etc/apelora/apelora.env /etc/apelora/control-plane.env /etc/apelora/migrate.env
+   grep -c = /etc/apelora/apelora.env /etc/apelora/control-plane.env /etc/apelora/migrate.env
    ```
 
-   Good: `/etc/apelora/apelora.env:7` and `/etc/apelora/control-plane.env:7` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/*.env` prints nothing. Check that no value came out empty: `grep -nE '=$|=""|:@|@:|//:' /etc/apelora/*.env` prints nothing. An empty `DB_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start. The value of `DATABASE_URL` is in double quotes because the TLS settings contain `&`. systemd removes the quotes, and the shell in step 8 reads the file correctly too.
+   Good: `/etc/apelora/apelora.env:8`, `/etc/apelora/control-plane.env:7` and `/etc/apelora/migrate.env:2` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/*.env` prints nothing. Check that no value came out empty: `grep -nE '=$|=""|:@|@:|//:' /etc/apelora/*.env` prints nothing. An empty `DB_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start. The value of `DATABASE_URL` is in double quotes because the TLS settings contain `&`. systemd removes the quotes, and the shell in steps 6 and 8 reads the files correctly too.
 
 2. Make sure the control plane's unit loads the second file. Units from `v0.1.0-alpha.12` and earlier load only `apelora.env`. For those, this adds the second file with a drop-in. For newer units it does nothing:
 
@@ -372,7 +391,9 @@ systemd reads both files as root before it starts a service. So they belong to `
 
 | Setting | Needed | Default | What it does |
 |---|---|---|---|
-| `DATABASE_URL` | **Yes** | none | PostgreSQL connection. Both services read it. Without it the control plane runs in development mode: no sign-in, loopback only. Holds a password: never shown by the Console or the API. To a database on another server, it ends in `?sslmode=verify-full`, with `&sslrootcert=` and the path of your authority's certificate. |
+| `DATABASE_URL` | **Yes** | none | PostgreSQL connection. Both services read it, and sign in as the service role. In `migrate.env`, the owner's connection instead. Without it the control plane runs in development mode: no sign-in, loopback only. Holds a password: never shown by the Console or the API. To a database on another server, it ends in `?sslmode=verify-full`, with `&sslrootcert=` and the path of your authority's certificate. |
+| `APELORA_DATABASE_MIGRATE_ON_START` | Recommended: `0` | `1` | `0`: only `apelora-control-plane migrate` changes the tables, and a service whose database needs a newer schema stops and says to run it. `1`, the old behaviour, is deprecated: a service that signs in as the owner upgrades the tables when it starts. While it is not set, each start logs a warning. |
+| `APELORA_DATABASE_SERVICE_ROLE` | In `migrate.env` | none | The role `migrate` gives the services' rights to: the user in `apelora.env`'s `DATABASE_URL`. Only `migrate` reads it. |
 | `APELORA_DATABASE_ALLOW_PLAINTEXT` | No | `0` | `1` lets both services reach PostgreSQL on another server without a verified certificate, with a warning at every start. Only on a network you trust. |
 | `APELORA_INCUS_URL` | **Yes** | none | Any member's API address. Without it, Apelora uses a simulated cluster. |
 | `APELORA_INCUS_CLIENT_CERT`, `_KEY` | **Yes** | none | The restricted deploy identity. Both services use it. |
@@ -400,19 +421,36 @@ mkdir -p /etc/systemd/system/apelora-deployment-worker.service.d
 printf '[Service]\nInaccessiblePaths=/etc/apelora/admin.key\n' >/etc/systemd/system/apelora-deployment-worker.service.d/no-admin.conf
 ```
 
-## 6. Start the services
+## 6. Create the tables and start the services
 
-The units (from step 3.6) run each program as `apelora`, load the environment files from step 5, restart it after a failure, and confine it (read-only system, no access to home directories, private `/tmp`, no new privileges).
+1. **Create Apelora's tables** and give the service role its rights. `migrate` signs in as the owner with the settings from `migrate.env`, so the owner's password appears neither on a command line nor in your shell history:
 
-```sh
-systemctl daemon-reload
-systemctl enable --now apelora-control-plane apelora-deployment-worker
-sleep 3
-systemctl is-active apelora-control-plane apelora-deployment-worker
-curl -fsS http://127.0.0.1:8080/api/v1/health; echo
-```
+   ```sh
+   bash -c 'set -a; . /etc/apelora/migrate.env; set +a; exec /usr/local/bin/apelora-control-plane migrate'
+   ```
 
-Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, `"auth":"tokens"` and `"incus":{"connected":true}`. If Incus is not connected yet, wait 15 seconds (the answer is cached) and ask again. `journalctl -u apelora-control-plane -n 20` should show `control plane listening`; the first start also creates the database tables.
+   Good, two lines:
+
+   ```text
+   Applied <n> migration(s), 1 to <m>. The database schema is now at migration <m> (apelora 0.1.0-alpha.14).
+   Granted the services' privileges to apelora_service: read and write Apelora's tables, append to the audit trail, no schema changes.
+   ```
+
+   The numbers and the version are those of your release. Running it again is safe: it applies nothing and gives the rights again.
+
+   Releases up to `v0.1.0-alpha.13` have no `migrate` command. They print `error: unknown arguments: migrate`. Those releases create the tables themselves when they start, and they need the owner's rights to do it. With such a release, put the owner in `apelora.env` instead: in `DATABASE_URL`, replace `apelora_service` and its password with `apelora` and `DB_OWNER_PASSWORD`. Later, after you upgrade to a newer release, [give the services their own role](#give-the-services-a-role-of-their-own).
+
+2. **Start the services.** The units (from step 3.6) run each program as `apelora`, load the environment files from step 5, restart it after a failure, and confine it (read-only system, no access to home directories, private `/tmp`, no new privileges).
+
+   ```sh
+   systemctl daemon-reload
+   systemctl enable --now apelora-control-plane apelora-deployment-worker
+   sleep 3
+   systemctl is-active apelora-control-plane apelora-deployment-worker
+   curl -fsS http://127.0.0.1:8080/api/v1/health; echo
+   ```
+
+   Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, `"auth":"tokens"` and `"incus":{"connected":true}`. If Incus is not connected yet, wait 15 seconds (the answer is cached) and ask again. `journalctl -u apelora-control-plane -n 20` should show `control plane listening`.
 
 If `systemctl is-active` says `activating` or `failed`, read `journalctl -u apelora-control-plane -n 20`, and see [if something goes wrong](#if-something-goes-wrong).
 
@@ -580,7 +618,9 @@ The full procedure: [add a server to the cluster](../runbooks/member-join.md).
 
 ## Upgrading Apelora
 
-There are two ways to upgrade. Both replace the two programs and the two screens, and both start with a database backup: the control plane upgrades the database when it starts, and that cannot be undone. Every release's notes say what changed and whether a setting changed.
+There are two ways to upgrade. Both replace the two programs and the two screens, and both start with a database backup: `apelora-control-plane migrate` upgrades the database's tables before the services start, and that cannot be undone. Every release's notes say what changed and whether a setting changed.
+
+Both routes run `migrate` with the owner's connection from `/etc/apelora/migrate.env`. An installation made before that file existed has none. Its services sign in as the owner, so load `/etc/apelora/apelora.env` in that command instead, and after the upgrade [give the services a role of their own](#give-the-services-a-role-of-their-own).
 
 - **With the upgrade bundle.** Releases after `v0.1.0-alpha.12` carry one bundle per architecture, `apelora-bundle-<tag>-<arch>.tar.gz`, with the programs and the screens in one archive. A maintainer signs it after the release is published, and the signature is attached next to it as `apelora-bundle-<tag>-<arch>.sig`. `scripts/ops/upgrade.sh` checks that signature against the release keys you trust before it unpacks anything, installs the files, and keeps the previous ones so you can put them back. The same route works without internet access: [update without internet access](../runbooks/offline-update.md).
 - **By hand from the release archives.** This works for every release, including one whose bundle is not signed yet and releases up to `v0.1.0-alpha.12`, which have no bundle.
@@ -691,9 +731,10 @@ Do this once. The bundle route needs it.
    ```
 
 10. **Compare the units and web server files** with the new release's install files, as in step 5 of the route by hand.
-11. **Start the control plane, then the worker, and check the version,** as in steps 6 and 7 of the route by hand.
+11. **Upgrade the tables,** as in step 6 of the route by hand.
+12. **Start the control plane, then the worker, and check the version,** as in steps 7 and 8 of the route by hand.
 
-**To go back:** stop the worker, then the control plane. Restore the database from step 2's backup. Run `APPLY=1 ROLLBACK=1 PREFIX=$PREFIX "$SCRIPTS/ops/upgrade.sh"`, which puts the previous files back under `PREFIX`, and repeat step 9. Then start the control plane and the worker. Restore the database first: an older control plane refuses a database that a newer one has upgraded.
+**To go back:** stop the worker, then the control plane. Restore the database from step 2's backup, with the owner's connection ([update without internet access](../runbooks/offline-update.md), section 7). Run `APPLY=1 ROLLBACK=1 PREFIX=$PREFIX "$SCRIPTS/ops/upgrade.sh"`, which puts the previous files back under `PREFIX`, and repeat step 9. If the previous release is `v0.1.0-alpha.13` or earlier, put the owner's `DATABASE_URL` line from `migrate.env` into `apelora.env`: those releases change the tables when they start, and the service role may not. Then start the control plane and the worker. Restore the database first: an older control plane refuses a database that a newer one has upgraded.
 
 ### By hand from the release archives
 
@@ -725,8 +766,15 @@ Do this once. The bundle route needs it.
    ```
 
    No output means nothing changed. `apelora.conf` always differs by the host names you set in step 7.2. Where a file changed, install the new one as in step 3.6, and for `apelora.conf` set your host names again (step 7.2). After a unit changed, run `systemctl daemon-reload`. For releases up to `v0.1.0-alpha.12`, take the files from the raw URLs in step 3.6 into a directory of your own and compare against that.
-6. **Start the control plane, then the worker**, and check them (step 6). Reload the browser tabs.
-7. **Check the version** the control plane reports:
+6. **Upgrade the tables** with the new control plane, signed in as the database owner:
+
+   ```sh
+   bash -c 'set -a; . /etc/apelora/migrate.env; set +a; exec /usr/local/bin/apelora-control-plane migrate'
+   ```
+
+   Good: `Applied <n> migration(s) …`, or `The database schema is current …` when the release has no new migrations, then `Granted the services' privileges to apelora_service …`. If a migration fails, `migrate` stops with the error, and the services must not be started: go back (below). The release `v0.1.0-alpha.13` and earlier have no `migrate`: they upgrade the tables when they start, so skip this step for them.
+7. **Start the control plane, then the worker**, and check them (step 6.2). Reload the browser tabs. A service that finds tables older than it needs stops at start, and its log says to run `apelora-control-plane migrate`.
+8. **Check the version** the control plane reports:
 
    ```sh
    curl -fsS http://127.0.0.1:8080/api/v1/health | jq -r .version
@@ -735,7 +783,64 @@ Do this once. The bundle route needs it.
 
    Good: the same line twice, for example `0.1.0-alpha.13`. The Console shows the same version under **Administration → System**, on the **Apelora control plane** row. A release up to `v0.1.0-alpha.12` always reports `0.0.0`; for those, the `TAG` you installed is the record of the version.
 
-To go back: stop both, put back the previous programs and screens, restore the database from step 1's backup, and start them.
+To go back: stop both, put back the previous programs and screens, restore the database from step 1's backup with the owner's connection ([update without internet access](../runbooks/offline-update.md), section 7), and start them. If the previous release is `v0.1.0-alpha.13` or earlier, first put the owner's `DATABASE_URL` line from `migrate.env` into `apelora.env`, as for the bundle route.
+
+### Give the services a role of their own
+
+Installations made with `v0.1.0-alpha.13` or earlier have one database role, which owns the database, and both services sign in as it. Each start then logs `APELORA_DATABASE_MIGRATE_ON_START is not set …`. This section moves the services to a role that cannot change the tables or the audit trail, as step 2 now sets up. Do it once, after you have upgraded to a release that has `apelora-control-plane migrate`. The services keep running until step 5. The commands are for Debian 13 with PostgreSQL on the Apelora host. With PostgreSQL on another server, run step 1 there, and add `apelora_service` to the `hostssl` line in `pg_hba.conf`.
+
+1. **Create the service role** as the PostgreSQL superuser. Its password goes to `psql` on standard input:
+
+   ```sh
+   DB_USER=apelora_service
+   DB_PASSWORD=$(openssl rand -hex 24)
+   sudo -u postgres psql -v ON_ERROR_STOP=1 <<EOF
+   CREATE ROLE $DB_USER LOGIN PASSWORD '$DB_PASSWORD';
+   EOF
+   ```
+
+   Good: `CREATE ROLE`. Keep this shell open until step 4.
+2. **Write `/etc/apelora/migrate.env`** from the owner's connection, which is in `apelora.env` today:
+
+   ```sh
+   umask 077
+   { echo '# Read by apelora-control-plane migrate only. No unit loads this file.'
+     grep '^DATABASE_URL=' /etc/apelora/apelora.env
+     echo "APELORA_DATABASE_SERVICE_ROLE=$DB_USER"; } >/etc/apelora/migrate.env
+   chown root:root /etc/apelora/migrate.env && chmod 0600 /etc/apelora/migrate.env
+   grep -c = /etc/apelora/migrate.env
+   ```
+
+   Good: `2`.
+3. **Give the service role its rights:**
+
+   ```sh
+   bash -c 'set -a; . /etc/apelora/migrate.env; set +a; exec /usr/local/bin/apelora-control-plane migrate'
+   ```
+
+   Good: `The database schema is current …`, then `Granted the services' privileges to apelora_service …`.
+4. **Point the services at the new role.** This replaces the user and password in `DATABASE_URL` and keeps the rest of the line. It then turns off schema changes at start:
+
+   ```sh
+   cp -p /etc/apelora/apelora.env /etc/apelora/apelora.env.before-service-role
+   sed -i -E "s#^DATABASE_URL=(\"?)postgres://[^@]*@#DATABASE_URL=\1postgres://$DB_USER:$DB_PASSWORD@#" /etc/apelora/apelora.env
+   grep -q '^APELORA_DATABASE_MIGRATE_ON_START=' /etc/apelora/apelora.env || echo 'APELORA_DATABASE_MIGRATE_ON_START=0' >>/etc/apelora/apelora.env
+   grep -c "postgres://$DB_USER:" /etc/apelora/apelora.env
+   ```
+
+   Good: `1`. If `apelora.env` already had `APELORA_DATABASE_MIGRATE_ON_START`, set it to `0` by hand.
+5. **Restart the control plane, then the worker,** and check them:
+
+   ```sh
+   systemctl restart apelora-control-plane
+   systemctl restart apelora-deployment-worker
+   sleep 3
+   systemctl is-active apelora-control-plane apelora-deployment-worker
+   journalctl -u apelora-control-plane -n 20 | grep -c MIGRATE_ON_START
+   ```
+
+   Good: `active` twice, and `0`: the deprecation warning is gone. If a service does not start, its log names the reason. To go back, copy `/etc/apelora/apelora.env.before-service-role` over `apelora.env` and restart both.
+6. **Remove the copy** once both run: `shred -u /etc/apelora/apelora.env.before-service-role`. It holds the owner's password.
 
 ## Backups
 
@@ -754,7 +859,7 @@ rm -f /etc/nginx/sites-enabled/apelora.conf && systemctl reload nginx
 rm -f /usr/local/bin/apelora-control-plane /usr/local/bin/apelora-deployment-worker /usr/local/bin/apelora-dns
 rm -rf /srv/apelora /usr/local/share/doc/apelora
 shred -u /etc/apelora/*.key && rm -rf /etc/apelora
-sudo -u postgres psql -c 'DROP DATABASE apelora;' -c 'DROP ROLE apelora;'    # after a last backup, if you may need the records
+sudo -u postgres psql -c 'DROP DATABASE apelora;' -c 'DROP ROLE IF EXISTS apelora_service;' -c 'DROP ROLE apelora;'    # after a last backup, if you may need the records
 userdel apelora
 ```
 
@@ -781,6 +886,13 @@ Deleting the Incus project (`incus project delete apelora`) is refused while it 
 | `Tls("server does not support TLS")` | PostgreSQL has `ssl = off` | Step 2 of [on another server](#on-another-server-over-tls). |
 | `TLS upgrade required by connect options but SQLx was built without TLS support enabled` | The release is `v0.1.0-alpha.12` or earlier, which cannot encrypt this connection | Install a newer release. Or keep PostgreSQL on the Apelora host and remove `sslmode` ([step 2](#2-postgresql)). |
 | Both services stay `activating` and the log says `Error: Database(Configuration(EmptyHost))` | `DATABASE_URL` has no host (`…@:5432/…`), for example after a hand edit or from an older copy of step 5 | Edit `/etc/apelora/apelora.env` and put the host between `@` and `:5432`, for example `@127.0.0.1:5432/`. Then `systemctl restart apelora-control-plane apelora-deployment-worker`. |
+| A service stops at start with `the database's schema is older than this program needs …` or `the database has no Apelora schema yet` | `migrate` has not run for this release | Run `migrate` ([step 6.1](#6-create-the-tables-and-start-the-services), or step 6 of an upgrade), then start the service. |
+| A service stops at start with `the database's schema is newer than this program …` | An older release was started on a database that a newer one upgraded, for example after going back without restoring the database | Start the newer release again, or restore the backup taken before the upgrade, then start the older one. |
+| A service stops at start with `the database role apelora_service cannot read and write the table(s) …` | `migrate` ran without `APELORA_DATABASE_SERVICE_ROLE`, or with another role | Check that line in `/etc/apelora/migrate.env`, then run `migrate` again. |
+| `migrate` stops with `the database role … may not create tables` | It was run with `apelora.env`, the services' connection | Load `/etc/apelora/migrate.env`, the owner's connection. |
+| `migrate` stops with `the role … is a superuser or a member of the database owner's role` | The service role could change the tables, so the separation would mean nothing | Use a plain login role, made as in step 2. |
+| `permission denied for schema public` with `v0.1.0-alpha.13` or earlier | Those releases create and upgrade the tables when they start, and the service role may not | Put the owner's `DATABASE_URL` line from `migrate.env` into `apelora.env` while you run them ([step 6.1](#6-create-the-tables-and-start-the-services)). |
+| Every start logs `APELORA_DATABASE_MIGRATE_ON_START is not set …` | The installation predates the service role, and the services sign in as the owner | [Give the services a role of their own](#give-the-services-a-role-of-their-own). |
 | `503 store_unavailable`, or `the database is not reachable` in the log | PostgreSQL is down, refuses the connection, or the password is wrong | `systemctl status postgresql`; the `psql` check in step 2; percent-encode special characters in the password. |
 | Health says `"incus":{"connected":false}` | Apelora cannot reach Incus or is refused | Signed in, **Administration → System** shows the reason; also `journalctl -u apelora-control-plane | grep -i incus`. Then the rows below. |
 | `HTTP 401` or `403` from Incus, or the project is "not visible" in preflight | The deploy certificate is not trusted, or not granted the project | `incus config trust list -c ntrp` on a member ([the project and identities](apelora-project.md#4-trust-them)); [deploy identity runbook](../runbooks/deploy-identity.md). |
@@ -806,6 +918,7 @@ More, with the log lines to look for: [troubleshooting with logs](../runbooks/tr
 
 - **What has run:** the control plane and worker against the four-server lab. These units, with one environment file (`root:apelora`, `0640`), and the NGINX example were started on one lab member from the October draft release with Debian 13's PostgreSQL 17 (`scripts/test-cluster/install-units.sh`): both units active under `apelora`, health connected to Incus, the Studio and Console answering over TLS through the proxy. CI also parses the units (`systemd-analyze verify`) and the NGINX files (`nginx -t`). Steps 8 to 10 match what the lab's screen test does through the Studio and the Console.
 - **A published release, by this page:** `v0.1.0-alpha.12` was installed by following steps 1 to 10 as written on a fresh two-server Debian 13 arm64 trial cluster (virtual machines built with the Incus pages), with Apelora on one of the members, Debian's PostgreSQL 17, the step 3.6 files from the tag's raw URLs, and self-signed trial certificates. The attestations were checked on a workstation. Both units ran under `apelora`, the first administrator signed in to the Console in a browser, preflight passed apart from the image-mirrors warning, NGINX ran as two replicas on two members and answered, and everything came back after both machines restarted. The worker's drop-in kept the admin key out of the worker's reach, and the worker ran normally with it.
+- **The two database roles:** `migrate`, the service role's rights and the services' start-up checks have run against PostgreSQL 18 on a workstation, with a build from source: the steps 2, 5 and 6.1 commands, `token list` as the service role, and both services started as it. The service role was refused when it tried to delete audit entries or turn off the audit table's protection. Not yet run from a release, on Debian's PostgreSQL 17, or on the lab. [Give the services a role of their own](#give-the-services-a-role-of-their-own) has been checked only in its file edits.
 - **TLS to PostgreSQL:** the control plane and the worker have connected with `verify-full` to PostgreSQL 18 on another address, with a certificate from a private authority, in a test setup on a workstation. A wrong authority and a wrong name were refused.
 - **What has not:** a production host (issue #17): a machine of its own, certificates from a real authority, real DNS names. Also x86-64, a PostgreSQL server on another host with these units, the two environment files (`root:root`, `0600`) on the lab or from a release, the control plane's drop-in for older units, step 3.6 run as written with a published install-files archive (the `v0.1.0-alpha.13` archive was downloaded on 2026-12-10, its checksum and attestation checked and its contents listed, on a workstation; it has not been installed from), uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
 - `"version"` in the health answer, and `--version`, give the release without its `v` from the first release after `v0.1.0-alpha.12`. Earlier releases report `0.0.0`; the release you run is then the `TAG` you installed. A build from source that is not a release reports `0.0.0-dev`.

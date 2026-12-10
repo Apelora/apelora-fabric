@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The owner and service roles (ADR 0023), against a real PostgreSQL (see tests.rs for how to
+// run). Each test starts from an empty database, makes a database owner and a service role of
+// its own (roles are shared by the whole server, so their names are unique), and removes them
+// at the end. The test's own connection is a superuser and stands in for the administrator.
+
+use sqlx::postgres::PgPoolOptions;
+
+use super::schema::{self, OnConnect, Status};
+use super::*;
+
+const PASSWORD: &str = "schema-test-only";
+
+struct Roles {
+    admin: PgPool,
+    owner: PgPool,
+    service: PgPool,
+    owner_name: String,
+    service_name: String,
+}
+
+async fn login(admin: &PgPool, role: &str) -> PgPool {
+    let options = admin
+        .connect_options()
+        .as_ref()
+        .clone()
+        .username(role)
+        .password(PASSWORD);
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .expect("login")
+}
+
+/// A database owner (as `CREATE DATABASE … OWNER` makes it) and a plain login role.
+async fn roles(admin: PgPool) -> Roles {
+    let id = &Uuid::new_v4().simple().to_string()[..12];
+    let owner_name = format!("t_owner_{id}");
+    let service_name = format!("t_service_{id}");
+    for role in [&owner_name, &service_name] {
+        sqlx::query(&format!("CREATE ROLE {role} LOGIN PASSWORD '{PASSWORD}'"))
+            .execute(&admin)
+            .await
+            .expect("create role");
+    }
+    let db: String = sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(&admin)
+        .await
+        .expect("database");
+    sqlx::query(&format!("ALTER DATABASE \"{db}\" OWNER TO {owner_name}"))
+        .execute(&admin)
+        .await
+        .expect("owner");
+    Roles {
+        owner: login(&admin, &owner_name).await,
+        service: login(&admin, &service_name).await,
+        admin,
+        owner_name,
+        service_name,
+    }
+}
+
+impl Roles {
+    async fn drop(self) {
+        self.owner.close().await;
+        self.service.close().await;
+        let db: String = sqlx::query_scalar("SELECT current_database()::text")
+            .fetch_one(&self.admin)
+            .await
+            .expect("database");
+        for sql in [
+            format!("ALTER DATABASE \"{db}\" OWNER TO current_user"),
+            format!("REASSIGN OWNED BY {} TO current_user", self.owner_name),
+            format!("DROP OWNED BY {}, {}", self.owner_name, self.service_name),
+            format!("DROP ROLE {}, {}", self.owner_name, self.service_name),
+        ] {
+            sqlx::query(&sql)
+                .execute(&self.admin)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+    }
+}
+
+fn sqlstate(e: &sqlx::Error) -> String {
+    match e {
+        sqlx::Error::Database(d) => d.code().map(|c| c.into_owned()).unwrap_or_default(),
+        other => format!("{other}"),
+    }
+}
+
+async fn has_migrations_table(pool: &PgPool) -> bool {
+    sqlx::query_scalar("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL")
+        .fetch_one(pool)
+        .await
+        .expect("regclass")
+}
+
+#[sqlx::test(migrations = false)]
+async fn migrate_applies_every_migration_once_and_a_second_run_changes_nothing(pool: PgPool) {
+    let r = roles(pool).await;
+    let all = MIGRATOR.iter().count();
+
+    let first = schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("first run");
+    assert_eq!(first.applied.len(), all);
+    assert_eq!(first.version, schema::latest());
+    assert_eq!(first.granted.as_deref(), Some(r.service_name.as_str()));
+
+    let second = schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("second run");
+    assert!(second.applied.is_empty(), "{second:?}");
+    assert_eq!(second.version, schema::latest());
+    assert_eq!(
+        schema::status(&r.owner).await.expect("status"),
+        Status::Current {
+            version: schema::latest()
+        }
+    );
+    // The services start against it with migrations at start off, and a tool connects.
+    schema::prepare(&r.service, OnConnect::Check)
+        .await
+        .expect("service starts");
+    r.drop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_service_role_cannot_change_the_audit_trail_or_the_schema(pool: PgPool) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("migrate");
+    let svc = &r.service;
+
+    // What the services do: write and read their tables, append to the audit trail.
+    let app = create_application(svc, "shop").await.expect("insert");
+    sqlx::query("UPDATE applications SET name = 'shop-2' WHERE id = $1")
+        .bind(app.id)
+        .execute(svc)
+        .await
+        .expect("update");
+    sqlx::query("INSERT INTO audit_events (actor, action, target) VALUES ('t', 'test.run', 'x')")
+        .execute(svc)
+        .await
+        .expect("append an audit row");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events")
+        .fetch_one(svc)
+        .await
+        .expect("read the audit trail");
+    assert_eq!(rows, 1);
+    sqlx::query("DELETE FROM applications WHERE id = $1")
+        .bind(app.id)
+        .execute(svc)
+        .await
+        .expect("delete");
+
+    // What they cannot: each is refused for want of the privilege (42501), before any trigger.
+    for sql in [
+        "UPDATE audit_events SET actor = 'someone-else'",
+        "DELETE FROM audit_events",
+        "TRUNCATE audit_events",
+        "ALTER TABLE audit_events DISABLE TRIGGER audit_events_no_change",
+        "DROP TRIGGER audit_events_no_change ON audit_events",
+        "DROP TABLE audit_events",
+        "CREATE TABLE planted (x int)",
+        "ALTER TABLE jobs ADD COLUMN planted int",
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (999999, 'planted', true, '\\x00', 0)",
+        "DELETE FROM _sqlx_migrations",
+        "TRUNCATE applications",
+    ] {
+        let e = sqlx::query(sql)
+            .execute(svc)
+            .await
+            .expect_err(&format!("refused: {sql}"));
+        assert_eq!(sqlstate(&e), "42501", "{sql}: {e}");
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_events")
+            .fetch_one(svc)
+            .await
+            .expect("count"),
+        1
+    );
+    r.drop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_schema_newer_than_this_build_is_refused_by_services_tools_and_migrate(pool: PgPool) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("migrate");
+    let newer = schema::latest() + 1;
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, 'from a newer release', true, '\\x00', 0)",
+    )
+    .bind(newer)
+    .execute(&r.admin)
+    .await
+    .expect("a newer release's migration");
+
+    for (pool, on) in [
+        (&r.service, OnConnect::Migrate),
+        (&r.service, OnConnect::Check),
+        (&r.owner, OnConnect::Migrate),
+    ] {
+        let e = schema::prepare(pool, on).await.expect_err("newer schema");
+        let text = e.to_string();
+        assert!(matches!(e, StoreError::Schema(_)), "{e:?}");
+        assert!(
+            text.contains("newer than this program") && text.contains(&newer.to_string()),
+            "{text}"
+        );
+    }
+    let e = schema::migrate(&r.owner, None).await.expect_err("migrate");
+    assert!(e.to_string().contains("newer than this program"), "{e}");
+    r.drop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_older_schema_is_applied_only_by_a_role_that_may_and_never_by_a_tool(pool: PgPool) {
+    let r = roles(pool).await;
+
+    // A command line tool never migrates, whoever it connects as.
+    for pool in [&r.service, &r.owner] {
+        let e = schema::prepare(pool, OnConnect::Check)
+            .await
+            .expect_err("empty database");
+        let text = e.to_string();
+        assert!(
+            text.contains("no Apelora schema yet")
+                && text.contains("apelora-control-plane migrate"),
+            "{text}"
+        );
+        assert!(!has_migrations_table(&r.admin).await, "nothing was created");
+    }
+
+    // A service with migrations at start on, connected as the least-privilege role: refused
+    // with the command to run, not a permission error.
+    let e = schema::prepare(&r.service, OnConnect::Migrate)
+        .await
+        .expect_err("service role");
+    let text = e.to_string();
+    assert!(
+        text.contains("may not change the schema")
+            && text.contains("apelora-control-plane migrate"),
+        "{text}"
+    );
+    assert!(!has_migrations_table(&r.admin).await);
+
+    // An installation where the services' role owns the database keeps working.
+    schema::prepare(&r.owner, OnConnect::Migrate)
+        .await
+        .expect("owner migrates at start");
+    assert!(matches!(
+        schema::status(&r.owner).await.expect("status"),
+        Status::Current { .. }
+    ));
+
+    // One release behind: the message names where the database is.
+    let latest = schema::latest();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(latest)
+        .execute(&r.admin)
+        .await
+        .expect("forget the newest");
+    let e = schema::prepare(&r.owner, OnConnect::Check)
+        .await
+        .expect_err("behind");
+    let text = e.to_string();
+    let previous = MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .filter(|v| *v < latest)
+        .max()
+        .expect("an earlier migration");
+    assert!(
+        text.contains(&format!("at migration {previous}"))
+            && text.contains(&format!("migration {latest} is not applied")),
+        "{text}"
+    );
+    r.drop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_service_role_without_grants_is_refused_at_start(pool: PgPool) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, None).await.expect("migrate");
+    let e = schema::prepare(&r.service, OnConnect::Check)
+        .await
+        .expect_err("no grants");
+    let text = e.to_string();
+    assert!(
+        text.contains(&r.service_name) && text.contains(schema::SERVICE_ROLE),
+        "{text}"
+    );
+
+    schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("grant");
+    schema::prepare(&r.service, OnConnect::Check)
+        .await
+        .expect("granted");
+    r.drop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn migrate_refuses_a_service_role_that_could_act_as_the_owner(pool: PgPool) {
+    let r = roles(pool).await;
+
+    // The service role cannot run migrate itself.
+    let e = schema::migrate(&r.service, None)
+        .await
+        .expect_err("not the owner");
+    assert!(e.to_string().contains("may not create tables"), "{e}");
+
+    for (role, expect) in [
+        ("t_no_such_role_here", "does not exist"),
+        (r.owner_name.as_str(), "the role migrate is connected as"),
+        ("Bad-Name", "lowercase letters"),
+    ] {
+        let e = schema::migrate(&r.owner, Some(role)).await.expect_err(role);
+        assert!(e.to_string().contains(expect), "{role}: {e}");
+    }
+    sqlx::query(&format!("GRANT {} TO {}", r.owner_name, r.service_name))
+        .execute(&r.admin)
+        .await
+        .expect("membership");
+    let e = schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect_err("member of the owner");
+    assert!(
+        e.to_string().contains("member of the database owner"),
+        "{e}"
+    );
+    assert!(
+        !has_migrations_table(&r.admin).await,
+        "the role is checked before any migration runs"
+    );
+    sqlx::query(&format!("REVOKE {} FROM {}", r.owner_name, r.service_name))
+        .execute(&r.admin)
+        .await
+        .expect("revoke");
+    r.drop().await;
+}

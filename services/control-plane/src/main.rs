@@ -2,6 +2,9 @@
 //! Apelora control plane (Axum REST API, `/api/v1`).
 //!
 //! `apelora-control-plane`                 serve the API
+//! `apelora-control-plane migrate [--service-role <role>]`
+//!                                         apply schema changes as the database owner, then
+//!                                         grant the services' role (ADR 0023; needs DATABASE_URL)
 //! `apelora-control-plane token create --name <n> --role <r> [--expires-in-days <1-365>]`
 //!                                         (90 days by default; tokens always expire)
 //! `apelora-control-plane token list`
@@ -80,13 +83,20 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let database_url = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty());
+    if args.first().map(String::as_str) == Some("migrate") {
+        let url = database_url
+            .ok_or("migrate needs DATABASE_URL, with the role that owns the database")?;
+        return migrate_command(&args[1..], &url).await;
+    }
+    // The command line tools never change the schema, and refuse one that is not this build's.
+    let check = (apelora_persistence::schema::OnConnect::Check, false);
     if args.first().map(String::as_str) == Some("identity") {
         let url = database_url.ok_or("identity commands need DATABASE_URL")?;
-        return identity_command(&args[1..], &connect_database(&url).await?).await;
+        return identity_command(&args[1..], &connect_database(&url, check).await?).await;
     }
     if args.first().map(String::as_str) == Some("token") {
         let url = database_url.ok_or("token commands need DATABASE_URL")?;
-        return token_command(&args[1..], &connect_database(&url).await?).await;
+        return token_command(&args[1..], &connect_database(&url, check).await?).await;
     }
     if !args.is_empty() {
         return Err(format!("unknown arguments: {}", args.join(" ")).into());
@@ -111,7 +121,10 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let auth = match database_url {
-        Some(url) => api::Auth::Tokens(connect_database(&url).await?),
+        Some(url) => {
+            let on_start = apelora_persistence::schema::on_start(|k| std::env::var(k).ok())?;
+            api::Auth::Tokens(connect_database(&url, on_start).await?)
+        }
         None if addr.ip().is_loopback() => {
             tracing::warn!(
                 "DATABASE_URL is not set: authentication is DISABLED (development only, loopback)"
@@ -470,17 +483,78 @@ fn oidc_from_env(
 /// Connects to PostgreSQL once the URL passes the transport policy: a database on another host
 /// needs a verified TLS connection (`apelora_persistence::transport`). Checked before connecting,
 /// so the password never leaves in clear text. The trust bundle is the authority unless the URL
-/// names its own.
+/// names its own. Then the schema is checked (`apelora_persistence::schema::prepare`): `on` is
+/// `Check` for the command line tools, and the setting's choice for the service, with the
+/// deprecation warning while the setting is not set.
 async fn connect_database(
     url: &str,
+    on: (apelora_persistence::schema::OnConnect, bool),
 ) -> Result<apelora_persistence::Pool, Box<dyn std::error::Error>> {
+    let options = database_options(url)?;
+    let (on, default) = on;
+    if default {
+        tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
+    }
+    Ok(apelora_persistence::connect_with(options, on).await?)
+}
+
+/// The transport policy and the connection options, as [`connect_database`] uses them.
+fn database_options(
+    url: &str,
+) -> Result<apelora_persistence::PgConnectOptions, Box<dyn std::error::Error>> {
     let env = |k: &str| std::env::var(k).ok();
     let transport = apelora_persistence::transport::transport(url, env)?;
     if let Some(warning) = transport.warning() {
         tracing::warn!("{warning}");
     }
-    let options = apelora_persistence::transport::options(url, env)?;
-    Ok(apelora_persistence::connect_with(options).await?)
+    Ok(apelora_persistence::transport::options(url, env)?)
+}
+
+/// `migrate [--service-role <role>]`: applies the pending schema changes, connected as the role
+/// that owns the database, then grants the services' role its privileges (ADR 0023). The role
+/// comes from the flag or `APELORA_DATABASE_SERVICE_ROLE`. Safe to run again.
+async fn migrate_command(args: &[String], url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let role = match args {
+        [] => std::env::var(apelora_persistence::schema::SERVICE_ROLE)
+            .ok()
+            .filter(|r| !r.trim().is_empty()),
+        [flag, role] if flag == "--service-role" => Some(role.clone()),
+        _ => {
+            return Err(format!(
+                "usage: apelora-control-plane migrate [--service-role <role>]; got: {}",
+                args.join(" ")
+            )
+            .into());
+        }
+    };
+    let pool = apelora_persistence::open_with(database_options(url)?).await?;
+    let done = apelora_persistence::schema::migrate(&pool, role.as_deref()).await?;
+    pool.close().await;
+    match done.applied.as_slice() {
+        [] => println!(
+            "The database schema is current: migration {} (apelora {}). Nothing to apply.",
+            done.version,
+            apelora_domain::VERSION
+        ),
+        applied => println!(
+            "Applied {} migration(s), {} to {}. The database schema is now at migration {} (apelora {}).",
+            applied.len(),
+            applied[0],
+            applied[applied.len() - 1],
+            done.version,
+            apelora_domain::VERSION
+        ),
+    }
+    match done.granted {
+        Some(role) => println!(
+            "Granted the services' privileges to {role}: read and write Apelora's tables, append to the audit trail, no schema changes."
+        ),
+        None => println!(
+            "No service role named ({}), so nothing was granted: the services must connect as the database owner.",
+            apelora_persistence::schema::SERVICE_ROLE
+        ),
+    }
+    Ok(())
 }
 
 async fn identity_command(

@@ -128,6 +128,9 @@ chown root:apelora /etc/apelora/deploy.crt /etc/apelora/deploy.key /etc/apelora/
 chmod 0640 /etc/apelora/deploy.crt /etc/apelora/admin.crt /etc/apelora/cluster.crt
 chmod 0640 /etc/apelora/deploy.key /etc/apelora/admin.key
 rm -f /tmp/deploy.crt /tmp/deploy.key /tmp/admin.crt /tmp/admin.key /tmp/cluster.crt /tmp/*.service /tmp/*.conf /tmp/installing-apelora.md
+# One role that owns the database: $TAG creates its tables when it starts, which the separate
+# service role of the install guide (ADR 0023) may not. Switch to two roles and run
+# 'apelora-control-plane migrate' here once the default tag is a release that has it.
 if ! sudo -u postgres psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='apelora'\" | grep -q 1; then
   sudo -u postgres psql -c \"CREATE ROLE apelora LOGIN PASSWORD '$pw'\"
 fi

@@ -17,7 +17,9 @@
 # copies nothing when a check fails. An unsigned bundle is refused. PREFIX is where this
 # installation keeps bin/ and web/ (not the systemd unit paths; copy onwards from here).
 # BACKUP is the database dump taken before APPLY. Migrations cannot be undone, so the dump
-# is the database half of the rollback; this script does not restore PostgreSQL.
+# is the database half of the rollback; this script does not restore PostgreSQL. It does not
+# run migrations either: the plan names `apelora-control-plane migrate`, which the operator runs
+# with the database owner's connection between stopping and starting the services (ADR 0023).
 # Exit status: 0 plan or apply done; 1 refused; 2 usage.
 set -euo pipefail
 
@@ -144,12 +146,16 @@ staged upgrade of Apelora (dry run; nothing is copied or stopped)
 4. APPLY=1 with this BUNDLE, PREFIX and BACKUP copies bin/ and web/ into PREFIX
    and keeps the previous copies in PREFIX/previous. Then install the programs from
    PREFIX/bin and the screens from PREFIX/web where the units and the web server use them.
-5. Start the control plane, then the worker:
+5. Upgrade the tables with the new control plane, as the database owner
+   (/etc/apelora/apelora.env on installations without migrate.env):
+   bash -c 'set -a; . /etc/apelora/migrate.env; set +a; exec /usr/local/bin/apelora-control-plane migrate'
+6. Start the control plane, then the worker:
    systemctl start apelora-control-plane
    systemctl start apelora-deployment-worker
-6. Check that GET /api/v1/health reports version ${version#v} before treating the upgrade as done.
+7. Check that GET /api/v1/health reports version ${version#v} before treating the upgrade as done.
 Rollback of the files: APPLY=1 ROLLBACK=1 PREFIX=$PREFIX
-   Then restore the database from the dump taken in step 1, and start the old binaries.
+   Then restore the database from the dump taken in step 1, as the database owner,
+   and start the old binaries. Releases up to v0.1.0-alpha.13 sign in as the owner.
    Running instances are not stopped by any of these steps.
 EOF
 }
@@ -218,3 +224,4 @@ copy_tree "$BUNDLE" "$PREFIX"
   echo "backup: $(basename "$BACKUP")"
 } >"$PREFIX/upgrade-record"
 echo "upgrade: installed $version under $PREFIX (previous copies in $PREFIX/previous when they existed)"
+echo "upgrade: next, put the programs in place, run apelora-control-plane migrate as the database owner, then start the control plane and the worker"
