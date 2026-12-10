@@ -93,11 +93,16 @@ pub fn sector_provider(
     // The names of the variables that hold the three file paths (not the files' contents).
     let [cert_file_var, key_file_var, server_file_var] =
         apelora_domain::sites::credential_vars(credentials);
+    // The errors reach the sector list and job messages, which people without access to this
+    // computer's files read: they name the setting, and the path and the reason go to the log.
     let read = |k: &str| -> Result<Vec<u8>, String> {
         let path = get(k)
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(|| format!("{k} is not set on the control plane"))?;
-        std::fs::read(&path).map_err(|e| format!("{k}: cannot read {path}: {e}"))
+        std::fs::read(&path).map_err(|e| {
+            tracing::warn!(sector = name, setting = k, path = %path, error = %e, "cannot read a sector identity file");
+            format!("{k}: the file it names cannot be read (the control plane's log says why)")
+        })
     };
     let (client_cert_pem, client_key_pem) = (read(&cert_file_var)?, read(&key_file_var)?);
     let trust = trust_from_env(
@@ -353,7 +358,12 @@ mod tests {
             &real,
         )
         .expect_err("unreadable");
-        assert!(err.contains("cannot read /nonexistent/x.pem"), "{err}");
+        // The setting, not the path: sector errors reach the sector list and job messages.
+        assert!(
+            err.contains("APELORA_SECTOR_SITE_B_CLIENT_CERT: the file it names cannot be read")
+                && !err.contains("/nonexistent"),
+            "{err}"
+        );
     }
 
     #[tokio::test]

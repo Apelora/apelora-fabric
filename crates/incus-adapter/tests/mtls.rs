@@ -334,3 +334,44 @@ fn an_unreadable_identity_file_is_reported_by_its_setting_and_path() {
         "{err}"
     );
 }
+
+/// A sector's errors reach the sector list and job messages, which people without access to the
+/// control plane's files read: a missing file is reported by its setting only, and the path goes
+/// to the control plane's log (security review, LOW).
+#[test]
+fn a_sectors_unreadable_identity_file_is_reported_by_its_setting_without_the_path() {
+    let get = |_: &str| Some("/nonexistent/apelora-sector.pem".to_owned());
+    let home = Provider::Incus(IncusClient::plain_for_tests("http://127.0.0.1:1"));
+    let Err(err) = apelora_incus_adapter::config::sector_provider(
+        get,
+        "site-b",
+        "https://127.0.0.1:1",
+        "SITE_B",
+        &home,
+    ) else {
+        panic!("must fail");
+    };
+    assert!(
+        err.starts_with("APELORA_SECTOR_SITE_B_CLIENT_CERT: "),
+        "names the setting: {err}"
+    );
+    assert!(!err.contains("/nonexistent"), "no path: {err}");
+}
+
+/// Building a client never resolves its host (a blocking lookup inside the async runtime): the
+/// address is looked up when a request connects, and a host that does not resolve fails that
+/// request (security review, LOW).
+#[tokio::test]
+async fn building_a_client_does_not_resolve_its_host() {
+    let server = incus_like(&["unspecified"], false);
+    let client = incus_like(&[], true);
+    let c = IncusClient::mtls(&cfg(
+        8443,
+        "apelora-no-such-host.invalid",
+        &client,
+        &server,
+        None,
+    ))
+    .expect("built without a lookup");
+    assert!(c.server_info().await.is_err());
+}

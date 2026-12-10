@@ -312,6 +312,7 @@ Good: `14` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc
 | `APELORA_VOLUME_POOL` | Recommended | none | The pool for `data-local` volumes. Without it, designs with volumes are refused (preflight warns). |
 | `APELORA_SHARED_POOL` | For replicated volumes | none | The `lvmcluster` pool for `data-replicated` volumes ([storage pools](incus-storage.md)). |
 | `APELORA_BACKUP_POOL` | For backups | none | The pool volume backups are copied to ([a pool for backups](incus-storage.md#2-a-pool-for-backups-optional)). Both services read it: the control plane for backups people start and before a restore, the worker for scheduled backups. Without it, backups are refused. |
+| `APELORA_IMAGE_SERVERS` | Recommended | `any` | Where instances may get their images. With `any`, the default, image sources are **unrestricted**: a design may use any image server its module classes name, on the internet included. Set `mirrors-only`, with `APELORA_IMAGE_MIRRORS`, so that images come only from your own mirrors ([running without internet access](../architecture/DISCONNECTED.md)). Both services read it. |
 | `APELORA_LOG_FORMAT` | No | `text` | `json` for structured logs. |
 | `APELORA_TLS_CERT`, `APELORA_TLS_KEY` | Only without the web server | none | HTTPS served by the control plane itself. |
 | `APELORA_BEHIND_PROXY`, `APELORA_TRUSTED_PROXIES` | Only when the web server is on another host | `0`, none | Declares the TLS-terminating proxy, and which proxy's `X-Forwarded-For` to believe for rate limits. |

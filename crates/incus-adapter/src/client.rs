@@ -624,6 +624,33 @@ struct Identity {
     presented: Presented,
 }
 
+/// Requests go to the URL with the TLS server name as its host, so that name is what the pinned
+/// certificate is checked against; this resolver sends them to the configured host. The host is
+/// looked up when a connection is made, asynchronously (a blocking lookup while the client was
+/// built stalled the async runtime), and again for each new connection.
+struct ConfiguredHost {
+    name: String,
+    host: String,
+    port: u16,
+}
+
+impl reqwest::dns::Resolve for ConfiguredHost {
+    fn resolve(&self, asked: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = if asked.as_str() == self.name {
+            self.host.clone()
+        } else {
+            asked.as_str().to_owned()
+        };
+        let port = self.port;
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+                .await?
+                .collect();
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IncusClient {
     base: String,
@@ -709,13 +736,13 @@ impl IncusClient {
             name.clone().unwrap_or_else(|| host.clone()),
         )?;
         if let Some(name) = name {
-            let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))
-                .map_err(|e| AdapterError::InvalidConfig(format!("cannot resolve {host}: {e}")))?
-                .next()
-                .ok_or_else(|| AdapterError::InvalidConfig(format!("cannot resolve {host}")))?;
             url.set_host(Some(&name))
                 .map_err(|e| AdapterError::InvalidConfig(format!("TLS server name {name}: {e}")))?;
-            builder = builder.resolve(&name, addr);
+            builder = builder.dns_resolver(ConfiguredHost {
+                name,
+                host: host.clone(),
+                port,
+            });
         }
         let http = builder
             .build()
