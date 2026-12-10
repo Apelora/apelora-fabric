@@ -32,6 +32,19 @@ pub mod upgrade;
 /// Version segment of the Apelora REST API (`/api/v1`).
 pub const API_VERSION: &str = "v1";
 
+/// The Apelora version this build reports (health, system, support bundle, metrics,
+/// `--version`). The release workflow sets `APELORA_VERSION` to the tag without its `v`
+/// (`0.1.0-alpha.13`) when it builds. Any other build says it is not a release: the workspace
+/// version, which is never bumped, with `-dev` (`0.0.0-dev`).
+pub const VERSION: &str = build_version(option_env!("APELORA_VERSION"));
+
+const fn build_version(given: Option<&'static str>) -> &'static str {
+    match given {
+        Some(v) if !v.is_empty() => v,
+        _ => concat!(env!("CARGO_PKG_VERSION"), "-dev"),
+    }
+}
+
 /// How a module runs on Incus (ADR 0001).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -711,6 +724,21 @@ impl Role {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_release_build_reports_its_tag_and_any_other_build_says_dev() {
+        assert_eq!(
+            super::build_version(Some("0.1.0-alpha.13")),
+            "0.1.0-alpha.13"
+        );
+        let dev = concat!(env!("CARGO_PKG_VERSION"), "-dev");
+        assert_eq!(super::build_version(None), dev);
+        assert_eq!(super::build_version(Some("")), dev);
+        match option_env!("APELORA_VERSION") {
+            Some(v) if !v.is_empty() => assert_eq!(super::VERSION, v),
+            _ => assert_eq!(super::VERSION, dev),
+        }
+    }
 
     #[test]
     fn the_module_label_is_read_under_its_current_and_its_earlier_key() {

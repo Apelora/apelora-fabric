@@ -63,6 +63,11 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: The release packs the screens and the install files (scripts/release/package.sh)
+        run: |
+          bash scripts/release/package.sh apps v0.0.0-ci
+          tar -tzf dist/apelora-install-files-v0.0.0-ci.tar.gz
+          (cd dist && sha256sum --check SHA256SUMS-apps)
       - name: Generated files are up to date (JSON Schemas, catalog reference, API client)
         run: |
           npm run schema

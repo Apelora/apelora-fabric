@@ -459,7 +459,7 @@ fn host_name() -> String {
 /// Registers the worker, then writes a heartbeat every `every` until aborted. A database
 /// outage is logged when it starts and when it ends, not on every beat.
 pub async fn heartbeat(pool: Pool, worker: String, every: Duration) {
-    let (host, version) = (host_name(), env!("CARGO_PKG_VERSION"));
+    let (host, version) = (host_name(), apelora_domain::VERSION);
     let mut failing =
         match apelora_persistence::status::worker_started(&pool, &worker, &host, version).await {
             Ok(()) => false,
@@ -585,7 +585,7 @@ mod tests {
             .expect("workers");
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].id, "test-worker");
-        assert_eq!(w[0].version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(w[0].version, apelora_domain::VERSION);
         assert!(w[0].stopped_at.is_some());
     }
 

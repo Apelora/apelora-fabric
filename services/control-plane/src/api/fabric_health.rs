@@ -43,7 +43,8 @@ pub struct HealthControlPlane {
     /// `healthy`, `not-set-up` (deliberately absent, not a fault), `unknown` (could not be
     /// observed), `degraded` or `down`.
     pub state: HealthCondition,
-    /// Apelora's version.
+    /// Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev`
+    /// for a build that is not a release.
     pub version: String,
     /// The API's version, `v1`.
     pub api_version: String,
@@ -258,7 +259,7 @@ fn control_plane(state: &AppState) -> HealthControlPlane {
         } else {
             HealthCondition::Healthy
         },
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: apelora_domain::VERSION.into(),
         api_version: apelora_domain::API_VERSION.into(),
         started_at: state.started_at.to_string(),
         uptime_secs: uptime,

@@ -33,9 +33,14 @@ function sourceUrl() {
   return cff.match(/^repository-code:\s*"?([^"\n]+)"?/m)?.[1]?.trim() ?? "";
 }
 
+/** The same version the services report (apelora_domain::VERSION): the release workflow sets
+ * APELORA_VERSION to the tag without its "v"; any other build is the workspace version plus "-dev". */
 function version() {
+  const fromEnv = process.env.APELORA_VERSION?.trim();
+  if (fromEnv) return fromEnv;
   const cargo = readFileSync(join(ROOT, "Cargo.toml"), "utf8");
-  return cargo.match(/\[workspace\.package\][^[]*?\nversion\s*=\s*"([^"]+)"/)?.[1] ?? "unknown";
+  const workspace = cargo.match(/\[workspace\.package\][^[]*?\nversion\s*=\s*"([^"]+)"/)?.[1];
+  return workspace ? `${workspace}-dev` : "unknown";
 }
 
 function commit() {

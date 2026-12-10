@@ -70,7 +70,7 @@ Use a separate server or a network share, mounted on the host that runs the back
    GRANT pg_read_all_data TO apelora_backup;
    ```
 
-4. **Copy the scripts.** Copy `db-backup.sh`, `db-restore-drill.sh`, `db-restore-new-host.sh`, `db-common.sh` and `db-verify.sql` from `scripts/ops/` to one directory, for example `/opt/apelora/ops/`. Keep them together: the scripts load `db-common.sh` and `db-verify.sql` from their own directory.
+4. **Copy the scripts.** Copy `db-backup.sh`, `db-restore-drill.sh`, `db-restore-new-host.sh`, `db-common.sh` and `db-verify.sql` from `scripts/ops/` to one directory, for example `/opt/apelora/ops/`. Releases after `v0.1.0-alpha.12` carry them, and the units of section 5, in `apelora-install-files-<tag>.tar.gz` at the same paths. Keep them together: the scripts load `db-common.sh` and `db-verify.sql` from their own directory.
 5. **Write the environment file** `/etc/apelora/db-backup.env`, owned by root, mode `0600`:
 
    ```sh

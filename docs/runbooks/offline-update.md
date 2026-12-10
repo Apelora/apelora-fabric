@@ -4,6 +4,12 @@ Use this page to move an installation that has no internet access to a new Apelo
 
 Running instances are not affected by any step on this page. Incus runs them, and Apelora is not in their data path (see [The control plane or the worker is down](api-outage.md)).
 
+**Published releases do not include a signed bundle yet.** Someone who holds a release signing key has to build one with `scripts/release/bundle.sh`. If you have no bundle, use the release archives instead:
+
+1. On a connected machine, download the new release's archives and checksum files, and check their checksums and attestations, as in [Install Apelora, steps 3.1 to 3.4](../guides/installing-apelora.md#3-get-the-programs). The attestation check needs GitHub, so it cannot be done inside.
+2. Carry the archives and the checksum files in on approved media, and check the checksums again on the host.
+3. Follow [Upgrading Apelora](../guides/installing-apelora.md#upgrading-apelora) from its step 3. `scripts/ops/upgrade.sh` cannot take release archives.
+
 ## Before you start
 
 - You have a root shell on the host that runs the control plane and the worker.
@@ -128,7 +134,14 @@ While the control plane is down, deployments are refused, not lost: the Studio s
 
 ## 6. Check
 
-1. **The version.** `GET /api/v1/health` reports the new `version`. The Fabric Console shows it under **Administration → System**.
+1. **The version.** Ask the control plane, and compare with the `version:` line of the bundle's `BUILD-INFO`:
+
+   ```sh
+   curl -fsS http://127.0.0.1:8080/api/v1/health | jq -r .version
+   sed -n 's/^version: v\{0,1\}//p' "$BUNDLE/BUILD-INFO"
+   ```
+
+   You should see the same line twice, for example `0.1.0-alpha.13`. The Fabric Console shows it under **Administration → System**, on the **Apelora control plane** row. A bundle built before this check existed reports `0.0.0` (or `0.0.0-dev`); then the `BUILD-INFO` line is the record of the version.
 2. **Preflight passes as before,** including the image-mirror checks (**Servers → Preflight**). **Administration → Image mirrors** shows every mirror answering.
 3. **A small deployment, or a Restart of a test application, completes.** **Operations** shows the job done.
 4. **The audit log shows normal activity** (**Audit**).

@@ -23504,7 +23504,7 @@
           },
           "version": {
             "type": "string",
-            "description": "Apelora's version."
+            "description": "Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev`\nfor a build that is not a release."
           }
         }
       },
@@ -23574,7 +23574,7 @@
           },
           "version": {
             "type": "string",
-            "description": "Apelora's version."
+            "description": "Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev`\nfor a build that is not a release."
           }
         }
       },
@@ -31727,7 +31727,7 @@
           },
           "version": {
             "type": "string",
-            "description": "Apelora's version."
+            "description": "Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev`\nfor a build that is not a release."
           }
         }
       },

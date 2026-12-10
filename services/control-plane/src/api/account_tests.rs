@@ -670,6 +670,9 @@ async fn the_support_bundle_holds_the_parts_and_never_a_planted_secret(pool: Poo
     );
     let manifest: Value = serde_json::from_slice(&files[0].1).expect("manifest");
     assert_eq!(manifest["format"], "apelora-support-bundle/1");
+    assert_eq!(manifest["controlPlaneVersion"], apelora_domain::VERSION);
+    let versions: Value = serde_json::from_slice(&files[1].1).expect("versions");
+    assert_eq!(versions["version"], apelora_domain::VERSION, "{versions}");
     assert_eq!(
         manifest["omitted"].as_array().map(Vec::len),
         Some(0),

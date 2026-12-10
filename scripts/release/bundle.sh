@@ -53,6 +53,8 @@ fi
 
 VERSION=${APELORA_RELEASE_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo unversioned)}
 [[ $VERSION =~ ^[A-Za-z0-9._+-]+$ ]] || die "version $VERSION: letters, digits, . _ + - only"
+# The programs and the Console report this version, without a leading v (apelora_domain::VERSION).
+export APELORA_VERSION=${VERSION#v}
 OUT=${APELORA_RELEASE_OUT:-$ROOT/dist}
 NAME=apelora-$VERSION
 DIR=$OUT/$NAME

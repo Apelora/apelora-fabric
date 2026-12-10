@@ -211,7 +211,7 @@ impl WebhookSink {
         b.connect_timeout(CONNECT_TIMEOUT)
             .timeout(TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("apelora-alerts/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("apelora-alerts/{}", apelora_domain::VERSION))
     }
 
     pub fn with(pool: Pool, clients: ClientSource, secrets: SecretSource) -> Self {

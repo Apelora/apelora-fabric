@@ -1613,7 +1613,7 @@ export type Health = {
   service: string;
   /** `ok`: the control plane answers. */
   status: string;
-  /** Apelora's version. */
+  /** Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev` for a build that is not a release. */
   version: string;
 };
 
@@ -1638,7 +1638,7 @@ export type HealthControlPlane = {
   state: HealthCondition;
   /** Seconds since it started. */
   uptimeSecs: number;
-  /** Apelora's version. */
+  /** Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev` for a build that is not a release. */
   version: string;
 };
 
@@ -4530,7 +4530,7 @@ export type SystemInfo = {
   incusSeries: string;
   /** The Incus release this version of Apelora was last tested with, e.g. "7.0.2"; empty when none is recorded. */
   incusTestedRelease: string;
-  /** Apelora's version. */
+  /** Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev` for a build that is not a release. */
   version: string;
 };
 

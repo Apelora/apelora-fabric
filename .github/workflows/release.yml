@@ -4,8 +4,10 @@ name: Release
 #   v<major>.<minor>.<patch>-alpha.<n> | -beta.<n> | -rc.<n>  -> published at once as a pre-release
 #   v<major>.<minor>.<patch>                                    -> a draft a maintainer reviews and publishes
 # The tag must point at a commit on main whose CI passed. Each service and app is built on its own,
-# with SHA-256 checksums and a signed build-provenance attestation. No secrets beyond the
-# workflow's own token; nothing is deployed anywhere.
+# plus one archive of the files an installation needs (units, NGINX files, backup scripts, the
+# install guide), with SHA-256 checksums and a signed build-provenance attestation. The programs
+# and the Console report the tag as their version (APELORA_VERSION). The archives are packed by
+# scripts/release/package.sh. No secrets beyond the workflow's own token; nothing is deployed.
 on:
   push:
     tags: ["v*"]
@@ -76,25 +78,23 @@ jobs:
       - name: Install the pinned toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - name: Build the control plane, the worker and the desktop tunnel
-        run: cargo build --locked --release -p apelora-control-plane -p apelora-deployment-worker -p apelora-dns-resolver -p apelora-desktop-tunnel
-      - name: Package each service on its own
         run: |
-          mkdir -p dist
-          for svc in control-plane deployment-worker desktop-tunnel; do
-            dir="apelora-$svc-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
-            mkdir -p "$dir"
-            cp "target/release/apelora-$svc" LICENSE README.md "$dir/"
-            if [ "$svc" = deployment-worker ]; then cp target/release/apelora-dns "$dir/"; fi
-            tar -czf "dist/$dir.tar.gz" "$dir"
-          done
-          (cd dist && sha256sum -- *.tar.gz > "SHA256SUMS-services-${{ matrix.arch }}")
+          # The version every program reports (apelora_domain::VERSION): the tag without its v.
+          export APELORA_VERSION="${GITHUB_REF_NAME#v}" APELORA_BUILD_COMMIT="$GITHUB_SHA"
+          cargo build --locked --release -p apelora-control-plane -p apelora-deployment-worker -p apelora-dns-resolver -p apelora-desktop-tunnel
+          test "$(target/release/apelora-control-plane --version)" = "apelora-control-plane $APELORA_VERSION"
+          test "$(target/release/apelora-deployment-worker --version)" = "apelora-deployment-worker $APELORA_VERSION"
+      - name: Package each service on its own
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/release/package.sh services "$GITHUB_REF_NAME" "$ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: services-${{ matrix.arch }}
           path: dist/
 
   apps:
-    name: Studio and Fabric Console
+    name: Studio, Fabric Console and install files
     needs: check
     runs-on: ubuntu-24.04
     steps:
@@ -104,14 +104,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - name: Package each app on its own
-        run: |
-          mkdir -p dist
-          for app in studio fabric-console; do
-            tar -czf "dist/apelora-$app-${GITHUB_REF_NAME}.tar.gz" -C "apps/$app/dist" .
-          done
-          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS-apps)
+      - name: Build the Studio and the Console
+        run: APELORA_VERSION="${GITHUB_REF_NAME#v}" npm run build
+      - name: Package each app on its own, and the install files
+        run: bash scripts/release/package.sh apps "$GITHUB_REF_NAME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apps

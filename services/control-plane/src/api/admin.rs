@@ -99,7 +99,8 @@ pub struct TokenCreated {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemInfo {
-    /// Apelora's version.
+    /// Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev`
+    /// for a build that is not a release.
     pub version: String,
     /// The API's version, `v1`.
     pub api_version: String,
@@ -375,7 +376,7 @@ pub(super) async fn system(
     }
     certificates.extend(deploy.map(|e| certificate_status("server", e.server, now)));
     Ok(Json(SystemInfo {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: apelora_domain::VERSION.into(),
         api_version: API_VERSION.into(),
         incus_pinned: lock_value(LOCK, "pinned_tag"),
         incus_series: lock_value(LOCK, "series"),

@@ -103,7 +103,7 @@ The release bundle is one archive that holds everything needed to install or upd
 - **Checking it.** `scripts/release/verify.sh <bundle> <allowed_signers>` checks the signature against the release keys you trust, then every checksum, then that the bundle holds nothing unlisted. It needs only OpenSSH, `tar`, and `sha256sum` or `shasum`.
 - **Installing and updating.** Follow [offline-update.md](../runbooks/offline-update.md).
 
-The published pre-releases on GitHub are not bundles. The release workflow attaches each service and each web app as its own archive, with checksums. Build the bundle yourself with `bundle.sh`.
+The published pre-releases on GitHub are not bundles. The release workflow attaches each service and each web app as its own archive, and one archive of install files (units, web server files, backup scripts), with checksums and attestations. Build the bundle yourself with `bundle.sh`, or carry the release archives in and upgrade by hand ([offline-update.md](../runbooks/offline-update.md) says how). Who would sign published bundles is not yet decided ([RELEASING.md](../development/RELEASING.md#not-yet-decided-signed-bundles-in-releases)).
 
 ## Status
 

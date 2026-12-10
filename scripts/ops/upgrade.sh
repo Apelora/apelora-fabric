@@ -77,7 +77,7 @@ staged upgrade of Apelora (dry run; nothing is copied or stopped)
 5. Start the control plane, then the worker:
    systemctl start apelora-control-plane
    systemctl start apelora-deployment-worker
-6. Check GET /api/v1/health for version $version before treating the upgrade as done.
+6. Check that GET /api/v1/health reports version ${version#v} before treating the upgrade as done.
 Rollback of the files: APPLY=1 ROLLBACK=1 PREFIX=$PREFIX
    Then restore the database from the dump taken in step 1, and start the old binaries.
    Running instances are not stopped by any of these steps.

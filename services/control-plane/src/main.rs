@@ -10,6 +10,7 @@
 //!                                         make the first platform super admin (needs DATABASE_URL)
 //! `apelora-control-plane openapi`         print the OpenAPI document
 //! `apelora-control-plane settings`        print the settings reference (Markdown)
+//! `apelora-control-plane --version`       print the version (`apelora_domain::VERSION`)
 //!
 //! With `DATABASE_URL` the API requires bearer tokens. Without it, authentication is disabled
 //! for development and the server only binds to loopback. Inventory comes from Incus when
@@ -27,8 +28,12 @@ use serde_json::json;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    apelora_telemetry::init("apelora-control-plane");
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("apelora-control-plane {}", apelora_domain::VERSION);
+        return Ok(());
+    }
+    apelora_telemetry::init("apelora-control-plane");
     if args.first().map(String::as_str) == Some("openapi") {
         print!("{}", api::openapi_json());
         return Ok(());
@@ -104,7 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = provider.mode();
     let monitoring = api::metrics::MonitoringConfig::from_env(|k| std::env::var(k).ok())?;
     apelora_metrics::set_place(monitoring.place.clone());
-    apelora_metrics::set_build("control-plane", env!("CARGO_PKG_VERSION"));
+    apelora_metrics::set_build("control-plane", apelora_domain::VERSION);
     apelora_metrics::set_provider(if mode == apelora_domain::ProviderMode::Mock {
         "mock"
     } else {

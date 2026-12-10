@@ -1219,7 +1219,8 @@ pub struct Health {
     pub status: String,
     /// Always `control-plane`.
     pub service: String,
-    /// Apelora's version.
+    /// Apelora's version: the release tag without its `v` (`0.1.0-alpha.13`), or `0.0.0-dev`
+    /// for a build that is not a release.
     pub version: String,
     /// The API's version, `v1`.
     pub api_version: String,
@@ -1476,7 +1477,7 @@ async fn health(State(state): State<AppState>) -> Json<Health> {
     Json(Health {
         status: "ok".into(),
         service: "control-plane".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: apelora_domain::VERSION.into(),
         api_version: API_VERSION.into(),
         provider: state.provider.mode(),
         auth: match state.auth {

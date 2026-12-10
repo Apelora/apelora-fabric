@@ -149,6 +149,31 @@ async fn public_health_names_no_incus_versions_or_errors_and_system_does_for_sig
     assert_eq!(mock["incus"]["apiVersion"], "1.0", "{mock}");
 }
 
+/// The workspace version in Cargo.toml is never bumped (`0.0.0`): health, the system page and
+/// the health page report the version the build was given, not that placeholder.
+#[tokio::test]
+async fn health_and_system_report_the_build_version_not_the_workspace_placeholder() {
+    let state = dev();
+    let (_, _, health) = send(&state, "GET", "/api/v1/health", "192.0.2.1:5000", &[]).await;
+    let (_, _, system) = send(&state, "GET", "/api/v1/system", "192.0.2.1:5000", &[]).await;
+    let (_, _, parts) = send(
+        &state,
+        "GET",
+        "/api/v1/health/components",
+        "192.0.2.1:5000",
+        &[],
+    )
+    .await;
+    for (what, v) in [
+        ("health", &health["version"]),
+        ("system", &system["version"]),
+        ("health/components", &parts["controlPlane"]["version"]),
+    ] {
+        assert_ne!(v, env!("CARGO_PKG_VERSION"), "{what}: {v}");
+        assert_eq!(v, apelora_domain::VERSION, "{what}");
+    }
+}
+
 #[tokio::test]
 async fn public_routes_are_limited_per_address_with_retry_after() {
     let state = dev().with_rate_limits(limits((60, 3), (10, 5), (600, 200)));

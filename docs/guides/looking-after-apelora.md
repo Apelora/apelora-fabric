@@ -46,13 +46,13 @@ Changes made after the backup are lost: new deployments, role changes and audit 
 
 A new release replaces the control plane, the worker and the two screens. The database is upgraded when the new control plane starts. That step cannot be undone, so the backup is your way back.
 
-1. **Get the release and check it.** Download the archives and checksums for your architecture, as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). Every file must report `OK`. Without internet access, carry in the signed bundle and check its signature ([offline update](../runbooks/offline-update.md)).
+1. **Get the release and check it.** Download the archives and checksums for your architecture, as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). Every file must report `OK`. Without internet access, carry the release archives in, or a signed bundle if someone built one for you; published releases do not include bundles yet ([offline update](../runbooks/offline-update.md)).
 2. **Read the release notes.** They say whether a setting changed.
 3. **Back up the database.** Run the backup by hand and keep the file name.
 4. **Stop the worker, then the control plane.** The worker goes first, so it takes no new job. Running applications are not affected. A request made now is refused, not lost.
-5. **Install the new files.** Replace the two programs and the screens' files, keeping the same owner and permissions. Keep your settings and certificates as they are. With a bundle, `scripts/ops/upgrade.sh` stages the files and keeps the previous copies for a rollback.
+5. **Install the new files.** Replace the two programs and the screens' files, keeping the same owner and permissions. Keep your settings and certificates as they are. Compare the units and web server files with the release's install files ([upgrading Apelora](installing-apelora.md#upgrading-apelora), step 5). `scripts/ops/upgrade.sh` stages the files and keeps the previous copies for a rollback, but only from a signed bundle; with the release archives, replace the files by hand.
 6. **Start the control plane, then the worker.** The control plane upgrades the database before it serves. If that fails, it does not start, and its log says why.
-7. **Check.** The Console's **Administration → System** shows the new version. **Servers → Preflight** passes as before. A restart of a test application completes in **Operations**.
+7. **Check.** The Console's **Administration → System** shows the new version: the release without its `v`, for example `0.1.0-alpha.13` (releases up to `v0.1.0-alpha.12` show `0.0.0`). **Servers → Preflight** passes as before. A restart of a test application completes in **Operations**.
 
 If the check fails, roll back: stop both services, restore the database from step 3, put the previous programs back, and start them again. Restore the database first. An older control plane refuses a database that a newer one has upgraded.
 

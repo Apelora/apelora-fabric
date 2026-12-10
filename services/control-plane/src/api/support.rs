@@ -303,7 +303,7 @@ pub(super) async fn bundle(
         "createdAt": super::admin::rfc3339(now),
         "createdBy": p.actor_ref(),
         "requestId": request.as_deref(),
-        "controlPlaneVersion": env!("CARGO_PKG_VERSION"),
+        "controlPlaneVersion": apelora_domain::VERSION,
         "apiVersion": apelora_domain::API_VERSION,
         "files": parts.iter().map(|x| ManifestFile { path: x.path, bytes: x.bytes.len(), what: x.what }).collect::<Vec<_>>(),
         "omitted": omitted,

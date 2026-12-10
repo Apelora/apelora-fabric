@@ -28,7 +28,8 @@ rust=false frontend=false
 # The Rust side also checks that the committed OpenAPI document is current, and runs the
 # database backup and restore drill test (scripts/ops) against its PostgreSQL service.
 grep -qE '^(crates/|services/|scripts/ops/|scripts/enrol/|infra/systemd/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|deny\.toml$|\.cargo/|packages/api-client/openapi\.json$)' <<<"$files" && rust=true
-# Apps, packages, end-to-end tests, the web serving policy (tests/e2e/web-serving.spec.ts), npm
+# Apps, packages, end-to-end tests, the web serving policy (tests/e2e/web-serving.spec.ts), the
+# release packaging (scripts/release: the frontend job packs the screens and install files), npm
 # and TypeScript tooling, and generated references.
-grep -qE '^(apps/|packages/|tests/|infra/serve/|package(-lock)?\.json$|tsconfig[^/]*\.json$|eslint\.config\.[a-z]+$|playwright\.config\.[a-z]+$|docs/architecture/CATALOG\.md$)' <<<"$files" && frontend=true
+grep -qE '^(apps/|packages/|tests/|infra/serve/|scripts/release/|package(-lock)?\.json$|tsconfig[^/]*\.json$|eslint\.config\.[a-z]+$|playwright\.config\.[a-z]+$|docs/architecture/CATALOG\.md$)' <<<"$files" && frontend=true
 printf 'frontend=%s\nrust=%s\n' "$frontend" "$rust"

@@ -15,9 +15,14 @@
 //! Alerts are evaluated every `APELORA_ALERT_EVALUATE_SECS` (default 30; 0 turns it off) by the
 //! worker holding the `alert-evaluator` lease; webhook secrets are read from the
 //! `APELORA_ALERT_SECRET_*` variables the channels name (docs/design/alerts.md).
+//! `apelora-deployment-worker --version` prints the version (`apelora_domain::VERSION`).
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("apelora-deployment-worker {}", apelora_domain::VERSION);
+        return Ok(());
+    }
     apelora_telemetry::init("apelora-deployment-worker");
     let Some(url) = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty()) else {
         tracing::warn!("DATABASE_URL is not set; the worker has no job queue to read and exits");
@@ -40,7 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     apelora_incus_adapter::set_image_mirrors(mirrors);
     tracing::info!(%worker, provider = ?provider.mode(), "deployment worker started");
     apelora_metrics::set_place(place);
-    apelora_metrics::set_build("worker", env!("CARGO_PKG_VERSION"));
+    apelora_metrics::set_build("worker", apelora_domain::VERSION);
     apelora_metrics::set_provider(if provider.mode() == apelora_domain::ProviderMode::Mock {
         "mock"
     } else {
