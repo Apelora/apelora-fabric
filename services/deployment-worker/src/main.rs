@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Apelora deployment worker. Needs `DATABASE_URL`; without it the worker reports that it has
-//! nothing to work from and exits. Talks to Incus when `APELORA_INCUS_URL` and the certificate
+//! Apelora deployment worker. Needs `DATABASE_URL`; without it the worker logs `startup refused`
+//! and exits 1. Talks to Incus when `APELORA_INCUS_URL` and the certificate
 //! paths are set (the same settings as the control plane), otherwise to the mock provider.
 //! Also runs the replica supervisor every `APELORA_SUPERVISE_SECS` (default 30; 0 turns it off);
 //! replicas on a member offline for `APELORA_RECOVER_AFTER_SECS` (default 120) are substituted;
@@ -17,14 +17,25 @@
 //! `APELORA_ALERT_SECRET_*` variables the channels name (docs/design/alerts.md).
 //! `apelora-deployment-worker --version` prints the version (`apelora_domain::VERSION`).
 
+/// Logging is set up first (right after the trust bundle, which traces need), so a setting that is
+/// refused is reported like every other line
+/// (`startup refused`, with `error`), and the process exits 1, which systemd restarts.
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::process::ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("apelora-deployment-worker {}", apelora_domain::VERSION);
-        return Ok(());
+        return std::process::ExitCode::SUCCESS;
     }
     // Before any outbound client is built (traces, webhooks, BMCs, MAAS, Incus in CA mode).
-    let bundle = apelora_tls::Bundle::from_env(|k| std::env::var(k).ok())?;
+    let bundle = match apelora_tls::Bundle::from_env(|k| std::env::var(k).ok()) {
+        Ok(bundle) => bundle,
+        Err(e) => {
+            // Logging is set up only to say why: the process stops here.
+            apelora_telemetry::init("apelora-deployment-worker");
+            tracing::error!(setting = "APELORA_CA_BUNDLE", error = %e, "startup refused");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     let bundle_path = bundle.path().map(str::to_owned);
     let bundle_size = bundle.certificates().len();
     apelora_tls::install(bundle);
@@ -32,9 +43,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = bundle_path {
         tracing::info!(%path, certificates = bundle_size, "outbound connections also trust the authorities in APELORA_CA_BUNDLE");
     }
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "startup refused");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let Some(url) = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty()) else {
-        tracing::warn!("DATABASE_URL is not set; the worker has no job queue to read and exits");
-        return Ok(());
+        return Err("DATABASE_URL is not set; the worker has no job queue to read".into());
     };
     let place = apelora_metrics::Place::from_env(|k| std::env::var(k).ok())?;
     let metrics_addr = apelora_deployment_worker::metrics::listen_addr(|k| std::env::var(k).ok())?;
@@ -89,5 +109,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(m) = metrics {
         m.abort();
     }
-    Ok(served?)
+    if let Err(e) = served {
+        // Not a start-up problem: the worker ran and then stopped on this.
+        tracing::error!(error = %e, "worker stopped");
+        std::process::exit(1);
+    }
+    Ok(())
 }

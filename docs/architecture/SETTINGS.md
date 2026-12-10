@@ -977,12 +977,12 @@ Which log lines are written, by level and by part of the program.
 
 ### `APELORA_LOG_FORMAT`
 
-Whether log lines are plain text or JSON.
+Whether log lines are plain text or JSON. Either way each line starts with its time in RFC 3339, in UTC, with microseconds (`2026-12-10T09:30:00.123456Z`).
 
 - **Read by:** control plane and worker
 - **Required:** No
 - **Default:** `text`
-- **Allowed values:** `text` or `json`, lower case.
+- **Allowed values:** `text` or `json`, lower case. Text is coloured only when standard output is a terminal, so files and the journal get no colour codes. JSON lines carry `service` (`control-plane` or `deployment-worker`), so both programs can share one log store.
 - **Example:** `json`
 - **If it is wrong:** Another value: a message, and text.
 - **Related:** `RUST_LOG`
@@ -996,7 +996,7 @@ Where to send traces of requests and jobs, over OTLP/HTTP. `/v1/traces` is added
 - **Default:** `off`
 - **Allowed values:** `off`, or an `http://` or `https://` URL inside the installation.
 - **Example:** `http://127.0.0.1:4318`
-- **If it is wrong:** Not a URL, or no scheme: traces stay off, without a message. A receiver that is down: spans are dropped.
+- **If it is wrong:** Not a URL, no scheme, or a scheme other than `http` or `https`: a warning at start that says why, and traces stay off. A receiver that is down: spans are dropped.
 - **Related:** None
 
 ### `APELORA_METRICS_ADDR`

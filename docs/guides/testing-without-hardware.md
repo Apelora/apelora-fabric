@@ -139,7 +139,7 @@ To grow the lab, run `add-member.sh`, `ovn.sh`, `shared-storage.sh`, `backup-poo
 | `APELORA_MOCK_WORKER needs a control plane built with --features dev-worker` | The command lacks `--features dev-worker` | Copy the command in level 1, step 2 exactly |
 | `APELORA_MOCK_WORKER runs a worker inside the control plane only with the mock provider` | The shell still has the lab's settings from level 2 | Open a new shell without them, or leave out `APELORA_MOCK_WORKER=1` and run the worker as in level 2 |
 | A deployment stays queued | No worker is running | In level 1, start the control plane with `APELORA_MOCK_WORKER=1`. In level 2, start the worker (step 6) |
-| `DATABASE_URL is not set; the worker has no job queue to read and exits` | The worker was started outside the repository, or with an empty `DATABASE_URL` | Run it from the repository's folder, or set `DATABASE_URL` |
+| `startup refused` with `DATABASE_URL is not set; the worker has no job queue to read` (the worker exits 1) | The worker was started outside the repository, or with an empty `DATABASE_URL` | Run it from the repository's folder, or set `DATABASE_URL` |
 
 You may see `DATABASE_URL= cargo run -p apelora-control-plane` elsewhere. It starts the control plane without a database, so without sign-in and without a worker. It is quick to start, but nothing you deploy is carried out.
 

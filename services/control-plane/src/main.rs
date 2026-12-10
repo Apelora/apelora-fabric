@@ -28,15 +28,26 @@ use std::net::SocketAddr;
 use apelora_domain::Role;
 use serde_json::json;
 
+/// Logging is set up first (right after the trust bundle, which traces need), so a setting that is
+/// refused is reported like every other line
+/// (`startup refused`, with `error`), and the process exits 1, which systemd restarts.
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--version") {
         println!("apelora-control-plane {}", apelora_domain::VERSION);
-        return Ok(());
+        return std::process::ExitCode::SUCCESS;
     }
     // Before any outbound client is built (traces, identity providers, MAAS, Incus in CA mode).
-    let bundle = apelora_tls::Bundle::from_env(|k| std::env::var(k).ok())?;
+    let bundle = match apelora_tls::Bundle::from_env(|k| std::env::var(k).ok()) {
+        Ok(bundle) => bundle,
+        Err(e) => {
+            // Logging is set up only to say why: the process stops here.
+            apelora_telemetry::init("apelora-control-plane");
+            tracing::error!(setting = "APELORA_CA_BUNDLE", error = %e, "startup refused");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     let bundle_path = bundle.path().map(str::to_owned);
     let bundle_size = bundle.certificates().len();
     apelora_tls::install(bundle);
@@ -44,6 +55,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = bundle_path {
         tracing::info!(%path, certificates = bundle_size, "outbound connections also trust the authorities in APELORA_CA_BUNDLE");
     }
+    let command = !args.is_empty();
+    match run(args).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        // A command (token, identity, ...) answers the person who typed it.
+        Err(e) if command => {
+            eprintln!("error: {e}");
+            std::process::ExitCode::FAILURE
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "startup refused");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if args.first().map(String::as_str) == Some("openapi") {
         print!("{}", api::openapi_json());
         return Ok(());
@@ -278,12 +305,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     api::certificates::start(&state);
     // Identity providers saved in the Fabric Console (on top of the environment's).
     if let Err(e) = api::auth_config::reload(&state).await {
-        tracing::warn!(error = %e.message(), "saved sign-in settings could not be read; using the environment's");
+        tracing::warn!(error = %e.cause(), "saved sign-in settings could not be read; using the environment's");
     }
     tokio::spawn(api::auth_config::retry_unreachable(state.clone()));
     // Once after migration 0033: group mappings made before sources were recorded (ADR 0016).
     if let Err(e) = api::bind_unsourced_mappings(&state).await {
-        tracing::warn!(error = %e.message(), "group mappings without a source could not be checked; they match nobody until a source is set");
+        tracing::warn!(error = %e.cause(), "group mappings without a source could not be checked; they match nobody until a source is set");
     }
     // Optional: metrics without authentication on their own address (loopback or a management
     // network); GET /metrics on the API address always needs fabric.metrics.read.
@@ -491,7 +518,7 @@ async fn identity_command(
             .await?;
             apelora_persistence::identity::audit_event(
                 &mut *tx,
-                &apelora_persistence::identity::AuditEntry { actor: "cli", actor_type: "cli", actor_name: None, action: "identity.bootstrap", target: &user.id.to_string(), outcome: "success", scope: None, detail: &json!({ "assignment": id, "issuer": issuer }) },
+                &apelora_persistence::identity::AuditEntry { actor: "cli", actor_type: "cli", actor_name: None, action: "identity.bootstrap", target: &user.id.to_string(), outcome: "success", scope: None, detail: &json!({ "assignment": id, "issuer": issuer, "osUser": os_user(|k| std::env::var(k).ok()) }) },
             )
             .await?;
             apelora_persistence::commit(tx).await?;
@@ -523,7 +550,7 @@ async fn token_command(
             let expires = time::OffsetDateTime::now_utc() + time::Duration::days(days);
             let mut tx = apelora_persistence::begin(pool).await?;
             let (secret, rec) = apelora_persistence::create_token(&mut *tx, &name, &role, Some(expires)).await?;
-            apelora_persistence::audit(&mut *tx, "cli", "token.create", &rec.name, &json!({ "id": rec.id, "role": rec.role, "expiresInDays": days })).await?;
+            apelora_persistence::audit(&mut *tx, "cli", "token.create", &rec.name, &json!({ "id": rec.id, "role": rec.role, "expiresInDays": days, "osUser": os_user(|k| std::env::var(k).ok()) })).await?;
             apelora_persistence::commit(tx).await?;
             // The command exists to hand the new token to the person at the terminal, once. It is
             // never logged and never in the audit row (which holds only the token's id).
@@ -539,13 +566,29 @@ async fn token_command(
             let id: uuid::Uuid = args.get(1).ok_or("usage: token revoke <id>")?.parse()?;
             let mut tx = apelora_persistence::begin(pool).await?;
             apelora_persistence::revoke_token(&mut *tx, id).await?;
-            apelora_persistence::audit(&mut *tx, "cli", "token.revoke", &id.to_string(), &json!({})).await?;
+            apelora_persistence::audit(&mut *tx, "cli", "token.revoke", &id.to_string(), &json!({ "osUser": os_user(|k| std::env::var(k).ok()) })).await?;
             apelora_persistence::commit(tx).await?;
             println!("Revoked token {id}");
         }
         _ => return Err("usage: token create --name <n> --role <r> [--expires-in-days <1-365, default 90>] | token list | token revoke <id>".into()),
     }
     Ok(())
+}
+
+/// Who ran a command, as the operating system says (`USER`, else `LOGNAME`), for the audit row
+/// next to actor `cli`: the database cannot tell one administrator's shell from another's.
+/// Control characters are dropped and the name is cut at 64 characters; `None` when unset.
+fn os_user(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["USER", "LOGNAME"]
+        .into_iter()
+        .filter_map(get)
+        .map(|v| {
+            v.chars()
+                .filter(|c| !c.is_control())
+                .take(64)
+                .collect::<String>()
+        })
+        .find(|v| !v.trim().is_empty())
 }
 
 /// Days a token made on the command line lives: like the API, 90 by default and 1–365 at most.
@@ -563,6 +606,30 @@ fn cli_token_days(arg: Option<&str>) -> Result<i64, String> {
 
 #[cfg(test)]
 mod cli_tests {
+    #[test]
+    fn command_line_audit_rows_name_the_operating_system_user() {
+        use super::os_user;
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert_eq!(
+            os_user(env(&[("USER", "ada"), ("LOGNAME", "x")])),
+            Some("ada".into())
+        );
+        assert_eq!(os_user(env(&[("LOGNAME", "bob")])), Some("bob".into()));
+        assert_eq!(
+            os_user(env(&[("USER", " "), ("LOGNAME", "bob")])),
+            Some("bob".into())
+        );
+        assert_eq!(os_user(env(&[("USER", "a\nb")])), Some("ab".into()));
+        assert_eq!(os_user(env(&[])), None);
+    }
+
     #[test]
     fn command_line_tokens_always_expire_within_a_year() {
         use super::cli_token_days as days;
