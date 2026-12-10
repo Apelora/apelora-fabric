@@ -25,10 +25,11 @@
 //! Every change is audited in its own transaction (`personal_token.create`, `.rotate`, `.revoke`,
 //! `auth.session.ended`); the token itself never is.
 
+use super::extract::{Path, Query};
 use apelora_persistence::personal_tokens::{self as db, PersonalTokenRecord};
 use apelora_persistence::{Pool, StoreError, user_sessions};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};

@@ -10,9 +10,10 @@
 //! `fabric-admin` token needs another person's approval (`token.create_admin`), and every token
 //! expires (1–365 days, here and on the command line).
 
+use super::extract::Path;
 use apelora_domain::{Permission, Role};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};

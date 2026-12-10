@@ -4,10 +4,10 @@
 //! module never deletes its data: deleting a volume is its own action, with the volume's
 //! name typed again, refused while an instance uses it, and audited.
 
-use axum::extract::Query;
+use super::extract::Path;
+use super::extract::Query;
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -220,11 +220,11 @@ pub(super) async fn delete(
     Extension(p): Extension<Principal>,
     headers: HeaderMap,
     Path((name, volume)): Path<(String, String)>,
-    query: Result<Query<ConfirmVolume>, QueryRejection>,
+    query: Result<Query<ConfirmVolume>, ApiError>,
 ) -> Result<StatusCode, ApiError> {
     let (_, res) = load(&state, &p, &name).await?;
     allow(&p, "application.delete", &res)?;
-    let Query(req) = query.map_err(|e| bad_request(e.body_text()))?;
+    let Query(req) = query?;
     if req.confirm != volume {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,

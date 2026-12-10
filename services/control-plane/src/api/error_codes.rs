@@ -2,7 +2,8 @@
 //! The error codes each operation can answer, by status, for the OpenAPI document: the
 //! [`super::ErrorResponses`] modifier documents every status listed here and names its codes, so a
 //! client knows which `error.code` values to handle. The codes the middleware can answer on any
-//! request ([`EVERY_OPERATION`], [`SIGNED_IN`]) are added there and not repeated here.
+//! request ([`EVERY_OPERATION`], [`SIGNED_IN`]) and the path and query extractors' refusal of a
+//! malformed parameter ([`PARAMETERS`]) are added there and not repeated here.
 //! Read from the handlers and the helpers they call; update it with the handler. The tests keep the
 //! table to operations that exist and codes the handlers use, give each code one status, and, in
 //! every request test, fail on an error the document does not list ([`honest`]).
@@ -21,6 +22,10 @@ pub(super) const SIGNED_IN: Codes = &[
     ("500", &["store_error"]),
     ("503", &["store_unavailable"]),
 ];
+
+/// What an operation with a path parameter, or a query parameter that can be malformed, can answer:
+/// [`super::extract`] refuses a value it cannot read as the handler's type.
+pub(super) const PARAMETERS: Codes = &[("400", &["invalid_request"])];
 
 /// An Incus refusal or failure, as `From<AdapterError>` maps it: what an operation that reads or
 /// changes Incus can answer with 502.
@@ -1899,12 +1904,58 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
 /// The personal-token refusal of the route gate, on the routes it applies to.
 const PERSONAL_TOKEN_REFUSED: Codes = &[("403", &["personal_token_refused"])];
 
-/// Everything `operation` (`method` on the route `path`) can answer, by status: its handler's codes
-/// from the table and the middleware's.
-fn listed_for(operation: &str, method: &str, path: &str) -> Vec<Codes> {
+/// The operation and route an error is listed for: `method` on the route `path`, and whether a
+/// parameter of it can be refused (see [`refusable`]).
+#[derive(Clone, Copy)]
+pub(super) struct Op<'a> {
+    pub operation: &'a str,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub parameters: bool,
+}
+
+/// Whether [`super::extract`] can refuse this parameter: any path parameter (a typed one that does
+/// not parse, or text that is not UTF-8), and a query parameter that is required or is not free
+/// text (a number, a flag, a UUID, a date, a choice).
+pub(super) fn refusable(p: &utoipa::openapi::RefOr<utoipa::openapi::path::Parameter>) -> bool {
+    use utoipa::openapi::path::ParameterIn;
+    use utoipa::openapi::schema::{Schema, SchemaType, Type};
+    use utoipa::openapi::{RefOr, Required};
+    // A shared parameter the document only refers to: assume it can be refused.
+    let RefOr::T(p) = p else { return true };
+    let free_text = match &p.schema {
+        Some(RefOr::T(Schema::Object(o))) => {
+            let text = match &o.schema_type {
+                SchemaType::Type(t) => *t == Type::String,
+                SchemaType::Array(ts) => ts.iter().all(|t| matches!(t, Type::String | Type::Null)),
+                SchemaType::AnyValue => false,
+            };
+            text && o.format.is_none() && o.enum_values.is_none()
+        }
+        _ => false,
+    };
+    match p.parameter_in {
+        ParameterIn::Path => true,
+        ParameterIn::Query => p.required == Required::True || !free_text,
+        _ => false,
+    }
+}
+
+/// Everything `op` can answer, by status: its handler's codes from the table and the middleware's
+/// and the extractors'.
+fn listed_for(op: Op<'_>) -> Vec<Codes> {
+    let Op {
+        operation,
+        method,
+        path,
+        parameters,
+    } = op;
     let mut out = vec![EVERY_OPERATION];
     if !super::rate_limit::is_public_path(path) {
         out.push(SIGNED_IN);
+    }
+    if parameters {
+        out.push(PARAMETERS);
     }
     if super::account::REFUSED_TO_PERSONAL_TOKENS.contains(&(method, path)) {
         out.push(PERSONAL_TOKEN_REFUSED);
@@ -1918,9 +1969,9 @@ fn listed_for(operation: &str, method: &str, path: &str) -> Vec<Codes> {
     out
 }
 
-/// The error statuses `operation` can answer.
-pub(super) fn statuses(operation: &str, method: &str, path: &str) -> Vec<&'static str> {
-    let mut out: Vec<&str> = listed_for(operation, method, path)
+/// The error statuses `op` can answer.
+pub(super) fn statuses(op: Op<'_>) -> Vec<&'static str> {
+    let mut out: Vec<&str> = listed_for(op)
         .into_iter()
         .flat_map(|by| by.iter().map(|(s, _)| *s))
         .collect();
@@ -1929,9 +1980,9 @@ pub(super) fn statuses(operation: &str, method: &str, path: &str) -> Vec<&'stati
     out
 }
 
-/// The codes `operation` can answer with `status`, sorted.
-pub(super) fn codes(operation: &str, method: &str, path: &str, status: &str) -> Vec<&'static str> {
-    let mut out: Vec<&str> = listed_for(operation, method, path)
+/// The codes `op` can answer with `status`, sorted.
+pub(super) fn codes(op: Op<'_>, status: &str) -> Vec<&'static str> {
+    let mut out: Vec<&str> = listed_for(op)
         .into_iter()
         .flat_map(|by| by.iter().filter(|(s, _)| *s == status))
         .flat_map(|(_, c)| c.iter().copied())
@@ -1943,9 +1994,9 @@ pub(super) fn codes(operation: &str, method: &str, path: &str, status: &str) -> 
 
 /// In tests only, every request through [`super::router`] passes this layer: an error answered
 /// with an `error.code` that the API document does not list for that operation and status fails
-/// the test that made the request, so the document follows the code paths the tests reach.
-/// Errors without a code (a route the document does not describe, or a body the framework could
-/// not read) are left alone.
+/// the test that made the request, so the document follows the code paths the tests reach. An error
+/// without a code (the framework's plain text) from a documented operation fails it too; only
+/// routes the document does not describe are left alone.
 #[cfg(test)]
 pub(super) mod honest {
     use std::collections::BTreeMap;
@@ -2036,14 +2087,21 @@ pub(super) mod honest {
             .max_by_key(|r| r.segments.iter().filter(|s| s.is_some()).count())
     }
 
-    /// What is wrong with answering `status` and `code` to `method path`, if anything.
+    /// What is wrong with answering `status` and `code` (`None`: no error body with a code) to
+    /// `method path`, if anything.
     pub(super) fn undocumented(
         method: &str,
         path: &str,
         status: &str,
-        code: &str,
+        code: Option<&str>,
     ) -> Option<String> {
         let r = route(method, path)?;
+        let Some(code) = code else {
+            return Some(format!(
+                "{} ({method} {path}) answered {status} without the error body and a code",
+                r.operation
+            ));
+        };
         let Some(codes) = r.errors.get(status) else {
             return Some(format!(
                 "{} ({method} {path}) answered {status} `{code}`, but its document has no {status}",
@@ -2062,8 +2120,12 @@ pub(super) mod honest {
         let method = req.method().as_str().to_owned();
         let path = req.uri().path().to_owned();
         let res = next.run(req).await;
-        if let Some(e) = res.extensions().get::<super::super::requests::ErrorCode>()
-            && let Some(problem) = undocumented(&method, &path, res.status().as_str(), e.code)
+        let code = res
+            .extensions()
+            .get::<super::super::requests::ErrorCode>()
+            .map(|e| e.code);
+        if (res.status().is_client_error() || res.status().is_server_error())
+            && let Some(problem) = undocumented(&method, &path, res.status().as_str(), code)
         {
             panic!("the API document is not honest: {problem}");
         }
@@ -2198,6 +2260,7 @@ mod tests {
             ("middleware", EVERY_OPERATION),
             ("middleware", SIGNED_IN),
             ("middleware", PERSONAL_TOKEN_REFUSED),
+            ("extractors", PARAMETERS),
         ];
         let table = ERROR_CODES.iter().map(|(op, by)| (*op, *by));
         for (op, by) in shared.into_iter().chain(table) {
@@ -2346,13 +2409,19 @@ mod tests {
     fn the_request_check_finds_an_undocumented_error() {
         let path = "/api/v1/alerts/00000000-0000-0000-0000-000000000000/acknowledge";
         assert_eq!(
-            honest::undocumented("POST", path, "409", "not_firing"),
+            honest::undocumented("POST", path, "409", Some("not_firing")),
             None
         );
-        assert!(honest::undocumented("POST", path, "409", "sector_mismatch").is_some());
-        assert!(honest::undocumented("POST", path, "410", "not_firing").is_some());
+        assert!(honest::undocumented("POST", path, "409", Some("sector_mismatch")).is_some());
+        assert!(honest::undocumented("POST", path, "410", Some("not_firing")).is_some());
+        // The framework's plain-text refusals carry no code: no longer left alone.
+        assert!(honest::undocumented("POST", path, "400", None).is_some());
         assert_eq!(
-            honest::undocumented("POST", "/api/v1/nowhere", "404", "x"),
+            honest::undocumented("POST", "/api/v1/nowhere", "404", Some("x")),
+            None
+        );
+        assert_eq!(
+            honest::undocumented("POST", "/api/v1/nowhere", "404", None),
             None
         );
     }

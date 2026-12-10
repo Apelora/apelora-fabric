@@ -5,9 +5,10 @@
 
 use std::sync::Arc;
 
+use super::extract::Path;
 use apelora_maas_adapter::{MaasClient, MaasError, Machine as MaasMachine, PowerState};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};

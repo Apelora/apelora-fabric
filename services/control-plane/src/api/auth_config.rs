@@ -11,14 +11,14 @@
 //! not turned off unless another way in remains (an answering provider, API tokens, or local
 //! accounts that are on with at least one account set up), and not by someone signed in that way.
 
-use axum::extract::Query;
-use axum::extract::rejection::QueryRejection;
+use super::extract::Query;
 use std::sync::Arc;
 
+use super::extract::Path;
 use apelora_identity::{OidcConfig, Verifier, discover, secure_url};
 use apelora_persistence::auth_settings::{self as db, ProviderFields, ProviderRecord};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -699,10 +699,10 @@ pub(super) async fn delete(
     Extension(p): Extension<Principal>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    query: Result<Query<ConfirmProvider>, QueryRejection>,
+    query: Result<Query<ConfirmProvider>, ApiError>,
 ) -> Result<StatusCode, ApiError> {
     allow_platform(&p, MANAGE)?;
-    let Query(req) = query.map_err(|e| bad_request(e.body_text()))?;
+    let Query(req) = query?;
     let pool = store(&state)?;
     let existing = db::get_provider(pool, id).await?.ok_or_else(|| {
         ApiError::new(

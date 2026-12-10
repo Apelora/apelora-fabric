@@ -7,13 +7,14 @@
 //! (`member_failures`) and Incus, and computes the same plan with
 //! [`apelora_domain::recovery::plan_recovery`].
 
+use super::extract::Path;
 use apelora_domain::evacuation::Deployed;
 use apelora_domain::fencing::{FenceCondition, FenceEvidence, FenceView};
 use apelora_domain::plan::DesiredModule;
 use apelora_domain::recovery::{RecoveryAction, RecoveryItem, plan_recovery};
 use apelora_domain::{Permission, ProviderMode};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};

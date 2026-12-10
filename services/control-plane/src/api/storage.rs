@@ -9,15 +9,15 @@
 //! request runs the same check again, needs the volume's name typed and `application.operate`
 //! (and an approval where a policy asks), and queues the job together with its audit row.
 
-use axum::extract::rejection::QueryRejection;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::extract::{Path, Query};
 use apelora_auth::Resource;
 use apelora_domain::capacity::{HealthUsage, pool_is_shared};
 use apelora_domain::storage::{RestorePlan, RestoreSubject, Schedule, plan_restore};
 use apelora_persistence::{BackupRecord, Enqueued, JobOrigin, VolumeRecord};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -720,11 +720,11 @@ pub(super) async fn delete_backup(
         volume,
         backup,
     }): Path<BackupPath>,
-    query: Result<Query<ConfirmBackup>, QueryRejection>,
+    query: Result<Query<ConfirmBackup>, ApiError>,
 ) -> Res<StatusCode> {
     let (_, res) = load(&state, &p, &name).await?;
     allow(&p, "application.delete", &res)?;
-    let Query(req) = query.map_err(|e| bad_request(e.body_text()))?;
+    let Query(req) = query?;
     if req.confirm != backup {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,

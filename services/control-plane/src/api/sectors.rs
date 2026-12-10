@@ -6,16 +6,16 @@
 //! members report, and an application can be deployed into a sector that admits its Incus
 //! project (the list infrastructure administrators keep here).
 
-use axum::extract::Query;
-use axum::extract::rejection::QueryRejection;
+use super::extract::Query;
 use std::time::Duration;
 
+use super::extract::Path;
 use apelora_domain::sites::{
     SectorRegistration, check_registration, credential_vars, project_unready,
 };
 use apelora_incus_adapter::Provider;
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -588,11 +588,10 @@ pub(super) async fn remove(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
     Path(name): Path<String>,
-    query: Result<Query<RemoveSector>, QueryRejection>,
+    query: Result<Query<RemoveSector>, ApiError>,
 ) -> Result<StatusCode, ApiError> {
     allow_platform(&p, "cluster.manage")?;
-    let Query(req) = query
-        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
+    let Query(req) = query?;
     if req.confirm != name {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,

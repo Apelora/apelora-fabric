@@ -3,11 +3,12 @@
 //! the request in the audit log and queues a job; the deployment worker makes the Incus calls.
 //! Nothing here talks to Incus directly or waits on it.
 
+use super::extract::Path;
 use apelora_auth::{EnvKind, Resource};
 use apelora_domain::{InstanceAction, InstanceSpec, Permission, is_valid_name};
 use apelora_persistence::{Enqueued, JobView};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -486,7 +487,7 @@ impl JobFilter {
 pub(super) async fn jobs(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
-    axum::extract::Query(f): axum::extract::Query<JobFilter>,
+    super::extract::Query(f): super::extract::Query<JobFilter>,
 ) -> Result<Json<JobList>, ApiError> {
     let pool = store(&state)?;
     let limit = f.limit.unwrap_or(100);

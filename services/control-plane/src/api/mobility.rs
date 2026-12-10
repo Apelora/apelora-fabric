@@ -4,10 +4,11 @@
 //! and queues an `instance.move` job. The project must allow member targeting
 //! (`restricted.cluster.target=allow`); Incus refuses the move otherwise.
 
+use super::extract::{Path, Query};
 use apelora_domain::is_valid_name;
 use apelora_domain::mobility::{MovePlan, MoveSubject, plan_move};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};

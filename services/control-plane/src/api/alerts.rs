@@ -12,12 +12,13 @@
 //! the worker), never a secret. Its URL may carry a receiver's token, so the full URL is shown
 //! only to callers who may configure channels; others see its host.
 
+use super::extract::{Path, Query};
 use apelora_domain::alerts::{
     AlertComparison, AlertRule, AlertSeverity, RULES, alert_rule, silence_covers,
 };
 use apelora_persistence::alerts::{self as db, AlertRow, SECRET_REF_PREFIX};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};

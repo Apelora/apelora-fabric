@@ -11,14 +11,14 @@
 //! [`upsert_directory_user`] (the person in `users`; audits success). The session is then issued
 //! with the directory's group names as the session's external groups.
 
-use axum::extract::Query;
-use axum::extract::rejection::QueryRejection;
+use super::extract::Query;
 use std::time::Duration;
 
+use super::extract::Path;
 use apelora_persistence::directories::{self as db, DirectoryFields, DirectoryRecord};
 use apelora_persistence::identity::{AuditEntry, UserRow, audit_event, upsert_user};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -533,10 +533,10 @@ pub(super) async fn delete(
     Extension(p): Extension<Principal>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    query: Result<Query<ConfirmDirectory>, QueryRejection>,
+    query: Result<Query<ConfirmDirectory>, ApiError>,
 ) -> Result<StatusCode, ApiError> {
     allow_platform(&p, MANAGE)?;
-    let Query(req) = query.map_err(|e| bad_request(e.body_text()))?;
+    let Query(req) = query?;
     let pool = store(&state)?;
     let existing = db::get_directory(pool, id).await?.ok_or_else(not_found)?;
     if req.confirm != existing.name {

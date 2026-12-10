@@ -4,13 +4,14 @@
 //! machine; Incus says whether it is a member and whether it is held from placement. Join
 //! tokens are returned once and never stored, logged or audited (ADR 0003).
 
+use super::extract::Path;
 use apelora_domain::enrolment::{
     self, AdmissionInput, Capabilities, MachineState, Observation, ProvisionerKind,
 };
 use apelora_domain::preflight::Check;
 use apelora_domain::{ClusterMember, PendingJoin, Permission};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};

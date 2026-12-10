@@ -5,6 +5,7 @@
 //! computed here from current inventory, for the preview and again when applying (never taken
 //! from the caller). Applying saves an immutable revision and queues ordinary instance jobs.
 
+use super::extract::{Path, Query};
 use apelora_domain::InstanceSpec;
 use apelora_domain::network::{
     Connection, Internet, Published, SyncRequest, discovery_env, with_discovery,
@@ -13,8 +14,8 @@ use apelora_domain::plan::{
     DesiredModule, Plan, PlanAction, deploy_spec, owned_spec, plan, update_name,
 };
 use apelora_domain::{Permission, is_valid_name};
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};

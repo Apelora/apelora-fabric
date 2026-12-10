@@ -427,6 +427,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -524,6 +534,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AlertChannelTest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1040,6 +1060,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -1267,6 +1297,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApplicationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -5914,6 +5954,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -6035,6 +6085,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -6142,6 +6202,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApprovalDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -9530,6 +9600,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -9968,6 +10048,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -10061,6 +10151,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
@@ -10173,6 +10273,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
@@ -10911,6 +11021,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -10994,6 +11114,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
@@ -11285,6 +11415,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -11389,6 +11529,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -11476,6 +11626,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EnvironmentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -12137,6 +12297,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -12427,6 +12597,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -12520,6 +12700,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
@@ -13936,6 +14126,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -14019,6 +14219,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
@@ -14372,6 +14582,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -14475,6 +14695,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
@@ -16132,6 +16362,16 @@
               }
             }
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -16350,6 +16590,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JobDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -17586,6 +17836,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -17865,6 +18125,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
@@ -19729,6 +19999,16 @@
           "204": {
             "description": "Done; nothing is returned."
           },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
             "content": {
@@ -20802,6 +21082,16 @@
         "responses": {
           "204": {
             "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",

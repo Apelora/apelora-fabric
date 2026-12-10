@@ -5,11 +5,12 @@
 //! index (migration 0022). An export is itself audited (`audit.exported`) before its first byte
 //! is sent.
 
+use super::extract::Query;
 use apelora_auth::AccessFilter;
 use apelora_persistence::identity::{AuditQuery, AuditRow, audit_history};
 use axum::Json;
 use axum::body::{Body, Bytes};
-use axum::extract::{Extension, Query, State};
+use axum::extract::{Extension, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;

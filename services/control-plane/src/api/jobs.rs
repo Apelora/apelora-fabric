@@ -10,11 +10,12 @@
 
 use std::collections::HashMap;
 
+use super::extract::Path;
 use apelora_auth::Resource;
 use apelora_domain::is_valid_name;
 use apelora_persistence::JobView;
 use apelora_persistence::jobs::{AttemptView, Cancel, Retry, RetryRequest};
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use serde::Serialize;

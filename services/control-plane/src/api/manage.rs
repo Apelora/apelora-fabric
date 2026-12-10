@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use super::extract::{Path, Query};
 use apelora_auth::{EnvKind, Resource};
 use apelora_domain::lifecycle::{
     Activity, DeploymentStatus, Observed, OperationKind, OperationState, StatusInput,
@@ -20,8 +21,8 @@ use apelora_domain::mobility::MovePlan;
 use apelora_domain::plan::{Availability, DesiredModule};
 use apelora_domain::{Instance, ProviderMode, is_valid_name};
 use apelora_persistence::lifecycle as db;
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -1053,16 +1054,54 @@ pub(super) async fn put_draft(
     let errors = json!(document::validate(&req.document));
     let pool = store(&state)?;
     let mut tx = begin(pool).await?;
-    match db::put_draft_in(&mut tx, row.id, &req.document, req.base_version, &errors, &p.actor_ref()).await? {
+    match db::put_draft_in(
+        &mut tx,
+        row.id,
+        &req.document,
+        req.base_version,
+        &errors,
+        &p.actor_ref(),
+    )
+    .await?
+    {
         Ok(d) => {
-            audit_scoped(&mut tx, &p, "application.draft.save", &name, "success", Some(&res), &json!({ "version": d.version, "errors": errors.as_array().map_or(0, Vec::len) })).await?;
+            audit_scoped(
+                &mut tx,
+                &p,
+                "application.draft.save",
+                &name,
+                "success",
+                Some(&res),
+                &json!({ "version": d.version, "errors": errors.as_array().map_or(0, Vec::len) }),
+            )
+            .await?;
             commit(tx).await?;
             Ok(Json(draft_dto(d)).into_response())
         }
-        Err(current) => Ok((StatusCode::CONFLICT, Json(super::ErrorBody {
-            error: super::ErrorDetail { code: "draft_conflict".into(), message: format!("someone saved version {current} since you started from {}; nothing was overwritten", req.base_version.map_or("the beginning".to_owned(), |v| v.to_string())) },
-            current_version: Some(current),
-        })).into_response()),
+        Err(current) => {
+            let message = format!(
+                "someone saved version {current} since you started from {}; nothing was overwritten",
+                req.base_version
+                    .map_or("the beginning".to_owned(), |v| v.to_string())
+            );
+            let mut res = (
+                StatusCode::CONFLICT,
+                Json(super::ErrorBody {
+                    error: super::ErrorDetail {
+                        code: "draft_conflict".into(),
+                        message: message.clone(),
+                    },
+                    current_version: Some(current),
+                }),
+            )
+                .into_response();
+            // Like ApiError's: the request log and the tests' document check read the code here.
+            res.extensions_mut().insert(super::requests::ErrorCode {
+                code: "draft_conflict",
+                message,
+            });
+            Ok(res)
+        }
     }
 }
 

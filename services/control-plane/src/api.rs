@@ -1766,7 +1766,8 @@ impl Modify for Timestamps {
 /// Each operation gets the statuses of its handler's codes ([`error_codes::ERROR_CODES`]) and of
 /// the middleware's: `429 rate_limited` on any request, and on any route outside
 /// [`rate_limit::PUBLIC_PATHS`] the refusals of authentication and the route gate
-/// ([`error_codes::SIGNED_IN`]). Error responses without a description get the meaning of their
+/// ([`error_codes::SIGNED_IN`]); with a parameter the extractors can refuse, `400 invalid_request`
+/// ([`error_codes::PARAMETERS`]). Error responses without a description get the meaning of their
 /// status, and each lists its codes.
 struct ErrorResponses;
 
@@ -1838,9 +1839,16 @@ impl Modify for ErrorResponses {
             ] {
                 let Some(op) = op else { continue };
                 let operation = op.operation_id.clone().unwrap_or_default();
+                let parameters = op.parameters.iter().flatten().any(error_codes::refusable);
+                let at = error_codes::Op {
+                    operation: &operation,
+                    method,
+                    path,
+                    parameters,
+                };
                 let responses = &mut op.responses.responses;
-                // The statuses the handler and the middleware can answer.
-                for status in error_codes::statuses(&operation, method, path) {
+                // The statuses the handler, the middleware and the extractors can answer.
+                for status in error_codes::statuses(at) {
                     responses
                         .entry(status.into())
                         .or_insert_with(|| Self::error(status));
@@ -1854,7 +1862,7 @@ impl Modify for ErrorResponses {
                     {
                         r.description = meaning.into();
                     }
-                    let codes = error_codes::codes(&operation, method, path, status);
+                    let codes = error_codes::codes(at, status);
                     if !codes.is_empty() && !r.description.contains("`error.code`") {
                         let list = codes
                             .iter()
@@ -1954,6 +1962,7 @@ mod deploy;
 mod directories;
 mod document;
 mod error_codes;
+mod extract;
 mod fabric_health;
 pub mod headers;
 mod health_cache;

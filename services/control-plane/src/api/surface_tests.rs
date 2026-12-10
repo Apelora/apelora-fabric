@@ -352,3 +352,54 @@ fn every_route_without_authentication_is_rate_limited_as_public() {
     }
     assert!(public >= 2, "{public}");
 }
+
+/// A path or query value the handler cannot read answers 400 with the JSON error body and
+/// `invalid_request`, like every other refusal; the message names the parameter, never its value.
+/// Through `router`, so `error_codes::honest` also holds each answer to the operation's document.
+#[tokio::test]
+async fn malformed_path_and_query_values_answer_the_json_error_body() {
+    let state = dev();
+    for (method, path, parameter, value) in [
+        ("GET", "/api/v1/jobs/not-a-uuid-a1b2c3", "`id`", "a1b2c3"),
+        (
+            "POST",
+            "/api/v1/jobs/not-a-uuid-a1b2c3/retry",
+            "`id`",
+            "a1b2c3",
+        ),
+        (
+            "GET",
+            "/api/v1/jobs?limit=abc123xyz",
+            "`limit`",
+            "abc123xyz",
+        ),
+        (
+            "GET",
+            "/api/v1/applications/%FF%FEbad/status",
+            "`name`",
+            "bad",
+        ),
+        (
+            "GET",
+            "/api/v1/applications?includeArchived=maybe-not-xyz",
+            "`includeArchived`",
+            "maybe-not-xyz",
+        ),
+        ("DELETE", "/api/v1/sectors/west", "`confirm`", "west"),
+    ] {
+        let (status, headers, body) = send(&state, method, path, "127.0.0.1:5000", &[]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {path}: {body}");
+        assert_eq!(
+            headers["content-type"], "application/json",
+            "{method} {path}"
+        );
+        assert_eq!(body["error"]["code"], "invalid_request", "{method} {path}");
+        let message = body["error"]["message"].as_str().expect("message");
+        assert!(message.contains(parameter), "{method} {path}: {message}");
+        assert!(
+            !message.contains(value),
+            "{method} {path} echoes: {message}"
+        );
+        assert!(message.len() < 120, "{method} {path}: {message}");
+    }
+}

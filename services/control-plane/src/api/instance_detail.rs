@@ -8,10 +8,11 @@
 //! environment. Logs are bounded (the last `tailKib` KiB, at most 1 MiB), are named only as
 //! Incus lists them (no paths), and are never stored or logged by Apelora.
 
+use super::extract::{Path, Query};
 use apelora_auth::Resource;
 use apelora_domain::inspect::{InstanceView, LogTail, log_file_name};
 use apelora_domain::{Permission, is_valid_name};
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};

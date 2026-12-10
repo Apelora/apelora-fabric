@@ -7,10 +7,11 @@
 //! deployments, these calls reach Incus directly (through the separate, unrestricted admin
 //! identity): a queued job would have to store the secret.
 
+use super::extract::Path;
 use apelora_domain::{PendingJoin, Permission, is_valid_name};
 use apelora_incus_adapter::Provider;
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};

@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::extract::Path;
 use apelora_auth::{EnvKind, Resource};
 use apelora_domain::tenancy::{
     self as t, ProvisionSettings, QuotaCheck, QuotaLimits, QuotaScopeInput, QuotaScopeKind,
@@ -24,8 +25,8 @@ use apelora_domain::tenancy::{
 use apelora_incus_adapter::{AdapterError, IncusProfile, Provider};
 use apelora_persistence::identity as idb;
 use apelora_persistence::tenancy as db;
+use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::Serialize;

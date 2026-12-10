@@ -26,13 +26,14 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::extract::Path;
 use apelora_auth::Resource;
 use apelora_domain::access::{Facts, GuestOs, SessionKind, availability};
 use apelora_domain::{Instance, ProviderMode, is_valid_name};
 use apelora_incus_adapter::{AdapterError, ShellInput, ShellRequest};
 use apelora_persistence::lifecycle as db;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, State};
 use axum::http::header::{HOST, ORIGIN, SEC_WEBSOCKET_PROTOCOL};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
