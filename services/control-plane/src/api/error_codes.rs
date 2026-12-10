@@ -1,11 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The error codes each operation can answer, by status, for the OpenAPI document: the
 //! [`super::ErrorResponses`] modifier documents every status listed here and names its codes, so a
-//! client knows which `error.code` values to handle. 401 and 429 apply to every operation and are
-//! added there. A test keeps the table to operations that exist and codes the handlers use.
-//! Read from the handlers and the helpers they call; update it with the handler.
+//! client knows which `error.code` values to handle. The codes the middleware can answer on any
+//! request ([`EVERY_OPERATION`], [`SIGNED_IN`]) are added there and not repeated here.
+//! Read from the handlers and the helpers they call; update it with the handler. The tests keep the
+//! table to operations that exist and codes the handlers use, give each code one status, and, in
+//! every request test, fail on an error the document does not list ([`honest`]).
 
 pub(super) type Codes = &'static [(&'static str, &'static [&'static str])];
+
+/// What the middleware can answer on every operation: the rate limits (`rate_limit`).
+pub(super) const EVERY_OPERATION: Codes = &[("429", &["rate_limited"])];
+
+/// What the middleware can answer on every operation outside the public routes: `authenticate`
+/// (no credential or an unknown one, a disabled account, a legacy token with an unknown role, and
+/// the database it reads every credential from) and the route gate.
+pub(super) const SIGNED_IN: Codes = &[
+    ("401", &["invalid_token", "unauthenticated"]),
+    ("403", &["account_disabled", "forbidden"]),
+    ("500", &["store_error"]),
+    ("503", &["store_unavailable"]),
+];
+
+/// An Incus refusal or failure, as `From<AdapterError>` maps it: what an operation that reads or
+/// changes Incus can answer with 502.
+const INCUS: &[&str] = &[
+    "incus_api_error",
+    "incus_authentication",
+    "incus_bad_response",
+    "incus_not_found",
+    "incus_unreachable",
+    "incus_unsupported_capability",
+];
 
 pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     (
@@ -42,7 +68,9 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             ("409", &["admission_blocked", "not_a_member"]),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -59,6 +87,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     (
         "alert_history",
         &[
+            ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("503", &["database_not_configured"]),
         ],
@@ -153,6 +182,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["sector_not_configured"]),
         ],
     ),
@@ -180,6 +210,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -198,10 +229,29 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "approve_approval",
+        &[
+            (
+                "403",
+                &[
+                    "approval_needs_a_person",
+                    "forbidden",
+                    "mfa_required",
+                    "self_approval",
+                ],
+            ),
+            ("404", &["not_found"]),
+            ("409", &["approval_invalid"]),
+            ("410", &["approval_expired"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
         "approve_machine",
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             (
                 "409",
                 &[
@@ -211,20 +261,11 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "approval_required",
                 ],
             ),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
             ),
-        ],
-    ),
-    (
-        "approve_approval",
-        &[
-            (
-                "403",
-                &["approval_needs_a_person", "forbidden", "mfa_required"],
-            ),
-            ("503", &["database_not_configured"]),
         ],
     ),
     (
@@ -271,6 +312,15 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "cancel_approval",
+        &[
+            ("403", &["forbidden"]),
+            ("404", &["not_found"]),
+            ("409", &["approval_invalid"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
         "cancel_job",
         &[
             ("400", &["invalid_request"]),
@@ -280,8 +330,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("503", &["database_not_configured"]),
         ],
     ),
-    ("cancel_approval", &[("503", &["database_not_configured"])]),
-    ("capacity", &[("403", &["forbidden", "mfa_required"])]),
+    (
+        "capacity",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
+    ),
     (
         "change_cluster_settings",
         &[
@@ -291,6 +343,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &["approval_invalid", "approval_required", "nothing_to_change"],
             ),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -343,38 +396,28 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "cluster",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
+    ),
+    (
+        "cluster_groups",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
+    ),
+    (
         "cluster_members",
         &[
             ("500", &["invalid_place"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
     (
-        "cluster_settings",
-        &[("503", &["cluster_admin_not_configured"])],
+        "cluster_recovery",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
     ),
     (
-        "upgrade_cluster",
-        &[
-            ("400", &["confirmation_mismatch", "invalid_request"]),
-            ("403", &["forbidden", "mfa_required"]),
-            ("404", &["not_found"]),
-            (
-                "409",
-                &[
-                    "evacuation_blocked",
-                    "no_upgrade",
-                    "not_upgraded",
-                    "upgrade_blocked",
-                    "upgrade_in_progress",
-                    "upgrade_step",
-                ],
-            ),
-            (
-                "503",
-                &["cluster_admin_not_configured", "database_not_configured"],
-            ),
-        ],
+        "cluster_settings",
+        &[("502", INCUS), ("503", &["cluster_admin_not_configured"])],
     ),
     (
         "complete_password_setup",
@@ -383,8 +426,8 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "400",
                 &["invalid_request", "setup_invalid", "weak_password"],
             ),
-            ("500", &["internal"]),
-            ("503", &["database_not_configured"]),
+            ("500", &["internal", "store_error"]),
+            ("503", &["database_not_configured", "store_unavailable"]),
         ],
     ),
     (
@@ -401,6 +444,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "member_not_offline",
                 ],
             ),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -427,7 +471,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
-            ("409", &["draft_conflict"]),
+            ("409", &["conflict", "draft_conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -437,7 +481,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["assignment_refused", "forbidden"]),
             ("404", &["not_found"]),
-            ("409", &["user_disabled"]),
+            ("409", &["conflict", "user_disabled"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -465,7 +509,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
-            ("409", &["incus_project_exists", "reserved_name"]),
+            (
+                "409",
+                &["conflict", "incus_project_exists", "reserved_name"],
+            ),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -475,6 +522,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -518,6 +566,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("409", &["approval_invalid", "approval_required"]),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -550,6 +599,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -559,6 +609,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -567,6 +618,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required", "would_escalate"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -575,6 +627,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -596,6 +649,13 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "database_backups",
+        &[
+            ("403", &["forbidden", "mfa_required"]),
+            ("500", &["internal"]),
+        ],
+    ),
+    (
         "delete_alert_channel",
         &[
             ("403", &["forbidden", "mfa_required"]),
@@ -613,6 +673,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &["approval_invalid", "approval_required", "volume_in_use"],
             ),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -651,6 +712,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "delete_policy",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -658,6 +720,8 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "delete_role",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -668,6 +732,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
             ("409", &["approval_invalid", "approval_required"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -677,6 +742,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -701,6 +767,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &[
                     "confirmation_required",
+                    "conflict",
                     "incus_project_exists",
                     "not_published",
                     "operation_in_progress",
@@ -713,7 +780,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "service_range_exhausted",
                 ],
             ),
-            ("502", &["incus_unreachable"]),
+            ("502", INCUS),
             (
                 "503",
                 &[
@@ -725,10 +792,12 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ),
         ],
     ),
+    ("directories", &[("403", &["forbidden", "mfa_required"])]),
     (
         "disable_service_identity",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -736,6 +805,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "disable_user",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             ("409", &["last_super_admin", "self_lockout"]),
             ("503", &["database_not_configured"]),
         ],
@@ -748,6 +818,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "enable_service_identity",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -755,6 +826,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "enable_user",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             ("409", &["last_super_admin", "self_lockout"]),
             ("503", &["database_not_configured"]),
         ],
@@ -771,6 +843,14 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "end_my_sign_in",
         &[
             ("403", &["people_only"]),
+            ("404", &["not_found"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
+        "end_remote_session",
+        &[
+            ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
             ("503", &["database_not_configured"]),
         ],
@@ -805,6 +885,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "evacuation_blocked",
                 ],
             ),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -817,7 +898,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["assignment_refused"]),
             ("404", &["not_found"]),
-            ("409", &["self_grant", "user_disabled"]),
+            ("409", &["conflict", "self_grant", "user_disabled"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -835,6 +916,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -842,7 +924,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "health_components",
         &[("403", &["forbidden", "mfa_required"])],
     ),
-    ("health_servers", &[("403", &["forbidden", "mfa_required"])]),
+    (
+        "health_servers",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
+    ),
     (
         "identity_audit",
         &[
@@ -851,12 +936,18 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("503", &["database_not_configured"]),
         ],
     ),
+    ("image_mirrors", &[("403", &["forbidden", "mfa_required"])]),
+    (
+        "incus_projects",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
+    ),
     (
         "instance_console_log",
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -866,6 +957,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -875,6 +967,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -884,8 +977,13 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
+    ),
+    (
+        "instances",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
     ),
     (
         "job",
@@ -911,20 +1009,13 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("503", &["database_not_configured"]),
         ],
     ),
-    ("directories", &[("403", &["forbidden", "mfa_required"])]),
     (
         "join_tokens",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("502", INCUS),
             ("503", &["cluster_admin_not_configured"]),
         ],
-    ),
-    (
-        "machines",
-        &[(
-            "503",
-            &["cluster_admin_not_configured", "database_not_configured"],
-        )],
     ),
     (
         "lookup_user",
@@ -998,11 +1089,9 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
-        "preview_machine_admission",
+        "machines",
         &[
-            ("400", &["invalid_request"]),
-            ("403", &["forbidden", "mfa_required"]),
-            ("409", &["not_a_member"]),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -1018,6 +1107,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
             ("404", &["not_found"]),
             ("409", &["move_blocked"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1037,7 +1127,11 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     ),
     (
         "network_settings",
-        &[("403", &["forbidden", "mfa_required"])],
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
+    ),
+    (
+        "networks",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
     ),
     (
         "open_remote_session",
@@ -1054,6 +1148,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "session_unavailable",
                 ],
             ),
+            ("429", &["too_many_sessions"]),
             (
                 "503",
                 &[
@@ -1095,6 +1190,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "orphan_volumes",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1130,7 +1226,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "sector_quota_unsupported",
                 ],
             ),
-            ("502", &["incus_unreachable"]),
+            ("502", INCUS),
             ("503", &["quota_unverifiable", "sector_not_configured"]),
         ],
     ),
@@ -1140,6 +1236,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             ("503", &["database_not_configured"]),
         ],
+    ),
+    (
+        "preflight",
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
     ),
     (
         "prepare_incus_project",
@@ -1160,6 +1260,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
             ("404", &["not_found"]),
             ("409", &["not_deployed", "sector_operation_unsupported"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1174,7 +1275,11 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     ),
     (
         "preview_evacuation",
-        &[("400", &["invalid_request"]), ("404", &["not_found"])],
+        &[
+            ("400", &["invalid_request"]),
+            ("404", &["not_found"]),
+            ("502", INCUS),
+        ],
     ),
     (
         "preview_instance_move",
@@ -1182,12 +1287,31 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required", "project_not_allowed"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
     (
+        "preview_machine_admission",
+        &[
+            ("400", &["invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("409", &["not_a_member"]),
+            ("502", INCUS),
+            (
+                "503",
+                &["cluster_admin_not_configured", "database_not_configured"],
+            ),
+        ],
+    ),
+    (
         "preview_member_removal",
-        &[("400", &["invalid_request"]), ("404", &["not_found"])],
+        &[
+            ("400", &["invalid_request"]),
+            ("404", &["not_found"]),
+            ("502", INCUS),
+        ],
     ),
     (
         "preview_volume_restore",
@@ -1195,6 +1319,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1224,6 +1349,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request", "unknown_machine"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("409", &["conflict"]),
             ("502", &["provisioner_unavailable"]),
             (
                 "503",
@@ -1240,10 +1366,22 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             (
                 "403",
-                &["approval_needs_a_person", "forbidden", "mfa_required"],
+                &[
+                    "approval_needs_a_person",
+                    "forbidden",
+                    "mfa_required",
+                    "self_approval",
+                ],
             ),
+            ("404", &["not_found"]),
+            ("409", &["approval_invalid"]),
+            ("410", &["approval_expired"]),
             ("503", &["database_not_configured"]),
         ],
+    ),
+    (
+        "remote_sessions",
+        &[("403", &["forbidden", "mfa_required"])],
     ),
     (
         "remove_group_member",
@@ -1259,10 +1397,12 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             (
                 "409",
                 &["approval_invalid", "approval_required", "still_a_member"],
             ),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -1279,6 +1419,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &["approval_invalid", "approval_required", "removal_blocked"],
             ),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -1300,6 +1441,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("429", &["too_many_open_requests"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1331,6 +1473,8 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["confirmation_mismatch", "invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -1347,6 +1491,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &["approval_invalid", "approval_required", "restore_blocked"],
             ),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1365,6 +1510,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "volume_missing",
                 ],
             ),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1402,6 +1548,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -1412,6 +1559,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "revoke_my_token",
         &[
             ("403", &["people_only"]),
+            ("404", &["not_found"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1419,16 +1567,24 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "revoke_personal_token",
         &[
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
             ("503", &["database_not_configured"]),
         ],
     ),
-    ("revoke_token", &[("503", &["database_not_configured"])]),
+    (
+        "revoke_token",
+        &[
+            ("404", &["not_found"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
     ("roles", &[("503", &["database_not_configured"])]),
     (
         "rotate_my_token",
         &[
             ("400", &["invalid_request"]),
             ("403", &["people_only"]),
+            ("404", &["not_found"]),
             ("409", &["already_rotated", "too_many_tokens"]),
             ("503", &["database_not_configured"]),
         ],
@@ -1439,6 +1595,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("409", &["draft_conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1448,6 +1605,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1464,10 +1622,6 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             ("503", &["database_not_configured"]),
         ],
-    ),
-    (
-        "remote_sessions",
-        &[("403", &["forbidden", "mfa_required"])],
     ),
     (
         "set_api_tokens",
@@ -1492,6 +1646,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "membership_refused", "mfa_required"]),
             ("404", &["not_found"]),
+            ("409", &["conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1541,9 +1696,18 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "local_accounts_disabled",
                 ],
             ),
+            ("401", &["invalid_credentials"]),
             ("403", &["account_disabled"]),
+            ("500", &["store_error"]),
             ("502", &["directory_entry_unreadable"]),
-            ("503", &["database_not_configured", "directory_unreachable"]),
+            (
+                "503",
+                &[
+                    "database_not_configured",
+                    "directory_unreachable",
+                    "store_unavailable",
+                ],
+            ),
         ],
     ),
     (
@@ -1556,7 +1720,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     ("sign_out", &[("503", &["database_not_configured"])]),
     (
         "storage_pool_usage",
-        &[("403", &["forbidden", "mfa_required"])],
+        &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
     ),
     (
         "storage_volumes",
@@ -1572,6 +1736,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("503", &["database_not_configured"]),
         ],
     ),
+    ("system", &[("403", &["forbidden", "mfa_required"])]),
     (
         "take_volume_snapshot",
         &[
@@ -1579,6 +1744,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
             ("409", &["snapshots_not_allowed", "volume_missing"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1586,14 +1752,6 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "tenancy",
         &[
             ("403", &["forbidden", "mfa_required"]),
-            ("503", &["database_not_configured"]),
-        ],
-    ),
-    (
-        "end_remote_session",
-        &[
-            ("403", &["forbidden", "mfa_required"]),
-            ("404", &["not_found"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1673,6 +1831,30 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "upgrade_cluster",
+        &[
+            ("400", &["confirmation_mismatch", "invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            (
+                "409",
+                &[
+                    "evacuation_blocked",
+                    "no_upgrade",
+                    "not_upgraded",
+                    "upgrade_blocked",
+                    "upgrade_in_progress",
+                    "upgrade_step",
+                ],
+            ),
+            ("502", INCUS),
+            (
+                "503",
+                &["cluster_admin_not_configured", "database_not_configured"],
+            ),
+        ],
+    ),
+    (
         "users",
         &[
             ("403", &["forbidden", "mfa_required"]),
@@ -1694,6 +1876,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
+            ("502", INCUS),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1703,6 +1886,8 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("502", INCUS),
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
@@ -1711,57 +1896,357 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     ),
 ];
 
-/// The codes `operation` can answer with `status`, if the table lists any.
-pub(super) fn codes(operation: &str, status: &str) -> &'static [&'static str] {
-    ERROR_CODES
-        .iter()
-        .find(|(op, _)| *op == operation)
-        .and_then(|(_, by)| by.iter().find(|(s, _)| *s == status))
-        .map_or(&[], |(_, c)| c)
+/// The personal-token refusal of the route gate, on the routes it applies to.
+const PERSONAL_TOKEN_REFUSED: Codes = &[("403", &["personal_token_refused"])];
+
+/// Everything `operation` (`method` on the route `path`) can answer, by status: its handler's codes
+/// from the table and the middleware's.
+fn listed_for(operation: &str, method: &str, path: &str) -> Vec<Codes> {
+    let mut out = vec![EVERY_OPERATION];
+    if !super::rate_limit::is_public_path(path) {
+        out.push(SIGNED_IN);
+    }
+    if super::account::REFUSED_TO_PERSONAL_TOKENS.contains(&(method, path)) {
+        out.push(PERSONAL_TOKEN_REFUSED);
+    }
+    out.extend(
+        ERROR_CODES
+            .iter()
+            .filter(|(op, _)| *op == operation)
+            .map(|(_, by)| *by),
+    );
+    out
+}
+
+/// The error statuses `operation` can answer.
+pub(super) fn statuses(operation: &str, method: &str, path: &str) -> Vec<&'static str> {
+    let mut out: Vec<&str> = listed_for(operation, method, path)
+        .into_iter()
+        .flat_map(|by| by.iter().map(|(s, _)| *s))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The codes `operation` can answer with `status`, sorted.
+pub(super) fn codes(operation: &str, method: &str, path: &str, status: &str) -> Vec<&'static str> {
+    let mut out: Vec<&str> = listed_for(operation, method, path)
+        .into_iter()
+        .flat_map(|by| by.iter().filter(|(s, _)| *s == status))
+        .flat_map(|(_, c)| c.iter().copied())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// In tests only, every request through [`super::router`] passes this layer: an error answered
+/// with an `error.code` that the API document does not list for that operation and status fails
+/// the test that made the request, so the document follows the code paths the tests reach.
+/// Errors without a code (a route the document does not describe, or a body the framework could
+/// not read) are left alone.
+#[cfg(test)]
+pub(super) mod honest {
+    use std::collections::BTreeMap;
+    use std::sync::OnceLock;
+
+    use axum::extract::Request;
+    use axum::middleware::Next;
+    use axum::response::Response;
+    use utoipa::OpenApi;
+
+    struct Route {
+        method: &'static str,
+        /// `None` for a path parameter.
+        segments: Vec<Option<String>>,
+        operation: String,
+        /// The documented error statuses, with the codes each description lists.
+        errors: BTreeMap<String, Vec<String>>,
+    }
+
+    fn routes() -> &'static [Route] {
+        static ROUTES: OnceLock<Vec<Route>> = OnceLock::new();
+        ROUTES.get_or_init(|| {
+            let api = super::super::ApiDoc::openapi();
+            let mut out = Vec::new();
+            for (path, item) in &api.paths.paths {
+                for (method, op) in [
+                    ("GET", &item.get),
+                    ("PUT", &item.put),
+                    ("POST", &item.post),
+                    ("DELETE", &item.delete),
+                    ("PATCH", &item.patch),
+                ] {
+                    let Some(op) = op else { continue };
+                    let errors = op
+                        .responses
+                        .responses
+                        .iter()
+                        .filter(|(s, _)| s.as_str() >= "400")
+                        .map(|(s, r)| {
+                            let utoipa::openapi::RefOr::T(r) = r else {
+                                return (s.clone(), Vec::new());
+                            };
+                            (s.clone(), listed(&r.description))
+                        })
+                        .collect();
+                    out.push(Route {
+                        method,
+                        segments: path
+                            .split('/')
+                            .map(|s| (!s.starts_with('{')).then(|| s.to_owned()))
+                            .collect(),
+                        operation: op.operation_id.clone().unwrap_or_default(),
+                        errors,
+                    });
+                }
+            }
+            out
+        })
+    }
+
+    /// The codes a response description lists after "`error.code`:".
+    pub(super) fn listed(description: &str) -> Vec<String> {
+        description
+            .split_once("`error.code`:")
+            .map(|(_, list)| {
+                list.split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The documented operation `method path` reaches: of the matching routes, the one with the
+    /// most fixed segments (`/jobs/{id}/detail` before `/jobs/{id}/{x}`).
+    fn route(method: &str, path: &str) -> Option<&'static Route> {
+        let parts: Vec<&str> = path.split('/').collect();
+        routes()
+            .iter()
+            .filter(|r| r.method == method && r.segments.len() == parts.len())
+            .filter(|r| {
+                r.segments
+                    .iter()
+                    .zip(&parts)
+                    .all(|(s, p)| s.as_deref().is_none_or(|s| s == *p))
+            })
+            .max_by_key(|r| r.segments.iter().filter(|s| s.is_some()).count())
+    }
+
+    /// What is wrong with answering `status` and `code` to `method path`, if anything.
+    pub(super) fn undocumented(
+        method: &str,
+        path: &str,
+        status: &str,
+        code: &str,
+    ) -> Option<String> {
+        let r = route(method, path)?;
+        let Some(codes) = r.errors.get(status) else {
+            return Some(format!(
+                "{} ({method} {path}) answered {status} `{code}`, but its document has no {status}",
+                r.operation
+            ));
+        };
+        (!codes.iter().any(|c| c == code)).then(|| {
+            format!(
+                "{} ({method} {path}) answered {status} `{code}`, but its document lists only {codes:?} for {status}",
+                r.operation
+            )
+        })
+    }
+
+    pub(in super::super) async fn check(req: Request, next: Next) -> Response {
+        let method = req.method().as_str().to_owned();
+        let path = req.uri().path().to_owned();
+        let res = next.run(req).await;
+        if let Some(e) = res.extensions().get::<super::super::requests::ErrorCode>()
+            && let Some(problem) = undocumented(&method, &path, res.status().as_str(), e.code)
+        {
+            panic!("the API document is not honest: {problem}");
+        }
+        res
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use utoipa::OpenApi;
 
     use super::*;
 
+    /// Codes no documented operation answers: the terminal's websocket (`sessions::connect`), which
+    /// is authenticated by its ticket; the route gate's refusal of a route without a rule, which a
+    /// test keeps from happening (`identity_tests`); and the Incus adapter's configuration errors,
+    /// which stop the control plane at start (a sector's answer `sector_not_configured`, and the
+    /// tenancy and terminal calls turn theirs into their own codes).
+    const NOT_IN_THE_DOCUMENT: &[&str] = &[
+        "incus_invalid_config",
+        "incus_not_configured",
+        "origin_not_allowed",
+        "route_not_authorizable",
+        "ticket_invalid",
+        "ticket_required",
+    ];
+
+    /// The shipping sources (no tests) of the control plane and the crates.
     fn sources(dir: &std::path::Path, out: &mut String) {
         for entry in std::fs::read_dir(dir).expect("read dir").flatten() {
             let path = entry.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
             if path.is_dir() {
-                sources(&path, out);
-            } else if path.extension().is_some_and(|e| e == "rs")
-                && !path.to_string_lossy().ends_with("error_codes.rs")
+                if name != "tests" {
+                    sources(&path, out);
+                }
+            } else if name.ends_with(".rs")
+                && name != "error_codes.rs"
+                && name != "tests.rs"
+                && !name.ends_with("_tests.rs")
             {
                 out.push_str(&std::fs::read_to_string(&path).expect("read"));
+                out.push('\n');
             }
         }
+    }
+
+    fn all_sources() -> String {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut code = String::new();
+        sources(&root.join("src"), &mut code);
+        sources(&root.join("../../crates"), &mut code);
+        code
+    }
+
+    fn code_at(s: &str) -> Option<String> {
+        let code: String = s
+            .chars()
+            .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+            .collect();
+        (!code.is_empty() && s[code.len()..].starts_with('"')).then_some(code)
+    }
+
+    /// Every `StatusCode::X, "code"` pair in `source` (an `ApiError::new`, or a status and a code
+    /// chosen together) and every `conflict("code", …)` helper (409), as (code, status).
+    fn answered(source: &str) -> Vec<(String, u16)> {
+        let flat = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut out = Vec::new();
+        for (i, _) in flat.match_indices("StatusCode::") {
+            let rest = &flat[i + "StatusCode::".len()..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                .collect();
+            let Some(code) = rest[name.len()..]
+                .strip_prefix(',')
+                .map(str::trim_start)
+                .and_then(|r| r.strip_prefix('"'))
+                .and_then(code_at)
+            else {
+                continue;
+            };
+            if let Some(status) = error_status(&name) {
+                out.push((code, status));
+            }
+        }
+        for (i, _) in flat.match_indices("conflict(") {
+            let before = flat[..i].chars().next_back().unwrap_or(' ');
+            if before.is_ascii_alphanumeric() || before == '_' {
+                continue;
+            }
+            let after = flat[i + "conflict(".len()..].trim_start();
+            if let Some(code) = after.strip_prefix('"').and_then(code_at) {
+                out.push((code, 409));
+            }
+        }
+        out
+    }
+
+    /// The number of an error status by its name; `None` for a success.
+    fn error_status(name: &str) -> Option<u16> {
+        use axum::http::StatusCode as S;
+        if matches!(name, "OK" | "CREATED" | "ACCEPTED" | "NO_CONTENT" | "X") {
+            return None;
+        }
+        let status = match name {
+            "BAD_REQUEST" => S::BAD_REQUEST,
+            "UNAUTHORIZED" => S::UNAUTHORIZED,
+            "FORBIDDEN" => S::FORBIDDEN,
+            "NOT_FOUND" => S::NOT_FOUND,
+            "CONFLICT" => S::CONFLICT,
+            "GONE" => S::GONE,
+            "PAYLOAD_TOO_LARGE" => S::PAYLOAD_TOO_LARGE,
+            "UNPROCESSABLE_ENTITY" => S::UNPROCESSABLE_ENTITY,
+            "TOO_MANY_REQUESTS" => S::TOO_MANY_REQUESTS,
+            "INTERNAL_SERVER_ERROR" => S::INTERNAL_SERVER_ERROR,
+            "BAD_GATEWAY" => S::BAD_GATEWAY,
+            "SERVICE_UNAVAILABLE" => S::SERVICE_UNAVAILABLE,
+            "GATEWAY_TIMEOUT" => S::GATEWAY_TIMEOUT,
+            other => panic!("add StatusCode::{other} to error_status"),
+        };
+        Some(status.as_u16())
+    }
+
+    /// The status of each documented code, from the table and the middleware's lists; fails on a
+    /// code documented with two statuses.
+    fn documented_status() -> BTreeMap<&'static str, &'static str> {
+        let mut status_of: BTreeMap<&str, &str> = BTreeMap::new();
+        let shared = [
+            ("middleware", EVERY_OPERATION),
+            ("middleware", SIGNED_IN),
+            ("middleware", PERSONAL_TOKEN_REFUSED),
+        ];
+        let table = ERROR_CODES.iter().map(|(op, by)| (*op, *by));
+        for (op, by) in shared.into_iter().chain(table) {
+            for (status, codes) in by {
+                for c in *codes {
+                    let first = *status_of.entry(c).or_insert(status);
+                    assert_eq!(
+                        first, *status,
+                        "{op}: {c} is answered with {first} elsewhere"
+                    );
+                }
+            }
+        }
+        status_of
+    }
+
+    type Operation<'a> = (&'a str, &'static str, &'a utoipa::openapi::path::Operation);
+
+    fn operations(api: &utoipa::openapi::OpenApi) -> Vec<Operation<'_>> {
+        api.paths
+            .paths
+            .iter()
+            .flat_map(|(path, i)| {
+                [
+                    ("GET", &i.get),
+                    ("PUT", &i.put),
+                    ("POST", &i.post),
+                    ("DELETE", &i.delete),
+                    ("PATCH", &i.patch),
+                ]
+                .into_iter()
+                .filter_map(move |(m, o)| o.as_ref().map(|o| (path.as_str(), m, o)))
+            })
+            .collect()
     }
 
     #[test]
     fn every_listed_operation_exists_and_every_code_is_one_the_code_uses() {
         let api = super::super::ApiDoc::openapi();
-        let operations: Vec<String> = api
-            .paths
-            .paths
-            .values()
-            .flat_map(|i| [&i.get, &i.put, &i.post, &i.delete, &i.patch])
-            .flatten()
-            .filter_map(|o| o.operation_id.clone())
+        let ids: Vec<&str> = operations(&api)
+            .iter()
+            .filter_map(|(_, _, o)| o.operation_id.as_deref())
             .collect();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut code = String::new();
-        sources(&root.join("src"), &mut code);
-        sources(&root.join("../../crates"), &mut code);
+        let code = all_sources();
         for (op, by) in ERROR_CODES {
-            assert!(
-                operations.iter().any(|o| o == op),
-                "{op} is not an operation"
-            );
+            assert!(ids.contains(op), "{op} is not an operation");
             for (status, codes) in *by {
                 assert!(
-                    status.len() == 3 && !matches!(*status, "401" | "429"),
+                    status.len() == 3 && matches!(&status[..1], "4" | "5"),
                     "{op}: {status}"
                 );
                 for c in *codes {
@@ -1772,27 +2257,73 @@ mod tests {
                 }
             }
         }
-        // One code, one status, whichever operation answers it.
-        let mut status_of: std::collections::BTreeMap<&str, &str> = Default::default();
-        for (op, by) in ERROR_CODES {
-            for (status, codes) in *by {
-                for c in *codes {
-                    let first = *status_of.entry(c).or_insert(status);
-                    assert_eq!(
-                        first, *status,
-                        "{op}: {c} is answered with {first} elsewhere"
-                    );
+    }
+
+    /// One code, one status: across the table and the middleware's lists, and in the code itself
+    /// wherever a status and a code are written together.
+    #[test]
+    fn each_code_has_one_status_in_the_document_and_in_the_code() {
+        let status_of = documented_status();
+        let mut seen: BTreeMap<String, u16> = BTreeMap::new();
+        for (code, status) in answered(&all_sources()) {
+            let first = *seen.entry(code.clone()).or_insert(status);
+            assert_eq!(
+                first, status,
+                "`{code}` is answered with {first} and {status}"
+            );
+            if let Some(doc) = status_of.get(code.as_str()) {
+                assert_eq!(
+                    doc.parse::<u16>().ok(),
+                    Some(status),
+                    "`{code}` is answered with {status} but documented with {doc}"
+                );
+            }
+        }
+        // The scan finds what it looks for.
+        assert_eq!(seen.get("incus_unreachable"), Some(&502));
+        assert_eq!(seen.get("last_super_admin"), Some(&409));
+        assert_eq!(seen.get("store_unavailable"), Some(&503));
+    }
+
+    #[test]
+    fn every_code_the_handlers_answer_is_documented() {
+        let status_of = documented_status();
+        let missing: BTreeSet<String> = answered(&all_sources())
+            .into_iter()
+            .map(|(c, _)| c)
+            .filter(|c| !status_of.contains_key(c.as_str()))
+            .filter(|c| !NOT_IN_THE_DOCUMENT.contains(&c.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "documented nowhere: {missing:?}");
+        for c in NOT_IN_THE_DOCUMENT {
+            assert!(!status_of.contains_key(c), "{c} is documented after all");
+        }
+    }
+
+    #[test]
+    fn every_error_response_names_its_codes() {
+        let api = super::super::ApiDoc::openapi();
+        let mut without = Vec::new();
+        for (path, method, op) in operations(&api) {
+            for (status, r) in &op.responses.responses {
+                let utoipa::openapi::RefOr::T(r) = r else {
+                    continue;
+                };
+                if status.as_str() >= "400" && honest::listed(&r.description).is_empty() {
+                    without.push(format!("{method} {path} {status}"));
                 }
             }
         }
-        // Documented: the status and its codes.
-        let ack = api
-            .paths
-            .paths
-            .values()
-            .filter_map(|i| i.post.as_ref())
-            .find(|o| o.operation_id.as_deref() == Some("acknowledge_alert"))
-            .expect("acknowledge_alert");
+        assert!(
+            without.is_empty(),
+            "error responses without codes: {without:#?}"
+        );
+        // Documented: the status and its codes, the middleware's with the handler's.
+        let ack = operations(&api)
+            .into_iter()
+            .find(|(_, _, o)| o.operation_id.as_deref() == Some("acknowledge_alert"))
+            .expect("acknowledge_alert")
+            .2;
         let utoipa::openapi::RefOr::T(r) = &ack.responses.responses["409"] else {
             panic!("409")
         };
@@ -1801,6 +2332,28 @@ mod tests {
                 .ends_with("`error.code`: `already_acknowledged`, `not_firing`."),
             "{}",
             r.description
+        );
+        let utoipa::openapi::RefOr::T(r) = &ack.responses.responses["403"] else {
+            panic!("403")
+        };
+        assert_eq!(
+            honest::listed(&r.description),
+            ["account_disabled", "forbidden", "mfa_required"]
+        );
+    }
+
+    #[test]
+    fn the_request_check_finds_an_undocumented_error() {
+        let path = "/api/v1/alerts/00000000-0000-0000-0000-000000000000/acknowledge";
+        assert_eq!(
+            honest::undocumented("POST", path, "409", "not_firing"),
+            None
+        );
+        assert!(honest::undocumented("POST", path, "409", "sector_mismatch").is_some());
+        assert!(honest::undocumented("POST", path, "410", "not_firing").is_some());
+        assert_eq!(
+            honest::undocumented("POST", "/api/v1/nowhere", "404", "x"),
+            None
         );
     }
 }

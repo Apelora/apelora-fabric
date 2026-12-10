@@ -155,7 +155,7 @@ pub(super) async fn list(
         ("volume" = String, Path, description = "The volume's Incus name")),
     request_body = GrowVolume,
     responses((status = 204), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody),
-        (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody),
+        (status = 403, body = ErrorBody), (status = 404, body = ErrorBody),
         (status = 502, body = ErrorBody)))]
 pub(super) async fn grow(
     State(state): State<AppState>,

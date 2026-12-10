@@ -707,7 +707,7 @@ pub fn router(state: AppState) -> Router {
             rate_limit::per_principal,
         ))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
-    Router::new()
+    let app = Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/sign-in", get(sign_in))
         // Public, limited per client address: how a person gets an Apelora session.
@@ -729,9 +729,12 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(
             state.headers,
             headers::apply,
-        ))
-        // Outermost: every request (including refusals and unknown routes) gets a request id.
-        .layer(middleware::from_fn(requests::trace))
+        ));
+    // In tests, an error the API document does not list fails the request's test.
+    #[cfg(test)]
+    let app = app.layer(middleware::from_fn(error_codes::honest::check));
+    // Outermost: every request (including refusals and unknown routes) gets a request id.
+    app.layer(middleware::from_fn(requests::trace))
 }
 
 /// API errors with a stable machine code and a readable message.
@@ -1748,11 +1751,13 @@ impl Modify for Timestamps {
     }
 }
 
-/// Error statuses every operation shares, and what each error status means.
+/// The error statuses and codes of every operation, and what each error status means.
 ///
-/// The middleware can refuse any request with `429 rate_limited` (`rate_limit`), and any request
-/// to a route outside [`rate_limit::PUBLIC_PATHS`] with `401`; both are added to every operation
-/// that does not list them. Error responses without a description get the meaning of their status.
+/// Each operation gets the statuses of its handler's codes ([`error_codes::ERROR_CODES`]) and of
+/// the middleware's: `429 rate_limited` on any request, and on any route outside
+/// [`rate_limit::PUBLIC_PATHS`] the refusals of authentication and the route gate
+/// ([`error_codes::SIGNED_IN`]). Error responses without a description get the meaning of their
+/// status, and each lists its codes.
 struct ErrorResponses;
 
 impl ErrorResponses {
@@ -1814,34 +1819,18 @@ impl ErrorResponses {
 impl Modify for ErrorResponses {
     fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
         for (path, item) in api.paths.paths.iter_mut() {
-            for op in [
-                &mut item.get,
-                &mut item.put,
-                &mut item.post,
-                &mut item.delete,
-                &mut item.patch,
-            ]
-            .into_iter()
-            .flatten()
-            {
+            for (method, op) in [
+                ("GET", &mut item.get),
+                ("PUT", &mut item.put),
+                ("POST", &mut item.post),
+                ("DELETE", &mut item.delete),
+                ("PATCH", &mut item.patch),
+            ] {
+                let Some(op) = op else { continue };
                 let operation = op.operation_id.clone().unwrap_or_default();
                 let responses = &mut op.responses.responses;
-                // The statuses the handler can answer, from the table of its codes.
-                if let Some((_, by)) = error_codes::ERROR_CODES
-                    .iter()
-                    .find(|(id, _)| *id == operation)
-                {
-                    for (status, _) in by.iter() {
-                        responses
-                            .entry((*status).into())
-                            .or_insert_with(|| Self::error(status));
-                    }
-                }
-                let mut shared = vec!["429"];
-                if !rate_limit::is_public_path(path) {
-                    shared.push("401");
-                }
-                for status in shared {
+                // The statuses the handler and the middleware can answer.
+                for status in error_codes::statuses(&operation, method, path) {
                     responses
                         .entry(status.into())
                         .or_insert_with(|| Self::error(status));
@@ -1855,7 +1844,7 @@ impl Modify for ErrorResponses {
                     {
                         r.description = meaning.into();
                     }
-                    let codes = error_codes::codes(&operation, status);
+                    let codes = error_codes::codes(&operation, method, path, status);
                     if !codes.is_empty() && !r.description.contains("`error.code`") {
                         let list = codes
                             .iter()
