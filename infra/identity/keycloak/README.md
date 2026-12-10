@@ -30,6 +30,8 @@ Set `APELORA_OIDC_AUTHORIZED_PARTIES=apelora-console,apelora-studio` to reject t
 ```
 APELORA_OIDC_ISSUER=https://id.example.test/realms/apelora
 APELORA_OIDC_AUDIENCE=apelora-api
+# Required with the issuer: the realm's signing keys (its jwks_uri).
+APELORA_OIDC_JWKS_URL=https://id.example.test/realms/apelora/protocol/openid-connect/certs
 APELORA_OIDC_AUTHORIZED_PARTIES=apelora-console,apelora-studio
 APELORA_OIDC_MFA_AMR=otp,hwk
 ```

@@ -146,15 +146,15 @@ Apelora does not remove an unreachable member. For a member that is evacuated an
 
 ## Details
 
-**Settings** (read by the worker; see the [settings reference](../architecture/SETTINGS.md)):
+**Settings** (read by the worker; see [Fencing failed servers](../architecture/SETTINGS.md#fencing-failed-servers) in the settings reference):
 
 | Setting | Default | What it does |
 |---|---|---|
-| `APELORA_RECOVER_AFTER_SECS` | `120` | Offline time before stateless replicas get a substitute |
-| `APELORA_FENCE_PROBE` | `off` | `ssh` reads the shared storage's leases on healthy members |
-| `APELORA_FENCE_PROBE_KEY`, `APELORA_FENCE_PROBE_KNOWN_HOSTS`, `APELORA_FENCE_PROBE_TARGETS`, `APELORA_FENCE_PROBE_USER` | | The probe's key, pinned host keys, addresses and account |
-| `APELORA_BMC_MAP` | none | File naming each server's BMC. No passwords in it. Without it, no fencing through a BMC |
-| `APELORA_BMC_FENCE_AFTER_SECS` | `30` | Offline time (at least 20) before a server is switched off through its BMC |
+| [`APELORA_RECOVER_AFTER_SECS`](../architecture/SETTINGS.md#apelora_recover_after_secs) | `120` | Offline time before stateless replicas get a substitute |
+| [`APELORA_FENCE_PROBE`](../architecture/SETTINGS.md#apelora_fence_probe) | `off` | `ssh` reads the shared storage's leases on healthy members |
+| [`APELORA_FENCE_PROBE_KEY`](../architecture/SETTINGS.md#apelora_fence_probe_key), [`APELORA_FENCE_PROBE_KNOWN_HOSTS`](../architecture/SETTINGS.md#apelora_fence_probe_known_hosts), [`APELORA_FENCE_PROBE_TARGETS`](../architecture/SETTINGS.md#apelora_fence_probe_targets), [`APELORA_FENCE_PROBE_USER`](../architecture/SETTINGS.md#apelora_fence_probe_user) | | The probe's key, pinned host keys, addresses and account |
+| [`APELORA_BMC_MAP`](../architecture/SETTINGS.md#apelora_bmc_map) | none | File naming each server's BMC. No passwords in it. Without it, no fencing through a BMC |
+| [`APELORA_BMC_FENCE_AFTER_SECS`](../architecture/SETTINGS.md#apelora_bmc_fence_after_secs) | `30` | Offline time (at least 20) before a server is switched off through its BMC |
 | `APELORA_BMC_SECRET_<NAME>` | | The password of a BMC whose map entry names it as `secretRef` |
 
 The fence probe is connection 22 in [connections and scale](../architecture/CONNECTIONS-AND-SCALE.md): SSH from the worker to each member, with a key that may run only a read-only command.

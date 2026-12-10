@@ -21,6 +21,8 @@ So a large installation is several clusters, and Apelora needs a name and a mode
    4. **Recovery link** — backups are copied to the `backup` pool of another sector; when a whole sector is lost, an operator redeploys its applications in another sector from Apelora's desired state and the latest backups. Apelora shows what is out of date before it does anything.
 6. **Sites group sectors** (for failure domains, latency and recovery targets) and are only a label. Workers can be assigned to the sectors near them (`APELORA_WORKER_SECTORS`), so job traffic stays local and a busy sector cannot starve another.
 
+   *Amendment (2026-12-10): `APELORA_WORKER_SECTORS` was not built, and no code reads it. Every worker takes jobs from the one shared queue, whatever their sector. Each job carries its sector ([ADR 0018](0018-deploying-into-a-sector.md)): a home-sector job uses the worker's `APELORA_INCUS_*` connection, and a job for a registered sector uses the identity files named by `APELORA_SECTOR_<CREDENTIALS>_CLIENT_CERT`, `_CLIENT_KEY` and `_SERVER_CERT` on that worker. `APELORA_SECTOR` names the home sector. Keeping sectors' jobs apart is done for now by running more workers; assigning workers to sectors is left for later.*
+
 ### How far that goes
 
 | Step | Servers | Shape |
