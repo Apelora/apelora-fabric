@@ -134,6 +134,7 @@ dependencies = [
 name = "apelora-identity"
 version = "0.0.0"
 dependencies = [
+ "apelora-domain",
  "apelora-metrics",
  "apelora-tls",
  "base64 0.23.1",
@@ -144,6 +145,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

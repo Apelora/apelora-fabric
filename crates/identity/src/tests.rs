@@ -463,3 +463,114 @@ fn values_from_a_token_are_shown_without_control_characters_and_bounded() {
     let long = "a".repeat(500);
     assert_eq!(shown(&long).chars().count(), 121);
 }
+
+/// The reason inside a refusal, for the assertions below.
+fn reason(r: &Result<(Discovery, usize), TokenError>) -> String {
+    match r {
+        Err(TokenError::KeysUnavailable(m)) => m.clone(),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn discovery_refuses_this_computer_link_local_multicast_and_unspecified_addresses() {
+    // Nothing listens there, and nothing is asked: the address is refused before connecting.
+    for issuer in [
+        "https://169.254.169.254/latest",
+        "https://[fe80::1]/realms/x",
+        "https://127.0.0.1:1/realms/x",
+        "https://[::1]:1/realms/x",
+        "https://localhost:1/realms/x",
+        "https://0.0.0.0/realms/x",
+        "https://224.0.0.1/realms/x",
+        "https://[64:ff9b::a9fe:a9fe]/latest",
+        "https://[::ffff:169.254.169.254]/latest",
+    ] {
+        let r = discover(issuer).await;
+        let m = reason(&r);
+        assert!(m.contains("address is not allowed"), "{issuer}: {m}");
+        assert!(
+            !m.contains("169.254") && !m.contains("127.0.0.1") && !m.contains("localhost"),
+            "the reason names no address: {m}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_key_set_at_a_refused_address_is_not_fetched() {
+    let issuer = local_server(|base| {
+        vec![(
+            "/.well-known/openid-configuration",
+            200,
+            String::new(),
+            json!({ "issuer": base, "authorization_endpoint": format!("{base}/auth"),
+                    "token_endpoint": format!("{base}/token"),
+                    "jwks_uri": "https://169.254.169.254/latest/meta-data" })
+            .to_string(),
+        )]
+    });
+    let m = reason(&discover(&issuer).await);
+    assert!(
+        m.contains("key set") && m.contains("address is not allowed"),
+        "{m}"
+    );
+    assert!(!m.contains("169.254") && !m.contains("meta-data"), "{m}");
+}
+
+#[tokio::test]
+async fn discovery_reasons_are_coarse_and_never_echo_urls_or_what_the_provider_said() {
+    // Another issuer in the document: said without repeating it.
+    let other = local_server(|_| {
+        vec![(
+            "/.well-known/openid-configuration",
+            200,
+            String::new(),
+            discovery_doc("https://evil.example/secret-path", "/keys"),
+        )]
+    });
+    let m = reason(&discover(&other).await);
+    assert!(m.contains("names another issuer"), "{m}");
+    assert!(!m.contains("evil") && !m.contains(&other), "{m}");
+    // An insecure endpoint: said without repeating it.
+    let insecure = local_server(|base| {
+        vec![(
+            "/.well-known/openid-configuration",
+            200,
+            String::new(),
+            json!({ "issuer": base, "authorization_endpoint": "http://auth.example/hidden",
+                    "token_endpoint": format!("{base}/token"), "jwks_uri": format!("{base}/keys") })
+            .to_string(),
+        )]
+    });
+    let m = reason(&discover(&insecure).await);
+    assert!(m.contains("not https") && !m.contains("hidden"), "{m}");
+    // Nothing listens: a coarse reason, without the address.
+    let closed = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        format!("http://{}", l.local_addr().expect("addr"))
+    };
+    let m = reason(&discover(&closed).await);
+    assert!(m.contains("could not connect"), "{m}");
+    assert!(!m.contains("127.0.0.1"), "{m}");
+}
+
+#[tokio::test]
+async fn discovery_documents_and_key_sets_are_read_up_to_256_kib() {
+    let big = format!(
+        "{{\"keys\": [], \"padding\": \"{}\"}}",
+        "x".repeat(300 * 1024)
+    );
+    let issuer = local_server(move |base| {
+        vec![
+            (
+                "/.well-known/openid-configuration",
+                200,
+                String::new(),
+                discovery_doc(base, "/keys"),
+            ),
+            ("/keys", 200, String::new(), big),
+        ]
+    });
+    let m = reason(&discover(&issuer).await);
+    assert!(m.contains("key set") && m.contains("256 KiB"), "{m}");
+}

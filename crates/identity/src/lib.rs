@@ -12,6 +12,7 @@
 //! static key set; see `docs/architecture/IDENTITY-AND-AUTHORIZATION.md`.
 
 use std::collections::BTreeSet;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -122,7 +123,6 @@ enum Keys {
     Static(JwkSet),
     Remote {
         url: String,
-        client: reqwest::Client,
         cache: RwLock<Cache>,
         min_refresh: Duration,
     },
@@ -159,12 +159,10 @@ impl Verifier {
                 "the key set URL must use https".into(),
             ));
         }
-        let client = http_client()?;
         Ok(Arc::new(Self {
             cfg,
             keys: Keys::Remote {
                 url: jwks_url.to_owned(),
-                client,
                 cache: RwLock::new(Cache {
                     set: None,
                     fetched: None,
@@ -191,7 +189,6 @@ impl Verifier {
             Keys::Static(set) => find(set),
             Keys::Remote {
                 url,
-                client,
                 cache,
                 min_refresh,
             } => {
@@ -202,15 +199,7 @@ impl Verifier {
                     let mut c = cache.write().await;
                     let stale = c.fetched.is_none_or(|t| t.elapsed() >= *min_refresh);
                     if stale {
-                        let fetched = async {
-                            let res = client.get(url).send().await.map_err(|e| e.to_string())?;
-                            successful(res)?
-                                .json::<JwkSet>()
-                                .await
-                                .map_err(|e| e.to_string())
-                        }
-                        .await
-                        .map_err(TokenError::KeysUnavailable);
+                        let fetched = fetch_json::<JwkSet>(url, "key set").await;
                         apelora_metrics::IDP_KEY_FETCHES
                             .inc(&["key_set", if fetched.is_ok() { "ok" } else { "error" }]);
                         let fetched = fetched?;
@@ -418,15 +407,133 @@ pub fn secure_url(u: &str) -> bool {
     }
 }
 
-/// The client for discovery documents and key sets: a short deadline, and no redirects, so a
-/// provider (or anything between) cannot send the request to an address `secure_url` never
-/// checked. Trusts the system roots and the trust bundle (`APELORA_CA_BUNDLE`).
-fn http_client() -> Result<reqwest::Client, TokenError> {
-    apelora_tls::outbound(reqwest::Client::builder())
+/// The largest discovery document or key set read: real ones are a few KiB.
+const MAX_DOCUMENT: usize = 256 * 1024;
+
+/// Why a document could not be read, in words for the caller: coarse on purpose, so the check
+/// cannot be used to map what answers where, and never the URL, an address or the provider's
+/// own text. The details go to the log.
+const NOT_RESOLVED: &str = "the provider's name did not resolve";
+const ADDRESS_REFUSED: &str = "the provider's address is not allowed (this computer, link-local, multicast or unspecified addresses are never asked)";
+
+/// The addresses a URL's host stands for, every one checked against
+/// [`apelora_domain::outbound::forbidden_address`]. Loopback is allowed only for the
+/// development form, a plain `http://` URL, which [`secure_url`] accepts only for `localhost`,
+/// `127.0.0.1` and `[::1]`. Private ranges (RFC 1918, IPv6 unique-local) stay allowed: an
+/// organisation's own identity provider usually lives there. `Some((host, addresses))` for a
+/// name, which the request then connects to exactly; `None` for an address in the URL.
+async fn checked_addresses(
+    url: &reqwest::Url,
+) -> Result<Option<(String, Vec<SocketAddr>)>, &'static str> {
+    let host = url.host_str().ok_or(NOT_RESOLVED)?;
+    let port = url.port_or_known_default().unwrap_or(443);
+    let development = url.scheme() == "http";
+    let literal = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .ok();
+    let addrs: Vec<SocketAddr> = match literal {
+        Some(ip) => vec![SocketAddr::new(ip, port)],
+        None => tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::net::lookup_host((host, port)),
+        )
+        .await
+        .map_err(|_| NOT_RESOLVED)?
+        .map_err(|e| {
+            tracing::warn!(host, error = %e, "identity provider: the name did not resolve");
+            NOT_RESOLVED
+        })?
+        .collect(),
+    };
+    if addrs.is_empty() {
+        return Err(NOT_RESOLVED);
+    }
+    if let Some(a) = addrs.iter().find(|a| {
+        apelora_domain::outbound::forbidden_address(a.ip())
+            && !(development && a.ip().is_loopback())
+    }) {
+        tracing::warn!(host, address = %a.ip(), "identity provider: address refused");
+        return Err(ADDRESS_REFUSED);
+    }
+    Ok(literal.is_none().then(|| (host.to_owned(), addrs)))
+}
+
+/// The coarse reason for a request that got no answer.
+fn coarse(e: &reqwest::Error) -> &'static str {
+    let tls = {
+        let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(e);
+        let mut found = false;
+        while let Some(c) = cur {
+            let text = c.to_string().to_lowercase();
+            if text.contains("certificate") || text.contains("tls") || text.contains("handshake") {
+                found = true;
+            }
+            cur = c.source();
+        }
+        found
+    };
+    if e.is_timeout() {
+        "the provider did not answer within 5 s"
+    } else if e.is_connect() && tls {
+        "TLS with the provider failed (its certificate was not accepted, or the handshake failed)"
+    } else if e.is_connect() {
+        "could not connect to the provider"
+    } else {
+        "the request to the provider failed"
+    }
+}
+
+/// Reads a JSON document from someone else's URL (a discovery document or a key set): the
+/// host's addresses resolved and checked here and connected to exactly ([`checked_addresses`]),
+/// no redirects, 5 s in all, at most [`MAX_DOCUMENT`] read, trusting the system roots and the
+/// trust bundle (`APELORA_CA_BUNDLE`). Errors name `what` and a coarse
+/// reason; the URL and the error's detail go to the log.
+async fn fetch_json<T: serde::de::DeserializeOwned>(
+    url: &str,
+    what: &str,
+) -> Result<T, TokenError> {
+    let refused = |reason: &str| TokenError::KeysUnavailable(format!("{what}: {reason}"));
+    let parsed = reqwest::Url::parse(url).map_err(|_| refused("the URL is not valid"))?;
+    let pinned = checked_addresses(&parsed).await.map_err(refused)?;
+    let mut builder = apelora_tls::outbound(reqwest::Client::builder())
         .timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some((host, addrs)) = &pinned {
+        builder = builder.resolve_to_addrs(host, addrs);
+    }
+    let client = builder
         .build()
-        .map_err(|e| TokenError::KeysUnavailable(e.to_string()))
+        .map_err(|_| refused("the HTTP client could not be built"))?;
+    let res = client.get(parsed).send().await.map_err(|e| {
+        let reason = coarse(&e);
+        tracing::warn!(url, what, error = %e.without_url(), "identity provider: request failed");
+        refused(reason)
+    })?;
+    let mut res = successful(res).map_err(|e| refused(&e))?;
+    let too_large = || refused("larger than 256 KiB");
+    if res
+        .content_length()
+        .is_some_and(|n| n > MAX_DOCUMENT as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| {
+        let reason = coarse(&e);
+        tracing::warn!(url, what, error = %e.without_url(), "identity provider: reading the answer failed");
+        refused(reason)
+    })? {
+        if body.len() + chunk.len() > MAX_DOCUMENT {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|e| {
+        tracing::warn!(url, what, error = %e, "identity provider: not the document expected");
+        refused("not the JSON document expected")
+    })
 }
 
 /// A response with a success status, or the reason (a redirect is not followed and is refused).
@@ -435,9 +542,12 @@ fn successful(res: reqwest::Response) -> Result<reqwest::Response, String> {
     if status.is_success() {
         Ok(res)
     } else if status.is_redirection() {
-        Err(format!("HTTP {status}: redirects are not followed"))
+        Err(format!(
+            "HTTP {}: redirects are not followed",
+            status.as_u16()
+        ))
     } else {
-        Err(format!("HTTP {status}"))
+        Err(format!("HTTP {}", status.as_u16()))
     }
 }
 
@@ -457,47 +567,30 @@ async fn discover_once(issuer: &str) -> Result<(Discovery, usize), TokenError> {
             "the issuer must be an https:// URL".into(),
         ));
     }
-    let client = http_client()?;
-    let unavailable =
-        |what: &str, e: &dyn std::fmt::Display| TokenError::KeysUnavailable(format!("{what}: {e}"));
-    let res = client
-        .get(format!("{issuer}/.well-known/openid-configuration"))
-        .send()
-        .await
-        .map_err(|e| unavailable("discovery document", &e))?;
-    let doc: Discovery = successful(res)
-        .map_err(|e| unavailable("discovery document", &e))?
-        .json()
-        .await
-        .map_err(|e| unavailable("discovery document", &e))?;
+    let doc: Discovery = fetch_json(
+        &format!("{issuer}/.well-known/openid-configuration"),
+        "discovery document",
+    )
+    .await?;
     if doc.issuer.trim_end_matches('/') != issuer {
-        return Err(TokenError::KeysUnavailable(format!(
-            "the provider calls itself {}, not {issuer}",
-            doc.issuer
-        )));
+        tracing::warn!(issuer, named = %doc.issuer, "identity provider: the discovery document names another issuer");
+        return Err(TokenError::KeysUnavailable(
+            "discovery document: it names another issuer than the one asked for (check the issuer URL, a trailing slash included)".into(),
+        ));
     }
-    if let Some(bad) = [
+    if [
         &doc.authorization_endpoint,
         &doc.token_endpoint,
         &doc.jwks_uri,
     ]
     .into_iter()
-    .find(|u| !secure_url(u))
+    .any(|u| !secure_url(u))
     {
-        return Err(TokenError::KeysUnavailable(format!(
-            "the provider names an insecure endpoint ({bad})"
-        )));
+        return Err(TokenError::KeysUnavailable(
+            "discovery document: it names an endpoint that is not https".into(),
+        ));
     }
-    let res = client
-        .get(&doc.jwks_uri)
-        .send()
-        .await
-        .map_err(|e| unavailable("key set", &e))?;
-    let keys: JwkSet = successful(res)
-        .map_err(|e| unavailable("key set", &e))?
-        .json()
-        .await
-        .map_err(|e| unavailable("key set", &e))?;
+    let keys: JwkSet = fetch_json(&doc.jwks_uri, "key set").await?;
     Ok((doc, keys.keys.len()))
 }
 

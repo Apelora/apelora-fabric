@@ -172,7 +172,7 @@ Register a client for Apelora at your identity provider:
    | Field | What to enter |
    |---|---|
    | Name on the sign-in button | Shown as *Continue with …* (or the name alone when there are several providers) |
-   | Issuer URL | The provider's issuer, exactly as in its discovery document. `https://` only; plain `http://` only when the host is exactly `127.0.0.1`, `::1` or `localhost`. Discovery and key-set requests do not follow redirects |
+   | Issuer URL | The provider's issuer, exactly as in its discovery document. `https://` only; plain `http://` only when the host is exactly `127.0.0.1`, `::1` or `localhost` (development). Discovery and key-set requests do not follow redirects, read at most 256 KiB, and are never sent to this computer (except that development form), link-local or cloud-metadata, multicast or unspecified addresses, whatever the name resolves to. Private addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, IPv6 unique-local) are allowed: an organisation's own provider usually lives there |
    | Audience | The name tokens must be issued for (`aud`); several separated by commas |
    | Browser client ID (optional) | The public client from the steps above. Without it there is no sign-in button, and only tokens from scripts are accepted |
    | Scopes | Default `openid profile email` |
@@ -394,7 +394,7 @@ Stop it with `docker compose -f infra/dev/compose.yaml --profile oidc down`.
 
 ### A provider shows *Not reachable*
 
-The control plane could not read the provider's discovery document or keys; its tokens are refused until it answers. The error is shown in the list, and the control plane logs `identity provider not reachable: its tokens are refused until it answers (retried every minute)`. It retries every minute and logs `identity provider accepted for sign-in` once it answers. Check the issuer URL, DNS, TLS and firewalls between the control plane and the provider. Which certificate authorities the control plane trusts: [certificates and names](certificates-and-names.md).
+The control plane could not read the provider's discovery document or keys; its tokens are refused until it answers. The error is shown in the list, and the control plane logs `identity provider not reachable: its tokens are refused until it answers (retried every minute)`. It retries every minute and logs `identity provider accepted for sign-in` once it answers. Check the issuer URL, DNS, TLS and firewalls between the control plane and the provider. The error says only what failed (the name did not resolve, the address is not allowed, no connection, TLS, an HTTP status, too large); the control plane's log has the details. *The provider's address is not allowed* means the name resolved to this computer, a link-local or another refused address: a provider on the control plane's own machine must be reached through an address other than loopback, for example its network address. Which certificate authorities the control plane trusts: [certificates and names](certificates-and-names.md).
 
 ### Server log: `credential refused`
 

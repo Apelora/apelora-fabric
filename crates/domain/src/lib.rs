@@ -18,6 +18,7 @@ pub mod inspect;
 pub mod lifecycle;
 pub mod mobility;
 pub mod network;
+pub mod outbound;
 pub mod plan;
 pub mod preflight;
 pub mod readiness;
@@ -1013,10 +1014,7 @@ mod tests {
         // A profile can carry any config or device (privileged, raw.lxc, a host path), so naming
         // one would get around the config allow-list in a project that does not restrict them.
         for profiles in [vec![], vec!["default".to_owned()]] {
-            let s = InstanceSpec {
-                profiles,
-                ..spec()
-            };
+            let s = InstanceSpec { profiles, ..spec() };
             assert_eq!(s.validate_from_caller(), Ok(()));
         }
         for profiles in [
