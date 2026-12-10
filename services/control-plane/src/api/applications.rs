@@ -1358,12 +1358,15 @@ pub struct SectorChoiceQuery {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SectorChoice {
+    /// The sector's name, as `sector` takes it in a plan or deployment.
     pub name: String,
+    /// The site (data centre) it is in.
     pub site: String,
     /// The sector the control plane runs against.
     pub home: bool,
 }
 
+/// Where an application can be deployed, and where it goes by default.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SectorChoices {

@@ -27674,6 +27674,7 @@
       },
       "NewSector": {
         "type": "object",
+        "description": "A sector to register: names only, never a file or a secret.",
         "required": [
           "name",
           "site",
@@ -27686,10 +27687,12 @@
             "description": "Names the variables `APELORA_SECTOR_<credentials>_CLIENT_CERT`, `_CLIENT_KEY` and\n`_SERVER_CERT` on the control plane. Never a file or a secret."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "The sector's name: lowercase letters, digits and `-`, at most 63 characters."
           },
           "site": {
-            "type": "string"
+            "type": "string",
+            "description": "The site (data centre) it is in, named the same way."
           },
           "url": {
             "type": "string",
@@ -30512,15 +30515,18 @@
             "description": "The sector the control plane runs against."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "The sector's name, as `sector` takes it in a plan or deployment."
           },
           "site": {
-            "type": "string"
+            "type": "string",
+            "description": "The site (data centre) it is in."
           }
         }
       },
       "SectorChoices": {
         "type": "object",
+        "description": "Where an application can be deployed, and where it goes by default.",
         "required": [
           "current",
           "fixed",
@@ -30561,13 +30567,15 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "For a registered sector: when it was registered."
           },
           "addedBy": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "For a registered sector: who registered it (`user:<id>`, `service:<id>` or `token:<name>`)."
           },
           "credentialVars": {
             "type": "array",
@@ -30591,7 +30599,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The Incus release it reports, such as `7.7`; `null` when it did not answer."
           },
           "members": {
             "type": [
@@ -30603,7 +30612,8 @@
             "minimum": 0
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "The sector's name: lowercase letters, digits and `-`."
           },
           "projects": {
             "type": "array",
@@ -30613,10 +30623,12 @@
             "description": "For a registered sector: the Incus projects (environments) that may deploy into it, each\nchecked now through the sector's identity. Empty for the home sector, whose projects are\n`APELORA_DEPLOY_PROJECTS` and the environments'."
           },
           "site": {
-            "type": "string"
+            "type": "string",
+            "description": "The site (data centre) the sector is in."
           },
           "state": {
-            "$ref": "#/components/schemas/SectorState"
+            "$ref": "#/components/schemas/SectorState",
+            "description": "Whether its Incus answers now."
           },
           "url": {
             "type": [
@@ -30629,12 +30641,14 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Present when its cluster has grown past the members a sector is meant to hold, in a\nsentence."
           }
         }
       },
       "SectorList": {
         "type": "object",
+        "description": "Every sector the control plane knows, each read now.",
         "required": [
           "source",
           "items",
@@ -30653,7 +30667,8 @@
             "description": "What deploying into sectors covers in this version."
           },
           "source": {
-            "$ref": "#/components/schemas/Source"
+            "$ref": "#/components/schemas/Source",
+            "description": "Where the states were read from, and when."
           }
         }
       },
@@ -30673,7 +30688,8 @@
             "description": "What is missing, in a sentence, when not ready."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "The Incus project's name, the same in this sector as at home."
           },
           "ready": {
             "type": "boolean",
@@ -30683,6 +30699,7 @@
       },
       "SectorState": {
         "type": "string",
+        "description": "Whether a sector's Incus answers now, through the identity the control plane holds for it.",
         "enum": [
           "connected",
           "unreachable",

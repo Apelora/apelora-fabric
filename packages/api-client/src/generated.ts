@@ -3103,10 +3103,13 @@ export type NewRole = {
   permissions: string[];
 };
 
+/** A sector to register: names only, never a file or a secret. */
 export type NewSector = {
   /** Names the variables `APELORA_SECTOR_<credentials>_CLIENT_CERT`, `_CLIENT_KEY` and `_SERVER_CERT` on the control plane. Never a file or a secret. */
   credentials: string;
+  /** The sector's name: lowercase letters, digits and `-`, at most 63 characters. */
   name: string;
+  /** The site (data centre) it is in, named the same way. */
   site: string;
   /** `https://host:port` of its Incus API. */
   url: string;
@@ -4095,10 +4098,13 @@ export type SectorChange = {
 export type SectorChoice = {
   /** The sector the control plane runs against. */
   home: boolean;
+  /** The sector's name, as `sector` takes it in a plan or deployment. */
   name: string;
+  /** The site (data centre) it is in. */
   site: string;
 };
 
+/** Where an application can be deployed, and where it goes by default. */
 export type SectorChoices = {
   /** Where a deployment goes when it names no sector: the application's own sector, or the home sector for one never deployed. */
   current: string;
@@ -4110,7 +4116,9 @@ export type SectorChoices = {
 
 /** One sector as the Servers area shows it. */
 export type SectorInfo = {
+  /** For a registered sector: when it was registered. */
   addedAt?: string | null;
+  /** For a registered sector: who registered it (`user:<id>`, `service:<id>` or `token:<name>`). */
   addedBy?: string | null;
   /** For a registered sector: the variables that must name its identity's files. */
   credentialVars: string[];
@@ -4118,24 +4126,31 @@ export type SectorInfo = {
   detail?: string | null;
   /** The sector this control plane runs against (`APELORA_SITE`, `APELORA_SECTOR`). */
   home: boolean;
+  /** The Incus release it reports, such as `7.7`; `null` when it did not answer. */
   incusVersion?: string | null;
   /** Members of its cluster (1 for a standalone server); `null` when it did not answer. */
   members?: number | null;
+  /** The sector's name: lowercase letters, digits and `-`. */
   name: string;
   /** For a registered sector: the Incus projects (environments) that may deploy into it, each checked now through the sector's identity. Empty for the home sector, whose projects are `APELORA_DEPLOY_PROJECTS` and the environments'. */
   projects: SectorProject[];
+  /** The site (data centre) the sector is in. */
   site: string;
+  /** Whether its Incus answers now. */
   state: SectorState;
   /** Its Incus API; `null` for the home sector (`APELORA_INCUS_URL`, a setting). */
   url?: string | null;
+  /** Present when its cluster has grown past the members a sector is meant to hold, in a sentence. */
   warning?: string | null;
 };
 
+/** Every sector the control plane knows, each read now. */
 export type SectorList = {
   /** The home sector first, then the registered ones by site and name. */
   items: SectorInfo[];
   /** What deploying into sectors covers in this version. */
   note: string;
+  /** Where the states were read from, and when. */
   source: Source;
 };
 
@@ -4143,11 +4158,13 @@ export type SectorList = {
 export type SectorProject = {
   /** What is missing, in a sentence, when not ready. */
   detail?: string | null;
+  /** The Incus project's name, the same in this sector as at home. */
   name: string;
   /** The sector answered, and its identity sees the project as a restricted project. */
   ready: boolean;
 };
 
+/** Whether a sector's Incus answers now, through the identity the control plane holds for it. */
 export type SectorState = "connected" | "unreachable" | "not-configured";
 
 /** Facts about the Incus server the adapter is talking to. */

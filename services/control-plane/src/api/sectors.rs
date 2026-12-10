@@ -28,6 +28,7 @@ use super::{ApiError, AppState, ErrorBody, Principal, Source, source};
 /// How long one sector's Incus may take to answer before it counts as unreachable.
 const PROBE_BUDGET: Duration = Duration::from_secs(5);
 
+/// Whether a sector's Incus answers now, through the identity the control plane holds for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SectorState {
@@ -43,25 +44,33 @@ pub enum SectorState {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SectorInfo {
+    /// The sector's name: lowercase letters, digits and `-`.
     pub name: String,
+    /// The site (data centre) the sector is in.
     pub site: String,
     /// The sector this control plane runs against (`APELORA_SITE`, `APELORA_SECTOR`).
     pub home: bool,
     /// Its Incus API; `null` for the home sector (`APELORA_INCUS_URL`, a setting).
     pub url: Option<String>,
+    /// Whether its Incus answers now.
     pub state: SectorState,
     /// Members of its cluster (1 for a standalone server); `null` when it did not answer.
     pub members: Option<u32>,
+    /// The Incus release it reports, such as `7.7`; `null` when it did not answer.
     pub incus_version: Option<String>,
     /// Why it is not connected, in a sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// For a registered sector: the variables that must name its identity's files.
     pub credential_vars: Vec<String>,
+    /// Present when its cluster has grown past the members a sector is meant to hold, in a
+    /// sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// For a registered sector: who registered it (`user:<id>`, `service:<id>` or `token:<name>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
+    /// For a registered sector: when it was registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<String>,
     /// For a registered sector: the Incus projects (environments) that may deploy into it, each
@@ -74,6 +83,7 @@ pub struct SectorInfo {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SectorProject {
+    /// The Incus project's name, the same in this sector as at home.
     pub name: String,
     /// The sector answered, and its identity sees the project as a restricted project.
     pub ready: bool,
@@ -82,9 +92,11 @@ pub struct SectorProject {
     pub detail: Option<String>,
 }
 
+/// Every sector the control plane knows, each read now.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SectorList {
+    /// Where the states were read from, and when.
     pub source: Source,
     /// The home sector first, then the registered ones by site and name.
     pub items: Vec<SectorInfo>,
@@ -100,10 +112,13 @@ pub struct SectorChange {
     pub projects: Vec<String>,
 }
 
+/// A sector to register: names only, never a file or a secret.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewSector {
+    /// The sector's name: lowercase letters, digits and `-`, at most 63 characters.
     pub name: String,
+    /// The site (data centre) it is in, named the same way.
     pub site: String,
     /// `https://host:port` of its Incus API.
     pub url: String,
