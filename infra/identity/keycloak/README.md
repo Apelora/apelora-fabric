@@ -36,7 +36,7 @@ APELORA_OIDC_AUTHORIZED_PARTIES=apelora-console,apelora-studio
 APELORA_OIDC_MFA_AMR=otp,hwk
 ```
 
-The key set is read from the issuer over TLS and cached; a plain `http` issuer is accepted only on loopback.
+The signing keys are read from `APELORA_OIDC_JWKS_URL` (the realm's `jwks_uri`, not the issuer) over TLS and cached. Plain `http` is accepted only for a provider on the same computer (`localhost`, `127.0.0.1` or `::1`).
 
 ## Before trusting it
 
