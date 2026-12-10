@@ -12,6 +12,8 @@
 #   bash scripts/test-cluster/demo.sh            # log in a new temporary directory
 #   DEMO_SETTLE_SECS=300 bash scripts/test-cluster/demo.sh   # watch the restored member longer (issue #51)
 #   DEMO_STOP_AFTER=publish bash scripts/test-cluster/demo.sh   # only up to the publishing check
+#   DEMO_BREAK_PATH=plan bash scripts/test-cluster/demo.sh   # print the path break below, change nothing
+#   DEMO_BREAK_PATH=1 bash scripts/test-cluster/demo.sh      # break the path to the returning replica (issue #51)
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -72,10 +74,16 @@ cleanup() {
     docker exec -i apelora-dev-db psql -U apelora -d apelora -q -c "DELETE FROM api_tokens WHERE id = '$(cat "$run/token-id")';" >/dev/null
     docker exec -i apelora-dev-db psql -U apelora -d apelora -q <<SQL >/dev/null
 DELETE FROM jobs WHERE application_id IN (SELECT id FROM applications WHERE name = '$APP');
+DELETE FROM instance_drains WHERE project = 'apelora' AND instance LIKE '$APP-%';
 DELETE FROM applications WHERE name = '$APP';
 SQL
   fi
   rm -f "$run/token" "$run/token-id"
+  if [ -s "$run/break-acl" ]; then
+    IFS='|' read -r bls bmatch < "$run/break-acl"
+    printf '%s\n' "ovn-nbctl --no-leader-only --type=switch acl-del $bls to-lport 32000 '$bmatch'" | member apelora-incus
+    say "path break removed: $(printf '%s\n' "ovn-nbctl --no-leader-only acl-list $bls | grep -c 32000 || true" | member apelora-incus) such ACLs left on $bls"
+  fi
   say "left on the cluster: $(incus_ list --project apelora -c n --format csv | tr '\n' ' ')"
   say "log: $log"
 }
@@ -246,7 +254,12 @@ else
 fi
 
 # --- Evacuation --------------------------------------------------------------------------
-target=$(api "$API/applications/$APP/status" | jq -r '.items[] | select(.module=="web-01") | .location' | grep -v apelora-test-1 | head -1)
+break_mode=${DEMO_BREAK_PATH:-}
+client_loc=$(api "$API/applications/$APP/status" | jq -r '.items[] | select(.module=="client-01") | .location')
+# Breaking the path needs the client on another member than the returning replica.
+avoid=apelora-test-1; [ -n "$break_mode" ] && avoid="apelora-test-1|$client_loc"
+target=$(api "$API/applications/$APP/status" | jq -r '.items[] | select(.module=="web-01") | .location' | grep -vxE "$avoid" | head -1)
+[ -n "$target" ] || target=$(api "$API/applications/$APP/status" | jq -r '.items[] | select(.module=="web-01") | .location' | grep -v apelora-test-1 | head -1)
 preview=$(api "$API/cluster/members/$target/evacuation")
 [ "$(echo "$preview" | jq '.plan.blocked | length')" -eq 0 ] && pass "dry run for $target: $(echo "$preview" | jq -c '[.plan.items[] | [.instance, .impact]]')" || fail "evacuation blocked"
 # Requests go to the service address the whole time, from before the evacuation until the
@@ -275,20 +288,79 @@ for _ in $(seq 1 30); do sleep 5; [ "$(api "$API/cluster" | jq -r --arg m "$targ
 # The moved replica rejoins its service address at the next supervision pass (10 s here).
 sleep 20
 say "while $target is evacuated: $(incus_ list "$APP-web-01" --project apelora -f csv -c nsL4 | tr '\n' ' ')· backends $(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -c '[.backends[] | {(.name): .target_address}] | add')"
+# --- Issue #51 on purpose (DEMO_BREAK_PATH=plan prints it, DEMO_BREAK_PATH=1 does it) -------
+# A temporary OVN ACL on the application's switch drops only the client's TCP port 80 to the
+# returning replica's port. OVN's health check comes from its own source address, so it still
+# passes, as in #51. The replica must stay out of the service address while the path is broken,
+# and rejoin once the ACL is gone. The cleanup removes the ACL in any case.
+break_ls=""; break_match=""
+if [ -n "$break_mode" ]; then
+  if [ "$client_loc" = "$target" ]; then
+    say "SKIP  path break: the client runs on $target, so no other member can check the returning replica"
+    break_mode=""
+  else
+    mover_ip=$(incus_ list "$mover" --project apelora -f csv -c 4 | grep -o '^[0-9.]*' | head -1)
+    client_ip=$(incus_ list "$APP-client-01" --project apelora -f csv -c 4 | grep -o '^[0-9.]*' | head -1)
+    found=$(printf '%s\n' "for p in \$(ovn-nbctl --no-leader-only --bare --columns=name list logical_switch_port); do a=\" \$(ovn-nbctl --no-leader-only --bare --columns=addresses,dynamic_addresses list logical_switch_port \$p | tr '\n' ' ') \"; case \"\$a\" in *\" $mover_ip \"*) echo \"\$(ovn-nbctl --no-leader-only lsp-get-ls \$p | tr -d '()' | awk '{print \$2}') \$p\";; esac; done" | member apelora-incus)
+    break_ls=${found%% *}; break_lsp=${found##* }
+    break_match="outport == \"$break_lsp\" && ip4.src == $client_ip && tcp.dst == 80"
+    [ -n "$mover_ip" ] && [ -n "$client_ip" ] && [ -n "$break_ls" ] && [ "$break_ls" != "$break_lsp" ] || fail "path break: cannot find the replica's port ($mover_ip: $found)"
+    say "path break plan: on $break_ls, to-lport priority 32000, drop $break_match ($mover at $mover_ip, $APP-client-01 at $client_ip on $client_loc), applied right after the restore takes $mover out of its service address"
+    [ "$break_mode" = 1 ] || { say "DEMO_BREAK_PATH=$break_mode: nothing is broken"; break_mode=""; }
+  fi
+fi
 restored=$(api -X POST -d "{\"confirm\":\"$target\"}" "$API/cluster/members/$target/restore")
+if [ -n "$break_mode" ]; then
+  echo "$break_ls|$break_match" > "$run/break-acl"
+  printf '%s\n' "ovn-nbctl --no-leader-only --type=switch acl-add $break_ls to-lport 32000 '$break_match' drop" | member apelora-incus
+  say "path broken: $(printf '%s\n' "ovn-nbctl --no-leader-only acl-list $break_ls | grep 32000" | member apelora-incus)"
+fi
 say "restore: $(echo "$restored" | jq -r .drain)"
 [[ $(echo "$restored" | jq -r .drain) == Took* ]] && pass "the replicas returning to $target left their service address before Incus moved them back" || fail "no drain before the restore: $restored"
 for _ in $(seq 1 30); do sleep 5; [ "$(api "$API/cluster" | jq -r --arg m "$target" '.members[] | select(.name==$m) | .status')" = Online ] && break; done
 evacuated=""
+if [ -n "$break_mode" ]; then
+  # The replica runs on the restored member again, and the client cannot reach it.
+  back=""
+  for _ in $(seq 1 24); do
+    back=$(incus_ list "$mover" --project apelora -f csv -c sL4 | grep -o "^RUNNING,$target,[0-9.]*" | cut -d, -f3)
+    [ -n "$back" ] && break; sleep 5
+  done
+  [ -n "$back" ] || fail "$mover did not run on $target again"
+  in_lb() { incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq --arg ip "$back" '[.backends[] | select(.target_address == $ip)] | length'; }
+  # Watched for 45 s from when it runs again (the worker holds it for 120 s at most).
+  t0=$(date +%s); held=0
+  while [ "$held" -lt 45 ]; do [ "$(in_lb)" -eq 0 ] || break; sleep 5; held=$(( $(date +%s) - t0 )); done
+  out=$(probe "$back"); say "$mover at $back from the client while the path is broken: $out"
+  [[ $out == *FAIL* && $out != *"$mover"* ]] && pass "the client cannot reach $mover at $back (path broken)" || fail "the path is not broken: $out"
+  why=$(api "$API/jobs?kind=network.sync&application=$APP&limit=5" | jq -r '[.items[].lastError | select(. != null)][0] // empty')
+  say "backends while broken: $(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -c '[.backends[] | {(.name): .target_address}] | add') · health $(incus_ query "/1.0/networks/$APP/load-balancers/$svc/state?project=apelora" | jq -c '.backend_health')"
+  [ "$held" -ge 45 ] && [ "$(in_lb)" -eq 0 ] && [[ $why == *"$mover"* ]] && pass "$mover kept out of the service address for $held s while the client cannot reach it; the sync says: $why" \
+    || fail "$mover joined while the path was broken (after $held s; sync: $why)"
+  seen=$(wc -l < "$run/worker.log")
+  printf '%s\n' "ovn-nbctl --no-leader-only --type=switch acl-del $break_ls to-lport 32000 '$break_match'" | member apelora-incus
+  rm -f "$run/break-acl"
+  t0=$(date +%s); joined=""
+  for _ in $(seq 1 36); do [ "$(in_lb)" -eq 1 ] && joined=1 && break; sleep 5; done
+  # Only what the worker logged after the fix.
+  how=$({ tail -n +$((seen + 1)) "$run/worker.log" | grep -E "apelora/$mover( |$)" | grep -oE 'answers from other members|anyway after the hold' || true; } | tail -1)
+  [ -n "$joined" ] && [ "$how" = "answers from other members" ] && pass "$mover rejoined $(( $(date +%s) - t0 )) s after the path was fixed, because the client reached it" \
+    || fail "$mover after the fix: joined=${joined:-no}, worker: ${how:-nothing}"
+fi
 # The returning replica rejoins once it runs on the member again; watch it serve for a while,
 # through the service address and at its own address from the client (issue #51: reachable from
 # its own member, where OVN's health check runs, but not from the others).
 settle=${DEMO_SETTLE_SECS:-30}
+# The address the load balancer sends the returning replica's share to, once it is a backend
+# again (it can be held out for up to 120 s; ADR 0021). An `incus list` name is a prefix, so
+# `demo-web-01` would match `demo-web-01-r2` too: match the whole name.
+backend=r1; [[ $mover == *-r2 ]] && backend=r2
 own=""
-for _ in $(seq 1 12); do
-  own=$(incus_ list "$mover" --project apelora -f csv -c 4 | grep -o '^[0-9.]*' | head -1)
+for _ in $(seq 1 30); do
+  own=$(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -r --arg b "$backend" '.backends[] | select(.name == $b) | .target_address' | head -1)
   [ -n "$own" ] && break; sleep 5
 done
+say "$mover is backend $backend at ${own:-nothing}; Incus reports $(incus_ list "^$mover\$" --project apelora -f csv -c nsL4 | tr '\n' ' ')"
 client_at=$(api "$API/applications/$APP/status" | jq -r '.items[] | select(.module=="client-01") | .location')
 say "watching $mover at $own from the client on $client_at, and the service address, for $settle s"
 direct="$run/direct"; : > "$direct"
@@ -306,6 +378,12 @@ requests=$(( $(wc -w < "$watch") - $(wc -l < "$watch") )); failed=$({ grep -o FA
 { grep FAIL "$watch" || true; } | while read -r line; do say "a request failed at ${line%% *}"; done
 { echo "load balancer backend health during the window:"; cat "$run/lb-state"; } >> "$log"
 say "service during the evacuation and the restore: $requests requests, $failed failed"
+# What a person needs to tell a broken path from a stale address (issue #51): the replica's
+# addresses now, the backends, and its OVN port (addresses it may use, and where it is bound).
+uuid=$(incus_ config get "$mover" volatile.uuid --project apelora)
+say "after the window: $mover in Incus: $(incus_ list "^$mover\$" --project apelora -f csv -c nsL4 | tr '\n' ' ')· backends $(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -c '[.backends[] | {(.name): .target_address}] | add') · OVN port: $(printf '%s\n' "p=\$(ovn-nbctl --no-leader-only --bare --columns=name list logical_switch_port | grep -- '$uuid' | head -1); echo \$p; ovn-nbctl --no-leader-only --columns=dynamic_addresses,port_security list logical_switch_port \$p; echo chassis \$(ovn-sbctl --no-leader-only --bare --columns=chassis find port_binding logical_port=\$p)" | member apelora-incus | tr '\n' ' ')"
+count_log() { { grep -E "$1" "$run/worker.log" || true; } | wc -l | tr -d ' '; }
+say "checks before a replica joins its service address (worker log): $(count_log 'answers from other members') passed, $(count_log 'stays out of its service address') held, $(count_log 'joins its service address unchecked') unchecked, $(count_log 'anyway after the hold') joined after the hold"
 # Draining removes the ten seconds in which a moving replica still got requests (issue #50).
 # What is left on the lab is a rare single request lost while OVN applies a change: allow one
 # in a thousand, and fail on anything more (a replica unreachable after it moved back, issue #51).

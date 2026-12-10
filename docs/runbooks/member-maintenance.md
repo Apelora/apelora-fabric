@@ -69,10 +69,11 @@ You can move a single module before an evacuation, or instead of one.
 | The evacuation is refused, or the dry run says it is blocked | No other server is Online, or none has the instance's architecture | Bring another server online, then try again. |
 | The confirmation says the replicas were not taken out of their service addresses first | The wait ran out (see Details), or Apelora could not read the instances | Expect failed requests to those replicas for up to about ten seconds, until the load balancer's health check removes them. |
 | A moved replica is still stopped | Incus moved it but has not started it yet | Wait. If it is still stopped 60 seconds later, the replica supervisor starts it. |
+| The `network.sync` job says `waiting for <replica> on <member> to answer <instance> on <member> at port <port>` | The moved replica runs, but an instance on another server cannot reach it yet. It stays out of its service address, and the other replicas serve | Wait up to two minutes. If it keeps appearing, check the network path between the two servers named ([A network incident](network-incident.md)). |
 
 ## Details
 
-**Taking replicas out of service first.** Before Incus moves anything, Apelora removes this server's replicas from their service addresses, so that no request goes to a replica that is about to stop. A replica whose service has no other replica keeps serving until it stops. This takes a few seconds per application. Restoring does the same for the replicas that will move back. A moved replica rejoins its service address once it runs on its new server and has its address.
+**Taking replicas out of service first.** Before Incus moves anything, Apelora removes this server's replicas from their service addresses, so that no request goes to a replica that is about to stop. A replica whose service has no other replica keeps serving until it stops. This takes a few seconds per application. Restoring does the same for the replicas that will move back. A moved replica rejoins its service address once it runs on its new server, has its address, and answers an instance on another server that connects to it. It waits at most 120 s for that answer, then rejoins anyway (the member-failure page, Details, "Joining a service address", has how the check works).
 
 | Setting or timing | Default | What it does |
 |---|---|---|

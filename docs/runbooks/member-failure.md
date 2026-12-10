@@ -12,7 +12,7 @@ Use this page when a cluster member goes **Offline**. It says what Apelora does 
 
 1. **Incus marks the member Offline** after about 20 seconds without a heartbeat. Its instances stay listed, with status `Error` and an unknown configuration. Incus does not move them, because its own automatic healing (`cluster.healing_threshold`) stays off.
 2. **Some requests fail.** Service addresses keep sending a share of requests to the replicas on the dead member. The load balancer's health checks run on the member that hosts each replica, so they cannot notice that the member is gone.
-3. **Apelora starts a substitute for each stateless replica.** A stateless replica is one that keeps no data of its own. After 120 seconds (`APELORA_RECOVER_AFTER_SECS`), the replica supervisor (the part of the deployment worker that keeps replicas running) creates a substitute on another member, named `<replica>-s<n>`. The next network sync puts the substitute in the load balancer in place of the dead replica.
+3. **Apelora starts a substitute for each stateless replica.** A stateless replica is one that keeps no data of its own. After 120 seconds (`APELORA_RECOVER_AFTER_SECS`), the replica supervisor (the part of the deployment worker that keeps replicas running) creates a substitute on another member, named `<replica>-s<n>`. The next network sync puts the substitute in the load balancer in place of the dead replica. Before it does, an instance on another member must reach the substitute's port (see Details, "Joining a service address").
 4. **Traffic may stay stuck.** While a member is Offline, Incus refuses every load balancer change in the cluster (the error says `peer node … is down`). The substitute then runs but receives no traffic. Apelora shows **Traffic stuck: a server is unreachable**, naming the member (see Details for where). This lasts until the member returns or you remove it from the cluster (step 5 of [What to do](#what-to-do)).
 5. **Modules on shared storage restart elsewhere once the failed server is fenced.** This covers single-instance and stateful modules whose disks are all on the shared pool (volume class `data-replicated`). Fenced means Apelora has proof that the server has stopped writing to that storage. See [Modules on shared storage](#modules-on-shared-storage).
 6. **Everything else waits.** A module on a pool local to the member is not recovered automatically. It waits for its member, or you restore it elsewhere.
@@ -40,7 +40,7 @@ Use this page when a cluster member goes **Offline**. It says what Apelora does 
    ```
 
    You should see the member disappear from **Servers → Members**. Load balancer changes go through again, and the substitutes receive the traffic. Then follow [A member that will not return](#a-member-that-will-not-return).
-6. **When the member returns,** Incus starts its instances again. For a while, each replica slot then holds two instances. The supervisor keeps the one that spreads the replicas over different members and deletes the other. You should see `application.replica.retire` in the audit trail.
+6. **When the member returns,** Incus starts its instances again. For a while, each replica slot then holds two instances. The supervisor keeps the one that spreads the replicas over different members and deletes the other. You should see `application.replica.retire` in the audit trail. A replica that goes back into its service address is checked from another member first, as in step 3.
 7. **Check the load balancer's health checks.** If a backend still shows `unknown` in `GET /1.0/networks/<network>/load-balancers/<address>/state` on Incus, wait for the next network sync: it applies the health check again. A failed sync is retried after a minute.
 
 ## Modules on shared storage
@@ -141,6 +141,7 @@ Apelora does not remove an unreachable member. For a member that is evacuated an
 | **Traffic stuck: a server is unreachable** in the Studio's header, or "Incus refuses load balancer changes while … is unreachable" on the application's row | Incus refuses every load balancer change while any member is unreachable. The substitute runs but gets no traffic. | Bring the member back, or remove it (step 5 of [What to do](#what-to-do)). The notice clears after the first network sync that goes through. |
 | The alert **Jobs are failing** for `network.sync` | Same cause as above. | Same as above. |
 | A backend stays `unknown` in the load balancer's state | Its health check has not been applied again yet. | Wait for the next network sync. A failed sync is retried after a minute. |
+| The `network.sync` job says `waiting for <replica> on <member> to answer <instance> on <member> at port <port> …; it stays out of <module>'s service address until then, at most 120 s` | A replica that moved, a substitute or a returning replica does not answer from another member yet. Its own health check may still pass, because the load balancer checks it from its own member. The other replicas serve meanwhile. | Wait up to two minutes. If it keeps appearing, check the network path between the two members named (see [A network incident](network-incident.md)). After 120 s the replica joins anyway, and the worker logs `still does not answer from another member; it joins its service address anyway`. |
 | A server stays **Waiting for fencing** | See the reasons table under [Modules on shared storage](#modules-on-shared-storage). | As the table says. |
 | `the BMC offers neither cipher suite 17 nor 3` | The IPMI BMC offers only weaker encryption. | Use Redfish or MAAS for that server. |
 
@@ -208,6 +209,17 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
   cargo test -p apelora-deployment-worker --test real_ipmi -- --ignored --nocapture
 ```
 
+**Joining a service address.** A replica that is added to a service address that other replicas already serve must first answer from another member. This covers a substitute, a replica that moved back after a restore or an evacuation, and a new replica. The worker asks the instances that connect to the module, one on each other member, to open a connection to the replica's own address on their connection's port. Every one of them must get an answer. Until then the replica stays out, and the other replicas serve.
+
+| What | Value |
+|---|---|
+| Who checks | A running instance of each module connected to it over TCP, on each other Online member, as the readiness commands' user (`APELORA_PROBE_UID`) |
+| How | `bash`'s `/dev/tcp`, or `nc`, inside that instance, through Incus exec |
+| One check | 5 s at most |
+| Longest hold | 120 s. Then the replica joins anyway, with a warning in the worker's log |
+| Not checked | A service with no replica serving yet, a module with no TCP connection to it, no connected instance on another member, or an instance without `bash` or `nc` |
+| Metric | `apelora_supervisor_actions_total{action="rejoin_check"}`, outcome `passed`, `held`, `hold_ended` or `unchecked` |
+
 **Audit actions:**
 
 | Action | When |
@@ -227,9 +239,12 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
 - A virtual machine module has restarted on another server, as a cold start, on nested virtual machines, not on a physical server.
 - Fencing through a BMC has been tried with a lab stand-in for a BMC. The Redfish and IPMI providers have been checked against test servers only, not real BMCs.
 - Removing a member that will not return, including to unblock its service addresses, has not been tried on a cluster yet.
+- The check before a replica joins a service address has been tried on a test cluster. With the path to a returning replica broken on purpose, the replica stayed out and the service lost no request. It joined once the path worked again.
+- In one of four ordinary test runs, a returning replica passed the check, joined, and then failed every request the load balancer sent it for several minutes, while the load balancer still called it healthy. The cause is not known yet, and no remedy has been tried. If you see it, note which replica last moved and to which server, and report it.
 
 ## Further reading
 
 - [Moving modules and surviving failures](../design/mobility-and-ha.md), section 3b: the design for restarting on another server.
 - [ADR 0013](../adr/0013-fencing-before-restart.md): fencing before restart.
 - [ADR 0014](../adr/0014-bmc-power-off-fencing.md): switching a server off through its BMC.
+- [ADR 0021](../adr/0021-a-replica-joins-a-service-once-another-member-reaches-it.md): a replica joins a serving service address once another member reaches it.

@@ -9,6 +9,12 @@
 //! address, which arrives after IPv4: a set holding only IPv4 would deny the module's IPv6
 //! traffic. If IPv4 has been there for [`IPV6_WAIT`] and IPv6 never arrives (the image ignores
 //! router advertisements, or IPv6 is off inside it), the set keeps IPv4 and the sync succeeds.
+//!
+//! A replica joining a service address that other replicas already serve (one that moved back
+//! after a restore, a substitute, a new replica) goes in only once an instance on another member
+//! reaches its port (`rejoin_check`, ADR 0021): OVN's health check runs on the replica's own
+//! member and cannot see the path from the others (issue #51). It is held at most
+//! [`REJOIN_HOLD`], and the sync retries meanwhile.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -102,6 +108,52 @@ fn forget_ipv6_wait(key: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(key);
+}
+
+/// How long a replica joining a service address that already serves is kept out while another
+/// member cannot reach it (issue #51, ADR 0021). After that it joins anyway: the check runs from
+/// other instances, whose own trouble must not keep capacity out for good.
+const REJOIN_HOLD: Duration = Duration::from_secs(120);
+/// How long one reachability check may take inside the instance that runs it.
+const REJOIN_PROBE_SECS: u8 = 5;
+
+fn rejoin_held_since() -> &'static Mutex<BTreeMap<String, Instant>> {
+    static HELD: OnceLock<Mutex<BTreeMap<String, Instant>>> = OnceLock::new();
+    HELD.get_or_init(Default::default)
+}
+
+/// A hold is per instance and member: a replica that moves again is checked afresh.
+fn rejoin_key(project: &str, instance: &str, member: &str) -> String {
+    format!("{project}/{instance}@{member}")
+}
+
+/// Whether this hold has lasted [`REJOIN_HOLD`] (it starts now when it is new).
+fn rejoin_hold_over(key: &str) -> bool {
+    let mut map = rejoin_held_since()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(key.to_owned())
+        .or_insert_with(Instant::now)
+        .elapsed()
+        >= REJOIN_HOLD
+}
+
+fn forget_rejoin_hold(key: &str) {
+    rejoin_held_since()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(key);
+}
+
+/// Ends a hold as if [`REJOIN_HOLD`] had passed.
+#[cfg(test)]
+pub(crate) fn end_rejoin_hold(project: &str, instance: &str, member: &str) {
+    if let Some(past) = Instant::now().checked_sub(REJOIN_HOLD) {
+        rejoin_held_since()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(rejoin_key(project, instance, member), past);
+    }
 }
 
 fn skip_ipv6_wait(provider: &Provider, instance: &str) -> bool {
@@ -231,6 +283,13 @@ async fn services(
     let mut waiting = Vec::new();
     let mut kept: Vec<String> = Vec::new();
     let mut names: Vec<(String, String)> = Vec::new();
+    // Who serves each service address now: a replica joining one that already serves is first
+    // checked from another member (`rejoin_check`).
+    let serving = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        provider.load_balancers(p, &network).await?
+    };
     for a in &wanted {
         let Some(address) =
             apelora_persistence::service_address(pool, application_id, p, a, &candidates).await?
@@ -283,12 +342,15 @@ async fn services(
                         tracing::warn!(instance = %format!("{p}/{instance}"), "network: Incus reports no UUID for the instance; its service backend is described without one");
                         String::new()
                     });
-                into.push(Backend {
-                    // `r2`, or `r2-s1` for a substitute of replica 2.
-                    name: format!("r{replica}{}", instance.strip_prefix(&base).unwrap_or("")),
-                    address,
-                    description: format!("{instance} {uuid}").trim().to_owned(),
-                });
+                into.push((
+                    Backend {
+                        // `r2`, or `r2-s1` for a substitute of replica 2.
+                        name: format!("r{replica}{}", instance.strip_prefix(&base).unwrap_or("")),
+                        address,
+                        description: format!("{instance} {uuid}").trim().to_owned(),
+                    },
+                    instance,
+                ));
             }
         }
         if backends.is_empty() {
@@ -300,6 +362,33 @@ async fn services(
             waiting.push(format!("an address of a {a} replica for its service"));
             continue;
         }
+        // A replica joining a service address that others already serve (one that moved back
+        // after a restore, for instance) joins once an instance on another member reaches it.
+        // OVN's own health check runs on the replica's member and cannot see that path (#51).
+        let in_rotation = |b: &Backend| {
+            serving
+                .iter()
+                .filter(|lb| lb.listen_address.parse::<IpAddr>().ok() == Some(listen_address))
+                .flat_map(|lb| &lb.backends)
+                .any(|o| {
+                    o.name == b.name && o.target_address.parse::<IpAddr>().ok() == Some(b.address)
+                })
+        };
+        if backends.iter().any(|(b, _)| in_rotation(b)) {
+            let mut admitted = Vec::new();
+            for (b, instance) in backends {
+                if in_rotation(&b) {
+                    admitted.push((b, instance));
+                    continue;
+                }
+                match rejoin_check(provider, s, inv, a, &instance, b.address).await {
+                    Rejoin::Join => admitted.push((b, instance)),
+                    Rejoin::Hold(why) => waiting.push(why),
+                }
+            }
+            backends = admitted;
+        }
+        let backends: Vec<Backend> = backends.into_iter().map(|(b, _)| b).collect();
         let lb = LoadBalancer {
             listen_address,
             module: a.clone(),
@@ -525,6 +614,143 @@ fn backend_for_listen(listen: IpAddr, addresses: Vec<String>) -> Option<IpAddr> 
     })
 }
 
+/// Whether a replica joining a service address goes in now.
+enum Rejoin {
+    Join,
+    /// Kept out; the reason is what the sync waits for.
+    Hold(String),
+}
+
+/// What one check from another member found.
+enum Reach {
+    Answered,
+    NoAnswer(String),
+    /// The check could not be made there (no tool in the instance, Incus refused): it says
+    /// nothing about the path.
+    Unknown(String),
+}
+
+/// Opens a TCP connection to `$1` port `$2` from inside an instance, with the first tool it has
+/// (bash's `/dev/tcp`, then `nc`). Exit 0: it answered; 127: no tool, nothing was checked.
+const REACH_SCRIPT: &str = r#"t=""; command -v timeout >/dev/null 2>&1 && t="timeout 3"
+if command -v bash >/dev/null 2>&1; then exec $t bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$1" "$2"; fi
+if command -v nc >/dev/null 2>&1; then exec nc -z -w 3 "$1" "$2"; fi
+exit 127"#;
+
+fn reach_command(address: IpAddr, port: u16) -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        REACH_SCRIPT.into(),
+        "apelora-reach".into(),
+        address.to_string(),
+        port.to_string(),
+    ]
+}
+
+fn reach_of(run: Result<apelora_incus_adapter::ProbeRun, AdapterError>) -> Reach {
+    match run {
+        Err(e) => Reach::Unknown(e.to_string()),
+        Ok(r) => match (r.exit, r.timed_out, r.error) {
+            (Some(0), _, _) => Reach::Answered,
+            (Some(126 | 127), _, _) => {
+                Reach::Unknown("the instance has no tool to open a connection".into())
+            }
+            (Some(code), _, _) => Reach::NoAnswer(format!("the check ended with status {code}")),
+            (None, true, _) => Reach::NoAnswer(format!("no answer within {REJOIN_PROBE_SECS} s")),
+            (None, false, why) => {
+                Reach::Unknown(why.unwrap_or_else(|| "Incus could not run the check".into()))
+            }
+        },
+    }
+}
+
+/// The numeric user the check runs as inside the other instance: the readiness commands' user
+/// (`APELORA_PROBE_UID`, `nobody` by default). Opening a connection needs no privilege.
+fn probe_uid() -> u32 {
+    std::env::var("APELORA_PROBE_UID")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(crate::health::DEFAULT_PROBE_UID)
+}
+
+/// Checks that `instance` of `module`, at `address`, answers on a connected TCP port from an
+/// instance on every other member that runs one connected to it (one per member, side by side).
+/// Every check answered, or none could be made: it joins. One got no answer: it is held for at
+/// most [`REJOIN_HOLD`], then joins anyway with a warning.
+async fn rejoin_check(
+    provider: &Provider,
+    s: &NetworkSync,
+    inv: &Inventory,
+    module: &str,
+    instance: &str,
+    address: IpAddr,
+) -> Rejoin {
+    let p = s.project.as_str();
+    let Some(member) = inv.location(p, instance) else {
+        return Rejoin::Join;
+    };
+    let key = rejoin_key(p, instance, &member);
+    let probers = inv.probers(s, module, &member);
+    if probers.is_empty() {
+        tracing::info!(instance = %format!("{p}/{instance}"), %member, "network: no instance on another member connects to the replica; it joins its service address unchecked");
+        forget_rejoin_hold(&key);
+        crate::supervisor::count_action("rejoin_check", "unchecked");
+        return Rejoin::Join;
+    }
+    let uid = probe_uid();
+    let mut set = tokio::task::JoinSet::new();
+    for (prober, prober_member, port) in probers {
+        let (provider, project) = (provider.clone(), p.to_owned());
+        set.spawn(async move {
+            let run = provider
+                .run_probe(
+                    &project,
+                    &prober,
+                    &reach_command(address, port),
+                    uid,
+                    REJOIN_PROBE_SECS,
+                )
+                .await;
+            (prober, prober_member, port, reach_of(run))
+        });
+    }
+    let mut answered = 0;
+    let mut failed = Vec::new();
+    while let Some(done) = set.join_next().await {
+        let Ok((prober, prober_member, port, reach)) = done else {
+            continue;
+        };
+        match reach {
+            Reach::Answered => answered += 1,
+            Reach::NoAnswer(why) => failed.push((prober, prober_member, port, why)),
+            Reach::Unknown(why) => {
+                tracing::info!(instance = %format!("{p}/{instance}"), %prober, error = %why, "network: the reachability check could not be made from this instance");
+            }
+        }
+    }
+    failed.sort();
+    let Some((prober, prober_member, port, why)) = failed.first() else {
+        let outcome = if answered > 0 { "passed" } else { "unchecked" };
+        tracing::info!(instance = %format!("{p}/{instance}"), %member, answered, "network: the replica answers from other members; it joins its service address");
+        forget_rejoin_hold(&key);
+        crate::supervisor::count_action("rejoin_check", outcome);
+        return Rejoin::Join;
+    };
+    if rejoin_hold_over(&key) {
+        tracing::warn!(instance = %format!("{p}/{instance}"), %member, %prober, %prober_member, port, error = %why, hold_secs = REJOIN_HOLD.as_secs(), "network: the replica still does not answer from another member; it joins its service address anyway after the hold");
+        forget_rejoin_hold(&key);
+        crate::supervisor::count_action("rejoin_check", "hold_ended");
+        return Rejoin::Join;
+    }
+    tracing::warn!(instance = %format!("{p}/{instance}"), %member, %prober, %prober_member, port, error = %why, "network: the replica does not answer from another member; it stays out of its service address");
+    crate::supervisor::count_action("rejoin_check", "held");
+    Rejoin::Hold(format!(
+        "{instance} on {member} to answer {prober} on {prober_member} at port {port} ({why}); it stays out of {module}'s service address until then, at most {} s",
+        REJOIN_HOLD.as_secs()
+    ))
+}
+
 /// Deletes the application's ACLs and address sets for modules no longer in the design
 /// (ACLs first: they reference the sets), and its network once no module is left. Only
 /// objects labelled with this application are considered.
@@ -598,6 +824,55 @@ impl Inventory {
             })
     }
 
+    /// The member the instance runs on.
+    fn location(&self, project: &str, instance: &str) -> Option<String> {
+        self.observed
+            .iter()
+            .find(|i| i.project == project && i.name == instance)
+            .map(|i| i.location.clone())
+    }
+
+    /// Instances that can check `module` from another member than `member`: running instances
+    /// of the modules connected to it over TCP on a port (the network's rules let exactly those
+    /// through), on online members, one per member, with the port their connection uses.
+    fn probers(&self, s: &NetworkSync, module: &str, member: &str) -> Vec<(String, String, u16)> {
+        let mut connected: Vec<(&str, u16)> = s
+            .connections
+            .iter()
+            .filter(|c| c.to == module && c.transport == "tcp")
+            .filter_map(|c| c.port.map(|port| (c.from.as_str(), port)))
+            .collect();
+        connected.sort();
+        let mut candidates: Vec<&Instance> = self
+            .observed
+            .iter()
+            .filter(|i| {
+                i.project == s.project
+                    && i.managed
+                    && i.status == "Running"
+                    && !i.unreachable
+                    && i.location != member
+                    && !self.unavailable.contains(&i.location)
+            })
+            .collect();
+        candidates.sort_by(|x, y| x.name.cmp(&y.name));
+        let mut by_member: BTreeMap<String, (String, u16)> = BTreeMap::new();
+        for i in candidates {
+            let Some(owner) = i.owner.as_ref().filter(|o| o.application == s.application) else {
+                continue;
+            };
+            if let Some((_, port)) = connected.iter().find(|(from, _)| *from == owner.module) {
+                by_member
+                    .entry(i.location.clone())
+                    .or_insert((i.name.clone(), *port));
+            }
+        }
+        by_member
+            .into_iter()
+            .map(|(member, (name, port))| (name, member, port))
+            .collect()
+    }
+
     /// The instances filling replica `replica` of `module` (the replica and its
     /// substitutes), each with whether its member can be reached.
     fn slot(&self, s: &NetworkSync, module: &str, replica: u8) -> Vec<(String, bool)> {
@@ -630,6 +905,49 @@ mod wait_tests {
             "a zero wait expires on first sight"
         );
         forget_ipv6_wait(k);
+    }
+
+    #[test]
+    fn a_reachability_check_reads_answered_no_answer_and_unknown_apart() {
+        use apelora_incus_adapter::ProbeRun;
+        let run = |exit, timed_out, error: Option<&str>| {
+            reach_of(Ok(ProbeRun {
+                exit,
+                timed_out,
+                error: error.map(str::to_owned),
+            }))
+        };
+        assert!(matches!(run(Some(0), false, None), Reach::Answered));
+        for code in [1, 124] {
+            assert!(matches!(run(Some(code), false, None), Reach::NoAnswer(_)));
+        }
+        assert!(matches!(run(None, true, None), Reach::NoAnswer(_)));
+        // No tool, or Incus could not run it: nothing is known about the path.
+        assert!(matches!(run(Some(127), false, None), Reach::Unknown(_)));
+        assert!(matches!(run(Some(126), false, None), Reach::Unknown(_)));
+        assert!(matches!(run(None, false, Some("no sh")), Reach::Unknown(_)));
+        assert!(matches!(
+            reach_of(Err(AdapterError::NotFound("x".into()))),
+            Reach::Unknown(_)
+        ));
+        let c = reach_command("fd42::7".parse().expect("v6"), 8080);
+        assert_eq!(&c[..2], ["sh", "-c"]);
+        assert_eq!(&c[3..], ["apelora-reach", "fd42::7", "8080"]);
+    }
+
+    #[test]
+    fn rejoin_holds_are_per_member_and_end() {
+        let key = rejoin_key("p", "i", "m1");
+        forget_rejoin_hold(&key);
+        assert!(!rejoin_hold_over(&key), "a new hold has just started");
+        assert!(
+            !rejoin_hold_over(&rejoin_key("p", "i", "m2")),
+            "a move starts another"
+        );
+        end_rejoin_hold("p", "i", "m1");
+        assert!(rejoin_hold_over(&key));
+        forget_rejoin_hold(&key);
+        forget_rejoin_hold(&rejoin_key("p", "i", "m2"));
     }
 
     #[test]

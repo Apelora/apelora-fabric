@@ -1995,6 +1995,160 @@ mod tests {
         assert_eq!(backends().await, ["r1", "r2"]);
     }
 
+    /// Issue #51: a replica that moved back to a restored member answered OVN's health check
+    /// (which runs on its own member) while other members could not reach it.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_returning_replica_rejoins_its_service_address_only_once_another_member_reaches_it(
+        pool: Pool,
+    ) {
+        use apelora_domain::network::{Connection, SyncRequest, network_name};
+        use apelora_incus_adapter::ProbeBehaviour;
+        use apelora_persistence::Outcome;
+        use apelora_persistence::drains::{Drain, drain};
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let (r1, r2, db) = ("shop-web-01", "shop-web-01-r2", "shop-db-01");
+        let place = |name: &str, member: &str| {
+            let mut instances = mock.instances.lock().expect("lock");
+            let i = instances
+                .iter_mut()
+                .find(|i| i.instance.name == name)
+                .expect("instance");
+            i.instance.location = member.into();
+        };
+        place(r1, "mock-member-01");
+        place(r2, "mock-member-02");
+        place(db, "mock-member-03");
+        let s = SyncRequest {
+            project: PROJECT.into(),
+            application: "shop".into(),
+            uplink: "incusbr0".into(),
+            modules: vec!["web-01".into(), "db-01".into()],
+            connections: vec![Connection {
+                from: "db-01".into(),
+                to: "web-01".into(),
+                transport: "tcp".into(),
+                port: Some(80),
+            }],
+            replicas: [("web-01".to_owned(), 2)].into(),
+            stateless: vec!["web-01".into()],
+            service_range: Some("198.18.100.0/28".into()),
+            published: Vec::new(),
+            internet: Default::default(),
+            resolvers: Vec::new(),
+        };
+        let backends = || async {
+            let lbs = provider
+                .load_balancers(PROJECT, &network_name("shop"))
+                .await
+                .expect("lbs");
+            let mut names: Vec<String> = lbs[0].backends.iter().map(|b| b.name.clone()).collect();
+            names.sort();
+            names
+        };
+        let probes = || mock.probes_run.lock().expect("lock").clone();
+        let sync = || crate::network::sync(&pool, &provider, &s);
+        // A new service: nothing serves yet, so nothing is held back and nothing is probed.
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+        assert!(probes().is_empty(), "{:?}", probes());
+        let address = provider
+            .instance_addresses(PROJECT, r1)
+            .await
+            .expect("addresses")[0]
+            .trim_end_matches("/32")
+            .to_owned();
+        // r1 is drained from the member it is leaving, then runs on another one.
+        let pool_ref = &pool;
+        let leave = |from: &'static str| async move {
+            drain(
+                pool_ref,
+                &[Drain {
+                    project: PROJECT.into(),
+                    instance: r1.into(),
+                    from_member: from.into(),
+                }],
+                "test",
+            )
+            .await
+            .expect("drain");
+        };
+        leave("mock-member-01").await;
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r2"], "drained before the move");
+        place(r1, "mock-member-04");
+        // From the database on another member, the returning replica does not answer.
+        mock.probe_results
+            .lock()
+            .expect("lock")
+            .insert(db.into(), ProbeBehaviour::TimesOut);
+        match sync().await {
+            Outcome::Failed(m) => {
+                assert!(m.contains(r1) && m.contains(db), "{m}");
+                assert!(m.contains("mock-member-03"), "names the member: {m}");
+            }
+            other => panic!("held back, and the sync retried: {other:?}"),
+        }
+        assert_eq!(backends().await, ["r2"], "held out of rotation");
+        let ran = probes();
+        let (prober, command) = ran.last().expect("a probe ran");
+        assert_eq!(prober, db, "probed from the instance that connects to it");
+        assert!(
+            command.iter().any(|a| a == &address) && command.iter().any(|a| a == "80"),
+            "{command:?}"
+        );
+        // The path works: it rejoins.
+        mock.probe_results
+            .lock()
+            .expect("lock")
+            .insert(db.into(), ProbeBehaviour::Exit(0));
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+        // Already serving: not probed again.
+        let before = probes().len();
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(probes().len(), before);
+
+        // A path that stays broken holds it only for a bounded time.
+        leave("mock-member-04").await;
+        assert_eq!(sync().await, Outcome::Succeeded);
+        place(r1, "mock-member-01");
+        mock.probe_results
+            .lock()
+            .expect("lock")
+            .insert(db.into(), ProbeBehaviour::Exit(1));
+        assert!(matches!(sync().await, Outcome::Failed(_)));
+        assert_eq!(backends().await, ["r2"]);
+        crate::network::end_rejoin_hold(PROJECT, r1, "mock-member-01");
+        assert_eq!(sync().await, Outcome::Succeeded, "joins after the hold");
+        assert_eq!(backends().await, ["r1", "r2"]);
+
+        // A prober that cannot run the check (no shell tool) says nothing: it joins.
+        leave("mock-member-01").await;
+        assert_eq!(sync().await, Outcome::Succeeded);
+        place(r1, "mock-member-04");
+        mock.probe_results
+            .lock()
+            .expect("lock")
+            .insert(db.into(), ProbeBehaviour::Exit(127));
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+
+        // Nothing on another member connects to it: it joins without the check.
+        leave("mock-member-04").await;
+        assert_eq!(sync().await, Outcome::Succeeded);
+        place(r1, "mock-member-03");
+        mock.probe_results
+            .lock()
+            .expect("lock")
+            .insert(db.into(), ProbeBehaviour::TimesOut);
+        let before = probes().len();
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+        assert_eq!(probes().len(), before, "no prober on another member");
+    }
+
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn a_running_replica_without_its_address_yet_is_waited_for_not_left_out(pool: Pool) {
         use apelora_domain::network::{Connection, SyncRequest, network_name};
