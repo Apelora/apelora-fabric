@@ -33,7 +33,10 @@ fi
 umask 077
 tmp="$dir/.$name.partial.$$"
 rm -f "$tmp"
+# A copy that fails (a full disk) leaves no partial file behind; PostgreSQL retries the segment.
+trap 'rm -f "$tmp"' EXIT
 cp -- "$src" "$tmp"
 sync -- "$tmp"
 mv -- "$tmp" "$dest"
+trap - EXIT
 sync -- "$dir"

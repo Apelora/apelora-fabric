@@ -92,15 +92,43 @@ need_bundle() {
   [[ -n $version ]] || die "BUILD-INFO has no version line"
 }
 
+# Copies bin/ and web/ into a temporary directory next to the target, then renames them into
+# place, so a copy that fails half way (a full disk) never leaves the target half empty: it keeps
+# the old files, and the temporary directory is removed.
+staging="" staging_to=""
 copy_tree() {
-  local from=$1 to=$2
+  local from=$1 to=$2 d
   mkdir -p "$to"
-  rm -rf "${to:?}/bin" "${to:?}/web"
-  mkdir -p "$to/bin" "$to/web"
-  cp -p "$from/bin/apelora-control-plane" "$from/bin/apelora-deployment-worker" "$to/bin/"
+  staging_to=$to
+  staging=$(mktemp -d "$to/.upgrade-staging.XXXXXX")
+  mkdir -p "$staging/bin" "$staging/web"
+  cp -p "$from/bin/apelora-control-plane" "$from/bin/apelora-deployment-worker" "$staging/bin/"
   # The name resolver the worker copies into applications; bundles before it was added lack it.
-  if [[ -f $from/bin/apelora-dns ]]; then cp -p "$from/bin/apelora-dns" "$to/bin/"; fi
-  cp -R "$from/web/studio" "$from/web/console" "$to/web/"
+  if [[ -f $from/bin/apelora-dns ]]; then cp -p "$from/bin/apelora-dns" "$staging/bin/"; fi
+  cp -R "$from/web/studio" "$from/web/console" "$staging/web/"
+  for d in bin web; do
+    if [[ -e $to/$d ]]; then mv "$to/$d" "$staging/old-$d"; fi
+    mv "$staging/$d" "$to/$d"
+  done
+  rm -rf "$staging"
+  staging=""
+}
+
+# On any failure while copying: remove the half-made copy and say how to put the previous
+# files back.
+on_error() {
+  local line=$1 d
+  if [[ -n $staging ]]; then
+    # A tree already moved aside goes back if its new copy did not take its place.
+    for d in bin web; do
+      if [[ ! -e $staging_to/$d && -e $staging/old-$d ]]; then mv "$staging/old-$d" "$staging_to/$d"; fi
+    done
+    rm -rf "$staging"
+  fi
+  echo "upgrade: failed at line $line. bin/ and web/ under $PREFIX are whole: the old copies or the new ones, never a mix." >&2
+  if [[ -f $PREFIX/previous/bin/apelora-control-plane ]]; then
+    echo "upgrade: to put the previous copies back: APPLY=1 ROLLBACK=1 PREFIX=$PREFIX $0" >&2
+  fi
 }
 
 plan() {
@@ -133,6 +161,8 @@ if [[ $ROLLBACK == 1 ]]; then
   case $PREFIX/ in "$ROOT"/*) die "PREFIX is inside the repository" ;; esac
   [[ -f $PREFIX/previous/bin/apelora-control-plane && -f $PREFIX/previous/bin/apelora-deployment-worker ]] ||
     die "PREFIX/previous has no binaries to put back"
+  set -E
+  trap 'on_error $LINENO' ERR
   copy_tree "$PREFIX/previous" "$PREFIX"
   printf '%s\n' "rolled-back: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$PREFIX/upgrade-record"
   echo "upgrade: restored bin/ and web/ from $PREFIX/previous"
@@ -175,6 +205,8 @@ else
   "${verify[@]}" "$BUNDLE" "$APELORA_SIGNERS" || die "the bundle was not verified; nothing was copied"
 fi
 
+set -E
+trap 'on_error $LINENO' ERR
 if [[ -f $PREFIX/bin/apelora-control-plane ]]; then
   copy_tree "$PREFIX" "$PREFIX/previous"
 fi
