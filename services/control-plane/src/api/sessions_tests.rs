@@ -264,8 +264,12 @@ async fn read_until(ws: &mut Client, needle: &str) -> String {
     }
 }
 
-/// Everything until the socket ends; returns the reason the server gave.
-async fn closed_reason(ws: &mut Client) -> String {
+/// Everything until the socket ends; returns the reason the server gave. Takes the whole client
+/// or its receiving half (`split`), for a test that keeps writing while it waits.
+async fn closed_reason<S>(ws: &mut S) -> String
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
     loop {
         let m = tokio::time::timeout(Duration::from_secs(8), ws.next())
             .await
@@ -884,19 +888,35 @@ async fn sessions_end_when_idle_when_too_long_when_terminated_and_when_access_is
         .unwrap();
     assert_eq!(closed_reason(&mut ws).await, "idle");
 
-    // Typing keeps it alive past the idle limit, the absolute limit does not.
-    let addr = serve(r.l.state.clone().with_console(tuned(500, 1_200))).await;
+    // Typing keeps it alive past the idle limit, the absolute limit does not. A keystroke every
+    // 100 ms (ten times inside the 1 s idle limit) goes on until the server ends the session, so
+    // no write races the 2.5 s limit; a write the closed socket refuses ends the typing, and the
+    // reason the server gives is what the test checks.
+    let addr = serve(r.l.state.clone().with_console(tuned(1_000, 2_500))).await;
     let mut ws = connect_ws(addr, &protocols(&r.ticket(WEB).await), None)
         .await
         .unwrap();
     read_until(&mut ws, "$ ").await;
-    for _ in 0..4 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        ws.send(Message::Binary(b"x".to_vec().into()))
-            .await
-            .unwrap();
-    }
-    assert_eq!(closed_reason(&mut ws).await, "max-duration");
+    let typed_from = std::time::Instant::now();
+    let (mut tx, mut rx) = ws.split();
+    let typing = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if tx
+                .send(Message::Binary(b"x".to_vec().into()))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    assert_eq!(closed_reason(&mut rx).await, "max-duration");
+    typing.abort();
+    assert!(
+        typed_from.elapsed() > Duration::from_millis(1_000),
+        "the session outlived its idle limit"
+    );
 
     // Terminated: by the person, or by whoever may operate the application; nobody else sees it.
     let addr = serve(r.l.state.clone().with_console(tuned(20_000, 20_000))).await;
