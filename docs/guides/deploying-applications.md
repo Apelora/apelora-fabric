@@ -110,6 +110,8 @@ If the request is sent twice, the changes are not queued twice.
 
 The **Monitoring** tab lists every instance with its status, location, health and recent events.
 
+The recent events are what happened to the application: creation, saves, versions, deployments and operations. With permission to read the audit trail (`audit.read`) for the application, they are its audit rows in full, refusals, sessions and details included. Without it, only its own actions that were carried out or failed are listed, without their details.
+
 <p align="center">
   <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have green dots; the gateway, the load balancer, the database and the dashboard module, which are design only, have grey dots." width="720">
 </p>

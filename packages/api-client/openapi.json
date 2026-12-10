@@ -2335,7 +2335,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "What happened to the application: creation, saves, versions, deployments, operations,\nrefusals. Needs `application.view`.",
+        "summary": "What happened to the application, newest first. Needs `application.view`. A caller who also\nholds `audit.read` on the application gets its audit rows as the audit log holds them:\ncreation, saves, versions, deployments, operations, sessions and refusals, with their\n`detail`. Anyone else gets only its lifecycle actions (`application.*`) that were carried out\nor failed, with an empty `detail`: no refusals, no other actions and nothing of what was sent.",
         "operationId": "application_events",
         "parameters": [
           {

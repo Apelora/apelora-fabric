@@ -1773,3 +1773,105 @@ async fn a_stateful_module_whose_settings_changed_is_rebuilt_only_once_the_disru
     assert_eq!(st, StatusCode::ACCEPTED, "{d}");
     assert!(d["operation"].is_null(), "{d}");
 }
+
+/// The events list is the application's own slice of the audit log. Without `audit.read` on the
+/// application a person sees what happened to it (its lifecycle actions that were carried out or
+/// failed) but not refusals, other actions such as sessions, or any detail; with it, every row as
+/// the audit log holds it (security review, LOW).
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn the_events_list_shows_whole_audit_rows_only_to_those_who_may_read_the_audit(pool: Pool) {
+    let (l, _) = mock_lab(pool);
+    let s = shop(&l).await;
+    let ctx = apelora_persistence::identity::application_context(&l.pool, "shop")
+        .await
+        .expect("db")
+        .expect("app");
+    let scope = json!({ "organization": s.w.acme, "project": s.w.acme_prod, "application": ctx.application_id });
+    for (action, outcome) in [
+        ("application.stop.requested", "denied"),
+        ("instance.session.open", "success"),
+        ("application.start.requested", "failed"),
+    ] {
+        sqlx::query(
+            "INSERT INTO audit_events (actor, actor_type, actor_name, action, target, outcome, scope, detail)
+             VALUES ('user:00000000-0000-0000-0000-000000000009', 'user', 'mallory', $1, 'shop', $2, $3, $4)",
+        )
+        .bind(action)
+        .bind(outcome)
+        .bind(&scope)
+        .bind(json!({ "source": "203.0.113.9", "reason": "the detail an auditor reads" }))
+        .execute(&l.pool)
+        .await
+        .expect("insert");
+    }
+    let view = l.user("sub-view", "view").await;
+    l.grant(
+        &s.w.admin,
+        view,
+        "viewer",
+        json!({ "type": "project", "id": s.w.acme_prod }),
+    )
+    .await;
+    let seen = |ev: &Value| -> Vec<(String, String)> {
+        ev["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|e| {
+                (
+                    e["action"].as_str().unwrap_or("").to_owned(),
+                    e["outcome"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+            .collect()
+    };
+    let (st, ev) = l
+        .req(
+            "GET",
+            "/api/v1/applications/shop/events",
+            &l.token("sub-view", "view"),
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{ev}");
+    let rows = seen(&ev);
+    for kept in [
+        ("application.create", "success"),
+        ("application.start.requested", "failed"),
+    ] {
+        assert!(
+            rows.contains(&(kept.0.to_owned(), kept.1.to_owned())),
+            "{rows:?}"
+        );
+    }
+    assert!(
+        !rows
+            .iter()
+            .any(|(a, o)| o == "denied" || !a.starts_with("application.")),
+        "no refusals or other actions: {rows:?}"
+    );
+    assert!(
+        ev["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|e| e["detail"] == json!({})),
+        "no detail: {ev}"
+    );
+    // Someone who may read the audit sees every row with its detail.
+    let (st, ev) = l
+        .req("GET", "/api/v1/applications/shop/events", &s.w.admin, None)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{ev}");
+    let rows = seen(&ev);
+    for kept in [
+        ("application.stop.requested", "denied"),
+        ("instance.session.open", "success"),
+    ] {
+        assert!(
+            rows.contains(&(kept.0.to_owned(), kept.1.to_owned())),
+            "{rows:?}"
+        );
+    }
+    assert!(ev.to_string().contains("203.0.113.9"), "{ev}");
+}

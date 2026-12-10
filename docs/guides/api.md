@@ -484,6 +484,7 @@ Expected: one line per event, newest first, until no `next` is left.
 - Filters: `actor`, `target`, `action`, `outcome` (`success`, `denied`, `failed`), `from` and `to` (RFC 3339 times).
 - `action` is a prefix, such as `application.` or `role.`.
 - Reading the audit log needs permission to read the audit trail (`audit.read`), for example the *Auditor* role.
+- An application's events (`GET /api/v1/applications/{name}/events`) need only `application.view`. Without `audit.read` on the application they hold only its own actions (`application.*`) that were carried out or failed, with an empty `detail`.
 
 ### Export yesterday's audit events every day
 

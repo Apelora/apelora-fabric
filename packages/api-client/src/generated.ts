@@ -5171,7 +5171,7 @@ export type Responses = {
   application_draft: DraftDto;
   /** Saves the draft as the next version. Refused with 409 `draft_conflict` (and the current version) when someone saved since `baseVersion`; nothing is overwritten. Needs `application.design`. */
   save_application_draft: DraftDto;
-  /** What happened to the application: creation, saves, versions, deployments, operations, refusals. Needs `application.view`. */
+  /** What happened to the application, newest first. Needs `application.view`. A caller who also holds `audit.read` on the application gets its audit rows as the audit log holds them: creation, saves, versions, deployments, operations, sessions and refusals, with their `detail`. Anyone else gets only its lifecycle actions (`application.*`) that were carried out or failed, with an empty `detail`: no refusals, no other actions and nothing of what was sent. */
   application_events: AuditList;
   /** Opens a session: checks the caller, the instance and the approval rule, and answers with a single-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell) or `instance.desktop` (RDP) on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. */
   open_remote_session: SessionTicket;

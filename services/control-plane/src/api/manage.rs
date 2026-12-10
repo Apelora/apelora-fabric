@@ -2044,8 +2044,11 @@ pub(super) async fn operation(
     Ok(Json(operation_dto(op)))
 }
 
-/// What happened to the application: creation, saves, versions, deployments, operations,
-/// refusals. Needs `application.view`.
+/// What happened to the application, newest first. Needs `application.view`. A caller who also
+/// holds `audit.read` on the application gets its audit rows as the audit log holds them:
+/// creation, saves, versions, deployments, operations, sessions and refusals, with their
+/// `detail`. Anyone else gets only its lifecycle actions (`application.*`) that were carried out
+/// or failed, with an empty `detail`: no refusals, no other actions and nothing of what was sent.
 #[utoipa::path(get, path = "/api/v1/applications/{name}/events", tag = "applications", operation_id = "application_events",
     params(("name" = String, Path, description = "Application name")),
     responses((status = 200, body = AuditList), (status = 404, body = ErrorBody)))]
@@ -2054,10 +2057,21 @@ pub(super) async fn events(
     Extension(p): Extension<Principal>,
     Path(name): Path<String>,
 ) -> Res<Json<AuditList>> {
-    let (row, _) = load(&state, &p, &name).await?;
+    let (row, res) = load(&state, &p, &name).await?;
     let rows = db::application_events(store(&state)?, row.id, 100).await?;
-    Ok(Json(AuditList {
-        items: rows.into_iter().map(AuditItem::from_row).collect(),
-        next: None,
-    }))
+    let whole = allow(&p, "audit.read", &res).is_ok();
+    let items = rows
+        .into_iter()
+        .map(AuditItem::from_row)
+        .filter_map(|mut e| {
+            if whole {
+                return Some(e);
+            }
+            (e.action.starts_with("application.") && e.outcome != "denied").then(|| {
+                e.detail = json!({});
+                e
+            })
+        })
+        .collect();
+    Ok(Json(AuditList { items, next: None }))
 }
