@@ -42,7 +42,7 @@ Steps:
 4. **Watch the queued jobs finish.** In the Fabric Console, open **Operations**. Queued instance and network jobs should finish by themselves within seconds.
 5. **If a job ran out of attempts while OVN was down,** deploy the application again with the same design. The plan creates only what is missing.
 
-To prevent this in production, run the OVN central database as a cluster on three members, with TLS. See the OVN networking section of [Install Incus](../guides/install-incus.md).
+To prevent this in production, run the OVN central database as a cluster on three members, with TLS. See [OVN networking](../guides/ovn-networking.md).
 
 ## One member's OVN controller or tunnel is down
 
@@ -77,5 +77,5 @@ Restore the uplink network. Apelora needs no action.
 
 ## Further reading
 
-- [Install Incus](../guides/install-incus.md): setting up OVN with a clustered central database and TLS.
+- [OVN networking](../guides/ovn-networking.md): setting up OVN with a clustered central database and TLS.
 - [Service discovery](../adr/0004-service-discovery.md)

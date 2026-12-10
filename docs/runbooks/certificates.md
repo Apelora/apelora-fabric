@@ -20,7 +20,7 @@ Apelora uses two client certificates, called identities:
 
 1. **Open the certificates list.** In the Fabric Console, open **Servers → Certificates**. Each certificate shows the days left and the date it expires. A certificate within 30 days of expiry shows "rotate it soon". An expired one shows "Expired … rotate it".
 
-Certificates made as the [Incus install guide](../guides/install-incus.md) shows last 90 days. Rotate them well before then.
+Certificates made as [the project and identities page](../guides/apelora-project.md#3-make-the-two-client-certificates) shows last 90 days. Rotate them well before then.
 
 ## Rotate one certificate
 

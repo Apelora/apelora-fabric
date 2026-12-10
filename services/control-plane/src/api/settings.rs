@@ -1431,7 +1431,7 @@ pub fn markdown() -> String {
          - Every setting is an environment variable.\n\
          - Each service reads its environment once, at start. After a change, restart the service.\n\
          - The example systemd units give both services the same file, `/etc/apelora/apelora.env` \
-         ([installing Apelora](../guides/installing-apelora.md#3-configure)). A setting both services read must have the same value for both.\n\
+         ([installing Apelora](../guides/installing-apelora.md#5-configure)). A setting both services read must have the same value for both.\n\
          - A setting that is not set takes its default.\n\
          - Most wrong values stop the service at start, with a message that names the setting. \
          The *If it is wrong* column says when a service carries on instead.\n\

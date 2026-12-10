@@ -1,0 +1,422 @@
+# Application networks with OVN
+
+Step 4 of 5. Apelora gives every application its own private network and turns the connections you draw in the Studio into access rules on it. Incus builds those networks with **OVN** (Open Virtual Network), which spans all cluster members. This page installs OVN, puts its databases on three servers with TLS, connects Incus to them, and creates the **uplink**: the network that each application network's router attaches to, and through which applications reach the outside.
+
+Without OVN, Apelora still deploys, but it cannot enforce the connections you draw, and the deploy dialog says so. You can skip this page to try deployment first, and come back before you rely on the connections.
+
+## How the parts fit
+
+| Part | Package | Runs on | What it does |
+|---|---|---|---|
+| Northbound and southbound databases, `northd` | `ovn-central` | three servers (`DB1`–`DB3`), clustered | Hold the virtual networks Incus describes, and translate them into flows. |
+| OVN controller and Open vSwitch | `ovn-host` | every member | Program each server's switch, and carry traffic between servers in Geneve tunnels (UDP 6081). |
+| Incus | | every member | Writes networks, routers, access rules and load balancers into the northbound database, as a client with its own certificate. |
+
+Ports: 6641 (northbound) and 6642 (southbound) for clients, 6643 and 6644 for the databases' own cluster traffic, all over TLS; 6081 UDP for tunnels, which are **not encrypted**: keep them on a private network.
+
+Set the values once on each server ([values used on these pages](install-incus.md#values-used-on-these-pages)):
+
+```sh
+SERVER_IP=10.0.10.11                  # this server
+DB1=10.0.10.11 DB2=10.0.10.12 DB3=10.0.10.13
+OVN_NB=ssl:$DB1:6641,ssl:$DB2:6641,ssl:$DB3:6641
+OVN_SB=ssl:$DB1:6642,ssl:$DB2:6642,ssl:$DB3:6642
+```
+
+## 1. Install the packages
+
+On the three database servers:
+
+```sh
+apt-get install -y ovn-central ovn-host
+```
+
+On every other member:
+
+```sh
+apt-get install -y ovn-host
+```
+
+These are Debian's own packages (on the lab, OVN 25.03 and Open vSwitch 3.5). Installing `ovn-central` starts an empty database on its own; the next steps turn the three into one cluster.
+
+## 2. Make the certificates
+
+OVN's components authenticate each other with certificates from a certificate authority (CA) of your own. Each server gets **one** certificate and key, used for every OVN role it has (northbound and southbound database, `northd`, and the controller), valid as both server and client. Incus gets a client certificate of its own.
+
+Make them on your workstation, in a directory only you can read. The CA key never leaves it.
+
+```sh
+PKI=$HOME/apelora-ovn-pki
+install -d -m 0700 "$PKI" && cd "$PKI"
+
+# The CA (ECDSA P-384, 90 days, as on the lab)
+openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out ca.key
+openssl req -new -x509 -key ca.key -subj "/CN=Apelora OVN CA" -days 90 -out ca.crt \
+  -config <(printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n')
+
+# issue <file name> <common name> <subject alternative names>
+issue() {
+  openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$1.key"
+  openssl req -new -key "$1.key" -subj "/CN=$2" -out "$1.csr"
+  openssl x509 -req -sha256 -in "$1.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 90 -out "$1.crt" \
+    -extfile <(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=%s\n' "$3")
+  rm -f "$1.csr"
+}
+issue srv1 srv1 IP:10.0.10.11,DNS:srv1
+issue srv2 srv2 IP:10.0.10.12,DNS:srv2
+issue srv3 srv3 IP:10.0.10.13,DNS:srv3
+issue srv4 srv4 IP:10.0.10.14,DNS:srv4      # one line per member, database server or not
+issue incus incus-ovn DNS:incus              # Incus's client certificate
+ls
+```
+
+Good: `ca.crt`, `ca.key`, and a `.crt` and `.key` per server and for `incus`. Keep `-sha256`: some `openssl` builds (macOS's) sign with SHA-1 otherwise, and Debian's OpenSSL refuses such a certificate, so OVN never starts TLS. Check with `openssl x509 -in srv1.crt -noout -text | grep 'Signature Algorithm'`, which should say `ecdsa-with-SHA256`.
+
+These certificates expire after 90 days, the same as the lab's. Choose a longer life if you prefer, and plan to replace them before they expire. *Replacing OVN certificates on a running cluster has not been tried.*
+
+Copy each server's files to it, then install them on the server:
+
+```sh
+scp ca.crt srv1.crt srv1.key root@10.0.10.11:/root/       # from the workstation; same for each server
+```
+
+```sh
+# on that server (srv1 here)
+install -d -m 0755 /etc/ovn/apelora
+install -m 0644 /root/ca.crt  /etc/ovn/apelora/ca.crt
+install -m 0644 /root/srv1.crt /etc/ovn/apelora/cert.crt
+install -m 0600 /root/srv1.key /etc/ovn/apelora/key.key
+rm -f /root/ca.crt /root/srv1.crt /root/srv1.key
+ls -l /etc/ovn/apelora
+```
+
+Good: three files, the key readable by root only.
+
+## 3. Configure the OVN controller on every member
+
+On **every** member, tell the controller's start script which certificate to use:
+
+```sh
+cat >/etc/default/ovn-host <<'EOF'
+OVN_CTL_OPTS=" \
+     --ovn-controller-ssl-key=/etc/ovn/apelora/key.key \
+     --ovn-controller-ssl-cert=/etc/ovn/apelora/cert.crt \
+     --ovn-controller-ssl-ca-cert=/etc/ovn/apelora/ca.crt"
+EOF
+```
+
+## 4. Configure the three databases
+
+Each database server gets `/etc/default/ovn-central`. The first one starts the cluster; the second and third join it.
+
+**On `DB1`** (the first):
+
+```sh
+LOCAL=$DB1
+cat >/etc/default/ovn-central <<EOF
+OVN_CTL_OPTS=" \\
+     --db-nb-addr=$LOCAL \\
+     --db-nb-create-insecure-remote=no \\
+     --db-sb-addr=$LOCAL \\
+     --db-sb-create-insecure-remote=no \\
+     --db-nb-cluster-local-addr=$LOCAL \\
+     --db-sb-cluster-local-addr=$LOCAL \\
+     --db-nb-cluster-local-proto=ssl --db-sb-cluster-local-proto=ssl \\
+     --ovn-northd-nb-db=$OVN_NB \\
+     --ovn-northd-sb-db=$OVN_SB \\
+     --ovn-nb-db-ssl-key=/etc/ovn/apelora/key.key \\
+     --ovn-nb-db-ssl-cert=/etc/ovn/apelora/cert.crt \\
+     --ovn-nb-db-ssl-ca-cert=/etc/ovn/apelora/ca.crt \\
+     --ovn-sb-db-ssl-key=/etc/ovn/apelora/key.key \\
+     --ovn-sb-db-ssl-cert=/etc/ovn/apelora/cert.crt \\
+     --ovn-sb-db-ssl-ca-cert=/etc/ovn/apelora/ca.crt \\
+     --ovn-northd-ssl-key=/etc/ovn/apelora/key.key \\
+     --ovn-northd-ssl-cert=/etc/ovn/apelora/cert.crt \\
+     --ovn-northd-ssl-ca-cert=/etc/ovn/apelora/ca.crt"
+EOF
+```
+
+**On `DB2` and `DB3`**, the same file with their own address in `LOCAL` and two more lines that name the first server to join:
+
+```sh
+LOCAL=$DB2        # on DB3: LOCAL=$DB3
+cat >/etc/default/ovn-central <<EOF
+OVN_CTL_OPTS=" \\
+     --db-nb-addr=$LOCAL \\
+     --db-nb-create-insecure-remote=no \\
+     --db-sb-addr=$LOCAL \\
+     --db-sb-create-insecure-remote=no \\
+     --db-nb-cluster-local-addr=$LOCAL \\
+     --db-sb-cluster-local-addr=$LOCAL \\
+     --db-nb-cluster-local-proto=ssl --db-sb-cluster-local-proto=ssl \\
+     --db-nb-cluster-remote-addr=$DB1 --db-nb-cluster-remote-proto=ssl \\
+     --db-sb-cluster-remote-addr=$DB1 --db-sb-cluster-remote-proto=ssl \\
+     --ovn-northd-nb-db=$OVN_NB \\
+     --ovn-northd-sb-db=$OVN_SB \\
+     --ovn-nb-db-ssl-key=/etc/ovn/apelora/key.key \\
+     --ovn-nb-db-ssl-cert=/etc/ovn/apelora/cert.crt \\
+     --ovn-nb-db-ssl-ca-cert=/etc/ovn/apelora/ca.crt \\
+     --ovn-sb-db-ssl-key=/etc/ovn/apelora/key.key \\
+     --ovn-sb-db-ssl-cert=/etc/ovn/apelora/cert.crt \\
+     --ovn-sb-db-ssl-ca-cert=/etc/ovn/apelora/ca.crt \\
+     --ovn-northd-ssl-key=/etc/ovn/apelora/key.key \\
+     --ovn-northd-ssl-cert=/etc/ovn/apelora/cert.crt \\
+     --ovn-northd-ssl-ca-cert=/etc/ovn/apelora/ca.crt"
+EOF
+```
+
+`cat /etc/default/ovn-central` should show the addresses filled in, with no `$` left.
+
+## 5. Start the databases as a cluster
+
+**On Debian, `ovn-central.service` does nothing by itself** (it runs `/bin/true`). The databases are `ovn-ovsdb-server-nb` and `ovn-ovsdb-server-sb`, and the translator is `ovn-northd`: stop and start those.
+
+1. **On `DB1`**, restart them with the new options:
+
+   ```sh
+   systemctl stop ovn-northd ovn-ovsdb-server-nb ovn-ovsdb-server-sb
+   systemctl start ovn-ovsdb-server-nb ovn-ovsdb-server-sb ovn-northd
+   systemctl enable ovn-central ovn-ovsdb-server-nb ovn-ovsdb-server-sb ovn-northd
+   ```
+
+2. **On `DB2`, then on `DB3`**, do the same, but delete the empty databases the package created first. A server joins a cluster only when it starts without database files:
+
+   ```sh
+   systemctl stop ovn-northd ovn-ovsdb-server-nb ovn-ovsdb-server-sb
+   rm -f /var/lib/ovn/ovnnb_db.db /var/lib/ovn/ovnsb_db.db
+   systemctl start ovn-ovsdb-server-nb ovn-ovsdb-server-sb ovn-northd
+   systemctl enable ovn-central ovn-ovsdb-server-nb ovn-ovsdb-server-sb ovn-northd
+   ```
+
+   Never delete the database files on a server that already holds your networks.
+
+3. **On `DB1`**, open the client ports over TLS on every database server. `pssl:` without an address makes each one listen on all its addresses:
+
+   ```sh
+   ovn-nbctl set-connection pssl:6641
+   ovn-sbctl set-connection pssl:6642
+   ```
+
+   If either says the server is not the leader, run it on the server that `cluster/status` (below) names as leader.
+
+**Check** on any database server:
+
+```sh
+ovn-appctl -t /var/run/ovn/ovnnb_db.ctl cluster/status OVN_Northbound
+ovn-appctl -t /var/run/ovn/ovnsb_db.ctl cluster/status OVN_Southbound
+ovn-nbctl --no-leader-only get-connection
+```
+
+Good: `Status: cluster member`, a `Role` (one server is `leader`, the others `follower`), and three entries under `Servers:`, each `at ssl:…:6643` (northbound) or `:6644` (southbound). The lab's northbound, on its leader:
+
+```text
+Name: OVN_Northbound
+Address: ssl:192.168.104.1:6643
+Status: cluster member
+Role: leader
+Servers:
+    407f (407f at ssl:192.168.104.3:6643) next_index=15749 match_index=15748 last msg 291 ms ago
+    4969 (4969 at ssl:192.168.104.4:6643) next_index=15749 match_index=15748 last msg 291 ms ago
+    73e2 (73e2 at ssl:192.168.104.1:6643) (self) next_index=14795 match_index=15748
+```
+
+and `get-connection` prints `pssl:6641`.
+
+## 6. Connect every member's controller
+
+On **every** member, point the controller at the three southbound databases and give it this server's tunnel address, then restart it:
+
+```sh
+ovs-vsctl set open_vswitch . \
+  external_ids:ovn-remote="$OVN_SB" \
+  external_ids:ovn-encap-type=geneve \
+  external_ids:ovn-encap-ip="$SERVER_IP"
+systemctl restart ovn-host
+```
+
+**Check** on a database server:
+
+```sh
+ovn-sbctl --no-leader-only show
+```
+
+Good: one `Chassis` per member, each with `Encap geneve` and its `ip:`. On the lab:
+
+```text
+Chassis "3c4c1c83-b685-47f2-bdb6-613c43fc2f16"
+    hostname: lima-apelora-incus-2
+    Encap geneve
+        ip: "192.168.104.3"
+        options: {csum="true"}
+```
+
+A member missing here cannot carry application traffic: check its `ovs-vsctl get open_vswitch . external_ids` and `journalctl -u ovn-controller`.
+
+## 7. Connect Incus to the northbound databases
+
+Incus uses one client certificate on every member (it is cluster-wide configuration). Copy `ca.crt`, `incus.crt` and `incus.key` from the workstation to **one** member, set them, and delete the copies:
+
+```sh
+scp "$PKI/ca.crt" "$PKI/incus.crt" "$PKI/incus.key" root@10.0.10.11:/root/     # from the workstation
+```
+
+```sh
+# on that member
+incus config set network.ovn.northbound_connection="$OVN_NB" \
+  network.ovn.ca_cert="$(cat /root/ca.crt)" \
+  network.ovn.client_cert="$(cat /root/incus.crt)" \
+  network.ovn.client_key="$(cat /root/incus.key)"
+rm -f /root/ca.crt /root/incus.crt /root/incus.key
+incus config get network.ovn.northbound_connection
+```
+
+Good: `ssl:10.0.10.11:6641,ssl:10.0.10.12:6641,ssl:10.0.10.13:6641`.
+
+### The single-database shortcut (trials only)
+
+The lab first ran OVN with **one** database on the first member and **no TLS**, so that application-network tests could start; Apelora's `scripts/test-cluster/ovn.sh` does it. It is not highly available, and anyone on the network can change it. Do not use it for anything you depend on. In short: install `ovn-central` on `srv1` only and `ovn-host` everywhere, then
+
+```sh
+ovn-nbctl set-connection ptcp:6641:$DB1          # on srv1
+ovn-sbctl set-connection ptcp:6642:$DB1          # on srv1
+ovs-vsctl set open_vswitch . external_ids:ovn-remote=tcp:$DB1:6642 \
+  external_ids:ovn-encap-type=geneve external_ids:ovn-encap-ip=$SERVER_IP    # on every member
+incus config set network.ovn.northbound_connection=tcp:$DB1:6641             # once
+```
+
+and skip steps 2 to 7.
+
+## 8. The uplink network
+
+Each application network has an OVN router. The router takes one address on the **uplink**, and traffic between the application and the outside passes through it. Four values describe the uplink:
+
+| Variable | Example | How to choose it |
+|---|---|---|
+| `UPLINK_GATEWAY` | `10.0.20.1/24` | The router of the network the uplink cards are on, with its prefix length. On a server attached to it, `ip -4 route show default` shows the router. |
+| `ROUTER_RANGE` | `10.0.20.100-10.0.20.149` | Free addresses **inside** that subnet, used by nothing else (keep them out of your DHCP server's range). Each application's router takes one: plan one per application, plus spares. |
+| `SERVICE_RANGE` | `10.0.30.0/28` | A separate range for **service addresses**: one per module that others connect to, on an OVN load balancer. IPv4 from /16 to /30 (a /28 gives 14 addresses). It must not overlap the uplink subnet or anything else you use. |
+| `UPLINK_DNS` | `10.0.10.53` | The resolver instances use for names outside their application. `resolvectl status` on a server shows its own. |
+
+Inside the cluster, consumers reach service addresses through OVN: nothing to route. To reach a service address **from outside** (publishing), your router must send it to the uplink address of the application network's router: the OVN router does not answer address resolution (ARP) for it. That address is the application network's `volatile.network.ipv4.address`, which `incus network get <network> volatile.network.ipv4.address --project apelora` shows. One route per published address, for example `ip route add 10.0.30.5/32 via 10.0.20.101`, is what the lab did by hand. Incus can also announce these addresses with BGP; *not tried with Apelora*.
+
+### 8a. A physical uplink (real servers)
+
+The uplink's parent on each member must be **an unmanaged bridge, or a card nothing else uses**, on one layer-2 network shared by all members, so that an application's router can move between members. A bridge is the easier choice. With a second card `eno2` on the uplink network, add a bridge with netplan on each member:
+
+```sh
+cat >/etc/netplan/61-apelora-uplink.yaml <<'EOF'
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    eno2:
+      dhcp4: false
+  bridges:
+    br-uplink:
+      interfaces: [eno2]
+      dhcp4: false
+EOF
+chmod 0600 /etc/netplan/61-apelora-uplink.yaml
+netplan try
+ip -br link show br-uplink
+```
+
+Good: `br-uplink` is `UP`. The bridge has no address: the servers do not need one on the uplink. With a **single card**, the bridge must carry the server's own address instead: move `addresses`, `routes` and `nameservers` from the card to the bridge in the netplan file of [install Incus, step 3.2](install-incus.md#32-a-static-address), and test it from the console, not over SSH.
+
+Then, on any member, create the uplink on every member with its parent, and once for the cluster with the values above:
+
+```sh
+UPLINK=uplink
+UPLINK_PARENT=br-uplink
+UPLINK_GATEWAY=10.0.20.1/24
+ROUTER_RANGE=10.0.20.100-10.0.20.149
+SERVICE_RANGE=10.0.30.0/28
+UPLINK_DNS=10.0.10.53
+
+for m in $(incus cluster list -f csv -c n); do
+  incus network create "$UPLINK" --type=physical parent="$UPLINK_PARENT" --target="$m"
+done
+incus network create "$UPLINK" --type=physical \
+  ipv4.gateway="$UPLINK_GATEWAY" \
+  ipv4.ovn.ranges="$ROUTER_RANGE" \
+  ipv4.routes="$SERVICE_RANGE" \
+  dns.nameservers="$UPLINK_DNS"
+incus network list -c ntmsu
+```
+
+Each `--target` line prints `Network uplink pending on member srv1`; the last `Network uplink created`. Good: `uplink`, type `physical`, state `CREATED`.
+
+*A physical uplink has not been tried with Apelora: the lab uses the bridge below.*
+
+### 8b. The lab's bridge uplink (trials only)
+
+The lab has one card per server, so it uses a **managed** bridge, `incusbr0`, as the uplink: Incus creates a NAT bridge on each member, and part of its subnet goes to routers. Each member has its own `incusbr0`, so a published address is reachable only from the member that hosts the application's active router. Use it to try Apelora, not in production.
+
+If the cluster has no `incusbr0` yet, create it on every member, then once for the cluster (the lab created it in its first member's preseed instead):
+
+```sh
+for m in $(incus cluster list -f csv -c n); do incus network create incusbr0 --type=bridge --target="$m"; done
+incus network create incusbr0 --type=bridge ipv4.address=auto ipv6.address=none
+```
+
+Then split its subnet between DHCP and routers, and add the service range, as the lab does:
+
+```sh
+UPLINK=incusbr0
+SERVICE_RANGE=198.18.100.0/28       # the lab's: from the range reserved for network tests
+subnet=$(incus network get incusbr0 ipv4.address)      # for example 10.8.171.1/24
+UPLINK_GATEWAY=$subnet                                  # the bridge itself is the gateway
+prefix=${subnet%.*}
+incus network set incusbr0 ipv4.dhcp.ranges=$prefix.2-$prefix.99 ipv4.ovn.ranges=$prefix.100-$prefix.199
+incus network set incusbr0 ipv4.routes="$SERVICE_RANGE"
+```
+
+Keep `ipv6.address=none` on this bridge: giving the lab's live bridge an IPv6 address made new OVN networks hang ([troubleshooting](incus-troubleshooting.md#if-something-goes-wrong)).
+
+### IPv6 service addresses (optional)
+
+Service addresses may also be IPv6: a range from /112 to /126 (an IPv6 /64 is too large to hand out one by one). Add it to the uplink, and later to the project:
+
+```sh
+incus network set "$UPLINK" ipv6.routes=fd42:198:100::/112
+```
+
+Application networks get IPv6 inside them in any case.
+
+## 9. Check that it works
+
+Create a throwaway OVN network on the uplink, start a container on it on another member, and check that it gets an address and reaches its router and the uplink's gateway. Then delete both.
+
+```sh
+incus network create ovn-check --type=ovn network="$UPLINK"
+incus launch images:debian/13 ovn-check-1 --network ovn-check --profile default --target srv2
+sleep 20
+incus list ovn-check-1 -f csv -c ns4L
+incus network get ovn-check ipv4.address                  # the router inside the network
+incus network get ovn-check volatile.network.ipv4.address # the router's address on the uplink
+incus exec ovn-check-1 -- ping -c 3 "$(incus network get ovn-check ipv4.address | cut -d/ -f1)"
+incus exec ovn-check-1 -- ping -c 3 "${UPLINK_GATEWAY%/*}"
+incus delete --force ovn-check-1
+incus network delete ovn-check
+```
+
+Good, as on the lab (through the lab's bridge uplink, whose gateway is `10.8.171.1`; the ping lines abridged):
+
+```text
+Network ovn-check created
+ovn-check-1,RUNNING,10.139.250.2 (eth0),apelora-test-3
+10.139.250.1/24
+10.8.171.101
+3 packets transmitted, 3 received, 0% packet loss
+3 packets transmitted, 3 received, 0% packet loss
+Network ovn-check deleted
+```
+
+The container has an address from the OVN network, the router's uplink address is in `ROUTER_RANGE`, and both pings answer. If the container has no address after a minute, check that every member is a chassis (step 6) and that UDP 6081 passes between members.
+
+Next: [the project and identities for Apelora](apelora-project.md).
+
+## Before you rely on it
+
+- The three-database OVN cluster with TLS (steps 2 to 7) is what the lab runs, with OVN 25.03: stopping the leader's databases elected another server, existing access rules were unchanged, and an instance kept reaching its router. The lab built it by converting the single-database layout (`scripts/test-cluster/ovn-ha.sh`); following these steps on freshly installed packages has not been run as such. Step 9 was run on the lab as written.
+- Not tried: a physical uplink (8a), a bridge on a single physical card, BGP, replacing OVN's certificates, and IPv6 for the servers' own addresses. The lab's uplink is the managed bridge of 8b.

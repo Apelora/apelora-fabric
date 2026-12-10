@@ -1,208 +1,552 @@
 # Install Apelora Fabric
 
-This page installs the control plane, the worker, PostgreSQL and the two web screens (Studio and Fabric Console) on top of an Incus cluster. Before you start, finish [servers and network](servers-and-network.md) and [install Incus](install-incus.md). You need what they produce: the cluster's address, its certificate, the two client certificates and the project name.
+This page installs Apelora Fabric on one Linux machine next to your Incus cluster: the control plane, the worker, PostgreSQL, and the web server that serves the two screens (the Studio and the Fabric Console). It ends with the first administrator signed in, preflight passing and a first application running. Then it covers upgrades, backups, uninstalling and troubleshooting.
 
-Values you choose are written as variables, for example `$DB_HOST`. Nothing here needs a fixed address, name or path.
+Values you choose are written as variables, for example `$STUDIO_HOST`. Each is defined once, in [values](#values), with an example and where it comes from. Run every command as root on the Apelora host unless a step says otherwise.
 
-## What runs where
+## Before you start
 
-| Part | What it is | Where it runs |
+You need all of these. Tick them off first.
+
+- [ ] **The Incus cluster**, built with the five Incus pages from [install Incus](install-incus.md) to [the project and identities](apelora-project.md). From the last of them you have, in `/root/apelora-incus/` on the machine where you made them: `cluster.crt`, `deploy.crt`, `deploy.key`, `admin.crt`, `admin.key`, and the name inside `cluster.crt`.
+- [ ] **A machine for Apelora** (the *Apelora host*), described below.
+- [ ] **PostgreSQL**: installed on the Apelora host in step 2 (recommended), or an existing server on a private network (see the warning there).
+- [ ] **Two DNS names** pointing at the Apelora host, one for the Studio and one for the Console, for example `studio.example.internal` and `console.example.internal`.
+- [ ] **A TLS certificate and key for each name**, from your organisation's certificate authority or a public one. Browsers must trust it.
+- [ ] **Open ports** as listed below.
+- [ ] **A person who will be the first administrator**, at the host's console or SSH session, with a browser that can reach the two names.
+- [ ] Internet access from the host to `github.com` to download the release (or the signed offline bundle: [update without internet access](../runbooks/offline-update.md)).
+
+### The Apelora host
+
+| What | Recommended | Notes |
 |---|---|---|
-| **Control plane** (`apelora-control-plane`) | The API: plans, roles, audit | One process, near the database |
-| **Worker** (`apelora-deployment-worker`) | Carries out jobs, enforces the network, replaces lost replicas | One or more processes |
-| **PostgreSQL** | Apelora's own records, not your applications' data | Anywhere both can reach |
-| **Studio and Console** | Two sets of static files | Any web server, over HTTPS |
+| Operating system | **Debian 13**, x86-64 or arm64 | The lab ran these units on a Debian 13 arm64 cluster member. Releases are built for `x86_64` and `aarch64` Linux. |
+| Where | **A machine of its own** (a small VM outside the cluster, or a server) | Apelora is not in the data path: running instances keep running if it is down. It can run on a cluster member (the lab does), but then losing that member also takes away the tool you would use to deal with it. Do not run it as an instance on the cluster it manages. |
+| CPU and memory | 2 CPUs, 4 GiB of memory | A recommendation with room to spare. Measured on the lab: the control plane uses 17 to 27 MiB and a worker 15 to 20 MiB of memory with 40 to 120 containers ([lab sizing](../design/capacity-lab-sizing.md)); PostgreSQL grew by under a megabyte. |
+| Disk | 20 GiB, plus room for database backups | Apelora's own records are small. |
+| Address | A static address on the management network | Example `10.0.10.5`. [Install Incus, step 3](install-incus.md#3-prepare-each-server) shows how to set the address, host name and time; do the same here. |
 
-Apelora is not in the data path: running instances keep running if the control plane, the worker or the database is down ([the control plane or the worker is down](../runbooks/api-outage.md)).
+### Ports
 
-How the parts connect once this page is done:
+| Direction | Port | Between | Why |
+|---|---|---|---|
+| In | TCP 443 | browsers → Apelora host | The Studio, the Console and the API (`/api/`), over TLS |
+| In | TCP 80 | browsers → Apelora host | Only redirects to 443 |
+| In | TCP 22 | administrators → Apelora host | SSH |
+| Out | TCP 8443 | Apelora host → every cluster member | The Incus API, with the client certificates |
+| Out | TCP 5432 | Apelora host → PostgreSQL | Only when PostgreSQL is on another machine |
+| Out | TCP 443 | Apelora host → `github.com` | Downloading releases (optional) |
 
-```mermaid
-flowchart LR
-  B["Browser"]
-  subgraph WEB["Web server, HTTPS"]
-    F["Studio and Console files"]
-    P["Proxy for /api/"]
-  end
-  CP["Control plane"]
-  WK["Worker, one or more"]
-  DB[("PostgreSQL")]
-  subgraph IC["Incus cluster"]
-    M["Members: REST API and instances"]
-    OVN["OVN"]
-  end
-  B -->|"static files"| F
-  B -->|"/api/ requests"| P
-  P -->|"loopback, or a declared proxy"| CP
-  CP -->|"records, jobs"| DB
-  WK -->|"jobs, heartbeats"| DB
-  CP -->|"TLS: deploy and admin identities"| M
-  WK -->|"TLS: deploy identity only"| M
-  M -.-|"with APELORA_NETWORK_UPLINK"| OVN
-```
+Nothing else needs to reach the Apelora host. The control plane listens on `127.0.0.1:8080`, reached only by the web server on the same host. Browsers never reach Incus, OVN or PostgreSQL.
 
-## 1. PostgreSQL
+## Values
 
-Create a role and a database for Apelora on any PostgreSQL server that the control plane and the worker can reach. Development uses the version in `infra/dev/compose.yaml`. Both services create and upgrade the schema whenever they connect, so the role needs the right to create tables in its own database.
+Set these in the shell you work in. Each step repeats the ones it needs.
 
-```sh
-DB_USER=...  DB_NAME=...  DB_HOST=...
-sudo -u postgres createuser --pwprompt "$DB_USER"
-sudo -u postgres createdb --owner "$DB_USER" "$DB_NAME"
-# DATABASE_URL=postgres://$DB_USER:<password>@$DB_HOST:5432/$DB_NAME   (use TLS between hosts)
-```
+| Variable | Example | What it is, and where it comes from |
+|---|---|---|
+| `TAG` | `v0.1.0-alpha.12` | The release to install: the newest one, as step 3 shows. |
+| `ARCH` | `aarch64` | The host's processor: `uname -m` prints `x86_64` or `aarch64`. |
+| `INCUS_URL` | `https://10.0.10.11:8443` | Any cluster member's API address ([collect what Apelora needs](apelora-project.md#5-collect-what-apelora-needs)). |
+| `CERT_NAME` | `srv1` | The name inside `cluster.crt` (same page). |
+| `PROJECT` | `apelora` | The Incus project you created for Apelora. |
+| `UPLINK` | `uplink` | The OVN uplink network ([OVN](ovn-networking.md#8-the-uplink-network)); `incusbr0` on a trial bridge. |
+| `SERVICE_RANGE` | `10.0.30.0/28` | The service-address range routed to the uplink (same page). |
+| `STUDIO_HOST` | `studio.example.internal` | The Studio's DNS name. |
+| `CONSOLE_HOST` | `console.example.internal` | The Console's DNS name. |
+| `DB_HOST` | `127.0.0.1` | Where PostgreSQL listens: the host itself, recommended. |
+| `DB_NAME`, `DB_USER` | `apelora`, `apelora` | The database and role for Apelora. Any names. |
+| `DB_PASSWORD` | made in step 2 | A random password for that role. |
+| `ADMIN_NAME` | `first-admin` | A label for the first administrator's token; it appears in the audit trail. |
 
-Plan backups now: [back up and restore Apelora's own database](../runbooks/apelora-database-backup.md).
+## 1. Prepare the host
 
-## 2. Get the programs
+1. Install Debian 13 and give the host its static address, host name and time synchronisation, as for the servers ([install Incus, step 3](install-incus.md#3-prepare-each-server)).
+2. Install the tools this page uses:
 
-### From a release
+   ```sh
+   apt-get update && apt-get install -y curl jq openssl ca-certificates
+   ```
 
-Each release has both services for x86-64 and ARM64, each screen as its own archive, and SHA-256 (Secure Hash Algorithm) checksums. Releases are at <https://github.com/Apelora/apelora-fabric/releases>. Download the files and check them:
-
-```sh
-TAG=...          # the release's tag
-ARCH=...         # x86_64 or aarch64
-BASE=https://github.com/Apelora/apelora-fabric/releases/download/$TAG
-
-for part in apelora-control-plane apelora-deployment-worker; do
-  curl -fLO "$BASE/$part-$TAG-linux-$ARCH.tar.gz"
-done
-curl -fLO "$BASE/SHA256SUMS-services-$ARCH"
-curl -fLO "$BASE/apelora-studio-$TAG.tar.gz"
-curl -fLO "$BASE/apelora-fabric-console-$TAG.tar.gz"
-curl -fLO "$BASE/SHA256SUMS-apps"
-sha256sum --check --ignore-missing SHA256SUMS-services-$ARCH SHA256SUMS-apps
-```
-
-The last command prints `OK` after each file name. Do not continue if any file fails.
-
-Each service archive holds the program, the `LICENSE` and the `README.md`. Each screen archive holds the files to serve.
-
-### From source
-
-You need the Rust toolchain the repository pins (`rust-toolchain.toml`; `rustup` installs it) and the Node.js version that `engines` in `package.json` names:
-
-```sh
-git clone https://github.com/Apelora/apelora-fabric && cd apelora-fabric
-git checkout "$TAG"                      # a release tag, or main for the newest
-cargo build --release -p apelora-control-plane -p apelora-deployment-worker   # target/release/
-npm ci && npm run build                  # apps/studio/dist and apps/fabric-console/dist
-```
-
-## 3. Configure
-
-Both services read environment variables. Put them in a file that only root can read, and give that file to your service manager. Secrets come from that file or from your secret store, never from the repository. The [settings reference](../architecture/SETTINGS.md) lists every setting with its default. These are the settings you need to start:
-
-```sh
-# /etc/apelora/apelora.env   (root:root, mode 0600)   -- both services
-DATABASE_URL=postgres://...                       # without it the control plane runs without sign-in, on loopback only
-APELORA_INCUS_URL=https://$SERVER_IP:8443         # any cluster member
-APELORA_INCUS_CLIENT_CERT=$DIR/deploy.crt         # the restricted deploy identity
-APELORA_INCUS_CLIENT_KEY=$DIR/deploy.key
-APELORA_INCUS_SERVER_CERT=$DIR/cluster.crt        # the cluster's certificate: Apelora pins it
-APELORA_INCUS_TLS_SERVER_NAME=$CERT_NAME          # the name inside that certificate, if not the URL's host
-APELORA_DEPLOY_PROJECTS=$PROJECT                  # the Incus projects Apelora may change
-
-# the control plane only
-APELORA_INCUS_ADMIN_CLIENT_CERT=$DIR/admin.crt    # the unrestricted identity: never give it to the worker
-APELORA_INCUS_ADMIN_CLIENT_KEY=$DIR/admin.key
-APELORA_API_ADDR=...                              # where the API listens; loopback by default
-APELORA_TLS_CERT=... APELORA_TLS_KEY=...          # TLS of its own, or APELORA_BEHIND_PROXY=1 behind a proxy that terminates it
-
-# with OVN (see install Incus, step 4)
-APELORA_NETWORK_UPLINK=$UPLINK
-APELORA_SERVICE_ADDRESSES=$SERVICE_RANGE
-```
-
-To listen on any address other than loopback, the control plane needs a database and either TLS (Transport Layer Security) of its own or a declared proxy. Otherwise it refuses to start.
-
-Without `APELORA_NETWORK_UPLINK`, Apelora deploys but does not enforce the connections you draw.
-
-Optional features have their own settings, each described on its own page: volumes and backups (`APELORA_VOLUME_POOL`, `APELORA_BACKUP_POOL`), alerts, fencing and sign-in.
-
-## 4. Run the services
-
-Run both services under a service manager, so they restart after a failure. The repository has example systemd units in [`infra/systemd/`](../../infra/systemd/): `apelora-control-plane.service` and `apelora-deployment-worker.service`. Both use the same environment file and run as a dedicated `apelora` account.
-
-1. Create the account, and install the two programs where the units expect them (from source, they are in `target/release/`):
+3. Create the account both services run as. It has no password, no home and no shell:
 
    ```sh
    useradd --system --no-create-home --shell /usr/sbin/nologin apelora
+   id apelora
+   ```
+
+   Good: `uid=… (apelora) gid=… (apelora) groups=… (apelora)`.
+
+4. Create the directories:
+
+   ```sh
+   install -d -m 0755 /etc/apelora /etc/apelora/serve /etc/apelora/tls /srv/apelora/studio /srv/apelora/console /usr/local/share/doc/apelora
+   ```
+
+## 2. PostgreSQL
+
+Apelora keeps its own records in PostgreSQL: designs, deployments, jobs, accounts and the audit trail, not your applications' data. Development and CI use **PostgreSQL 18**; the lab install used Debian 13's own **PostgreSQL 17**. Use 17 or 18.
+
+**Keep PostgreSQL on the Apelora host**, or on a private network you trust. The control plane and the worker cannot use TLS to PostgreSQL in the current releases (they are built without it): a `DATABASE_URL` with `sslmode=require` or `sslmode=verify-full` fails at start with `TLS upgrade required by connect options but SQLx was built without TLS support enabled`. Between two hosts, the connection, password included, is not encrypted.
+
+### On the Apelora host (recommended)
+
+1. Install it, and check that it runs and listens on loopback only (Debian's default):
+
+   ```sh
+   apt-get install -y postgresql
+   systemctl is-active postgresql
+   ss -ltnp | grep 5432
+   ```
+
+   Good: `active`, and `127.0.0.1:5432` (and `[::1]:5432`).
+
+2. Make a strong password of hexadecimal digits (they need no escaping anywhere), create the role and the database. The password goes to `psql` on standard input, not on a command line:
+
+   ```sh
+   DB_NAME=apelora DB_USER=apelora
+   DB_PASSWORD=$(openssl rand -hex 24)
+   sudo -u postgres psql -v ON_ERROR_STOP=1 <<EOF
+   CREATE ROLE $DB_USER LOGIN PASSWORD '$DB_PASSWORD';
+   CREATE DATABASE $DB_NAME OWNER $DB_USER;
+   EOF
+   ```
+
+   Good: `CREATE ROLE` and `CREATE DATABASE`. Apelora creates and upgrades its tables itself whenever it connects, so the role owns its database and needs nothing more.
+
+3. Check that the role can sign in over TCP, as Apelora will:
+
+   ```sh
+   PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -c 'select current_user, version();'
+   ```
+
+   Good: one row with `apelora` and `PostgreSQL 17…`.
+
+Keep `DB_PASSWORD` in this shell until step 5, which writes it into the environment file. It is not needed anywhere else.
+
+### On another server (only on a private network)
+
+On the PostgreSQL server, as well as steps 2 and 3 above:
+
+1. Listen on its private address. In `/etc/postgresql/17/main/postgresql.conf` (18 for PostgreSQL 18):
+
+   ```text
+   listen_addresses = 'localhost,10.0.10.20'
+   ```
+
+2. Let only the Apelora host in, for this database and role, with password authentication. Add to `/etc/postgresql/17/main/pg_hba.conf`:
+
+   ```text
+   host    apelora    apelora    10.0.10.5/32    scram-sha-256
+   ```
+
+3. `systemctl restart postgresql`, and allow TCP 5432 from the Apelora host only.
+
+Then set `DB_HOST=10.0.10.20` and check from the Apelora host with the `psql` command above (`apt-get install -y postgresql-client`). *A separate PostgreSQL server has not been tried with these units.*
+
+### Passwords with other characters
+
+`DATABASE_URL` is a URL: a password with characters such as `@`, `:`, `/`, `?`, `#` or `%` must be percent-encoded in it. The hexadecimal password above needs none. To encode another one:
+
+```sh
+jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
+```
+
+## 3. Get the programs
+
+1. **Find the newest release.** Releases so far are pre-releases, which GitHub's "latest release" link skips, so ask for the newest one:
+
+   ```sh
+   TAG=$(curl -fsS 'https://api.github.com/repos/Apelora/apelora-fabric/releases?per_page=1' | jq -r '.[0].tag_name')
+   ARCH=$(uname -m)
+   echo "$TAG $ARCH"
+   ```
+
+   Good, at the time of writing: `v0.1.0-alpha.12 aarch64` (or `x86_64`). With the GitHub CLI, `gh release list --repo Apelora/apelora-fabric --limit 3` shows the same. All releases, with their notes: <https://github.com/Apelora/apelora-fabric/releases>.
+
+2. **Download** the two services for your processor, the two screens, and the checksum files:
+
+   ```sh
+   mkdir -p /root/apelora-$TAG && cd /root/apelora-$TAG
+   BASE=https://github.com/Apelora/apelora-fabric/releases/download/$TAG
+   for f in apelora-control-plane-$TAG-linux-$ARCH.tar.gz apelora-deployment-worker-$TAG-linux-$ARCH.tar.gz \
+            apelora-studio-$TAG.tar.gz apelora-fabric-console-$TAG.tar.gz \
+            SHA256SUMS-services-$ARCH SHA256SUMS-apps; do
+     curl -fLO "$BASE/$f"
+   done
+   ```
+
+   Or, with the GitHub CLI: `gh release download "$TAG" --repo Apelora/apelora-fabric --pattern "*-linux-$ARCH.tar.gz" --pattern "SHA256SUMS-services-$ARCH" --pattern 'apelora-studio-*' --pattern 'apelora-fabric-console-*' --pattern SHA256SUMS-apps`.
+
+3. **Check the checksums:**
+
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS-services-$ARCH SHA256SUMS-apps
+   ```
+
+   Good: `OK` after each of the four archives. Stop if any line says `FAILED`.
+
+4. **Check where they were built.** Each archive has a signed build-provenance attestation that ties it to Apelora's release workflow. With the GitHub CLI 2.49 or later (`gh --version`):
+
+   ```sh
+   for f in *.tar.gz; do gh attestation verify "$f" --repo Apelora/apelora-fabric; done
+   ```
+
+   Good: `Verification succeeded!` for each. An older `gh` prints its list of commands instead: install a current one from GitHub's own package repository, or run this check on a workstation that has it. Without `gh`, the checksums prove only that the files match the checksum files published next to them, not who built them; say so in your records.
+
+5. **Unpack and install the programs.** The control plane's archive holds the program, `LICENSE` and `README.md`; the worker's also holds `apelora-dns`, the name resolver the worker copies into applications that include the resolver module (it looks for it next to itself):
+
+   ```sh
    tar -xzf apelora-control-plane-$TAG-linux-$ARCH.tar.gz
    tar -xzf apelora-deployment-worker-$TAG-linux-$ARCH.tar.gz
    install -m 0755 apelora-control-plane-$TAG-linux-$ARCH/apelora-control-plane /usr/local/bin/
    install -m 0755 apelora-deployment-worker-$TAG-linux-$ARCH/apelora-deployment-worker /usr/local/bin/
+   install -m 0755 apelora-deployment-worker-$TAG-linux-$ARCH/apelora-dns /usr/local/bin/
+   ls -l /usr/local/bin/apelora-*
    ```
 
-2. Put the Incus certificates and keys under `/etc/apelora`, not in a home directory: the units set `ProtectHome=true`. `$DIR` in step 3 is then `/etc/apelora`. The `apelora` account must be able to read them. It does not need to read `/etc/apelora/apelora.env`: systemd reads that file as root before it starts the service, so keep it `root:root`, mode `0600`.
-
-3. Copy the two units to `/etc/systemd/system/`, then start them:
+6. **Get the service units and web server files.** They are not in the archives; take them from the same tag in the source repository:
 
    ```sh
-   systemctl daemon-reload
-   systemctl enable --now apelora-control-plane apelora-deployment-worker
-   systemctl is-active apelora-control-plane apelora-deployment-worker
+   RAW=https://raw.githubusercontent.com/Apelora/apelora-fabric/$TAG
+   curl -fsSLo /etc/systemd/system/apelora-control-plane.service     "$RAW/infra/systemd/apelora-control-plane.service"
+   curl -fsSLo /etc/systemd/system/apelora-deployment-worker.service "$RAW/infra/systemd/apelora-deployment-worker.service"
+   for f in apelora.conf api-proxy.conf web-security-headers.conf; do curl -fsSLo "/etc/apelora/serve/$f" "$RAW/infra/serve/$f"; done
+   curl -fsSLo /usr/local/share/doc/apelora/installing-apelora.md "$RAW/docs/guides/installing-apelora.md"
+   chmod 0644 /etc/systemd/system/apelora-*.service /etc/apelora/serve/*.conf
    ```
 
-   The last command prints `active` twice.
+   Or clone the repository at the tag and copy the same files from `infra/`: `git clone --branch "$TAG" --depth 1 https://github.com/Apelora/apelora-fabric`. The checksums and attestations above cover the archives, not these files; read them before you use them, they are short.
 
-Both services write one line per event to standard output. Set `APELORA_LOG_FORMAT=json` for structured logs. For metrics, logs, traces and an example collector (Prometheus, Loki, Tempo, Pyroscope, Grafana), see [monitoring](../architecture/MONITORING.md).
+## 4. Put the Incus credentials on the host
 
-You can run several workers at once: they share the job queue safely. Never give a worker the administrator Incus identity.
-
-## 5. Serve Studio and Console
-
-Serve the two screens as static files over HTTPS, each on its own host name. Each host passes `/api/` to the control plane, so each browser talks to one origin only.
-
-The repository's example, [`infra/serve/apelora.conf`](../../infra/serve/apelora.conf), is written for NGINX. It also sets the security headers and the content security policy. Adapt its host names and certificate paths, and keep the headers.
+Copy the files from [the project and identities](apelora-project.md#5-collect-what-apelora-needs) to `/etc/apelora/`. If you made them on this host, copy them from `/root/apelora-incus/`; otherwise, from your workstation with `scp` to `/root/apelora-incus/` first.
 
 ```sh
-install -d -m 0755 /srv/apelora/studio /srv/apelora/console /etc/apelora/serve
-tar -xzf apelora-studio-$TAG.tar.gz -C /srv/apelora/studio
-tar -xzf apelora-fabric-console-$TAG.tar.gz -C /srv/apelora/console
-install -m 0644 infra/serve/apelora.conf infra/serve/api-proxy.conf infra/serve/web-security-headers.conf /etc/apelora/serve/
-# include /etc/apelora/serve/apelora.conf from NGINX's configuration, then:
-nginx -t && systemctl reload nginx
+cd /root/apelora-incus
+install -o root -g apelora -m 0640 cluster.crt deploy.crt admin.crt /etc/apelora/
+install -o root -g apelora -m 0640 deploy.key admin.key /etc/apelora/
+ls -l /etc/apelora/*.crt /etc/apelora/*.key
+CERT_NAME=$(openssl x509 -in /etc/apelora/cluster.crt -noout -text | grep -o 'DNS:[^,]*' | head -1 | cut -d: -f2)
+echo "$CERT_NAME"
 ```
 
-Check that the API answers through the proxy, where `$CONSOLE_HOST` is the Console's host name:
+Good: five files, `-rw-r----- root apelora`, and the name, for example `srv1`. The services run as the `apelora` account (`User=apelora`, `Group=apelora` in the units), so the group must read the files; nobody else may. They live under `/etc/apelora`, not in a home directory, because the units set `ProtectHome=true`.
+
+When the files are in place, delete the copies in `/root/apelora-incus` (`shred -u` the keys) unless you keep them in a safe place.
+
+## 5. Configure
+
+Both services read their settings from environment variables, which systemd loads from one file, `/etc/apelora/apelora.env`.
 
 ```sh
-curl -fsS "https://$CONSOLE_HOST/api/v1/health"
+INCUS_URL=https://10.0.10.11:8443
+PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.30.0/28
+umask 077
+cat >/etc/apelora/apelora.env <<EOF
+# Both services
+DATABASE_URL=postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:5432/$DB_NAME
+APELORA_INCUS_URL=$INCUS_URL
+APELORA_INCUS_CLIENT_CERT=/etc/apelora/deploy.crt
+APELORA_INCUS_CLIENT_KEY=/etc/apelora/deploy.key
+APELORA_INCUS_SERVER_CERT=/etc/apelora/cluster.crt
+APELORA_INCUS_TLS_SERVER_NAME=$CERT_NAME
+APELORA_LOG_FORMAT=json
+
+# The control plane only (the worker ignores these)
+APELORA_INCUS_ADMIN_CLIENT_CERT=/etc/apelora/admin.crt
+APELORA_INCUS_ADMIN_CLIENT_KEY=/etc/apelora/admin.key
+APELORA_API_ADDR=127.0.0.1:8080
+APELORA_DEPLOY_PROJECTS=$PROJECT
+APELORA_NETWORK_UPLINK=$UPLINK
+APELORA_SERVICE_ADDRESSES=$SERVICE_RANGE
+APELORA_VOLUME_POOL=local
+EOF
+chown root:apelora /etc/apelora/apelora.env
+chmod 0640 /etc/apelora/apelora.env
+grep -c = /etc/apelora/apelora.env
 ```
 
-The answer contains `"status":"ok"` and, once the control plane reaches Incus, `"incus":{"connected":true}`.
+Good: `14` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/apelora.env` prints nothing.
 
-## 6. Create the first administrator
+| Setting | Needed | Default | What it does |
+|---|---|---|---|
+| `DATABASE_URL` | **Yes** | none | PostgreSQL connection. Without it the control plane runs in development mode: no sign-in, loopback only. Holds a password: never shown by the Console or the API. |
+| `APELORA_INCUS_URL` | **Yes** | none | Any member's API address. Without it, Apelora uses a simulated cluster. |
+| `APELORA_INCUS_CLIENT_CERT`, `_KEY` | **Yes** | none | The restricted deploy identity. Both services use it. |
+| `APELORA_INCUS_SERVER_CERT` | **Yes** | none | The cluster's certificate. Apelora accepts that exact certificate and nothing else. |
+| `APELORA_INCUS_TLS_SERVER_NAME` | **Yes** when `APELORA_INCUS_URL` is an address | the URL's host | The name to check inside the cluster's certificate, which names the first member's host, not its address. |
+| `APELORA_DEPLOY_PROJECTS` | Recommended | `apelora` | The Incus projects Apelora may deploy into. Control plane only. |
+| `APELORA_INCUS_ADMIN_CLIENT_CERT`, `_KEY` | Recommended | none | The unrestricted admin identity, control plane only: join tokens, evacuation, moves, preparing projects. Without it, those actions are refused. |
+| `APELORA_API_ADDR` | No | `127.0.0.1:8080` | Where the API listens. Keep loopback with the web server on the same host. Any other address needs TLS of its own or a declared proxy (below). |
+| `APELORA_NETWORK_UPLINK` | With OVN | none | The uplink for per-application OVN networks. Without it, applications share their project's network and the connections you draw are not enforced. Control plane only. |
+| `APELORA_SERVICE_ADDRESSES` | With OVN | none | The service-address ranges: IPv4 /16 to /30, or IPv6 /112 to /126, separated by commas. Without it, modules get no service addresses. Control plane only. |
+| `APELORA_VOLUME_POOL` | Recommended | none | The pool for `data-local` volumes. Without it, designs with volumes are refused (preflight warns). |
+| `APELORA_SHARED_POOL` | For replicated volumes | none | The `lvmcluster` pool for `data-replicated` volumes ([storage pools](incus-storage.md)). |
+| `APELORA_BACKUP_POOL` | For backups | none | The pool volume backups are copied to ([a pool for backups](incus-storage.md#2-a-pool-for-backups-optional)). Both services read it: the control plane for backups people start and before a restore, the worker for scheduled backups. Without it, backups are refused. |
+| `APELORA_LOG_FORMAT` | No | `text` | `json` for structured logs. |
+| `APELORA_TLS_CERT`, `APELORA_TLS_KEY` | Only without the web server | none | HTTPS served by the control plane itself. |
+| `APELORA_BEHIND_PROXY`, `APELORA_TRUSTED_PROXIES` | Only when the web server is on another host | `0`, none | Declares the TLS-terminating proxy, and which proxy's `X-Forwarded-For` to believe for rate limits. |
+
+Every other setting, with its default, is in the [settings reference](../architecture/SETTINGS.md); `apelora-control-plane settings` prints the same list. Sign-in with an identity provider is set up later in the Console ([signing in](signing-in.md)).
+
+The worker ignores the admin settings, but runs as the same account, so it could read the admin key file. To keep it from reading it at all, add a drop-in for the worker only (*not tried*):
 
 ```sh
-DATABASE_URL=... apelora-control-plane token create --name "$ADMIN_NAME" --role fabric-admin
+mkdir -p /etc/systemd/system/apelora-deployment-worker.service.d
+printf '[Service]\nInaccessiblePaths=/etc/apelora/admin.key\n' >/etc/systemd/system/apelora-deployment-worker.service.d/no-admin.conf
 ```
 
-The command prints `Created token …`, then the token on the next line. The token is shown only once.
+## 6. Start the services
 
-1. Sign in to the Console with the token. [Signing in](signing-in.md) shows how to add your identity provider afterwards.
-2. Open **Servers → Preflight** and **Health**. They list anything not yet right, such as a project the deploy identity cannot see, or a member that is unreachable.
+The units (from step 3.6) run each program as `apelora`, read `/etc/apelora/apelora.env`, restart it after a failure, and confine it (read-only system, no access to home directories, private `/tmp`, no new privileges).
 
-## 7. Add servers later
+```sh
+systemctl daemon-reload
+systemctl enable --now apelora-control-plane apelora-deployment-worker
+sleep 3
+systemctl is-active apelora-control-plane apelora-deployment-worker
+curl -fsS http://127.0.0.1:8080/api/v1/health; echo
+```
+
+Good: `active` twice, and an answer with `"status":"ok"`, `"provider":"incus"`, `"auth":"tokens"` and `"incus":{"connected":true}`. If Incus is not connected yet, wait 15 seconds (the answer is cached) and ask again. `journalctl -u apelora-control-plane -n 20` should show `control plane listening`; the first start also creates the database tables.
+
+You can run several workers at once (on this host or others): they share the job queue safely. Never give a worker the admin identity.
+
+## 7. Serve the Studio and the Console
+
+The two screens are static files. NGINX serves them over HTTPS, each on its own host name, and passes `/api/` on each to the control plane, so every browser talks to one origin.
+
+1. **Install NGINX and the screens:**
+
+   ```sh
+   apt-get install -y nginx
+   cd /root/apelora-$TAG
+   tar -xzf apelora-studio-$TAG.tar.gz -C /srv/apelora/studio
+   tar -xzf apelora-fabric-console-$TAG.tar.gz -C /srv/apelora/console
+   ls /srv/apelora/studio/index.html /srv/apelora/console/index.html
+   ```
+
+2. **The TLS certificates.** Put each name's certificate and key in `/etc/apelora/tls/`, named as the example configuration expects:
+
+   ```text
+   /etc/apelora/tls/studio.example.internal.crt     root:root 0644   the certificate, then any intermediate certificates
+   /etc/apelora/tls/studio.example.internal.key     root:root 0600
+   /etc/apelora/tls/console.example.internal.crt    root:root 0644
+   /etc/apelora/tls/console.example.internal.key    root:root 0600
+   ```
+
+   With your **organisation's own certificate authority**: the `.crt` file holds the server certificate followed by the intermediate certificates (not the root), and people's browsers must trust your root, as they do for your other internal sites. Apelora itself does not need it. Managing these certificates inside Apelora is [proposed, not built](../design/certificates-and-names.md). For a trial only, a self-signed certificate (browsers will warn):
+
+   ```sh
+   for h in studio.example.internal console.example.internal; do
+     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=$h" \
+       -addext "subjectAltName=DNS:$h" -keyout /etc/apelora/tls/$h.key -out /etc/apelora/tls/$h.crt
+   done
+   chmod 0644 /etc/apelora/tls/*.crt; chmod 0600 /etc/apelora/tls/*.key
+   ```
+
+3. **Your host names.** The example uses `studio.example.internal` and `console.example.internal`. With other names, replace them everywhere in the file, and name the certificate files to match:
+
+   ```sh
+   STUDIO_HOST=studio.example.internal CONSOLE_HOST=console.example.internal
+   sed -i "s/studio\.example\.internal/$STUDIO_HOST/g; s/console\.example\.internal/$CONSOLE_HOST/g" /etc/apelora/serve/apelora.conf
+   grep -n 'server_name\|ssl_certificate' /etc/apelora/serve/apelora.conf
+   ```
+
+4. **Turn the site on.** Debian's NGINX reads every file in `/etc/nginx/sites-enabled/` (its `nginx.conf` has `include /etc/nginx/sites-enabled/*;`). Link Apelora's file there and remove the default site:
+
+   ```sh
+   ln -sfn /etc/apelora/serve/apelora.conf /etc/nginx/sites-enabled/apelora.conf
+   rm -f /etc/nginx/sites-enabled/default
+   nginx -t && systemctl reload nginx
+   ```
+
+   Good: `syntax is ok` and `test is successful`. Reload even if NGINX was already running: the package starts its default site when it is installed, and only a reload brings port 443 up.
+
+5. **DNS.** Create `A` (and `AAAA`, if you use IPv6) records for both names pointing at the Apelora host's address, in your DNS. Check: `getent hosts $CONSOLE_HOST`.
+
+What the three files do:
+
+- `apelora.conf`: port 80 only redirects to HTTPS. One `server` block per screen, each with its certificate, serving its directory: files under `/assets/` carry a content hash in their name and are cached for a year; everything else is the application, never cached, so an upgrade takes effect at once. `$apelora_sign_in_origins` lists identity-provider origins the browser may contact (empty until you add one: [signing in](signing-in.md)).
+- `api-proxy.conf`: passes `/api/` to `127.0.0.1:8080`. It sets `Host`, replaces `X-Forwarded-For` with the client's address (a client cannot add its own), passes websocket upgrades for terminal sessions with a timeout above their one-hour limit, never buffers or caches answers, and limits request bodies to 4 MB.
+- `web-security-headers.conf`: a content security policy that lets the screens load nothing from anywhere but their own origin (so they work without internet access), plus `nosniff`, no referrer, no framing and HSTS. Keep these headers.
+
+**Check** from any machine whose browser will be used:
+
+```sh
+curl -fsS "https://$CONSOLE_HOST/api/v1/health"; echo
+curl -fsS -o /dev/null -w '%{http_code}\n' "https://$STUDIO_HOST/"
+```
+
+Good: the same health answer as in step 6, and `200`. Add `--cacert <your root>.crt` if the machine does not trust your CA yet, or `-k` for a self-signed trial certificate.
+
+## 8. Create the first administrator and sign in
+
+The first administrator signs in with an **API token** made on the host. Make it with the settings loaded from the environment file, so that the database password appears neither on a command line nor in your shell history:
+
+```sh
+bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane token create --name first-admin --role fabric-admin --expires-in-days 30'
+```
+
+Good:
+
+```text
+Created token 6f1c… (first-admin, role fabric-admin, expires in 30 days). It is shown only once:
+aps_…
+```
+
+Copy the token on the last line straight into the sign-in page; it is not shown again. (Loading the file with `.` works because step 5 used a password with no characters the shell treats specially.)
+
+1. Open `https://console.example.internal/` (your `CONSOLE_HOST`). The sign-in page asks for an **API token**:
+
+   <p align="center">
+     <img src="../screenshots/22-console-sign-in-1440x900.png" alt="Fabric Console sign-in page with an API token field and a Sign in button" width="720">
+   </p>
+
+2. Paste the token and choose **Sign in**. The Console opens on its overview, and the header says **Connected · Incus 7.7** (your release).
+3. Set up how people sign in from now on, an identity provider, a directory or local accounts, and give yourself a personal account with the administrator role: [signing in](signing-in.md). Then revoke the bootstrap token: `apelora-control-plane token list` shows its id; `… token revoke <id>` revokes it (run both the same way as `token create`).
+
+## 9. Run preflight
+
+Preflight checks, read-only, that the cluster is ready for Apelora. Open **Servers → Preflight** in the Console (`https://console.example.internal/#/servers/preflight`), or ask the API with your token:
+
+```sh
+read -rs -p 'Token: ' TOKEN; echo
+curl -fsS -H "Authorization: Bearer $TOKEN" "https://$CONSOLE_HOST/api/v1/preflight" | jq -r '.overall, (.checks[] | "\(.status)\t\(.id)\t\(.detail)")'
+```
+
+Good: overall `pass`, or `warn` only for checks you expect, and `not-checked` for the two that cannot be measured through Incus.
+
+| Check | Passes when | If not |
+|---|---|---|
+| `incus-version` | The server runs Incus 7.7 or later | **Warn** below 7.7 (published security advisories): upgrade every member. **Fail** below 7.0. |
+| `kernel-version` | Linux 6.12 or later | **Fail**: upgrade the kernel or the operating system. |
+| `api-extensions` | Incus offers `instance_create_start` and `operation_wait` | **Fail**: the Incus release is too old. |
+| `oci` | Incus offers `instance_oci` | **Warn**: modules that run as OCI application containers cannot be deployed. |
+| `members` | The cluster lists members, all online | **Warn** for a single server (no failover) or a member not online: [cluster list](form-the-cluster.md#4-check-the-cluster). |
+| `project-<name>` | Each project in `APELORA_DEPLOY_PROJECTS` is visible to the deploy identity and restricted | **Fail**: create it, or grant it to the deploy certificate ([the project](apelora-project.md)); **warn** when it is not restricted. |
+| `storage` | At least one pool is ready | **Fail**: [storage pools](incus-storage.md). |
+| `volume-pool` | `APELORA_VOLUME_POOL` names a ready pool | **Warn** when unset (designs with volumes are refused); **fail** when it names a pool that is not ready. |
+| `network` | At least one managed network is ready | **Warn**: instances need a network from a profile. |
+| `image-mirrors` | Mirrors are set and only mirrors may be used | **Warn** with no mirrors: fine with internet access. Without internet access, see [running without internet access](../architecture/DISCONNECTED.md). |
+| `clock`, `latency` | never: always `not-checked` | Incus does not report them. Check `timedatectl` on each member, and keep members within 10 ms. |
+
+## 10. Deploy a first application
+
+Prove the whole chain, Studio to Incus, by deploying NGINX. Follow [your first application](first-application.md) on `https://studio.example.internal/` (your `STUDIO_HOST`), signed in with your token, through **step 8, Watch it run**. In short: **New application** named `hello-web` from **A blank canvas**; drag **NGINX** onto the canvas; publish a version; **Deploy…**, **Review deployment**, **Preview changes**, **Deploy 2 changes**.
+
+Good: both jobs `succeeded`, and the application **Running**. Check it from Incus too, on any member:
+
+```sh
+incus list --project apelora -c nsL4
+```
+
+Good: `hello-web-nginx-01` and `hello-web-nginx-01-r2`, both `RUNNING`, on two different members, each with an address. Then remove it, as in the tutorial's step 10.
+
+If a job fails with an Incus error, the deploy identity cannot use its project or a pool is missing: run preflight again, and see [troubleshooting](#if-something-goes-wrong).
+
+## 11. Add servers later
 
 1. In the Console, open **Servers → Machines and join tokens**. Register the machine and approve it. The Console shows a single-use join token.
-2. On the new server, run `scripts/enrol/enrol-member.sh` with that token. It joins the cluster and stays out of placement.
+2. On the new server, after [install Incus](install-incus.md) and the OVN packages, run `scripts/enrol/enrol-member.sh` with that token. It joins the cluster and keeps the server out of placement.
 3. Admit the server in the Console after its checks pass.
 
 The full procedure: [add a server to the cluster](../runbooks/member-join.md).
 
+## Upgrading Apelora
+
+Every release's notes say what changed and whether a setting changed. Apelora's database is upgraded by the control plane when it starts, and that cannot be undone: the backup you take first is the way back.
+
+1. **Back up the database** ([back up and restore](../runbooks/apelora-database-backup.md)), and keep the previous release's archives.
+2. **Download and check** the new release: steps 3.1 to 3.4 with the new `TAG`.
+3. **Stop the worker, then the control plane:**
+
+   ```sh
+   systemctl stop apelora-deployment-worker
+   systemctl stop apelora-control-plane
+   ```
+
+   Running instances are not affected.
+4. **Install** the new programs and screens (step 3.5, then replace the screens' files):
+
+   ```sh
+   find /srv/apelora/studio /srv/apelora/console -mindepth 1 -delete
+   tar -xzf apelora-studio-$TAG.tar.gz -C /srv/apelora/studio
+   tar -xzf apelora-fabric-console-$TAG.tar.gz -C /srv/apelora/console
+   ```
+
+   Fetch the units and web server files of the new tag too (step 3.6), and compare them with yours before replacing them.
+5. **Start the control plane, then the worker**, and check them (step 6). Reload the browser tabs.
+
+To go back: stop both, put back the previous programs and screens, restore the database from step 1's backup, and start them.
+
+Without internet access, a **signed bundle** carries the same files, checked against keys you trust; `scripts/ops/upgrade.sh` stages it and can put the previous files back: [update without internet access](../runbooks/offline-update.md). Published releases do not include such a bundle yet; it is built with `scripts/release/bundle.sh`.
+
+## Backups
+
+Back up Apelora's own database from the first day: a daily `pg_dump` with the provided scripts and systemd timers, a monthly restore drill, and optional continuous archiving. The runbook has every step: [back up and restore Apelora's own database](../runbooks/apelora-database-backup.md). Your applications' volumes are backed up by Apelora itself into `APELORA_BACKUP_POOL` ([volumes](../runbooks/volumes.md)).
+
+## Uninstalling
+
+Removing Apelora leaves your applications running on Incus; they are then no longer supervised.
+
+```sh
+systemctl disable --now apelora-deployment-worker apelora-control-plane
+rm -f /etc/systemd/system/apelora-control-plane.service /etc/systemd/system/apelora-deployment-worker.service
+rm -rf /etc/systemd/system/apelora-deployment-worker.service.d
+systemctl daemon-reload
+rm -f /etc/nginx/sites-enabled/apelora.conf && systemctl reload nginx
+rm -f /usr/local/bin/apelora-control-plane /usr/local/bin/apelora-deployment-worker /usr/local/bin/apelora-dns
+rm -rf /srv/apelora /usr/local/share/doc/apelora
+shred -u /etc/apelora/*.key && rm -rf /etc/apelora
+sudo -u postgres psql -c 'DROP DATABASE apelora;' -c 'DROP ROLE apelora;'    # after a last backup, if you may need the records
+userdel apelora
+```
+
+Then, on a cluster member, remove Apelora's identities from Incus (`incus config trust list` shows their fingerprints):
+
+```sh
+incus config trust remove <fingerprint of apelora-deploy>
+incus config trust remove <fingerprint of apelora-admin>
+```
+
+Deleting the Incus project (`incus project delete apelora`) is refused while it holds instances, networks or volumes: delete those first, only if you want the applications gone too.
+
+## If something goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| `refusing to serve plain HTTP on 0.0.0.0:8080: bearer tokens would cross the network unencrypted …`, and the control plane does not start | `APELORA_API_ADDR` is not a loopback address, and neither TLS nor a proxy is declared | With the web server on this host, set `APELORA_API_ADDR=127.0.0.1:8080`. Otherwise set `APELORA_TLS_CERT` and `APELORA_TLS_KEY`, or `APELORA_BEHIND_PROXY=1` with `APELORA_TRUSTED_PROXIES`. |
+| `Address already in use` for 8080 | Another program has the port (often a second control plane) | `ss -ltnp 'sport = :8080'` names it. Stop it, or move the API with `APELORA_API_ADDR` and change `api-proxy.conf`'s upstream to match. |
+| `TLS upgrade required by connect options but SQLx was built without TLS support enabled` | `DATABASE_URL` asks for TLS (`sslmode=require` or `verify-full`) | Remove `sslmode`; keep PostgreSQL on the host or a private network ([step 2](#2-postgresql)). |
+| `503 store_unavailable`, or `the database is not reachable` in the log | PostgreSQL is down, refuses the connection, or the password is wrong | `systemctl status postgresql`; the `psql` check in step 2; percent-encode special characters in the password. |
+| Health says `"incus":{"connected":false}` | Apelora cannot reach Incus or is refused | Signed in, **Administration → System** shows the reason; also `journalctl -u apelora-control-plane | grep -i incus`. Then the rows below. |
+| `HTTP 401` or `403` from Incus, or the project is "not visible" in preflight | The deploy certificate is not trusted, or not granted the project | `incus config trust list -c ntrp` on a member ([the project and identities](apelora-project.md#4-trust-them)); [deploy identity runbook](../runbooks/deploy-identity.md). |
+| `the server certificate is not valid for …`, or `… is valid neither for … nor for "unspecified"; set the TLS server name explicitly` | `APELORA_INCUS_TLS_SERVER_NAME` is missing or does not match the name inside `cluster.crt` | Read the name again ([step 4](#4-put-the-incus-credentials-on-the-host)) and set it. |
+| Permission denied reading `/etc/apelora/…` | The `apelora` group cannot read a certificate or key | `chown root:apelora` and `chmod 0640` them (step 4). |
+| The service fails reading a file under `/home` or `/root` | The units set `ProtectHome=true` | Keep every file the services read under `/etc/apelora`. |
+| Port 443 refuses connections after installing NGINX | NGINX started its default site before Apelora's was linked | `nginx -t && systemctl reload nginx`. |
+| `token create` prints `--role is required` or `unknown role` | Roles are `fabric-admin`, `operator`, `studio-designer`, `auditor` | Give `--role fabric-admin` for the first administrator. |
+| The sign-in page refuses the token | Mistyped, revoked or expired | Make another one (step 8). |
+| Every browser hits `429 rate_limited` together | The control plane sees only the proxy's address | Only when the proxy is on another host: set `APELORA_TRUSTED_PROXIES` to its address. |
+| Jobs stay *queued* | No worker is running | `systemctl status apelora-deployment-worker`. |
+
+More, with the log lines to look for: [troubleshooting with logs](../runbooks/troubleshooting.md). For the cluster itself: [Incus troubleshooting](incus-troubleshooting.md).
+
 ## Keep it healthy
 
-- [Rotate Apelora's Incus certificates](../runbooks/certificates.md) before they expire. They last as long as you made them.
+- [Rotate Apelora's Incus certificates](../runbooks/certificates.md) before they expire (90 days, as made in [the project and identities](apelora-project.md)).
 - Upgrade Incus one server at a time: [rolling upgrade](../runbooks/incus-rolling-upgrade.md).
 - Keep the [runbooks](../runbooks/README.md) at hand.
 - Without internet access: [running without internet access](../architecture/DISCONNECTED.md).
 
 ## Before you rely on it
 
-- Apelora has run against a lab of virtual machines, and these units and the NGINX example have run on one lab server. It has not yet run on a production host. Treat your first installation as an evaluation, plan a trial before production, and report what you find.
-- Releases so far are early previews (alpha versions).
+- **What has run:** the control plane and worker against the four-server lab. These units, this environment file layout (`root:apelora`, `0640`) and the NGINX example were started on one lab member from the October draft release with Debian 13's PostgreSQL 17 (`scripts/test-cluster/install-units.sh`): both units active under `apelora`, health connected to Incus, the Studio and Console answering over TLS through the proxy. CI also parses the units (`systemd-analyze verify`) and the NGINX files (`nginx -t`). Steps 8 to 10 match what the lab's screen test does through the Studio and the Console.
+- **What has not:** a published release on a production host (issue #17), x86-64, a PostgreSQL server on another host, the worker's drop-in, the downloads of steps 3.6 run as written, uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
+- `"version"` in the health answer is `0.0.0` in every build so far; the release you run is the `TAG` you installed.
+- Releases so far are early previews (alpha versions). Treat your first installation as an evaluation and report what you find.
 
-What has been tested: [what works today](../architecture/current-state.md).
+What has been tested, release by release: [what works today](../architecture/current-state.md).

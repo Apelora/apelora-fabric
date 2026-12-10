@@ -37,7 +37,7 @@ Browsers reach the Studio, the Console and the API over HTTPS. Sign-in tokens cr
 - **Key file (`APELORA_TLS_KEY`):** one PEM private key that matches the first certificate.
 - **Where to keep them:** under `/etc/apelora`, not in a home directory. The example units run the control plane as the `apelora` account and hide home directories from it (`ProtectHome=true`). The process opens both files itself.
 - **Permissions:** the key must be readable by `apelora` and nobody else. For example, owner `root`, group `apelora`, mode `0640`. Or owner `apelora`, mode `0600`.
-- **The environment file** stays owner `root:root`, mode `0600` ([install Apelora](installing-apelora.md#4-run-the-services)).
+- **The environment file** stays owner `root:root`, mode `0600` ([install Apelora](installing-apelora.md#5-configure)).
 - The **Administration → Settings** page lists both settings but never shows their values.
 
 ### Install a certificate in the control plane
@@ -107,7 +107,7 @@ A single setting for one bundle of authorities across all these connections does
 
 Apelora does not trust an authority for Incus. It trusts exactly one certificate, the one in the file `APELORA_INCUS_SERVER_CERT` names. This is called pinning.
 
-- That certificate is the cluster certificate: `/var/lib/incus/cluster.crt` on a member, the same on every member ([install Incus, step 5](install-incus.md#5-a-project-for-apelora-and-two-identities)).
+- That certificate is the cluster certificate: `/var/lib/incus/cluster.crt` on a member, the same on every member ([collect what Apelora needs](apelora-project.md#5-collect-what-apelora-needs)).
 - Apelora checks it against the host name in `APELORA_INCUS_URL`.
 - Incus certificates often carry only the name `unspecified`. Apelora then tries that name by itself.
 - If the certificate carries another name, set `APELORA_INCUS_TLS_SERVER_NAME` to it.
@@ -128,7 +128,7 @@ Apelora signs in to Incus with two client certificates:
 - the **deploy identity**, restricted to the projects Apelora deploys into, used by the control plane and the worker;
 - the **admin identity**, unrestricted, used by the control plane only.
 
-They can come from your authority or be a self-signed pair ([install Incus, step 5](install-incus.md#5-a-project-for-apelora-and-two-identities)). Incus trusts each one individually.
+They can come from your authority or be a self-signed pair ([make the two client certificates](apelora-project.md#3-make-the-two-client-certificates)). Incus trusts each one individually.
 
 - **Servers → Certificates** in the Fabric Console lists the deploy identity, the admin identity and the pinned server certificate, with the days left. It turns to a warning 30 days before one expires. The API answers the same in `GET /api/v1/system`, under `certificates`.
 - The built-in alert **A certificate expires soon** fires for the certificate the worker uses and the server certificate it trusts ([alerts](../runbooks/alerts.md#a-certificate-expires-soon)).

@@ -1,6 +1,6 @@
 # Servers and network
 
-This page says what the servers need, how many network cards to give them, and which IP addresses Apelora Fabric and Incus use. Read it before you [install Incus](install-incus.md).
+This page says what the servers need, how many network cards to give them, and which IP addresses Apelora Fabric and Incus use. Read it before you [install Incus](install-incus.md), the first of the five pages that build the cluster.
 
 ## The short answers
 
@@ -13,8 +13,8 @@ This page says what the servers need, how many network cards to give them, and w
 | What | Needed | Notes |
 |---|---|---|
 | **Number** | Three or more | Three servers keep the cluster database's majority when one fails. Two work, with no tolerance for a failure. Incus recommends at most about 50 servers per cluster, with at most 10 ms between them. |
-| **Operating system** | A Linux distribution that provides the pinned Incus long-term support (LTS) series (`series` in `upstream.lock.yaml`) | Debian 13 works. The Incus daemon runs only on Linux. |
-| **Kernel and tools** | The host minimums of the Incus series Apelora is pinned to: a recent Linux kernel, cgroup v2, QEMU (for virtual machines), LXC and nftables | The exact versions are `host_minimums` in `upstream.lock.yaml` (at the time of writing: kernel 6.12, QEMU 8.2, LXC 6.0, nftables 1.0). The enrolment script checks the kernel and Incus versions on a joining server. |
+| **Operating system** | **Debian 13**, the system Apelora is tested on | Other choices, Ubuntu and IncusOS among them, and what has been tried: [choose the operating system](install-incus.md#1-choose-the-operating-system). The Incus daemon runs only on Linux. |
+| **Kernel and tools** | Linux 6.12 or later, cgroup v2, QEMU (for virtual machines), LXC and nftables | The exact versions are `host_minimums` in `upstream.lock.yaml` (at the time of writing: kernel 6.12, QEMU 8.2, LXC 6.0, nftables 1.0). Debian 13 meets them; the Incus packages bring their own LXC and QEMU. Preflight and the enrolment script check the kernel and Incus versions. |
 | **CPU** | x86-64 or ARM64, with hardware virtualisation if you run virtual machines | A module whose image supports one architecture needs a member of that architecture. |
 | **Memory and disk** | Enough for what you will run | As a floor, an idle Debian system container uses about **40 MiB of memory** and **15 MiB of disk**, plus the operating system and Incus. Busy modules and virtual machines use much more. The Studio's capacity check compares a design with what the servers report free; use it. Details: [lab sizing](../design/capacity-lab-sizing.md). |
 | **Local storage** | One or more disks for an Incus storage pool | Root disks and volumes live in pools. Apelora asks Incus to create, grow, snapshot and delete volumes in the pools it is told to use. It does not manage storage drivers. See [storage](../architecture/STORAGE.md). |
@@ -49,14 +49,14 @@ Open these ports between the servers, and from the machine that runs Apelora to 
 Everything above shares the card. This is enough to try Apelora on real hardware.
 
 - **The cost:** a busy application can slow the cluster's own heartbeats, and the tunnels and the uplink share a network.
-- **The uplink:** it must be a network Incus can attach OVN routers to. With a single physical card, that means a **bridge** on that card that carries the server's own address. Incus's documentation requires the uplink's parent to be an unmanaged bridge or an unused physical interface.
+- **The uplink:** it must be a network Incus can attach OVN routers to. With a single physical card, that means a **bridge** on that card that carries the server's own address: Incus requires the uplink's parent to be an unmanaged bridge or an unused physical interface. [OVN, the uplink network](ovn-networking.md#8-the-uplink-network) shows how.
 
 ### Two network cards
 
 The layout we recommend for a first real installation:
 
 1. **Card one:** management and cluster: the servers' addresses, Incus's API and database, OVN's databases and tunnels, backups, the fence probe.
-2. **Card two:** the uplink. Give it to Incus as an unused physical interface, or put it in a bridge, and use it as the OVN uplink.
+2. **Card two:** the uplink. Give it to Incus as an unused physical interface, or put it in a bridge, and use it as the OVN uplink ([how](ovn-networking.md#8a-a-physical-uplink-real-servers)).
 
 ### Three or more
 
@@ -76,6 +76,17 @@ Bonding, VLANs and jumbo frames are yours to set up on the servers before Incus 
 | **Application networks** | Private addresses that Incus picks for each application's own network: an IPv4 subnet, and an IPv6 subnet of its own even when the uplink has no IPv6 | They are not routed outside, and you do not plan them. Connections are enforced over both IPv4 and IPv6. |
 | **Instance addresses** | Private, from the application network, IPv4 and IPv6 | Modules receive their providers' service addresses and names as settings (`APELORA_SERVICE_*`, `APELORA_SERVICE_NAME_*`). OVN's DNS answers instance names. The resolver module, when the design includes it, answers the service names and forwards the rest. |
 
+### An example plan
+
+The Incus pages use this plan in their examples. Replace it with yours.
+
+| Range | Example | Used for |
+|---|---|---|
+| Management network | `10.0.10.0/24`, router `10.0.10.1` | The servers (`10.0.10.11`, `.12`, `.13`, …), the Apelora host (`10.0.10.5`), DNS (`10.0.10.53`) |
+| Uplink network | `10.0.20.0/24`, router `10.0.20.1` | The second card of each server, through a bridge |
+| Addresses for application routers | `10.0.20.100-10.0.20.149` | Inside the uplink subnet, outside its DHCP range: one per application |
+| Service addresses | `10.0.30.0/28` | 14 usable addresses, one per module that others connect to. For outside access, the router `10.0.20.1` sends each published address to its application's router on the uplink ([how](ovn-networking.md#8-the-uplink-network)) |
+
 **Public or private?** Both work for the servers. People and other systems connect to the addresses of the service range, so those follow your own rules: private addresses behind your firewall, or public addresses that you route to the uplink. Apelora does not do network address translation for you.
 
 **Without the uplink**, Apelora still deploys, but it cannot enforce the connections you draw: instances then share the project's network, and the deploy dialog says so. Set `APELORA_NETWORK_UPLINK` and the service range to turn enforcement on.
@@ -89,7 +100,7 @@ Bonding, VLANs and jumbo frames are yours to set up on the servers before Incus 
 - [ ] The ports above open between the servers.
 - [ ] A disk for each server's storage pool, and optionally a SAN.
 
-Next: [install Incus and form the cluster](install-incus.md).
+Next: [install Incus on each server](install-incus.md).
 
 ## Before you rely on it
 

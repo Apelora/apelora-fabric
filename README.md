@@ -115,7 +115,7 @@ Open the Fabric Console at <http://127.0.0.1:5174> and paste the token. The Serv
 - [Testing without hardware](docs/guides/testing-without-hardware.md): what you can try on one workstation, and what needs real servers.
 - [Test cluster walkthrough](docs/development/TEST-CLUSTER.md): more members, OVN networking, shared storage.
 - [Signing in](docs/guides/signing-in.md): development mode, API tokens, your organisation's identity provider.
-- On your own servers: [servers and network](docs/guides/servers-and-network.md), then [install Incus](docs/guides/install-incus.md), then [install Apelora Fabric](docs/guides/installing-apelora.md).
+- On your own servers: [servers and network](docs/guides/servers-and-network.md), then [install Incus and form the cluster](docs/guides/install-incus.md) (five short pages: packages, cluster, storage, OVN, project and identities), then [install Apelora Fabric](docs/guides/installing-apelora.md).
 
 ### Checks
 

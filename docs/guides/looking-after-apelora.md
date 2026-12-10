@@ -46,7 +46,7 @@ Changes made after the backup are lost: new deployments, role changes and audit 
 
 A new release replaces the control plane, the worker and the two screens. The database is upgraded when the new control plane starts. That step cannot be undone, so the backup is your way back.
 
-1. **Get the release and check it.** Download the archives and checksums for your architecture, as in [install Apelora, step 2](installing-apelora.md#2-get-the-programs). Every file must report `OK`. Without internet access, carry in the signed bundle and check its signature ([offline update](../runbooks/offline-update.md)).
+1. **Get the release and check it.** Download the archives and checksums for your architecture, as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). Every file must report `OK`. Without internet access, carry in the signed bundle and check its signature ([offline update](../runbooks/offline-update.md)).
 2. **Read the release notes.** They say whether a setting changed.
 3. **Back up the database.** Run the backup by hand and keep the file name.
 4. **Stop the worker, then the control plane.** The worker goes first, so it takes no new job. Running applications are not affected. A request made now is refused, not lost.
