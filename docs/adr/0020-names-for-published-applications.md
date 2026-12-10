@@ -1,6 +1,6 @@
 # ADR 0020 — Names for published applications: granted domains, fed to the organisation's DNS
 
-Status: **proposed** (2026-12-10; nothing built) · Extends [ADR 0004](0004-service-discovery.md) (names inside an application) · Design: [certificates and names](../design/certificates-and-names.md)
+Status: **accepted** (2026-12-10; the owner took the recommended answers to the design's open questions, §1.6; not built yet: names are slice 4) · Extends [ADR 0004](0004-service-discovery.md) (names inside an application) · Design: [certificates and names](../design/certificates-and-names.md)
 
 ## Context
 

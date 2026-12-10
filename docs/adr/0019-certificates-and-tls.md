@@ -1,6 +1,6 @@
 # ADR 0019 — Certificates and TLS: issuers, an encrypted store, an edge per application, one trust bundle
 
-Status: **proposed** (2026-12-10; nothing built) · Design: [certificates and names](../design/certificates-and-names.md)
+Status: **accepted** (2026-12-10; the owner took the recommended answers to the design's open questions, §1.6; slice 1 in progress) · Design: [certificates and names](../design/certificates-and-names.md)
 
 ## Context
 

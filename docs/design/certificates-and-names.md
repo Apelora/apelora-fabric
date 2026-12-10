@@ -1,6 +1,6 @@
 # Certificates and names
 
-Status: **proposed** · Date: 2026-12-10 · Decisions: [ADR 0019](../adr/0019-certificates-and-tls.md), [ADR 0020](../adr/0020-names-for-published-applications.md)
+Status: **accepted** (open questions decided, §1.6) · Date: 2026-12-10 · Decisions: [ADR 0019](../adr/0019-certificates-and-tls.md), [ADR 0020](../adr/0020-names-for-published-applications.md)
 
 How Apelora gets, stores, renews and uses TLS certificates, both for the applications it deploys and for itself, including when an organisation runs its own certificate authority (CA) or PKI. Also how published applications get DNS names. Nothing on this page is built yet, except what §1.3 lists as existing.
 
@@ -60,11 +60,13 @@ Each has a trigger for reconsidering it in §4.5.
 - **Original work (AGENTS.md No. 9).** Protocols are named by their standards (ACME, RFC 2136, AXFR), not by product.
 - **No secrets in the browser, logs or repository (No. 7).** Private keys never cross the API after upload, and never appear in instance configuration (`environment.*` is readable by anyone who can read the project).
 
-### 1.6 Open questions for the owner
+### 1.6 Decisions on the former open questions (2026-12-10)
 
-1. Which CAs will the first customers bring: ACME-capable internal CAs, sign-only enterprise CAs, or public ACME? This decides whether slice 3 (ACME) comes before slice 2's CSR flow.
-2. Can a customer's DNS team add a secondary zone fed from Incus (AXFR with TSIG), or will most only accept dynamic updates (RFC 2136) to their own primary? This decides the order of the two DNS methods in §3.3.
-3. Should published applications be reachable from the internet, or is the first target internal users only? Internet-facing changes the default challenge (HTTP-01 needs port 80 reachable from the CA).
+The owner accepted the recommended defaults. Each is revisited when the first customers say otherwise.
+
+1. **Which CAs come first: all of them, by hand before ACME.** Importing a certificate or signing a CSR works with every CA, including sign-only enterprise CAs, which are common in on-premises installations. So slice 2 (CSR and import) comes before slice 3 (ACME).
+2. **DNS method: the Incus zone first, RFC 2136 later.** A secondary zone fed from Incus by AXFR with TSIG stays within Incus (ADR 0001) and needs no write access to the organisation's primary. The manual method covers teams that accept neither. RFC 2136 stays in slice 5.
+3. **Who reaches published applications: internal users first.** The default ACME challenge is DNS-01, which needs no port reachable from the CA. HTTP-01 through the edge is used when a domain is marked internet-facing. This also fits installations without internet access, which use an internal ACME CA or import.
 
 ## 2. High-level design
 
