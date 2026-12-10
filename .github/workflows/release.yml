@@ -23,6 +23,7 @@ jobs:
   check:
     name: Tag, branch and CI
     runs-on: ubuntu-24.04
+    timeout-minutes: 50 # waits up to 45 minutes for CI on the tagged commit
     permissions:
       contents: read
       actions: read
@@ -73,6 +74,7 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the pinned toolchain (rust-toolchain.toml)
@@ -97,6 +99,7 @@ jobs:
     name: Studio, Fabric Console and install files
     needs: check
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -117,6 +120,7 @@ jobs:
     name: Publish
     needs: [check, services, apps]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
