@@ -55,6 +55,9 @@ const SYNC_RETRY_SECS: f64 = 60.0;
 /// most this often, and at once when it changes.
 const REPEAT_LOG_AFTER: Duration = Duration::from_secs(600);
 
+/// The `should_report` key for "the instance list could not be read" (not an instance name).
+const INSTANCES_KEY: &str = "(instances)";
+
 /// How long a stopped replica that an evacuation or a restore moved
 /// (`volatile.evacuate.origin`) is left for Incus to start before the supervisor starts it
 /// (issue #52). Incus starts a moved container a few seconds after the move; this is a margin
@@ -346,10 +349,20 @@ impl Supervisor {
             return Ok(recovered);
         }
         let observed = match provider.instances().await {
-            Ok(o) => o,
+            Ok(o) => {
+                if self.reported.remove(INSTANCES_KEY).is_some() {
+                    tracing::info!("supervisor: instances are readable again");
+                }
+                o
+            }
             Err(e) => {
-                // Without an inventory nothing can be decided safely.
-                tracing::warn!(error = %e, "supervisor: cannot read instances; skipping this pass");
+                // Without an inventory nothing can be decided safely. A lasting condition: said
+                // when it starts, then at most every ten minutes.
+                if self.should_report(INSTANCES_KEY, "unreadable") {
+                    tracing::warn!(error = %e, "supervisor: cannot read instances; passes are skipped until they can be read");
+                } else {
+                    tracing::debug!(error = %e, "supervisor: instances still unreadable; pass skipped");
+                }
                 return Ok(Vec::new());
             }
         };
@@ -420,10 +433,17 @@ impl Supervisor {
         }
         let mut recreated = std::mem::take(&mut recovered);
         for d in &deployments {
-            let Ok(desired) = serde_json::from_value::<Vec<DesiredModule>>(d.desired.clone())
-            else {
-                tracing::warn!(application = %d.application, "supervisor: unreadable deployment record");
-                continue;
+            let desired = match serde_json::from_value::<Vec<DesiredModule>>(d.desired.clone()) {
+                Ok(desired) => desired,
+                Err(e) => {
+                    if self.should_report(
+                        &format!("application:{}", d.application),
+                        "unreadable record",
+                    ) {
+                        tracing::warn!(application = %d.application, project = %d.project, error = %e, "supervisor: unreadable deployment record; the application is not supervised");
+                    }
+                    continue;
+                }
             };
             let connections: Option<Vec<Connection>> = d
                 .connections
@@ -470,7 +490,10 @@ impl Supervisor {
                                     .any(|i| i.project == d.project && &i.name == n)
                             })
                         else {
-                            tracing::warn!(application = %d.application, module = %da.module, replica, "supervisor: no substitute name left");
+                            let slot_key = format!("{}/{}/{replica}", d.application, da.module);
+                            if self.should_report(&slot_key, "no substitute name") {
+                                tracing::warn!(application = %d.application, project = %d.project, module = %da.module, replica, "supervisor: no substitute name left");
+                            }
                             continue;
                         };
                         if apelora_persistence::job_in_flight(
@@ -857,7 +880,7 @@ pub async fn supervise(
                 "supervisor: another worker holds the leader lease; skipping this pass"
             ),
             Err(StoreError::Conflict(msg)) => {
-                tracing::warn!(%msg, "supervisor: pass stopped by a refused write (the leader lease is no longer held, or a record could not be encoded)")
+                tracing::warn!(error = %msg, "supervisor: pass stopped by a refused write (the leader lease is no longer held, or a record could not be encoded)")
             }
             Err(e) => tracing::error!(error = %e, "supervisor pass failed"),
         }
@@ -1804,7 +1827,7 @@ mod tests {
         let set = |m: &MockIncus| m.net().address_sets[&format!("{PROJECT}/shop-web-01")].clone();
         // IPv4 is there and goes into the set at once, but the sync is not done.
         match crate::network::sync(&pool, &provider, &s).await {
-            Outcome::Failed(m) => assert!(m.contains(&r1), "{m}"),
+            Outcome::Retry(m) => assert!(m.contains(&r1), "{m}"),
             other => panic!("{other:?}"),
         }
         assert_eq!(set(&mock).iter().filter(|a| a.contains(':')).count(), 1);
@@ -1848,7 +1871,7 @@ mod tests {
             resolvers: Vec::new(),
         };
         match crate::network::sync(&pool, &provider, &s).await {
-            Outcome::Failed(m) => assert!(m.contains(&r1), "{m}"),
+            Outcome::Retry(m) => assert!(m.contains(&r1), "{m}"),
             other => panic!("{other:?}"),
         }
         mock.net().ipv6_wait_over.insert(r1.clone());
@@ -2188,7 +2211,7 @@ mod tests {
             names
         };
         match crate::network::sync(&pool, &provider, &s).await {
-            Outcome::Failed(m) => assert!(m.contains("shop-web-01"), "{m}"),
+            Outcome::Retry(m) => assert!(m.contains("shop-web-01"), "{m}"),
             other => panic!("the sync must be retried, not succeed: {other:?}"),
         }
         assert_eq!(

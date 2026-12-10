@@ -361,7 +361,7 @@ async fn converge(
     goal: &Goal,
 ) -> Result<Outcome, Failure> {
     if let Some(op) = &job.external_operation {
-        tracing::info!(job = %job.id, operation = %op, "waiting on the operation an earlier attempt started");
+        tracing::info!(incus_operation = %op, "waiting on the operation an earlier attempt started");
         match provider.wait_operation(op, OPERATION_BUDGET).await {
             Ok(OperationOutcome::StillRunning) => {
                 return Ok(Outcome::Failed(format!(
@@ -480,7 +480,7 @@ async fn converge(
                     )
                     .await?;
                     provider.attach_volume(project, name, v).await?;
-                    tracing::info!(job = %job.id, instance = %format!("{project}/{name}"), volume = %v.name, member = %now.location, "volume attached");
+                    tracing::info!(instance = %format!("{project}/{name}"), volume = %v.name, member = %now.location, "volume attached");
                 }
                 continue;
             }
@@ -495,7 +495,7 @@ async fn converge(
                 if step == Step::Rebuild {
                     let op = provider.rebuild_instance(spec).await?;
                     record_operation(pool, job, worker, Some(&op)).await?;
-                    tracing::info!(job = %job.id, operation = %op, instance = %format!("{project}/{name}"), "rebuilding from the design's image");
+                    tracing::info!(incus_operation = %op, instance = %format!("{project}/{name}"), "rebuilding from the design's image");
                     match provider.wait_operation(&op, OPERATION_BUDGET).await? {
                         OperationOutcome::Succeeded => {
                             record_operation(pool, job, worker, None).await?
@@ -535,7 +535,7 @@ async fn converge(
             }
         };
         record_operation(pool, job, worker, Some(&op)).await?;
-        tracing::info!(job = %job.id, operation = %op, instance = %format!("{project}/{name}"), provider = ?provider.mode(), "started operation");
+        tracing::info!(incus_operation = %op, instance = %format!("{project}/{name}"), provider = ?provider.mode(), "started operation");
         match provider.wait_operation(&op, OPERATION_BUDGET).await? {
             OperationOutcome::Succeeded => {
                 record_operation(pool, job, worker, None).await?;

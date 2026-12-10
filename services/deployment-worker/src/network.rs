@@ -43,12 +43,13 @@ pub fn from_payload(payload: &serde_json::Value) -> Result<NetworkSync, String> 
 pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome {
     match apply(pool, provider, s).await {
         Ok(missing) if missing.is_empty() => Outcome::Succeeded,
-        // Normal while instances start: reported as a failed attempt so the retry limit still
-        // ends a sync that can never complete (an instance that never gets an address).
+        // Normal while instances start: a retry that uses an attempt, so the retry limit still
+        // ends a sync that can never complete (an instance that never gets an address), but is
+        // not logged as a failure until then.
         Ok(missing) => {
             let waiting = missing.join(", ");
-            tracing::info!(application = %s.application, %waiting, "network: not everything has an address yet; the sync is retried");
-            Outcome::Failed(format!("waiting for {waiting}"))
+            tracing::debug!(application = %s.application, project = %s.project, %waiting, "network: not everything has an address yet; the sync is retried");
+            Outcome::Retry(format!("waiting for {waiting}"))
         }
         Err(SyncError::Incus(e)) => {
             let error = e.to_string();

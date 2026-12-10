@@ -243,7 +243,26 @@ pub fn target_of(job: &ClaimedJob) -> String {
 
 /// Claims and runs at most one job. Returns `Ok(false)` when nothing was runnable.
 pub async fn run_once(pool: &Pool, provider: &Provider, worker: &str) -> Result<bool, StoreError> {
-    let Some(job) = claim_job(pool, worker, LEASE_SECS).await? else {
+    run_one(pool, provider, worker).await.map_err(|f| f.error)
+}
+
+/// A database error in the job loop, and whether a claimed job's run already logged it.
+struct LoopFailure {
+    error: StoreError,
+    logged: bool,
+}
+
+/// [`run_once`], saying whether the error was logged: an error while running a claimed job is
+/// logged once, inside the job's span (job, kind, request id); an error claiming one is left to
+/// the loop.
+async fn run_one(pool: &Pool, provider: &Provider, worker: &str) -> Result<bool, LoopFailure> {
+    let claimed = claim_job(pool, worker, LEASE_SECS)
+        .await
+        .map_err(|error| LoopFailure {
+            error,
+            logged: false,
+        })?;
+    let Some(job) = claimed else {
         return Ok(false);
     };
     // Every line logged while the job runs (lifecycle, moves, storage, networks) carries it,
@@ -252,16 +271,21 @@ pub async fn run_once(pool: &Pool, provider: &Provider, worker: &str) -> Result<
         "job",
         job = %job.id,
         kind = %job.kind,
-        target = %target_of(&job),
+        resource = %target_of(&job),
         sector = job.sector.as_deref().unwrap_or("-"),
         request_id = job.request_id.as_deref().unwrap_or("-"),
     );
-    let id = job.id;
-    run_claimed(pool, provider, worker, job)
-        .instrument(span)
-        .await
-        // A database error here loses the job's context otherwise: name the job.
-        .inspect_err(|e| tracing::error!(job = %id, error = %e, "job: database error while running the job; it is retried once its lease expires"))
+    async {
+        run_claimed(pool, provider, worker, job).await.map_err(|error| {
+            tracing::error!(error = %error, "job: database error while running the job; it is retried once its lease expires");
+            LoopFailure {
+                error,
+                logged: true,
+            }
+        })
+    }
+    .instrument(span)
+    .await
 }
 
 async fn run_claimed(
@@ -278,18 +302,21 @@ async fn run_claimed(
     );
     let renew = {
         let (pool, job, worker) = (pool.clone(), job.clone(), worker.to_owned());
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs((LEASE_SECS / 3) as u64)).await;
-                if let Err(e) = renew_lease(&pool, &job, &worker, LEASE_SECS).await {
-                    if matches!(e, StoreError::Conflict(_)) {
-                        apelora_metrics::LEASE_LOST.inc(&["renew"]);
+        tokio::spawn(
+            async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs((LEASE_SECS / 3) as u64)).await;
+                    if let Err(e) = renew_lease(&pool, &job, &worker, LEASE_SECS).await {
+                        if matches!(e, StoreError::Conflict(_)) {
+                            apelora_metrics::LEASE_LOST.inc(&["renew"]);
+                        }
+                        tracing::warn!(error = %e, "job: lost the lease; stopping renewals");
+                        return;
                     }
-                    tracing::warn!(job = %job.id, error = %e, "job: lost the lease; stopping renewals");
-                    return;
                 }
             }
-        })
+            .in_current_span(),
+        )
     };
     let started = std::time::Instant::now();
     let outcome = if cancelled_before_start(&job) {
@@ -316,7 +343,7 @@ async fn run_claimed(
         Err(StoreError::Conflict(msg)) => {
             record("lost");
             apelora_metrics::LEASE_LOST.inc(&["handler"]);
-            tracing::warn!(%msg, "job: stopped working on it (another worker holds it now)");
+            tracing::warn!(error = %msg, "job: stopped working on it (another worker holds it now)");
             return Ok(true);
         }
         Err(e) => return Err(e),
@@ -330,7 +357,7 @@ async fn run_claimed(
         Err(StoreError::Conflict(msg)) => {
             record("lost");
             apelora_metrics::LEASE_LOST.inc(&["complete"]);
-            tracing::warn!(%msg, "job: result discarded (another worker holds it now)")
+            tracing::warn!(error = %msg, "job: result discarded (another worker holds it now)")
         }
         Err(e) => return Err(e),
     }
@@ -368,14 +395,20 @@ fn outcome_label(job: &ClaimedJob, outcome: &Outcome) -> &'static str {
         Outcome::Succeeded => "succeeded",
         Outcome::Waiting(_) => "waiting",
         Outcome::Cancelled(_) => "cancelled",
-        Outcome::Failed(_) if job.attempts < job.max_attempts => "retry",
-        Outcome::Failed(_) => "failed",
+        Outcome::Failed(_) | Outcome::Retry(_) if job.attempts < job.max_attempts => "retry",
+        Outcome::Failed(_) | Outcome::Retry(_) => "failed",
         Outcome::Rejected(_) => "rejected",
     }
 }
 
-/// One line per finished attempt: info when it succeeded or waits, warn when it failed and will
-/// be retried (with the back-off `complete_job` applies), error when it will not run again.
+/// The back-off `complete_job` applies after `attempt`.
+fn backoff_secs(attempt: i32) -> u32 {
+    2u32.saturating_pow(attempt.max(0).unsigned_abs()).min(300)
+}
+
+/// One line per finished attempt: info when it succeeded, waits or is not ready yet, warn when it
+/// failed and will be retried (with the back-off `complete_job` applies), error when it will not
+/// run again.
 fn log_outcome(job: &ClaimedJob, outcome: &Outcome) {
     let (attempt, max_attempts) = (job.attempts, job.max_attempts);
     match outcome {
@@ -385,10 +418,13 @@ fn log_outcome(job: &ClaimedJob, outcome: &Outcome) {
             tracing::info!(attempt, %note, "job: cancelled on request at a safe point")
         }
         Outcome::Failed(error) if attempt < max_attempts => {
-            let retry_in_secs = 2u32.saturating_pow(attempt.max(0).unsigned_abs()).min(300);
-            tracing::warn!(attempt, max_attempts, retry_in_secs, %error, "job: attempt failed; will be retried")
+            tracing::warn!(attempt, max_attempts, retry_in_secs = backoff_secs(attempt), %error, "job: attempt failed; will be retried")
         }
-        Outcome::Failed(error) => {
+        // Expected while things start: not a warning until the attempts run out.
+        Outcome::Retry(waiting) if attempt < max_attempts => {
+            tracing::info!(attempt, max_attempts, retry_in_secs = backoff_secs(attempt), %waiting, "job: not ready yet; runs again")
+        }
+        Outcome::Failed(error) | Outcome::Retry(error) => {
             tracing::error!(attempt, max_attempts, %error, "job: failed; no attempts left")
         }
         Outcome::Rejected(error) => {
@@ -410,16 +446,29 @@ pub async fn run(
     // Says "alive" from its own task, so a long job never makes the worker look dead.
     let beats = tokio::spawn(heartbeat(pool.clone(), worker.clone(), HEARTBEAT));
     let mut wake = wake::JobWake::listen(pool.clone()).await;
+    let claim_failing = apelora_telemetry::Episode::new();
     loop {
-        let worked = match run_once(&pool, &provider, &worker).await {
-            Ok(w) => w,
-            Err(e) => {
+        let worked = match run_one(&pool, &provider, &worker).await {
+            Ok(w) => {
+                if claim_failing.ends() {
+                    tracing::info!("job: claiming jobs again");
+                }
+                w
+            }
+            Err(LoopFailure { error: e, logged }) => {
                 apelora_metrics::STORE_ERRORS.inc(&[if e.is_unavailable() {
                     "store_unavailable"
                 } else {
                     "store_error"
                 }]);
-                tracing::error!(error = %e, idle_secs = idle.as_secs_f64(), "job loop error; backing off");
+                // The database being away lasts: said when it starts, at debug while it goes on.
+                if !logged {
+                    if claim_failing.begins() {
+                        tracing::error!(error = %e, idle_secs = idle.as_secs_f64(), "job: cannot claim jobs; backing off");
+                    } else {
+                        tracing::debug!(error = %e, "job: still cannot claim jobs");
+                    }
+                }
                 false
             }
         };

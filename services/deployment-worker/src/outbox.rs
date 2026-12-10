@@ -63,12 +63,12 @@ impl Sink for LogSink {
             let p = &m.payload;
             let s = |k: &str| p[k].as_str().unwrap_or("-").to_owned();
             tracing::info!(
-                id = m.id,
+                message_id = m.id,
                 topic = %m.topic,
                 action = %s("action"),
                 outcome = %s("outcome"),
                 actor = %s("actor"),
-                target = %s("target"),
+                audit_target = %s("target"),
                 "outbox: message"
             );
             Ok(())
@@ -140,7 +140,7 @@ pub async fn relay_once(
             Err(reason) => {
                 apelora_metrics::OUTBOX_DELIVERIES.inc(&[topic, "failed"]);
                 let wait = backoff_secs(m.attempts + 1, jitter());
-                tracing::warn!(id = m.id, topic = %m.topic, sink = sink.name(), attempts = m.attempts + 1, retry_in_secs = wait.round(), reason = %reason, "outbox: delivery failed; will retry");
+                tracing::warn!(message_id = m.id, topic = %m.topic, sink = sink.name(), attempts = m.attempts + 1, retry_in_secs = wait.round(), error = %reason, "outbox: delivery failed; will retry");
                 let mut tx = begin_fenced(pool, lease).await?;
                 outbox::mark_failed(&mut *tx, m.id, &reason, wait).await?;
                 tx.commit().await?;
@@ -207,7 +207,7 @@ pub async fn relay(pool: Pool, sink: Arc<dyn Sink>, every: Duration, holder: Str
             Some(l) => match relay_once(&pool, sink.as_ref(), Some(&l)).await {
                 Ok(_) => {}
                 Err(StoreError::Conflict(msg)) => {
-                    tracing::warn!(%msg, "outbox: pass stopped: the relay lease is no longer held")
+                    tracing::warn!(error = %msg, "outbox: pass stopped: the relay lease is no longer held")
                 }
                 Err(e) => tracing::error!(error = %e, "outbox: pass failed"),
             },

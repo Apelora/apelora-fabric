@@ -84,7 +84,7 @@ impl Mover<'_> {
     /// Waits on an operation this attempt started, recorded with the job first (fenced).
     async fn wait(&self, op: &str, what: &str) -> Result<(), Failure> {
         record_operation(self.pool, self.job, self.worker, Some(op)).await?;
-        tracing::info!(operation = %op, step = %what, "move: waiting on the Incus operation");
+        tracing::info!(incus_operation = %op, step = %what, "move: waiting on the Incus operation");
         let outcome = self.provider.wait_operation(op, BUDGET).await?;
         // Kept in the job's history; no longer the operation the attempt waits on.
         record_operation(self.pool, self.job, self.worker, None).await?;
@@ -262,7 +262,7 @@ pub async fn run(
                 && let Err(start) = mover.change(&r, InstanceAction::Start).await
             {
                 let start = incus_only(start)?;
-                tracing::warn!(instance = %r.name, error = %start, "move failed and the instance did not start again where it was");
+                tracing::error!(instance = %format!("{}/{}", r.project, r.name), from = %r.from, error = %start, "move: failed, and the instance did not start again where it was; it is stopped");
             }
             tracing::warn!(instance = %format!("{}/{}", r.project, r.name), from = %r.from, to = %r.target, error = %e, "move: relocation failed; the instance stays where it was");
             return Ok(Outcome::Failed(format!(

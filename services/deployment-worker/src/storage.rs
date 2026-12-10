@@ -120,7 +120,7 @@ pub async fn back_up(
         .await;
     copied?;
     if let Err(e) = cleaned {
-        tracing::warn!(volume = %req.volume, %snapshot, error = %e, "backup: the temporary snapshot was not deleted");
+        tracing::warn!(application = %req.application, project = %req.project, volume = %req.volume, %snapshot, error = %e, "backup: the temporary snapshot was not deleted");
     }
     Ok((name, to.unwrap_or_default(), snapshot))
 }
@@ -224,12 +224,12 @@ async fn scheduled_snapshot(
         Ok(pruned) => {
             apelora_metrics::VOLUME_SCHEDULE_RUNS.inc(&["snapshot", "ok"]);
             record_scheduled(pool, v.id, ScheduleKind::Snapshot, None).await?;
-            tracing::info!(volume = %v.incus_name, snapshot = %name, pruned, "scheduled snapshot taken");
+            tracing::info!(application = %v.application, project = %v.project, volume = %v.incus_name, snapshot = %name, pruned, "storage: scheduled snapshot taken");
         }
         Err(e) => {
             apelora_metrics::VOLUME_SCHEDULE_RUNS.inc(&["snapshot", "failed"]);
             record_scheduled(pool, v.id, ScheduleKind::Snapshot, Some(&e.to_string())).await?;
-            tracing::warn!(volume = %v.incus_name, error = %e, "scheduled snapshot failed");
+            tracing::warn!(application = %v.application, project = %v.project, volume = %v.incus_name, error = %e, "storage: scheduled snapshot failed");
         }
     }
     Ok(())
@@ -286,10 +286,24 @@ async fn scheduled_backup(
                     .await
                 {
                     Ok(_) => {
-                        forget_backup(pool, old.id).await?;
+                        // A deletion is audited, in the same transaction as forgetting the record.
+                        let mut tx = apelora_persistence::begin(pool).await?;
+                        forget_backup(&mut *tx, old.id).await?;
+                        audit(
+                            &mut *tx,
+                            "storage-scheduler",
+                            "application.volume.backup.pruned",
+                            &format!("{}/{}", old.project, v.incus_name),
+                            &json!({ "application": v.application, "module": v.module,
+                                     "backup": old.name, "pool": old.storage_pool,
+                                     "member": old.member, "keep": v.keep }),
+                        )
+                        .await?;
+                        apelora_persistence::commit(tx).await?;
+                        tracing::info!(application = %v.application, project = %v.project, volume = %v.incus_name, backup = %old.name, keep = v.keep, "storage: old scheduled backup pruned");
                     }
                     Err(e) => {
-                        tracing::warn!(backup = %old.name, error = %e, "an old scheduled backup was not deleted")
+                        tracing::warn!(application = %v.application, project = %v.project, volume = %v.incus_name, backup = %old.name, error = %e, "storage: an old scheduled backup was not deleted")
                     }
                 }
             }
@@ -297,7 +311,7 @@ async fn scheduled_backup(
         }
         Err(e) => {
             apelora_metrics::VOLUME_SCHEDULE_RUNS.inc(&["backup", "failed"]);
-            tracing::warn!(volume = %v.incus_name, error = %e, "scheduled backup failed");
+            tracing::warn!(application = %v.application, project = %v.project, volume = %v.incus_name, error = %e, "storage: scheduled backup failed");
             record_scheduled(pool, v.id, ScheduleKind::Backup, Some(&e.to_string())).await
         }
     }
@@ -449,7 +463,7 @@ async fn restore(
                 let (name, to, snapshot) =
                     back_up(provider, &req, time::OffsetDateTime::now_utc()).await?;
                 record(pool, &req, &name, &to, &snapshot, false, Some(job.id)).await?;
-                tracing::info!(volume = %r.volume, backup = %name, "restore: safety backup taken");
+                tracing::info!(application = %r.application, project = %r.project, volume = %r.volume, backup = %name, "restore: safety backup taken");
                 Some(name)
             }
         };
@@ -483,7 +497,7 @@ async fn restore(
         .into_iter()
         .map(|s| s.name)
         .collect();
-    tracing::info!(volume = %r.volume, backup = %r.backup, snapshots = snapshots.len(), "restore: copying the backup over the volume");
+    tracing::info!(application = %r.application, project = %r.project, volume = %r.volume, backup = %r.backup, snapshots = snapshots.len(), "restore: copying the backup over the volume");
     provider
         .refresh_volume(
             &r.project,
@@ -502,7 +516,8 @@ async fn restore(
         "application.volume.restored",
         &format!("{}/{}", r.project, r.volume),
         &json!({ "application": r.application, "module": r.module, "backup": r.backup,
-                 "safetyBackup": safety, "snapshotsDeleted": snapshots, "jobId": job.id }),
+                 "safetyBackup": safety, "snapshotsDeleted": snapshots, "jobId": job.id,
+                 "requestId": job.request_id }),
     )
     .await?;
     Ok(Outcome::Succeeded)
@@ -532,7 +547,7 @@ pub async fn schedule(
 ) {
     loop {
         if let Err(e) = scheduled_pass(&pool, &provider, backup_pool.as_deref()).await {
-            tracing::error!(error = %e, "storage schedule pass failed");
+            tracing::error!(error = %e, "storage: schedule pass failed");
         }
         tokio::time::sleep(every).await;
     }
@@ -888,6 +903,15 @@ mod tests {
             !now.iter().any(|b| b.name == first[0].name),
             "the older scheduled backup was pruned"
         );
+        let pruned: Vec<(String, String, serde_json::Value)> = sqlx::query_as(
+            "SELECT actor, target, detail FROM audit_events WHERE action = 'application.volume.backup.pruned'",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("audit");
+        assert_eq!(pruned.len(), 1, "the prune is audited once: {pruned:?}");
+        assert_eq!(pruned[0].0, "storage-scheduler");
+        assert_eq!(pruned[0].2["backup"], first[0].name.as_str());
         assert!(
             !m.storage()
                 .volumes

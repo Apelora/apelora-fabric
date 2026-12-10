@@ -646,7 +646,7 @@ pub async fn evaluate_once(
         let observations: BTreeMap<String, Observation> = match (&found, s.enabled) {
             // Not readable now: keep what is open exactly as it is.
             (Findings::Unavailable(why), true) => {
-                tracing::debug!(rule = rule.id, reason = %why, "alert: source unavailable; open alerts kept");
+                tracing::debug!(rule = rule.id, error = %why, "alert: source unavailable; open alerts kept");
                 continue;
             }
             (Findings::Observed(list), true) => list
@@ -814,7 +814,7 @@ pub async fn evaluate(pool: Pool, provider: Provider, cfg: Arc<Config>, holder: 
                         "alert: pass"
                     ),
                     Err(StoreError::Conflict(msg)) => {
-                        tracing::warn!(%msg, "alert: pass stopped: the evaluator lease is no longer held, or an alert changed meanwhile")
+                        tracing::warn!(error = %msg, "alert: pass stopped: the evaluator lease is no longer held, or an alert changed meanwhile")
                     }
                     Err(e) => tracing::error!(error = %e, "alert: pass failed"),
                 }

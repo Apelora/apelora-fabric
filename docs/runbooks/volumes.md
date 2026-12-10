@@ -183,7 +183,7 @@ Evacuating a server (moving its instances away for maintenance) **stops** such a
 | Take a snapshot | `application.operate` | `POST …/volumes/<volume>/snapshots` | `application.volume.snapshot` |
 | Restore a snapshot | `application.operate` | `POST …/volumes/<volume>/snapshots/<snapshot>/restore` with `{"confirm": "<snapshot>"}` | `application.volume.restore` |
 | Delete a snapshot | `application.delete` | `DELETE …/volumes/<volume>/snapshots/<snapshot>` | `application.volume.snapshot.delete` |
-| Back up now | `application.operate` | `POST …/volumes/<volume>/backups` (job `volume.backup`) | `application.volume.backup.requested`; scheduled ones `application.volume.backup.scheduled` |
+| Back up now | `application.operate` | `POST …/volumes/<volume>/backups` (job `volume.backup`) | `application.volume.backup.requested`; scheduled ones `application.volume.backup.scheduled`, and a scheduled one removed because the schedule keeps fewer `application.volume.backup.pruned` |
 | Set schedules | `application.deploy` | `PUT …/volumes/<volume>/schedules` | `application.volume.schedules` |
 | Delete a backup copy | `application.delete` | `DELETE …/volumes/<volume>/backups/<backup>?confirm=<backup>` | `application.volume.backup.delete` |
 | Dry run of a restore | `application.operate` | `GET …/volumes/<volume>/backups/<backup>/restoration` (add `?safetyBackup=false` to see it without the safety backup) | — |

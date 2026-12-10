@@ -834,6 +834,10 @@ pub enum Outcome {
     /// Not finished and not failing: run again after this many seconds without using up an
     /// attempt (a coordinating job waiting for the jobs it queued).
     Waiting(u32),
+    /// Not ready yet for an expected reason (instances still starting): retried with backoff
+    /// like `Failed`, using an attempt, so it still ends at `max_attempts`; the worker logs it as
+    /// a wait, not a failure, until the last attempt.
+    Retry(String),
     /// Stopped on request at a safe point; the text says where (kept on the attempt).
     Cancelled(String),
 }
@@ -843,7 +847,8 @@ impl Outcome {
     fn attempt_label(&self) -> &'static str {
         match self {
             Outcome::Succeeded => "succeeded",
-            Outcome::Failed(_) => "failed",
+            // The attempt was used; the table knows no other word for it.
+            Outcome::Failed(_) | Outcome::Retry(_) => "failed",
             Outcome::Rejected(_) => "rejected",
             Outcome::Waiting(_) => "waiting",
             Outcome::Cancelled(_) => "cancelled",
@@ -852,7 +857,10 @@ impl Outcome {
 
     fn attempt_error(&self) -> Option<&str> {
         match self {
-            Outcome::Failed(e) | Outcome::Rejected(e) | Outcome::Cancelled(e) => Some(e),
+            Outcome::Failed(e)
+            | Outcome::Retry(e)
+            | Outcome::Rejected(e)
+            | Outcome::Cancelled(e) => Some(e),
             Outcome::Succeeded | Outcome::Waiting(_) => None,
         }
     }
@@ -870,7 +878,7 @@ pub async fn complete_job(
         Outcome::Succeeded => {
             "UPDATE jobs SET status = 'succeeded', lease_owner = NULL, lease_until = NULL, last_error = NULL, updated_at = now()"
         }
-        Outcome::Failed(_) => {
+        Outcome::Failed(_) | Outcome::Retry(_) => {
             "UPDATE jobs SET
                 status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END,
                 run_after = now() + make_interval(secs => least(300, 2 ^ attempts)::double precision),

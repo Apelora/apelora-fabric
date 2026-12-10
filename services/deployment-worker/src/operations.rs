@@ -86,17 +86,20 @@ pub async fn run(
     if matches!(op.state.as_str(), "succeeded" | "failed" | "cancelled") {
         return Ok(Outcome::Succeeded);
     }
-    let Ok(mut phases) = serde_json::from_value::<Vec<Phase>>(op.phases.clone()) else {
-        tracing::error!(operation = %op_id, "operation: its plan is unreadable; marked failed");
-        update_operation(
-            pool,
-            op_id,
-            "failed",
-            &op.phases,
-            Some("the operation's plan is unreadable"),
-        )
-        .await?;
-        return Ok(Outcome::Rejected("unreadable phases".into()));
+    let mut phases = match serde_json::from_value::<Vec<Phase>>(op.phases.clone()) {
+        Ok(phases) => phases,
+        Err(e) => {
+            tracing::error!(operation = %op_id, error = %e, "operation: its plan is unreadable; marked failed");
+            update_operation(
+                pool,
+                op_id,
+                "failed",
+                &op.phases,
+                Some("the operation's plan is unreadable"),
+            )
+            .await?;
+            return Ok(Outcome::Rejected("unreadable phases".into()));
+        }
     };
     let Some(at) = phases.iter().position(|p| p.state != "succeeded") else {
         update_operation(pool, op_id, "succeeded", &json!(phases), None).await?;
@@ -324,7 +327,7 @@ pub async fn run(
         }
         save("failed", &phases, Some(&message)).await?;
         // The coordinating job did its work: the operation (not the job) records the failure.
-        tracing::warn!(operation = %op_id, phase = at, action = %phases[at].action, %instance, reason = %message, "operation: phase failed; later phases skipped");
+        tracing::warn!(operation = %op_id, phase = at, action = %phases[at].action, %instance, error = %message, "operation: phase failed; later phases skipped");
         return Ok(Outcome::Succeeded);
     }
     if phases[at].steps.iter().all(|s| s.state == "succeeded") {

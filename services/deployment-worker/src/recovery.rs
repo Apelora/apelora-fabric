@@ -70,6 +70,8 @@ pub struct Recovery {
     bmc_after_secs: i64,
     /// The last reason a power-off was held back, per member (said once per change).
     held_back: HashMap<String, String>,
+    /// Instances or storage pools could not be read (said once per episode).
+    inputs_unreadable: apelora_telemetry::Episode,
 }
 
 /// The deployment records, parsed (unreadable ones are left out, as elsewhere).
@@ -340,17 +342,24 @@ impl Recovery {
             apelora_metrics::MEMBER_FAILURES.replace([]);
             return Ok(Vec::new());
         }
-        let instances = match provider.instances().await {
-            Ok(i) => i,
-            Err(e) => {
-                tracing::warn!(error = %e, "recovery: cannot read instances; nothing is decided this pass");
-                return Ok(Vec::new());
-            }
+        let inputs = match provider.instances().await {
+            Ok(i) => provider.storage_pools().await.map(|p| (i, p)),
+            Err(e) => Err(e),
         };
-        let pools = match provider.storage_pools().await {
-            Ok(p) => p,
+        let (instances, pools) = match inputs {
+            Ok(read) => {
+                if self.inputs_unreadable.ends() {
+                    tracing::info!("recovery: instances and storage pools are readable again");
+                }
+                read
+            }
             Err(e) => {
-                tracing::warn!(error = %e, "recovery: cannot read storage pools; nothing is decided this pass");
+                // Lasts across passes: said once when it starts, at debug while it goes on.
+                if self.inputs_unreadable.begins() {
+                    tracing::warn!(error = %e, "recovery: cannot read instances or storage pools; nothing is decided until they can be read");
+                } else {
+                    tracing::debug!(error = %e, "recovery: instances or storage pools still unreadable");
+                }
                 return Ok(Vec::new());
             }
         };
@@ -517,7 +526,7 @@ async fn wait(
     what: &str,
 ) -> Result<Result<(), String>, StoreError> {
     record_operation(pool, job, worker, Some(op)).await?;
-    tracing::info!(operation = %op, step = %what, "recovery: waiting on the Incus operation");
+    tracing::info!(incus_operation = %op, step = %what, "recovery: waiting on the Incus operation");
     let outcome = provider.wait_operation(op, BUDGET).await;
     record_operation(pool, job, worker, None).await?;
     Ok(match outcome {
