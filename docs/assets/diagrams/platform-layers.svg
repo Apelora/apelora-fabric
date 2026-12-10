@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 990" width="1200" height="990" role="img" aria-labelledby="pl-title pl-desc" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">
   <title id="pl-title">Apelora on Incus, layer by layer</title>
-  <desc id="pl-desc">People use Apelora Studio and the Fabric Console. Both talk to the Apelora control plane: a REST API, PostgreSQL and the deployment worker. The control plane drives an Incus cluster over the Incus REST API. Each server in the cluster runs the instances of modules: system containers by default, OCI application containers (NGINX) and virtual machines where a module's class says so. A stateless module's replicas are named shop-web, shop-web-r2 and shop-web-r3 and run on different servers. Each server keeps root disks and volumes in its local pool and backup copies in a backup pool; a shared pool, clustered LVM on a SAN reached by every server, runs in the lab but Apelora places nothing on it yet. OVN gives each application its own network with access rules and service addresses. Underneath are the physical servers and their network; in the lab, Lima VMs stand in for them.</desc>
+  <desc id="pl-desc">People use Apelora Studio and the Fabric Console. Both talk to the Apelora control plane: a REST API, PostgreSQL and the deployment worker. The control plane drives an Incus cluster over the Incus REST API. Each server in the cluster runs the instances of modules: system containers by default, OCI application containers (NGINX) and virtual machines where a module's class says so. A stateless module's replicas are named shop-web, shop-web-r2 and shop-web-r3 and run on different servers. Each server keeps root disks and volumes in its local pool and backup copies in a backup pool; a shared pool, clustered LVM on a SAN reached by every server, holds data-replicated volumes, so their modules can restart on another server after fencing. OVN gives each application its own network with access rules and service addresses. Underneath are the physical servers and their network; in the lab, Lima VMs stand in for them.</desc>
   <!-- SPDX-License-Identifier: AGPL-3.0-only -->
   <defs>
     <linearGradient id="pl-teal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E6FAF7"/><stop offset="1" stop-color="#CDEFEA"/></linearGradient>
@@ -165,7 +165,7 @@
     <!-- Shared pool across the servers -->
     <g id="pl-shared">
       <rect x="144" y="722" width="912" height="38" rx="10" fill="#F0FAF4" stroke="#8FD0AA" stroke-dasharray="5 4"/>
-      <text x="600" y="746" text-anchor="middle" class="t s">shared pool: clustered LVM on a SAN, reached by every server (running in the lab; Apelora places nothing on it yet)</text>
+      <text x="600" y="746" text-anchor="middle" class="t s">shared pool: clustered LVM on a SAN, reached by every server (data-replicated volumes; restart elsewhere after fencing)</text>
     </g>
 
     <!-- OVN across the servers -->

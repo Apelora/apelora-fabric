@@ -1,17 +1,25 @@
 # Storage: how Incus does it, and how Apelora abstracts it
 
-Status: **target design, partly built** (2026-10-21; the authoritative list is [current state](current-state.md)). Built and REAL INCUS TESTED: the storage pool list with how full each is (`GET /api/v1/storage/pools`, Fabric Console); root disks from the project's default profile on the member's `local` pool (btrfs in the lab); `data-local` volumes (`<instance>-<volume>` on the pool in `APELORA_VOLUME_POOL`, on the instance's member), with records, listing, grow and explicit delete; snapshots (manual and scheduled, restore); backups copied into the `backup` pool on another member (scheduled or on request); moving an instance with its volumes (`instance.move`). Built 2026-10-21 (MOCK VERIFIED; the restore job REAL INCUS TESTED on the lab, the dry run and the Console dialog were not part of that run): the backup API and the Console's Storage page — backups per volume, back up now, delete a backup with its name typed (MOCK VERIFIED, not run on the lab), schedules, restore from a backup (§10, step 5) and volumes no application uses. Built 2026-10-21 (HA slice B, [ADR 0013](../adr/0013-fencing-before-restart.md)): the `data-replicated` class on the shared pool (`APELORA_SHARED_POOL`), with the module's root disk there too, and restart on another member after its member fails and is fenced — REAL INCUS TESTED on the lab's `shared` pool (clustered LVM on an iSCSI SAN, `scripts/test-cluster/shared-storage.sh`; drill timings in the [member-failure runbook](../runbooks/member-failure.md#modules-on-shared-storage)). **Not built:** the Console view for classes, choosing `data-replicated` in the Studio (the API accepts it), deleting a backup, Ceph-specific fencing. How a module's volumes fit the rest of the chain: [platform architecture §4.1](PLATFORM-ARCHITECTURE.md#41-from-an-application-to-running-instances). Statements about Incus below come from its documentation unless §10 records them as REAL INCUS TESTED on the pinned release (7.0.1); each build step verifies what it relies on, on the disposable test cluster, and records the result. Date: 2026-10-20. Related: [platform architecture](PLATFORM-ARCHITECTURE.md) §8, [ADR 0001](../adr/0001-incus-first.md), skills `storage-recovery` and `storage-volumes`.
+This page explains where a module's data lives in Apelora and what happens to it when a module is deployed, backed up, restored, moved or lost with its server. It is for administrators who choose and run the storage pools, and for advanced users who give modules volumes in the Studio. It starts with how Incus models storage, then shows the policy layer Apelora puts on top, and ends with the API, the settings and the Incus behaviour Apelora relies on. Apelora's words are explained in the [glossary](../guides/glossary.md).
+
+**Key ideas**
+
+- Incus owns pools, drivers and volumes. Apelora decides which volumes an application should have and asks Incus to create them.
+- A design names a volume class, never a pool. An administrator maps each class to a pool.
+- Data on a server's own disks stays with that server. Only data on a shared pool can come back on another server after a failure, and only after the failed server is fenced.
+- Removing a module never deletes its data. Deleting a volume or a backup is a separate action with the name typed again.
+- Snapshots live in the same pool as their volume, so they are not backups. Backups are copies in another pool on another server.
 
 ## 1. How Incus models storage
 
 | Object | What it is |
 |---|---|
-| **Storage pool** | A place where Incus keeps data, backed by a *driver* (for example directory, btrfs, LVM, ZFS, Ceph RBD, CephFS). Created and operated by an administrator. |
-| **Volume** | A unit of data inside a pool. Kinds: instance volumes (a container's or VM's root), **image** volumes (cached images), **custom** volumes (data you create and attach). A custom volume has a content type: *filesystem* or *block*. |
-| **Disk device** | How an instance uses storage: its **root disk** (`pool`, path `/`, optional `size` quota) and any attached custom volume (`source`, `pool`, `path`). Usually inherited from a **profile**. |
-| **Snapshot / backup** | Snapshots live in the same pool as their volume. Backups are exported archives that can be stored elsewhere. |
-| **Project** | Scopes instances, images, profiles and (by project features) custom volumes, and can **restrict** which devices and pools a tenant may use and how much it may consume. |
-| **Bucket** | S3-style object storage offered by some drivers; not used by Apelora yet. |
+| **Storage pool** | A place where Incus keeps data. A *driver* backs it: for example directory, btrfs, LVM, ZFS, Ceph RBD or CephFS. An administrator creates and runs it. |
+| **Volume** | A unit of data inside a pool. There are three kinds. An *instance volume* is a container's or VM's root. An *image volume* is a cached image. A *custom volume* is data you create and attach. A custom volume holds either a *filesystem* or a *block* device. |
+| **Disk device** | How an instance uses storage. Its **root disk** names a `pool`, the path `/` and an optional `size` quota. Each attached custom volume names its `source`, `pool` and `path`. Disk devices usually come from a **profile**. |
+| **Snapshot / backup** | A snapshot lives in the same pool as its volume. A backup is an exported archive that can be stored elsewhere. |
+| **Project** | A project groups instances, images, profiles and, when its features say so, custom volumes. A project can be **restricted**: it then limits which devices and pools a tenant may use and how much it may consume. |
+| **Bucket** | Object storage in the S3 style, offered by some drivers. Apelora does not use buckets yet. |
 
 ```mermaid
 flowchart LR
@@ -44,45 +52,62 @@ flowchart LR
 
 ![Where module data can live](../assets/diagrams/storage-options.svg)
 
+A *local pool* keeps data on one server's own disks. A *shared pool* keeps data in a storage system that every server reaches over the network. This difference decides whether a module can survive the loss of its server.
+
 | | Local pool (directory, btrfs, LVM, ZFS) | Shared pool (clustered LVM on a SAN; distributed storage such as Ceph RBD or CephFS) |
 |---|---|---|
-| Where data is | On **one member's** disks. In a cluster the pool exists on every member under the same name, each with its own storage. | In a storage system **outside** Incus that every member reaches over the network |
-| Move an instance to another member | Data must be **copied**: planned stop, copy, start | The instance can start elsewhere **without copying data**; live migration depends on instance type and is never assumed |
-| Member fails | Data is **unavailable** until the member returns (or a backup is restored) | Data remains reachable; another member may start the instance **after** fencing proves the old one cannot write |
-| Cost / complexity | Low, fast, simple | A separate system to deploy, monitor and upgrade |
+| Where data is | On **one member's** disks. In a cluster the pool exists on every member under the same name. Each member has its own storage behind that name. | In a storage system **outside** Incus. Every member reaches it over the network. |
+| Move an instance to another member | The data must be **copied**: a planned stop, a copy, then a start. | The instance can start elsewhere **without copying data**. Live migration depends on the instance type and is never assumed. |
+| Member fails | The data is **unavailable** until the member returns or a backup is restored. | The data stays reachable. Another member may start the instance, but only **after** fencing proves the old member cannot write. |
+| Cost and complexity | Low, fast and simple. | A separate system to deploy, monitor and upgrade. |
 
-Rule from the architecture: *a local pool across several members is not shared data.* Apelora must say so in plans instead of implying failover that cannot happen.
+A rule from the architecture: *a local pool across several members is not shared data.* Apelora says so in its plans. It never implies a failover that cannot happen.
 
-Two kinds of shared pool, side by side: **clustered LVM on a SAN** (`lvmcluster`: every member logs in to the same block device over iSCSI, Fibre Channel or NVMe over fabrics, and a lock manager coordinates the volume group; thick volumes, no snapshots of shared custom volumes) and **distributed storage** (a separate cluster of storage machines that replicates data). The lab runs the first: pool `shared` on an iSCSI LUN from the `apelora-san` VM ([test cluster](../development/TEST-CLUSTER.md)). Apelora puts `data-replicated` volumes and their modules' root disks there and restarts them on another member once a failed member is fenced (slice B of [moving modules](../design/mobility-and-ha.md), ADR 0013). On `lvmcluster` Incus activates container file systems exclusively but VM disks and block volumes shared, so only the failed host's dead sanlock lease, not the LV lock, rules out a second writer of a VM disk.
+There are two kinds of shared pool:
+
+- **Clustered LVM on a SAN** (`lvmcluster`). Every member logs in to the same block device over iSCSI, Fibre Channel or NVMe over Fabrics. A lock manager coordinates the volume group. Volumes are thick, and shared custom volumes cannot be snapshotted.
+- **Distributed storage.** A separate cluster of storage machines replicates the data.
+
+The lab runs the first kind: the pool `shared` on an iSCSI LUN from the `apelora-san` VM ([test cluster](../development/TEST-CLUSTER.md)). Apelora puts `data-replicated` volumes there, and the root disks of their modules too. When a member fails, Apelora restarts those modules on another member once the failed member is fenced (slice B of [moving modules](../design/mobility-and-ha.md), [ADR 0013](../adr/0013-fencing-before-restart.md)).
+
+*Fencing* means making sure a failed server can no longer write. On `lvmcluster`, Incus activates a container's file system exclusively, but it activates VM disks and block volumes as shared. The LV lock therefore does not stop a second writer of a VM disk. Only the failed host's dead sanlock lease rules that out.
 
 ## 2. Where Apelora fits: one authority per piece of state
 
 | Concern | Authority |
 |---|---|
-| Pools, drivers, disks, replication, Ceph health | **Administrators and Incus** (Apelora reads and reports, never configures a driver) |
-| Volumes of an application: what exists, how big, which class, who owns it, retention | **Apelora** (desired state in PostgreSQL) |
-| Creating, attaching, snapshotting, resizing, deleting volumes | **Incus**, driven by Apelora's worker through the adapter |
-| Which member runs a stateful instance | **Incus** places; **Apelora** constrains it (a local volume pins the instance to its member) |
+| Pools, drivers, disks, replication, Ceph health | **Administrators and Incus.** Apelora reads and reports. It never configures a driver. |
+| An application's volumes: what exists, how big, which class, who owns it, retention | **Apelora.** This is desired state in PostgreSQL. |
+| Creating, attaching, snapshotting, resizing and deleting volumes | **Incus**, driven by Apelora's worker through the adapter. |
+| Which member runs a stateful instance | **Incus** places it. **Apelora** constrains it: a local volume pins the instance to its member. |
 
-Apelora never writes Incus's database and never invents its own volume store or cluster filesystem.
+Apelora never writes Incus's database. It never invents its own volume store or cluster filesystem.
 
-## 3. The abstraction: designers pick a class, not a pool
+## 3. Designers pick a class, not a pool
 
 ![Storage for modules, layer by layer](../assets/diagrams/storage-layers.svg)
 
+A design must not contain pool names, driver names, hosts or addresses. This is the same rule as for hosts ([architecture](PLATFORM-ARCHITECTURE.md) §4). Instead:
 
-A design must not contain pool names, driver names, hosts or addresses (same rule as hosts: [architecture](PLATFORM-ARCHITECTURE.md) §4). Instead:
+- A **module class** declares the volumes it can use: name, mount path, default size, whether it is required, and a suggested class. A database class asks for `data`. A web server asks for none.
+- A **volume class** is an Apelora policy that an administrator defines and maps to a pool. The designer chooses a class and a size.
+- Administrators map each class to a pool. If no pool can satisfy a class, the plan says so and refuses. It never falls back silently to a weaker pool.
 
-- An **module class** declares the volumes it can use: name, mount path, default size, whether required, and a suggested class. (A database class asks for `data`; a web server asks for none.)
-- A **volume class** is an Apelora policy an administrator defines and maps to a pool. The designer chooses a class and a size.
-- Administrators map each class to a pool in the Console. If no pool can satisfy a class, the plan says so and refuses; it never silently falls back to a weaker pool.
+Today two classes exist, and each maps to a pool through a setting:
+
+| Volume class | Meaning | Backing | Relocation | Deleted with the application? |
+|---|---|---|---|---|
+| `data-local` | Persistent, one writer. The default. | The pool in `APELORA_VOLUME_POOL`, on the instance's own member | Planned stop, copy, start | **No** (kept) |
+| `data-replicated` | Persistent, one writer, survives the loss of a member | The shared pool in `APELORA_SHARED_POOL`. The module's root disk goes there too. | Moves without copying. Restarts elsewhere after fencing ([ADR 0013](../adr/0013-fencing-before-restart.md)). | **No** (kept) |
+
+A module's volumes are either all `data-local` or all `data-replicated`. The schema and the API refuse a mix, because a `data-local` volume cannot follow the module to another server.
+
+The design also foresees these classes, which do not exist yet:
 
 | Volume class | Meaning | Typical backing | Relocation | Deleted with the application? |
 |---|---|---|---|---|
 | `scratch` | Disposable working space | Local pool, instance root | Recreated | Yes |
-| `data-local` | Persistent, one writer | Local pool | Planned stop, copy, start | **No** (retained) |
-| `data-replicated` | Persistent, one writer, survives a member loss | Shared pool (`APELORA_SHARED_POOL`); the module's root disk goes there too | Moves without copying; restart elsewhere after fencing (built, ADR 0013) | **No** (retained) |
-| `shared-read-only` | Many readers (assets, models) | Filesystem on a shared pool | Not applicable | No |
+| `shared-read-only` | Many readers, such as assets or models | Filesystem on a shared pool | Not applicable | No |
 | `backup-target` | Receives backups | Separate pool or external target | Not applicable | No |
 | `secret` | Not a volume: a reference resolved from the secret store at start | Secret store | Not applicable | Not applicable |
 
@@ -94,7 +119,7 @@ flowchart TB
   subgraph AP["Apelora control plane"]
     PL["Planner<br/>capacity, class → pool, anti-affinity,<br/>replica and volume rules"]
     DB[("PostgreSQL<br/>desired volumes, ownership, retention")]
-    VP["VolumeProvider<br/>create · attach · detach · snapshot ·<br/>restore · grow · delete"]
+    VP["Provider volume operations<br/>create · attach · detach · snapshot ·<br/>restore · grow · delete"]
     AD["incus-adapter"]
   end
   subgraph IN["Incus"]
@@ -106,17 +131,224 @@ flowchart TB
   PO --> VO --> DV
 ```
 
-### 3.1 Rules (carried from the `storage-volumes` skill, restated for this design)
+In the code, the volume operations are methods of the adapter's `Provider`, as the network operations are. There is no separate volume trait. The mock provider holds volumes and can inject create and attach failures.
 
-1. Removing a module from the canvas **never** deletes data. Deleting a volume is an explicit, typed-name confirmed action; retained volumes show as *orphaned* until an owner decides.
-2. A read-write **block** volume attaches to at most one instance. A design that gives several replicas the same exclusive volume is invalid (validation error with a hint: use one volume per replica or a shared filesystem class).
-3. Resize is **grow-only** by default; shrinking is not offered.
-4. Snapshots are taken stopped or with an application-aware hook unless the backend guarantees consistency; Apelora records which one was achieved. **Snapshots are not backups.**
-5. All operations are idempotent and level-triggered like every other desired state: re-read Incus, then act.
-6. Encrypt at rest where the backend supports it; keys are referenced, never stored in designs or the database.
-7. Ownership labels `user.apelora.application`, `user.apelora.module`, `user.apelora.volume` are written only by Apelora; anything without them is never touched.
+### 3.1 Rules
 
-## 4. Data model (PROPOSED)
+These rules come from the `storage-volumes` skill, restated for this design.
+
+1. Removing a module from the canvas **never** deletes data. Deleting a volume is an explicit action, confirmed by typing its name. A kept volume shows as not in use (*orphaned*) until an owner decides.
+2. A read-write **block** volume attaches to at most one instance. A design that gives several replicas the same exclusive volume is invalid. The validation error suggests one volume per replica or a shared filesystem class.
+3. Resizing only grows a volume by default. Shrinking is not offered.
+4. Snapshots are taken while the module is stopped, or with an application-aware hook, unless the backend guarantees consistency. Apelora records which one was achieved. **Snapshots are not backups.**
+5. Every operation is idempotent and level-triggered, like all desired state: re-read Incus, then act.
+6. Data is encrypted at rest where the backend supports it. Keys are referenced, never stored in designs or the database.
+7. Only Apelora writes the ownership labels `user.apelora.application`, `user.apelora.module` and `user.apelora.volume`. Apelora never touches anything without them.
+
+## 4. Deploying a module with a volume
+
+A volume is part of the instance's specification (`apelora_domain::storage::VolumeMount`): a name, a size in MiB, `filesystem` or `block`, a class and a mount path. An instance has at most four volumes. Block volumes are for virtual machines only. Stateless modules cannot have volumes.
+
+The control plane resolves the class to its pool. A caller can never name a pool. A design with `data-local` volumes is refused when `APELORA_VOLUME_POOL` is unset or Incus has no such pool. A design with `data-replicated` volumes is refused when `APELORA_SHARED_POOL` is unset, when Incus has no such pool, or when its driver is not shared by all servers.
+
+Incus does not follow a member-local volume when it places an instance (see §10). So the worker creates things in this order:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as Designer / operator
+  participant S as Studio
+  participant API as Control plane
+  participant W as Worker
+  participant I as Incus
+
+  D->>S: Set volume data = 50 GiB, class data-replicated
+  S->>API: POST /applications/shop/plan
+  API->>API: Resolve class to pool, check capacity and rules
+  API-->>S: Plan: create instance, create volume, attach (or refusal with reason)
+  D->>S: Deploy
+  S->>API: POST /applications/shop/deployments
+  API->>API: Save revision, desired volumes, queue jobs, audit
+  W->>I: Create the instance stopped, with its root disk (Incus places it)
+  W->>I: Create the custom volume on that member (project, pool, size, labels)
+  W->>I: Add the disk device for the volume, then start
+  W->>I: Readiness check
+  W-->>API: Record result
+  S->>API: GET status (volume state, instance state)
+```
+
+- Each volume is named `<instance>-<volume>` in Incus, carries Apelora's ownership labels and is attached as the disk device `vol-<volume>`. For example, `shop-db-data`.
+- A volume that already exists without Apelora's labels, or that belongs to another application, is refused. Apelora never adopts a volume.
+- The worker records each volume as soon as it exists (the `volumes` table, migration 0012). An application with recorded volumes cannot be deleted from the database.
+- Deleting the instance keeps the volume.
+
+## 5. Snapshots, backups and restore
+
+### 5.1 Snapshots
+
+A snapshot is named after the time it was taken: `snap-YYYYMMDD-HHMMSS`. A snapshot taken while an instance runs is only crash-consistent, and the response says whether it was `crash-consistent` or taken `stopped`. Restoring a snapshot needs its name typed again, and every instance using the volume must be stopped. A policy can also ask for an approval.
+
+A restricted project allows snapshots only when an administrator sets `restricted.snapshots=allow`. Apelora reports a project without it as such.
+
+### 5.2 Backups and schedules
+
+A backup is a copy of the volume, made through a short-lived snapshot, in the backup pool (`APELORA_BACKUP_POOL`) on another member where there is one. Backups are independent of the pool they protect.
+
+- **On request.** *Back up now* queues a `volume.backup` job. Its audit row is written with the job.
+- **On a schedule.** Each volume can have a snapshot schedule and a backup schedule, from every 15 minutes to once a week, each keeping 1 to 50 copies. A backup schedule needs a backup pool. A new or changed schedule first runs at the worker's next pass, within a minute.
+- **Pruning.** Scheduled snapshots and backups are pruned to what their schedule keeps. Manual snapshots are never pruned. A backup made on request is kept until someone deletes it.
+- **Deleting a backup** needs its name typed again. It leaves the volume as it is. A record of a copy that Incus no longer has can be cleared too.
+
+### 5.3 Restoring from a backup
+
+A restore replaces the volume's data with a backup. It starts with a dry run (`apelora_domain::storage::plan_restore`). The dry run shows the volume, the backup and when it was taken, the volume's snapshots that will be deleted, the instances using the volume and which of them run, where the safety backup goes, what blocks the restore, and the steps.
+
+To restore, the person types the volume's name. The control plane runs the same check again, then queues a `volume.restore` job and its audit row in one transaction. The job is in `deployment-worker/src/storage.rs`. It re-reads Incus before each change:
+
+```mermaid
+flowchart TB
+  A["Check: no instance using the volume runs,<br/>the volume and the backup exist"] -- "fails" --> X["Refused, nothing changed"]
+  A -- "passes" --> B["Safety backup of the current data<br/>into the backup pool, recorded with the job"]
+  B --> C["Safe point:<br/>a cancellation stops here and keeps the safety backup"]
+  C --> D["Check again"]
+  D -- "fails" --> X
+  D -- "passes" --> E["Refresh copy of the backup over the volume<br/>one Incus operation, no safe point inside"]
+  E --> F["Instances stay stopped.<br/>The person starts them after checking the data."]
+```
+
+- The safety backup is recorded with the job (`volume_backups.before_restore`, migration 0024). A retried attempt finds it instead of taking another. The safety backup can be declined (`safetyBackup=false`).
+- A copy that fails part-way is repeated whole by the next attempt. The safety backup holds what was there before.
+- During a refresh, Incus deletes the volume's own snapshots. Incus would also accept a refresh under a running instance. Apelora refuses that before it asks Incus.
+- A failed restore is not retried as it is. The person reads the dry run and types the name again.
+- The worker audits the result as `application.volume.restored`.
+
+The step-by-step procedure is in the [volumes runbook](../runbooks/volumes.md#restore-a-volume-from-a-backup).
+
+## 6. Moving modules and surviving failures
+
+| Workload | Volume | Evacuation or failure |
+|---|---|---|
+| Stateless replicas | none | Replace, then retire. There is no data to move. |
+| Stateful single instance | `data-local` | **Blocked** for automatic recovery. Planned maintenance offers *stop, copy, start*, with the size and an estimated interruption. A member failure waits for the member or a restore. |
+| Stateful single instance | `data-replicated` | Restarts on another member **only after** the failed member is fenced, by a dead storage lease or a person's confirmation. Only Apelora's own instances are restarted ([ADR 0013](../adr/0013-fencing-before-restart.md)). |
+| Replicated database | One volume per replica | An application-specific failover adapter. Apelora does not guess. |
+
+- **Planned moves.** Moving an instance (`instance.move`) with `data-local` volumes stops it, copies its volumes to the new member, and deletes the old copies once it runs there. A module on the shared pool moves without copying.
+- **Evacuation.** Incus stops an instance with a member-local volume in place and starts it again when the member is restored. Evacuating a member with `data-local` volumes therefore means downtime, never a move. The evacuation dry run lists every volume that blocks a move and why. It never reports "no downtime" for stateful workloads.
+- **Failures.** A VM whose disks are all on the shared pool follows the same restart plan as a container. The timings of the failover drills are in the [member-failure runbook](../runbooks/member-failure.md#modules-on-shared-storage).
+
+How a module's volumes fit the rest of the chain, from application to instance, is in [platform architecture §4.1](PLATFORM-ARCHITECTURE.md#41-from-an-application-to-running-instances).
+
+## 7. Security
+
+- Volumes are created in the **application's project**, with project limits on disk and volume counts. Tenants cannot reach other projects' volumes.
+- Restricted projects allow only managed disk devices, the ones Apelora creates. Tenants get no host path mounts and no raw device passthrough.
+- Pool configuration and driver credentials, such as Ceph keys, are for administrators only. They live in the backend's secret store, never in the browser, designs, logs or the repository.
+- Storage actions need permissions and are audited. Actions on one volume need the application's permissions: `application.view` to read, `application.operate` to snapshot, back up and restore, `application.deploy` to grow and set schedules, `application.delete` to delete. Storage overviews need `cluster.view`. The permission for pools and volume classes is `storage.manage`, held by Fabric Administrator. No route uses it yet, because pools are set by settings (see [roles](ACCESS-AND-ROLES.md)).
+- Backup copies are independent of the pool they protect.
+
+## 8. Failure handling
+
+| Failure | Behaviour |
+|---|---|
+| Pool full or class unavailable | The plan refuses with the reason. Nothing changes. |
+| Create succeeds but attach fails | The volume stays available. The job retries. The application is reported as not ready. |
+| Worker crashes between steps | The next worker re-reads Incus (labels, devices) and continues. A generation number stops a stale worker. |
+| Member with a `data-local` volume fails | The application is reported unavailable. There is no automatic recovery. The runbook offers a restore from backup. |
+| Shared storage unreachable | Instances may stall. Health shows storage as a separate detector. Nothing restarts automatically in a way that could create two writers. |
+| Someone resizes or deletes a volume in Incus directly | Detected as drift on the next reconcile. It is reported, and destructive differences are not silently "fixed". |
+
+## 9. In the Studio and the Console
+
+**Studio.** The module's Properties window has a *Volumes* section: add, rename, mount path, size in GiB, remove. Every change is checked against the schema before it is kept, and stateless classes are refused. *Where the data lives* chooses the server's own disks or the shared pool, for all of the module's volumes or none. Only the shared class is written to the file and the plan. The Studio offers filesystem volumes only. The API also accepts block volumes for virtual machines. The deploy review lists what each module creates and keeps.
+
+In the model (`@apelora/assembly-model`), `VolumeSchema` holds a name, a size in MiB and a mount path. Names and paths are unique, with at most four volumes. A class gives defaults in `runtime.volumes`, and a module can set its own `volumes`. When a module has none, the class's apply. `instanceRequestFor` sends them as `spec.volumes` and refuses them for stateless classes.
+
+**Fabric Console.** The *Storage* page shows:
+
+- each pool's use per server;
+- application volumes, with their schedules and backups;
+- restore from a backup;
+- volumes no application uses.
+
+Applications → Show details lists an application's volumes with their live state, and *Grow…* and delete there. Destructive actions need the typed name.
+
+The design also plans a Console view of volume classes and their pool mapping, for administrators. It is not built: pools come from the settings in §12.
+
+## 10. What Incus does that Apelora relies on
+
+Statements about Incus elsewhere on this page come from its documentation. The behaviour below was checked on the lab, through the restricted deploy identity, and shapes how Apelora works.
+
+| Check | Result |
+|---|---|
+| Create a filesystem custom volume in the restricted project | Works with `features.storage.volumes=true`. It lands on the member that received the request unless `target` is given. The restricted identity **may** target volumes. It may not target instances. |
+| Size quota | Enforced: a 1 GiB volume stopped a write at 1.0 GiB. `df` inside shows the pool, not the quota. |
+| Attach at creation | Works when the instance runs on the volume's member. |
+| Placement and a member-local volume | **Incus does not follow the volume.** An instance that referenced a volume on another member failed (`Storage volume not found`). The working order: create the instance stopped (Incus places it), create the volume on that member, add the disk device, start. |
+| Host-path disk in the restricted project | Refused (`Attaching disks not backed by a pool is forbidden`). |
+| Grow while attached and running | Works (512 MiB → 1 GiB). |
+| Shrink | **Accepted by Incus** (1 GiB → 256 MiB). Apelora must enforce grow-only itself. |
+| Snapshot | Refused in a restricted project unless an administrator sets `restricted.snapshots=allow` (`doesn't allow for snapshot creation`). With it, the restricted identity snapshots a volume, also while it is attached and running. Such a snapshot is only crash-consistent. The test cluster scripts set it. |
+| Restore | Refused while the instance runs (`Cannot restore custom volume used by running instances`). After a stop, a `PUT` with `restore` brought back the snapshot's data, checked with a marker file. |
+| Attach to a VM | A `block` volume appears as a second disk (`sdb`). A `filesystem` volume added to a running VM is mounted over virtiofs. |
+| Instance deleted | The volume stays, with `used_by` empty. Data outlives the instance, so Apelora must track and delete volumes itself. |
+| Delete | Deletes the volume together with its snapshots, in one call. |
+| Evacuation | Incus **stops** an instance with a member-local volume in place. It does not move it. It starts it again when the member is restored. |
+| `used_by` | Lists the instances the volume is attached to. |
+| Refresh copy over a volume | Incus deletes the volume's own snapshots, and would accept the copy under a running instance. |
+
+What follows for Apelora:
+
+- Create in this order: the instance stopped, then the volume on its member, then the disk device, then start.
+- Grow-only and deletion are Apelora's rules, not Incus's.
+- A project needs `restricted.snapshots=allow` before snapshots are offered.
+- Evacuating a member with `data-local` volumes means downtime, never a move.
+
+## 11. API reference
+
+Every change is audited. Where an action is protected by a policy, it also needs another person's approval.
+
+| Operation | Endpoint | Permission | Audit action |
+|---|---|---|---|
+| List an application's volumes with their live state (attached, kept, missing) | `GET /api/v1/applications/{name}/volumes` | `application.view` | — |
+| Grow a volume (`sizeMib`), also while it runs; a smaller size is refused before Incus is asked | `PATCH …/volumes/{volume}` | `application.deploy` | `application.volume.grow` |
+| Delete a volume and its snapshots, name typed; refused while an instance uses it | `DELETE …/volumes/{volume}` | `application.delete`, approval where the policy asks | `application.volume.delete` |
+| List snapshots, oldest first | `GET …/volumes/{volume}/snapshots` | `application.view` | — |
+| Take a snapshot | `POST …/volumes/{volume}/snapshots` | `application.operate` | yes |
+| Restore a snapshot, name typed; refused while an instance using the volume runs | `POST …/snapshots/{snapshot}/restore` | `application.operate`, approval where the policy asks | yes |
+| Delete a snapshot | `DELETE …/snapshots/{snapshot}` | `application.delete` | yes |
+| List backups, oldest first, whether each still exists in Incus, and the schedules | `GET …/volumes/{volume}/backups` | `application.view` | — |
+| Back up now (queues `volume.backup`) | `POST …/volumes/{volume}/backups` | `application.operate` | `application.volume.backup.requested` |
+| Delete a backup, name typed; the volume is unchanged | `DELETE …/backups/{backup}` | `application.delete`, approval where a policy asks | yes |
+| Set or clear the snapshot and backup schedules | `PUT …/volumes/{volume}/schedules` | `application.deploy` | `application.volume.schedules`, in the change's transaction |
+| Dry run of a restore from a backup | `GET …/backups/{backup}/restoration` | `application.view` | — |
+| Restore from a backup (queues `volume.restore`) | `POST …/backups/{backup}/restore` | `application.operate`, approval where a policy asks | `application.volume.restore.requested`, then `application.volume.restored` by the worker |
+| Pools: each pool's use per member, read from the members' state; a shared pool counted once; what Apelora uses it for | `GET /api/v1/storage/pools` | `cluster.view` | — |
+| Every recorded volume the caller may see, with what Incus reports, its schedules and its number of backups | `GET /api/v1/storage/volumes` | `application.view` on each application | — |
+| Orphans: custom volumes in Apelora's projects that no volume or backup record refers to, with their size and why they are listed | `GET /api/v1/storage/orphans` | `cluster.view` | — |
+
+`…` stands for `/api/v1/applications/{name}`, and `…/snapshots/` and `…/backups/` sit under `…/volumes/{volume}`.
+
+The storage overviews read one custom-volume list per project and pool, not one call per volume. Orphans are looked for in the deploy projects and in every environment's project. That list is read-only: deleting an orphan is a decision for a person.
+
+## 12. Settings and limits
+
+| Setting or limit | Value |
+|---|---|
+| `APELORA_VOLUME_POOL` | Pool behind the `data-local` class. The control plane resolves the class to it. |
+| `APELORA_SHARED_POOL` | Shared pool behind the `data-replicated` class, read by the control plane. The module's root disk goes there too. |
+| `APELORA_BACKUP_POOL` | Pool that backups are copied into. Read by the control plane and the worker. |
+| Volumes per instance | At most four |
+| Volume kinds | `filesystem`, or `block` for virtual machines only |
+| Schedules | Every 15 minutes to once a week, keep 1 to 50 |
+| Names | Volume `<instance>-<volume>`, disk device `vol-<volume>`, snapshot `snap-YYYYMMDD-HHMMSS` |
+| Root disks | From the project's default profile, on the member's `local` pool (btrfs in the lab) |
+
+All settings are listed in [settings](SETTINGS.md).
+
+## 13. Target data model and lifecycle (a proposal)
+
+The model below is a proposal for when volume classes become administrator-defined policies. Today volumes are recorded in the `volumes` and `volume_backups` tables and classes map to pools through the settings above.
 
 ```mermaid
 erDiagram
@@ -152,7 +384,7 @@ erDiagram
   }
 ```
 
-## 5. Lifecycle
+Each class would carry its ownership rules, a relocation policy and recovery targets: the *RPO*, how much recent data may be lost, and the *RTO*, how long recovery may take.
 
 ```mermaid
 stateDiagram-v2
@@ -171,101 +403,17 @@ stateDiagram-v2
   Error --> Requested : operator fixes cause, retries
 ```
 
-### 5.1 Deploying a module with a volume
+## Status
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor D as Designer / operator
-  participant S as Studio
-  participant API as Control plane
-  participant W as Worker
-  participant I as Incus
+Built: the two volume classes on their pools, volume records, grow, delete, snapshots, scheduled snapshots and backups, deleting a backup, restore from a backup, moves with volumes, and restart of `data-replicated` modules on another member after fencing. The Studio's *Where the data lives* choice and the Console's Storage page are built.
 
-  D->>S: Set volume data = 50 GiB, class data-replicated
-  S->>API: POST /applications/shop/plan
-  API->>API: Resolve class to pool, check capacity and rules
-  API-->>S: Plan: create volume, create instance, attach (or refusal with reason)
-  D->>S: Approve
-  S->>API: POST /applications/shop/deployments
-  API->>API: Save revision, desired volumes, queue jobs, audit
-  W->>I: Create custom volume (project, pool, size, labels)
-  W->>I: Create instance with root disk
-  W->>I: Add disk device for the volume, start
-  W->>I: Readiness check
-  W-->>API: Record result
-  S->>API: GET status (volume state, instance state)
-```
+Not built: volume classes defined by administrators and mapped to pools in the Console, the classes `scratch`, `shared-read-only`, `backup-target` and `secret`, the data model in §13, and fencing specific to Ceph.
 
-## 6. Interaction with mobility and recovery
+Evidence: the Incus behaviour in §10 was checked on the four-member lab with Incus 7.0.1 on 2026-10-20 (btrfs pool `local`). Volumes, grow, snapshots, backup copies, restore jobs and shared-pool moves were tested against real Incus on that lab, and the real Incus tests passed again on Incus 7.5.1 and 7.7. Deleting a backup, the restore dry run, the typed name and the Console's restore dialog were tested only against the mock provider and a stubbed browser. The Studio's choice of class was tested against a stubbed control plane. Details, dates and what remains untested are in [current state](current-state.md).
 
-| Workload | Volume | Evacuation / failure behaviour |
-|---|---|---|
-| Stateless replicas | none (or `scratch`) | Replace then retire; no data to move |
-| Stateful single instance | `data-local` | **Blocked** for automatic recovery. Planned maintenance offers *stop, copy, start* with the size and an estimated interruption; member failure waits for the member or a restore |
-| Stateful single instance | `data-replicated` | Restarts on another member **only after** the failed member is fenced (dead storage lease, or a person's confirmation) and only for Apelora's own instances (built, ADR 0013) |
-| Replicated database | One volume per replica | Application-specific failover adapter; Apelora does not guess |
+## Related
 
-The evacuation dry run lists every volume that blocks a move and why. It never reports "no downtime" for stateful workloads.
-
-## 7. Security
-
-- Volumes are created in the **application's project**, with project limits on disk and volume counts; tenants cannot reach other projects' volumes.
-- Restricted projects allow only managed (Apelora-created) disk devices: no host path mounts, no raw device passthrough for tenants.
-- Pool configuration and driver credentials (for example Ceph keys) are administrator-only and live in the backend's secret store, never in the browser, designs, logs or the repository.
-- Storage actions require their own permission (`manage-storage`, see [roles](ACCESS-AND-ROLES.md)) and are audited.
-- Backup copies are independent of the pool they protect.
-
-## 8. Failure handling
-
-| Failure | Behaviour |
-|---|---|
-| Pool full or class unavailable | Plan refuses with the reason; nothing is changed |
-| Create succeeds but attach fails | Volume stays `available`; the job retries; the application is reported as not ready |
-| Worker crashes between steps | Next worker re-reads Incus (labels, devices) and continues; generation number stops a stale worker |
-| Member with a `data-local` volume fails | Application reported unavailable; no automatic recovery; runbook offers restore from backup |
-| Shared storage unreachable | Instances may stall; health shows storage as a separate detector; no automatic restart that could create two writers |
-| Someone resizes or deletes a volume in Incus directly | Detected as drift on the next reconcile; reported, not silently "fixed" for destructive differences |
-
-## 9. UI
-
-- **Studio:** a *Volumes* section in the module properties (add volume, class, size, mount path); a small disk badge on the node; validation messages for rule 2 and unavailable classes; the deploy review lists volumes to create, keep, grow or leave retained.
-- **Fabric Console, Storage:** pools (exists), volume classes and their pool mapping (admin), volumes per project with state, attachment, size and used space, snapshots, orphans; destructive actions need the typed name.
-
-## 10. Build order
-
-**Step 1 progress (REAL INCUS TESTED, 2026-10-20, Incus 7.0.1, btrfs pool `local` on four members, through the restricted deploy identity):**
-
-| Check | Result |
-|---|---|
-| Create a filesystem custom volume in the restricted project | Works (`features.storage.volumes=true`); it lands on the member that received the request unless `target` is given; the restricted identity **may** target volumes (it may not target instances) |
-| Size quota | Enforced: a 1 GiB volume stopped a write at 1.0 GiB (`df` inside shows the pool, not the quota) |
-| Attach at creation | Works when the instance runs on the volume's member |
-| Placement and a member-local volume | **Incus does not follow the volume**: an instance referencing a volume on another member failed (`Storage volume not found`). Working order: create the instance stopped (Incus places it), create the volume on that member, add the disk device, start — verified |
-| Host-path disk in the restricted project | Refused (`Attaching disks not backed by a pool is forbidden`) |
-| Grow while attached and running | Works (512 MiB → 1 GiB) |
-| Shrink | **Accepted by Incus** (1 GiB → 256 MiB): Apelora must enforce grow-only itself |
-| Snapshot | Refused in a restricted project unless an administrator sets `restricted.snapshots=allow` (`doesn't allow for snapshot creation`); with it, the restricted identity snapshots a volume, also while it is attached and running (crash-consistent only). The test cluster scripts set it |
-| Restore | Refused while the instance runs (`Cannot restore custom volume used by running instances`); after a stop, `PUT` with `restore` brought back the snapshot's data (verified with a marker file) |
-| Attach to a VM | A `block` volume appears as a second disk (`sdb`); a `filesystem` volume added to a running VM is mounted over virtiofs |
-| Instance deleted | The volume stays, with `used_by` empty: data outlives the instance, so Apelora must track and delete volumes itself |
-| Delete | Deletes the volume together with its snapshots, in one call |
-| Evacuation | Incus **stops** an instance with a member-local volume in place (it does not move it) and starts it again when the member is restored |
-| `used_by` | Lists the instances the volume is attached to |
-
-Step 1 is complete. Consequences for step 2 and later: create order is instance (stopped) → volume on its member → disk device → start; grow-only and deletion are Apelora's rules, not Incus's; a project needs `restricted.snapshots=allow` before snapshots are offered; evacuation of a member with `data-local` volumes means downtime, never a move.
-
-**Step 2 progress (part A, 2026-10-20):** volumes are part of the instance spec (`apelora_domain::storage::VolumeMount`: name, size in MiB, `filesystem` or `block`, class, mount path; at most four; block only for virtual machines; stateless modules cannot have them). The control plane resolves the class to the pool in `APELORA_VOLUME_POOL` and refuses a design with volumes when it is unset or Incus has no such pool; a caller can never name a pool. The worker creates the instance stopped, then each volume `<instance>-<volume>` on the instance's member with ownership labels, attaches it as `vol-<volume>` and starts the instance; a volume that exists without Apelora's labels or for another application is refused. Deleting the instance keeps the volume. The adapter's operations are methods of `Provider` (as for networks) rather than a separate trait; the mock holds volumes and injects create and attach failures. REAL INCUS TESTED: `volumes_follow_the_instance_and_outlive_it`. **Part B (2026-10-20):** the worker records each volume as soon as it exists (`volumes`, migration 0012; an application with recorded volumes cannot be deleted from the database). `GET /api/v1/applications/{name}/volumes` lists them with what Incus reports now (attached, kept, missing); `DELETE …/volumes/{volume}` deletes one with its snapshots after the name is typed again, refused while an instance uses it, needs `application.delete`, audited `application.volume.delete`. The Fabric Console shows them under Applications → Show details. REAL INCUS TESTED (four members): volumes on two members, one kept after its module was removed, both deleted from the console and the API. Runbook: `docs/runbooks/volumes.md`. **Step 3 (2026-10-20):** `@apelora/assembly-model` has `VolumeSchema` (name, size in MiB, mount path; unique names and paths, at most four), class defaults in `runtime.volumes` and per-module `volumes` (absent: the class's). `instanceRequestFor` sends them as `spec.volumes` and refuses them for stateless classes. The Studio's Properties window has a Volumes section (add, rename, mount path, size in GiB, remove; every change checked before it is kept) and the deploy review lists what each module keeps. Filesystem volumes only in the Studio for now; block volumes for virtual machines are accepted by the API. Grow: `PATCH /api/v1/applications/{name}/volumes/{volume}` with `sizeMib` (needs `application.deploy`, audited `application.volume.grow`) and *Grow…* in the Fabric Console; grow-only, refused before Incus is asked; REAL INCUS TESTED on a running instance. Snapshots (step 5, first part): `GET|POST /api/v1/applications/{name}/volumes/{volume}/snapshots`, `POST …/snapshots/{snapshot}/restore` (name typed, refused while an instance using the volume runs, approval where the policy asks), `DELETE …/snapshots/{snapshot}`; snapshots are named `snap-YYYYMMDD-HHMMSS` and the response says `crash-consistent` or `stopped`; a project without `restricted.snapshots=allow` is reported as such. REAL INCUS TESTED (adapter test, and take, refused restore, restore after stop and delete from the Fabric Console against the cluster). Next: the Console Storage view for classes and orphans (step 4), scheduled snapshots and backups to a separate pool.
-
-**Step 4 and 5, backups and restore (2026-10-21, MOCK VERIFIED with a real PostgreSQL):**
-
-- **Read side.** `GET /api/v1/storage/pools` (`cluster.view`): each pool's use per member from the members' state, a shared pool counted once, and what Apelora uses it for (`APELORA_VOLUME_POOL`, `APELORA_BACKUP_POOL`, which the control plane now reads too). `GET /api/v1/storage/volumes` (per application the caller may view): every recorded volume with what Incus reports (one custom-volume list per project and pool), its schedules and how many backups it has. `GET /api/v1/storage/orphans` (`cluster.view`): custom volumes in Apelora's projects (deploy projects and every environment's) that neither the `volumes` nor the `volume_backups` table records, with their size and why they are listed; read-only.
-- **Per volume.** `GET …/volumes/{volume}/backups` (`application.view`) lists its backups, oldest first, with whether each still exists in Incus and the volume's schedules. `POST …/backups` (`application.operate`) queues a `volume.backup` job (the existing worker job; its audit row `application.volume.backup.requested` is written with the job). `PUT …/schedules` (`application.deploy`) sets or clears the snapshot and backup schedules (15 minutes to a week, keep 1–50; backups need a backup pool), audited `application.volume.schedules` in the same transaction.
-- **Restore from a backup.** `GET …/backups/{backup}/restoration` is the dry run (`apelora_domain::storage::plan_restore`): the volume, the backup and when it was taken, the volume's snapshots that will be deleted, the instances using it and which run, where the safety backup goes, what blocks it and the steps. `POST …/restore` runs the same check again, needs the volume's name typed, `application.operate` (and an approval where a policy asks) and queues a `volume.restore` job with its audit row (`application.volume.restore.requested`) in one transaction. The job (`deployment-worker/src/storage.rs`) re-reads Incus before each change: refused (nothing changed) while an instance using the volume runs or when the volume or the backup is missing; then a **safety backup** of the current data into the backup pool, recorded with the job (`volume_backups.before_restore`, migration 0024), so a retried attempt finds it instead of taking another; then a **safe point** (a cancellation stops here, keeping the safety backup); the check again; then an Incus `refresh` copy of the backup over the volume — one Incus operation, no safe point inside; a copy that fails part-way is repeated whole by the next attempt and the safety backup holds what was there. Incus deletes the volume's own snapshots during a refresh and would accept it under a running instance (REAL INCUS TESTED earlier, [test cluster](../development/TEST-CLUSTER.md)): Apelora refuses that first. The instances stay stopped; the person starts them after checking the data. A failed restore is not retried as is (the dry run is read and the name typed again). Audited `application.volume.restored` by the worker. Runbook: [volumes](../runbooks/volumes.md#restore-a-volume-from-a-backup).
-
-1. Verify on the test cluster, labelled REAL INCUS TESTED: custom volume create, attach to a container and to a VM, snapshot, restore, grow, delete, and the project restrictions in §7; write down what the pinned release actually does.
-2. `VolumeProvider` trait, fake provider with fault injection, adapter implementation, `volumes` table and migration.
-3. Module class `volumes` field and Studio properties section; planner rules; deploy review.
-4. Console Storage: classes, volumes, orphans.
-5. Snapshots and scheduled backups with a restore drill; then relocation of `data-local` volumes (stop, copy, start).
-6. Only with a verified shared pool and tested fencing: `data-replicated` recovery (M3).
+- [Platform architecture](PLATFORM-ARCHITECTURE.md) §8 and [ADR 0001](../adr/0001-incus-first.md)
+- [Moving modules](../design/mobility-and-ha.md) and [ADR 0013](../adr/0013-fencing-before-restart.md)
+- Runbooks: [volumes](../runbooks/volumes.md), [a storage problem](../runbooks/storage-incident.md), [a server fails](../runbooks/member-failure.md)
+- Skills `storage-recovery` and `storage-volumes`
