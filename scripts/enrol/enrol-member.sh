@@ -121,4 +121,4 @@ echo "enrol: joined the cluster as $name"
 
 # Incus places nothing on a held member unless an instance is targeted at it.
 incus cluster set "$name" scheduler.instance=manual
-echo "enrol: $name is held from placement; admit it in Apelora (Fabric Console → Membership → Machines)"
+echo "enrol: $name is held from placement; admit it in Apelora (Fabric Console → Servers → Machines and join tokens)"

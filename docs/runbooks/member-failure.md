@@ -1,154 +1,235 @@
 # A server fails
 
-Use this page when a cluster member goes Offline: what Apelora does on its own, and what you do.
+Use this page when a cluster member goes **Offline**. It says what Apelora does on its own, what you need to do, and how modules on shared storage restart on another server.
+
+## Before you start
+
+- You can open **Servers → Members** in the Fabric Console (the `cluster.view` permission, held by Fabric administrators, Viewers and Auditors).
+- To confirm that a server is powered off, you need the `cluster.fence_confirm` permission, and another person must approve the action.
+- For the Incus commands, you have a root shell on a member that is still Online.
 
 ## What happens on its own
 
-1. Incus marks the member *Offline* after about 20 s. Its instances stay listed (status `Error`,
-   configuration unknown). Incus does not move them (`cluster.healing_threshold` stays off).
-2. Service addresses keep sending a share of requests to the dead member's replicas. The load
-   balancer's health checks run on the member that hosts the replica, so they cannot notice that
-   it is gone. Expect failed requests until step 3.
-3. After `APELORA_RECOVER_AFTER_SECS` (default 120 s), the replica supervisor creates a substitute
-   (`<replica>-s<n>`) on another member for every stateless replica stranded there. The next
-   network sync replaces the dead backend in the load balancer. This is audited as
-   `application.replica.substitute`.
+1. **Incus marks the member Offline** after about 20 seconds without a heartbeat. Its instances stay listed, with status `Error` and an unknown configuration. Incus does not move them, because its own automatic healing (`cluster.healing_threshold`) stays off.
+2. **Some requests fail.** Service addresses keep sending a share of requests to the replicas on the dead member. The load balancer's health checks run on the member that hosts each replica, so they cannot notice that the member is gone.
+3. **Apelora starts a substitute for each stateless replica.** A stateless replica is one that keeps no data of its own. After 120 seconds (`APELORA_RECOVER_AFTER_SECS`), the replica supervisor (the part of the deployment worker that keeps replicas running) creates a substitute on another member, named `<replica>-s<n>`. The next network sync puts the substitute in the load balancer in place of the dead replica.
+4. **Traffic may stay stuck.** While a member is Offline, Incus refuses every load balancer change in the cluster (the error says `peer node … is down`). The substitute then runs but receives no traffic. Apelora shows **Traffic stuck: a server is unreachable**, naming the member (see Details for where). This lasts until the member returns or you remove it from the cluster (step 5 of [What to do](#what-to-do)).
+5. **Modules on shared storage restart elsewhere once the failed server is fenced.** This covers single-instance and stateful modules whose disks are all on the shared pool (volume class `data-replicated`). Fenced means Apelora has proof that the server has stopped writing to that storage. See [Modules on shared storage](#modules-on-shared-storage).
+6. **Everything else waits.** A module on a pool local to the member is not recovered automatically. It waits for its member, or you restore it elsewhere.
 
-   With Incus 7.0, the load balancer cannot change while the member is offline: Incus refuses
-   every load balancer update in the cluster (`peer node … is down`). The substitute then runs but
-   gets no traffic, and the service address can keep sending a share of requests to the dead
-   replica until the member returns or you remove it (what to do, step 2). Apelora says so, naming
-   the member: on the application's row in the Console (Workloads → Applications), as *Traffic
-   stuck* in the Studio's header, in the failed `network.sync` job, and in the *Jobs are failing*
-   alert. The notice clears after the first network sync that goes through.
-4. Singletons and stateful modules whose disks are all on the shared pool (volume class
-   `data-replicated`) restart on another member once the failed one is **fenced** (next section).
-   Everything else on a member-local pool is **not** recovered automatically: it waits for its
-   member, or you restore it elsewhere (step 2 below). Servers → Members lists every instance of
-   the failed server with what happens to it and why.
+**Servers → Members** lists every instance of the failed server, with what happens to it and why: **Gets a substitute elsewhere**, **Restarts on …**, **Restarts once fenced** or **Waits for its server**.
 
 ## What to do
 
-1. Confirm the failure: Servers → Members shows the member Offline. Check the server's power,
-   network and Incus service.
-2. Decide whether the member will be back soon. If it will not, and service addresses must
-   stop sending requests to its replicas, remove it from the cluster with Incus on a remaining
-   member: `incus cluster remove --force <member>`. Apelora does not force a removal for you.
-   A forced removal deletes the member and the records of every instance on it, so do it only
-   after step 3 for anything stateful. Afterwards load balancer updates go through again and the
-   substitutes receive the traffic.
-3. For single-instance and stateful modules on the member: wait for the member if it will be
-   back soon. Otherwise restore them elsewhere from your backups (Apelora never recreates
-   stateful data from scratch).
-4. When the member returns, Incus starts its instances again. Each replica slot then holds two
-   instances; the supervisor keeps the one that puts replicas back on different members and
-   deletes the other (`application.replica.retire`).
-5. If a load balancer still shows backends as `unknown` in
-   `GET /1.0/networks/<network>/load-balancers/<address>/state`, the next network sync re-applies
-   its health check; a failed sync is retried after a minute.
+1. **Confirm the failure.** Open **Servers → Members**. You should see the member as **Offline**, and a **Failed servers** section below the list.
+2. **Check the server itself:** its power, its network and the Incus service.
+3. **Decide whether the member will be back soon.**
+   - If it will, wait for it, then go to step 6.
+   - If it will not, go on with step 4.
+4. **Recover single-instance and stateful modules that were on member-local storage.** Restore them on another member from your backups. Apelora never recreates stateful data from nothing.
+5. **If the service addresses must stop sending requests to its replicas, remove the member by force.** Run this on a remaining member. Apelora never forces a removal for you. Set the member's name first:
+
+   ```sh
+   MEMBER=node-2
+   ```
+
+   **Warning:** a forced removal deletes the member and the records of every instance on it. This cannot be undone. Do it only after step 4.
+
+   ```sh
+   incus cluster remove --force "$MEMBER"
+   ```
+
+   You should see the member disappear from **Servers → Members**. Load balancer changes go through again, and the substitutes receive the traffic. Then follow [A member that will not return](#a-member-that-will-not-return).
+6. **When the member returns,** Incus starts its instances again. For a while, each replica slot then holds two instances. The supervisor keeps the one that spreads the replicas over different members and deletes the other. You should see `application.replica.retire` in the audit trail.
+7. **Check the load balancer's health checks.** If a backend still shows `unknown` in `GET /1.0/networks/<network>/load-balancers/<address>/state` on Incus, wait for the next network sync: it applies the health check again. A failed sync is retried after a minute.
 
 ## Modules on shared storage
 
-Design: [moving modules](../design/mobility-and-ha.md) §3b, decision: [ADR 0013](../adr/0013-fencing-before-restart.md).
-This needs the fence probe on the worker (`APELORA_FENCE_PROBE=ssh`, [settings](../architecture/CONNECTIONS-AND-SCALE.md) connection 22).
-Without it, only step 4 below fences a member.
+A single-instance or stateful module whose disks are all on the shared pool can restart on another server. Apelora restarts it only after the failed server is **fenced**: Apelora must know that the server has stopped writing to the shared disks, or two copies could write the same data and damage it.
 
-What happens, with typical times after the server stopped:
+The shared pool is clustered LVM with sanlock. Each server holds a storage lease that it renews while it runs. A lease is **LIVE** while it is renewed, **FAIL** once renewals stop, and **DEAD** 140 seconds after the last renewal. A server whose lease is DEAD is off, or its watchdog has reset it.
+
+Apelora reads the leases through the fence probe on the worker (`APELORA_FENCE_PROBE=ssh`; see Details). Without the probe, only a person's confirmation (step 5 below) fences a server.
+
+What happens, in order (the measured times are in Details):
+
+1. Incus marks the member Offline.
+2. The supervisor opens a failure for it. **Servers → Members** shows the server as **Waiting for fencing**, with the reason "its storage lease is still being renewed (LIVE)".
+3. sanlock on another member sees the lease's renewals stop (FAIL).
+4. A healthy member reports the lease DEAD. The supervisor records the evidence and its decision, and queues one restart job per module (`instance.recover`). The server now shows **Fenced**.
+5. The job moves the instance's record to another member. Incus moves the records only. Nothing is copied.
+6. The start on the new member may be refused for a few seconds while that member's sanlock still sees the lease as held ("LV locked by other host"). Each member judges the lease from its own readings. The job waits without using up its attempts.
+7. The module runs on the other member, with the data written before the failure intact.
+
+A virtual machine module restarts the same way, as a cold start.
+
+While one server is failing, Incus can briefly report healthy servers as Offline too. Apelora then opens failures for them, sees their leases LIVE, fences nothing and closes the failures again. This is why nothing restarts on Incus's word alone.
+
+### When a server waits for fencing
+
+1. **Look at the failed server in Servers → Members, under Failed servers.**
+   - If it shows **Fenced** and its instances show **Restarts on …**, you have nothing to do. Check the application afterwards: the restart is a cold start, which the application sees as a crash.
+   - If it shows **Waiting for fencing**, go to step 2.
+2. **Read the reason under the server's name.** If it stays waiting for 5 minutes, the alert **A failed server is waiting for fencing** (`member-unfenced`) fires. Find the reason in the table below and do what it says.
+3. **If the lease is FAIL, wait.** It becomes DEAD within 140 seconds of its last renewal.
+4. **Check that the server is really switched off,** or cut off from the shared storage (the SAN). Switch it off at its BMC (its management controller) or at the wall if needed.
+5. **Confirm it.** Choose **Confirm powered off…** on the failed server. Type the server's name and choose **Confirm powered off**. Another person must approve it. You should see "… is recorded as powered off". The next supervision pass restarts its modules on other servers.
+
+   **Warning:** if the server is still running, two copies would write the same disks and damage their data. Confirm only after you have checked.
+
+| Reason shown | Why | What to do |
+|---|---|---|
+| its storage lease is still being renewed (LIVE) | The server may still be running, cut off from the other servers but not from the SAN. Its modules keep running there. | Find out. Do not confirm unless it is off. If BMC fencing is set up, Apelora may switch it off (next section). |
+| its storage lease stopped being renewed (FAIL) | Renewals stopped. sanlock declares the lease dead 140 seconds after the last renewal. | Wait. |
+| no healthy server answered the storage-lease probe in the last … s | The probe failed. The worker logs `recovery: the fence probe failed`. | Check the probe. It pins each server's SSH host key, so a server whose host key changed is refused until the probe is set up again for it. Or confirm the server is off (step 4). |
+| no storage-lease probe is configured (APELORA_FENCE_PROBE) | The fence probe is off. | Confirm the server is off (step 4), or set up the probe. |
+| Apelora never read this server's storage lease while it was online | Apelora has no reading to compare with, so it cannot prove anything. | Go to step 4. |
+| the lease of host … has generation …, not … | The server may have joined again with a new lease. Apelora cannot prove it is off. | Go to step 4. |
+| it released its storage lease (FREE), which does not prove it is off | A released lease is not proof. | Go to step 4. |
+
+**When the server returns,** Incus marks it Online within about 20 seconds. The instances that restarted elsewhere are no longer recorded on it, so Incus does not start them there. Its sanlock rejoins at boot (`lvmlocks.service`) with a new lease generation. The worker learns that within a minute or two, and Apelora closes the failure. Nothing was evacuated, so there is nothing to restore in Incus. To move instances back, open each one in **Workloads → Instances** and choose **Move…**.
+
+### A server cut off but still running: fencing through its BMC
+
+A server that is cut off from the other servers but still reaches the SAN keeps renewing its lease. Its lease stays LIVE, so it would never be fenced. A BMC (baseboard management controller, the server's out-of-band power and management card) settles this case.
+
+When the worker has a map of the servers' BMCs (`APELORA_BMC_MAP`), Apelora switches off a member that has been Offline for 30 seconds (`APELORA_BMC_FENCE_AFTER_SECS`). It then reads the power state back. A read-back of **Off** is the fence.
+
+This fences earlier, and in a case nothing else can, but **it does not shorten the restart** on clustered LVM. Incus refuses the start until sanlock expires the dead server's lease. The restart job waits without using up attempts. See Details for the timeline.
+
+Apelora never switches a server off when:
+
+- it has been Offline for less than the wait above;
+- half or more of the members are Offline, which more likely means a problem with the control plane's own network;
+- Apelora already switched another server off and it is still down (confirm the second one yourself);
+- Apelora switched this server off in the last 10 minutes.
+
+Each refusal is audited once as `cluster.member.power_off` with outcome `denied` and the reason. A failed attempt is audited with outcome `failed` and its reason. A person's **Confirm powered off…** still works and wins. **Servers → Members** lists recent attempts under **Power-offs**.
+
+Before you turn on a BMC mapping for real servers:
+
+1. Read each BMC's power state with the check described in [ADR 0014](../adr/0014-bmc-power-off-fencing.md). The BMC must report the mapped hardware UUID.
+2. Test on one server you can afford to lose.
+
+For a BMC without Redfish (IPMI), see Details.
+
+## A member that will not return
+
+Apelora does not remove an unreachable member. For a member that is evacuated and reachable, see [Remove a server for good](member-removal.md) instead.
+
+1. **Set the member's name** on a remaining member:
+
+   ```sh
+   MEMBER=node-2
+   ```
+
+2. **Remove it from the cluster by force.**
+
+   **Warning:** this deletes the records of every instance on the member. Restore stateful modules first (step 4 of [What to do](#what-to-do)).
+
+   ```sh
+   incus cluster remove --force "$MEMBER"
+   ```
+
+3. **Let the supervisor recreate the missing stateless replicas.** You should see them running on other members within a few supervision passes.
+4. **Check the cluster database.** Keep at least three database members, so the cluster keeps working when one is lost. To add a server, see [Add a server to the cluster](member-join.md).
+
+## If something goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| **Traffic stuck: a server is unreachable** in the Studio's header, or "Incus refuses load balancer changes while … is unreachable" on the application's row | Incus refuses every load balancer change while any member is unreachable. The substitute runs but gets no traffic. | Bring the member back, or remove it (step 5 of [What to do](#what-to-do)). The notice clears after the first network sync that goes through. |
+| The alert **Jobs are failing** for `network.sync` | Same cause as above. | Same as above. |
+| A backend stays `unknown` in the load balancer's state | Its health check has not been applied again yet. | Wait for the next network sync. A failed sync is retried after a minute. |
+| A server stays **Waiting for fencing** | See the reasons table under [Modules on shared storage](#modules-on-shared-storage). | As the table says. |
+| `the BMC offers neither cipher suite 17 nor 3` | The IPMI BMC offers only weaker encryption. | Use Redfish or MAAS for that server. |
+
+## Details
+
+**Settings** (read by the worker; see the [settings reference](../architecture/SETTINGS.md)):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `APELORA_RECOVER_AFTER_SECS` | `120` | Offline time before stateless replicas get a substitute |
+| `APELORA_FENCE_PROBE` | `off` | `ssh` reads the shared storage's leases on healthy members |
+| `APELORA_FENCE_PROBE_KEY`, `APELORA_FENCE_PROBE_KNOWN_HOSTS`, `APELORA_FENCE_PROBE_TARGETS`, `APELORA_FENCE_PROBE_USER` | | The probe's key, pinned host keys, addresses and account |
+| `APELORA_BMC_MAP` | none | File naming each server's BMC. No passwords in it. Without it, no fencing through a BMC |
+| `APELORA_BMC_FENCE_AFTER_SECS` | `30` | Offline time (at least 20) before a server is switched off through its BMC |
+| `APELORA_BMC_SECRET_<NAME>` | | The password of a BMC whose map entry names it as `secretRef` |
+
+The fence probe is connection 22 in [connections and scale](../architecture/CONNECTIONS-AND-SCALE.md): SSH from the worker to each member, with a key that may run only a read-only command.
+
+**Where Apelora shows that traffic is stuck:** on the application's row in the Fabric Console (**Workloads → Applications**), as **Traffic stuck: a server is unreachable** in the Studio's header, in the failed `network.sync` job, and in the **Jobs are failing** alert.
+
+**Timings on shared storage,** after the server stopped:
 
 | Step | What | About |
 |---|---|---|
 | 1 | Incus marks the member Offline (no heartbeat for 20 s) | 22 s |
-| 2 | The supervisor opens the failure (`cluster.member.failed`). Servers → Members shows *Waiting for fencing*: "its storage lease is still being renewed (LIVE)" | 30 s |
+| 2 | The supervisor opens the failure (`cluster.member.failed`). **Servers → Members** shows **Waiting for fencing**: "its storage lease is still being renewed (LIVE)" | 30 s |
 | 3 | sanlock on another member sees the lease's renewals stop (FAIL) | 75–90 s |
-| 4 | A healthy member's sanlock reports the lease DEAD, 140 s after its last renewal (its watchdog would have reset the server if it were still running). The supervisor records the evidence (`cluster.member.fenced`) and the decision, and queues one `instance.recover` job | 140–150 s |
-| 5 | The job relinks the instance to another member (`POST /1.0/instances/<name>?target=`). Incus moves the records; nothing is copied | 140–150 s |
-| 6 | The start there may be refused for a few seconds while *that* member's sanlock still sees the lease held ("LV locked by other host"): each member judges the lease from its own readings. The job waits without using up attempts | 0–7 s more |
-| 7 | The module runs on the other member, with the data written before the failure intact (`application.instance.recovered`) | 145–155 s |
+| 4 | A healthy member's sanlock reports the lease DEAD, 140 s after its last renewal. The supervisor records the evidence (`cluster.member.fenced`) and the decision, and queues one `instance.recover` job | 140–150 s |
+| 5 | The job moves the instance's record to another member (`POST /1.0/instances/<name>?target=`) | 140–150 s |
+| 6 | The start may be refused while that member's sanlock still sees the lease held ("LV locked by other host"). The job waits without using up attempts | 0–7 s more |
+| 7 | The module runs on the other member, with its data intact (`application.instance.recovered`) | 145–155 s |
 
-A virtual machine module restarts the same way, as a cold start: Incus reports it Running about
-140–145 s after the failure, and its guest answers some 15–20 s later.
+A virtual machine module is reported Running about 140–145 seconds after the failure, and its guest answers some 15–20 seconds later. A returning server is Online within about 20 seconds. The worker reads Online members' leases once a minute, so it learns the new lease within a minute or two.
 
-When the server is started again, it is Online within about 20 s. The worker learns its new lease
-within a minute or two (it reads Online members' leases once a minute), and the failure is closed.
-
-While one server is failing, Incus can briefly report healthy servers as Offline too. Apelora then
-opens failures for them, sees their leases LIVE, fences nothing and closes them again. This is why
-nothing restarts on Incus's word alone.
-
-What to do:
-
-1. Nothing, if Servers → Members shows *Fenced* and the instances as *Restarts on …*. Check the
-   application afterwards; the restart is a cold start (a crash from the application's point of view).
-2. If it stays *Waiting for fencing* (alert `member-unfenced` after 5 minutes), read the reason:
-   - **lease still LIVE**: the server may still be running, cut off from the other servers but not
-     from the SAN. Its modules keep running there. Find out; do not confirm unless it is off.
-   - **no healthy server answered the probe**: check the probe. The worker logs
-     `recovery: the fence probe failed`. The probe pins each server's SSH host key, so a server
-     whose host key changed is refused until the probe is set up again for it.
-   - **never read this server's lease / generation changed**: Apelora cannot prove it; go to step 4.
-3. If its lease is FAIL, wait: it becomes DEAD within 140 s of the last renewal.
-4. Only when you have checked that the server is switched off (or cut off from the SAN), use
-   *Confirm powered off…* on Servers → Members (name typed; `cluster.fence_confirm`, which needs
-   another person's approval). The next supervision pass restarts its modules elsewhere.
-5. When the server returns: Incus marks it Online. Its instances that were restarted elsewhere are
-   no longer recorded on it, so Incus does not start them there. Its sanlock rejoins the lockspace at
-   boot (`lvmlocks.service`) with a new lease generation, which the worker learns again, and Apelora
-   closes the failure. Nothing was evacuated, so there is nothing to restore in Incus. Move instances
-   back with *Move…* if you want them there.
-
-### A server cut off but still running: fencing through its BMC
-
-[ADR 0014](../adr/0014-bmc-power-off-fencing.md). This is the case the lease cannot settle: a server
-cut off from the other servers that still reaches the SAN keeps renewing its lease (LIVE), and would
-never be fenced.
-
-When the worker has a mapping to the server's baseboard management controller (BMC)
-(`APELORA_BMC_MAP`, see the [settings reference](../architecture/SETTINGS.md)), a member Offline for
-`APELORA_BMC_FENCE_AFTER_SECS` (default 30) is switched off through its BMC. Its power state is read
-back, and *Off* is the fence.
-
-What happens when a server is cut off but keeps running (times after the cut):
+**Timeline with BMC fencing,** for a server cut off but still running (times after the cut):
 
 | t | What |
 |---|---|
 | +22 s | Incus reports the member Offline |
-| +29 s | The supervisor opens the failure: *its storage lease is still being renewed (LIVE)* |
-| +61 s | After the 30 s grace: power state read (On), power-off sent, **Off read back**: fenced (`cluster.member.power_off`, `cluster.member.fenced`), decision recorded, restart queued |
+| +29 s | The supervisor opens the failure: "its storage lease is still being renewed (LIVE)" |
+| +61 s | After the 30 s wait: power state read (On), power-off sent, **Off read back**: fenced (`cluster.member.power_off`, `cluster.member.fenced`), decision recorded, restart queued |
 | +152 s / +215 s | sanlock sees the powered-off server's lease FAIL, then DEAD (about 140 s after its last renewal, which stopped at the power-off) |
-| +220 s | The instance runs on another member, with the data written before the failure intact |
+| +220 s | The instance runs on another member, with its data intact |
 
-So the BMC fences earlier, and in a case nothing else can, but **it does not shorten the restart** on
-clustered LVM: Incus refuses the start until sanlock expires the dead server's lease. The restart
-job waits without using up attempts.
+The metric `apelora_bmc_power_offs_total{outcome}` counts power-offs by outcome: success, failed, refused, unreadable.
 
-What to know:
+**An IPMI BMC (without Redfish).** Map it like this in `APELORA_BMC_MAP`:
 
-- Apelora never switches a server off when: it was Offline for less than the grace; half or more of
-  the members are Offline (more likely the control plane's own network); another server was already
-  switched off by Apelora and is still down (confirm the second one yourself); or it switched this
-  one off in the last 10 minutes. Each refusal is audited once as `cluster.member.power_off` with
-  outcome `denied` and the reason.
-- A failed attempt is audited with outcome `failed` and its reason
-  (`apelora_bmc_power_offs_total{outcome}` counts success, failed, refused, unreadable). A person's
-  *Confirm powered off…* still works and wins.
-- Before enabling a mapping on real servers, read each BMC's power state with the check described
-  in the ADR (the BMC must report the mapped hardware UUID), and test on one server you can afford
-  to lose.
-- **A BMC without Redfish (IPMI).** Map it as `{ "provider": "ipmi", "host": "<BMC address>", "user": "<operator user>", "secretRef": "APELORA_BMC_SECRET_<NAME>", "uuid": "<system GUID>" }` (`port` defaults to 623). Give the BMC user the operator role, not administrator. The BMC must offer cipher suite 17 or 3; one that offers only weaker suites is refused (`the BMC offers neither cipher suite 17 nor 3`), so use Redfish or MAAS for it. The GUID is the server's system UUID as the operating system reports it (`dmidecode -s system-uuid`); byte-order differences between BMCs are handled. Read it once without switching anything: `APELORA_IPMI_TEST_HOST=… APELORA_IPMI_TEST_USER=… APELORA_IPMI_TEST_UUID=… APELORA_BMC_SECRET_IPMI_TEST=… cargo test -p apelora-deployment-worker --test real_ipmi -- --ignored --nocapture` prints the power state and checks that a wrong GUID is refused.
+```json
+{ "provider": "ipmi", "host": "<BMC address>", "user": "<operator user>", "secretRef": "APELORA_BMC_SECRET_<NAME>", "uuid": "<system GUID>" }
+```
 
-## A member that will not return
+- `port` defaults to 623.
+- Give the BMC user the operator role, not administrator.
+- The BMC must offer cipher suite 17 or 3. One that offers only weaker suites is refused.
+- The GUID is the server's system UUID as its operating system reports it (`dmidecode -s system-uuid`). Byte-order differences between BMCs are handled.
 
-Apelora does not remove an unreachable member (for an evacuated, reachable one, see
-[member-removal.md](member-removal.md)).
+To read the power state once without switching anything, set the test variables and run the test. It prints the power state and checks that a wrong GUID is refused:
 
-1. On a remaining member, remove it from the cluster with `incus cluster remove --force <member>`.
-   This deletes the records of its instances.
-2. Let the supervisor recreate the missing stateless replicas.
-3. Keep at least three database members, so the cluster keeps quorum when one is lost.
+```sh
+APELORA_IPMI_TEST_HOST=10.0.0.21 \
+APELORA_IPMI_TEST_USER=apelora-fence \
+APELORA_IPMI_TEST_UUID=<the server's system GUID> \
+APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
+  cargo test -p apelora-deployment-worker --test real_ipmi -- --ignored --nocapture
+```
+
+**Audit actions:**
+
+| Action | When |
+|---|---|
+| `application.replica.substitute` | A substitute replica was created |
+| `application.replica.retire` | One of two instances in a replica slot was deleted |
+| `cluster.member.failed` | A failure was opened for an Offline member |
+| `cluster.member.power_off` | A power-off through a BMC, with outcome (`denied`, `failed`) and reason |
+| `cluster.member.fenced` | The evidence that a server was fenced |
+| `application.instance.recovered` | A module restarted on another member |
 
 ## Before you rely on it
 
-- The times on this page come from a lab of virtual machines with clustered LVM on a test SAN.
-  Your servers and storage will differ; measure them once on your own hardware.
-- The Redfish and IPMI providers have been checked against test servers only, not real BMCs.
+- Substituting the replicas of a failed server has been tried several times on a test cluster of virtual machines. The service was whole again within about 1.5 to 3.5 minutes.
+- In a later run, Incus refused every load balancer change for the whole outage. The substitute ran, but about half the requests failed until the server came back. That is the "Traffic stuck" case on this page.
+- The times on this page come from a lab of virtual machines with clustered LVM on a test SAN. Your servers and storage will differ. Measure them once on your own hardware.
+- A virtual machine module has restarted on another server, as a cold start, on nested virtual machines, not on a physical server.
+- Fencing through a BMC has been tried with a lab stand-in for a BMC. The Redfish and IPMI providers have been checked against test servers only, not real BMCs.
 - Removing a member that will not return, including to unblock its service addresses, has not been tried on a cluster yet.
+
+## Further reading
+
+- [Moving modules and surviving failures](../design/mobility-and-ha.md), section 3b: the design for restarting on another server.
+- [ADR 0013](../adr/0013-fencing-before-restart.md): fencing before restart.
+- [ADR 0014](../adr/0014-bmc-power-off-fencing.md): switching a server off through its BMC.
