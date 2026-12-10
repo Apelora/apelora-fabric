@@ -88,7 +88,12 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 
 Apelora keeps its own records in PostgreSQL: designs, deployments, jobs, accounts and the audit trail, not your applications' data. Development and CI use **PostgreSQL 18**; the lab install used Debian 13's own **PostgreSQL 17**. Use 17 or 18.
 
-**Keep PostgreSQL on the Apelora host**, or on a private network you trust. The control plane and the worker cannot use TLS to PostgreSQL in the current releases (they are built without it): a `DATABASE_URL` with `sslmode=require` or `sslmode=verify-full` fails at start with `TLS upgrade required by connect options but SQLx was built without TLS support enabled`. Between two hosts, the connection, password included, is not encrypted.
+**The connection to PostgreSQL is not encrypted.** The control plane and the worker are built without TLS for PostgreSQL, so everything they send to the database, the password included, crosses the network in clear text. A `DATABASE_URL` with `sslmode=require` or `sslmode=verify-full` stops the service at start with `TLS upgrade required by connect options but SQLx was built without TLS support enabled`. [Certificates and names](certificates-and-names.md) says the same.
+
+So put PostgreSQL in one of two places:
+
+- **On the Apelora host** (recommended). The connection then stays on loopback.
+- **On a private network segment that only the Apelora host and the database host can reach.** Restrict `pg_hba.conf` to the Apelora host's address and use `scram-sha-256` (see [on another server](#on-another-server-only-on-a-private-network)).
 
 ### On the Apelora host (recommended)
 
