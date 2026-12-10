@@ -33,7 +33,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("apelora-control-plane {}", apelora_domain::VERSION);
         return Ok(());
     }
+    // Before any outbound client is built (traces, identity providers, MAAS, Incus in CA mode).
+    let bundle = apelora_tls::Bundle::from_env(|k| std::env::var(k).ok())?;
+    let bundle_path = bundle.path().map(str::to_owned);
+    let bundle_size = bundle.certificates().len();
+    apelora_tls::install(bundle);
     apelora_telemetry::init("apelora-control-plane");
+    if let Some(path) = bundle_path {
+        tracing::info!(%path, certificates = bundle_size, "outbound connections also trust the authorities in APELORA_CA_BUNDLE");
+    }
     if args.first().map(String::as_str) == Some("openapi") {
         print!("{}", api::openapi_json());
         return Ok(());
@@ -61,10 +69,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse()?;
     // Decided before anything else: a reachable address never serves tokens in clear text.
     let listening = serve::listening(addr, |k| std::env::var(k).ok())?;
-    let tls = match &listening {
-        serve::Listening::Tls { cert, key } => Some(serve::tls_acceptor(cert, key)?),
+    // Reloaded without a restart when its files change or on SIGHUP (api::certificates).
+    let web = match &listening {
+        serve::Listening::Tls { cert, key } => Some(serve::WebCertificate::load(cert, key)?),
         _ => None,
     };
+    let tls = web.as_ref().map(|w| w.acceptor()).transpose()?;
     let rate_limits = api::rate_limit::RateLimitConfig::from_env(|k| std::env::var(k).ok())?;
     if listening == serve::Listening::BehindProxy && rate_limits.trusted_proxies.is_empty() {
         tracing::warn!(
@@ -261,7 +271,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(std::path::PathBuf::from),
         )
         .with_monitoring(monitoring.clone())
+        .with_web_certificate(web)
         .with_environment(std::env::vars());
+    api::certificates::start(&state);
     // Identity providers saved in the Fabric Console (on top of the environment's).
     if let Err(e) = api::auth_config::reload(&state).await {
         tracing::warn!(error = %e.message(), "saved sign-in settings could not be read; using the environment's");

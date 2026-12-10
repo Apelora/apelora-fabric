@@ -1,6 +1,6 @@
 # Certificates and names
 
-For administrators: serve Apelora over HTTPS with your own certificate authority, see what each connection trusts, and how modules find each other. You need a finished installation.
+For administrators: serve Apelora over HTTPS with your own certificate authority, make every connection Apelora opens trust that authority, see every certificate and when it expires, and how modules find each other. You need a finished installation.
 
 The installation itself is in [install Apelora](installing-apelora.md). This page gathers what exists today about certificates and names. Each part links to the page with the full procedure.
 
@@ -9,9 +9,11 @@ The installation itself is in [install Apelora](installing-apelora.md). This pag
 | What | Setting | Where it is read | Changing it |
 |---|---|---|---|
 | HTTPS for the Studio and the Console | Your web server's configuration (example: `infra/serve/apelora.conf`) | The proxy in front of the control plane | Reload the proxy |
-| HTTPS served by the control plane itself | `APELORA_TLS_CERT`, `APELORA_TLS_KEY` | Control plane, at start | Restart the control plane |
-| The Incus cluster Apelora talks to | `APELORA_INCUS_SERVER_CERT` (pinned), `APELORA_INCUS_TLS_SERVER_NAME` | Control plane and worker, at start | Restart both |
+| HTTPS served by the control plane itself | `APELORA_TLS_CERT`, `APELORA_TLS_KEY` | Control plane, at start, and again when the files change or on `SIGHUP` | Replace the files: no restart |
+| Your organisation's authorities, for every connection Apelora opens | `APELORA_CA_BUNDLE` | Control plane and worker, at start | Restart both |
+| The Incus cluster Apelora talks to | `APELORA_INCUS_TRUST` (`pin` or `ca`), `APELORA_INCUS_SERVER_CERT` (pinned), `APELORA_INCUS_TLS_SERVER_NAME` | Control plane and worker, at start | Pinned: restart both. By authority: nothing |
 | Apelora's own Incus identities | `APELORA_INCUS_CLIENT_CERT`/`_KEY`, `APELORA_INCUS_ADMIN_CLIENT_CERT`/`_KEY` | Control plane (both), worker (deploy only) | [Rotate Apelora's Incus certificates](../runbooks/certificates.md) |
+| Every certificate above, with its expiry | **Administration → System → Certificates**, and two built-in alerts | Control plane, every time the page loads | Nothing to change |
 | Names of the modules an application uses | `APELORA_SERVICE_<MODULE>`, `APELORA_SERVICE_NAME_<MODULE>` | Each module's environment | Set when an instance is created (see [Names inside an application](#names-inside-an-application)) |
 
 ## HTTPS for the API and the screens
@@ -70,42 +72,76 @@ Browsers reach the Studio, the Console and the API over HTTPS. Sign-in tokens cr
 
 ### Replace a certificate before it expires
 
-The control plane reads its certificate and key once, when it starts. It does not notice a changed file.
+The control plane checks its two files every few seconds. When they change, it loads the new certificate without a restart. New connections get the new certificate. Connections already open, such as terminal sessions, carry on with the old one until they close.
 
-1. Put the new chain and key in place, with the same names and permissions. Or point the two settings at the new files.
+1. Put the new key in place first, then the new chain, with the same names and permissions. Replace each file in one move, so the control plane never reads half a file:
+
+   ```sh
+   install -m 0640 -o root -g apelora $CERT_DIR/api.key /etc/apelora/tls/api.key.new
+   mv /etc/apelora/tls/api.key.new /etc/apelora/tls/api.key
+   install -m 0644 -o root -g apelora $CERT_DIR/api-chain.pem /etc/apelora/tls/api-chain.pem.new
+   mv /etc/apelora/tls/api-chain.pem.new /etc/apelora/tls/api-chain.pem
+   ```
+
+   Until both files match, the control plane keeps serving the old certificate. It loads the pair as soon as they match.
 2. **With a proxy:** check and reload the web server. For the example: `nginx -t && systemctl reload nginx`. Apelora does not need a restart.
-3. **With TLS in the control plane:** restart it with `systemctl restart apelora-control-plane`. Pick a quiet moment: a restart ends every open terminal session ([terminal sessions](terminal-sessions.md)). Running applications are not affected.
-4. Repeat the `curl` check above. Expected: no certificate error.
-5. Read the new expiry date: `openssl s_client -connect <host>:<port> </dev/null 2>/dev/null | openssl x509 -noout -enddate`. Expected: the new certificate's date.
+3. **With TLS in the control plane:** wait about ten seconds, or ask for the reload at once with `systemctl reload apelora-control-plane`. That sends the control plane the `SIGHUP` signal. It does not restart it.
+4. Check the log: `journalctl -u apelora-control-plane --since -5min | grep 'web certificate'`. Expected: *web certificate reloaded*, with the new subject and expiry date. If it says *web certificate refused*, see [If it goes wrong](#if-it-goes-wrong): the old certificate is still in use.
+5. Repeat the `curl` check above. Expected: no certificate error.
+6. Read the new expiry date: `openssl s_client -connect <host>:<port> </dev/null 2>/dev/null | openssl x509 -noout -enddate`. Expected: the new certificate's date. **Administration → System → Certificates** shows the same date under **Web and API certificate**.
 
-Apelora does not warn before this certificate expires; track its date yourself.
+The control plane refuses a new certificate that has expired, that is not valid yet, or whose key does not match. It then keeps the old one, logs the reason, records a failed `tls.certificate.reload` in the audit trail and shows the reason on the certificate list. Each reload it does is recorded as `tls.certificate.reload` too.
+
+The control plane reads a changed `APELORA_TLS_CERT` or `APELORA_TLS_KEY` setting only at start. To move to files with other names, restart it. A restart ends every open terminal session ([terminal sessions](terminal-sessions.md)). Running applications are not affected.
 
 ## Trusting your own certificate authority
 
 Every connection Apelora opens checks the other side's certificate. No setting turns that check off.
 
-- Where a setting names an authority, the connection trusts that file.
-- Otherwise it trusts the operating system's store of trusted authorities, on the host where the service runs. Add your authority there, then restart the service.
+- By default a connection trusts the operating system's store of trusted authorities, on the host where the service runs.
+- `APELORA_CA_BUNDLE` adds your organisation's authorities to that store, for every connection at once. This file is called the *trust bundle*.
+- Where a setting names an authority for one connection, that connection trusts that authority instead of the trust bundle.
 
 | Connection | Who opens it | What it trusts | Setting |
 |---|---|---|---|
-| **Incus** (API, terminal sessions) | Control plane, worker | Exactly the certificate in the file (pinned); no other authority | `APELORA_INCUS_SERVER_CERT`, and `APELORA_INCUS_TLS_SERVER_NAME` for the name to check |
-| **Other Incus clusters registered as sectors** | Control plane | The certificate in the file named for that sector (pinned) | `APELORA_SECTOR_<NAME>_SERVER_CERT` ([settings](../architecture/SETTINGS.md)) |
-| **MAAS** | Control plane, worker | The authority in the file, otherwise the system store | `APELORA_MAAS_CA` |
-| **Directory** (sign-in over LDAP with TLS) | Control plane | The authority pasted into the directory's settings (up to 16 certificates), otherwise the system store | Identity & Access → Sign-in → the directory's **Certificate authority (PEM, optional)** ([signing in](signing-in.md#7-directories-ldap-over-tls)) |
-| **Identity provider** (OpenID Connect discovery and keys) | Control plane | The system store | None. The issuer must be an `https://` address; plain `http://` is accepted only on this computer |
-| **Alert webhooks** | Worker | The system store | None. Webhooks go to `https://` addresses only ([alerts](../runbooks/alerts.md)) |
-| **BMC** (Redfish fencing) | Worker | The `ca` file named in that server's entry, otherwise the system store | `"ca"` in the `APELORA_BMC_MAP` file ([a server fails](../runbooks/member-failure.md)) |
+| **Incus** (API, terminal sessions) | Control plane, worker | Pinned (the default): exactly the certificate in the file, no authority. By authority: any certificate an authority in the trust bundle issued for the expected name, and no other authority | `APELORA_INCUS_TRUST`, `APELORA_INCUS_SERVER_CERT`, and `APELORA_INCUS_TLS_SERVER_NAME` for the name to check |
+| **Other Incus clusters registered as sectors** | Control plane, worker | As for Incus, set per sector | `APELORA_SECTOR_<NAME>_TRUST`, `APELORA_SECTOR_<NAME>_SERVER_CERT` ([settings](../architecture/SETTINGS.md)) |
+| **MAAS** | Control plane, worker | The authority in the file and the system store. Without the file: the system store and the trust bundle | `APELORA_MAAS_CA` |
+| **Directory** (sign-in over LDAP with TLS) | Control plane | Only the authority pasted into the directory's settings (up to 16 certificates). Without one: the system store and the trust bundle | Identity & Access → Sign-in → the directory's **Certificate authority (PEM, optional)** ([signing in](signing-in.md#7-directories-ldap-over-tls)) |
+| **Identity provider** (OpenID Connect discovery and keys) | Control plane | The system store and the trust bundle | None. The issuer must be an `https://` address; plain `http://` is accepted only on this computer |
+| **Alert webhooks** | Worker | The system store and the trust bundle | None. Webhooks go to `https://` addresses only ([alerts](../runbooks/alerts.md)) |
+| **Image mirrors** (the preflight check) | Control plane | The system store and the trust bundle | `APELORA_IMAGE_MIRRORS` |
+| **BMC** (Redfish fencing) | Worker | The `ca` file named in that server's entry and the system store. Without it: the system store and the trust bundle | `"ca"` in the `APELORA_BMC_MAP` file ([a server fails](../runbooks/member-failure.md)) |
 | **Fence probe** (SSH to members) | Worker | Pinned host keys | `APELORA_FENCE_PROBE_KNOWN_HOSTS` |
-| **Traces** | Control plane, worker | The system store, when the address is `https://` | `APELORA_OTLP_ENDPOINT` |
+| **Traces** | Control plane, worker | The system store and the trust bundle, when the address is `https://` | `APELORA_OTLP_ENDPOINT` |
 | **Remote desktop tunnel** | The person's computer | The authority in the file, otherwise that computer's system store | `apelora-desktop-tunnel --ca <file>` ([terminal sessions](terminal-sessions.md)) |
 | **PostgreSQL** | Control plane, worker | Not encrypted: the services are built without TLS for the database connection | None. Keep the database on the same host or a private network |
 
-A single setting for one bundle of authorities across all these connections does not exist; see [Not built yet](#not-built-yet).
+### Trust your authorities everywhere
+
+1. Collect the certificates of the authorities that issue your servers' certificates in one PEM file: the root, and the intermediates if your servers do not send them. Up to 500 certificates. The file must hold no private key.
+2. Put it in place on every host that runs the control plane or a worker:
+
+   ```sh
+   install -m 0644 -o root -g apelora $CERT_DIR/ca-bundle.pem /etc/apelora/ca-bundle.pem
+   ```
+
+3. Add to `/etc/apelora/apelora.env`, on every such host:
+
+   ```sh
+   APELORA_CA_BUNDLE=/etc/apelora/ca-bundle.pem
+   ```
+
+4. Restart both services: `systemctl restart apelora-control-plane apelora-deployment-worker`. Expected: both are `active`, and each log says *outbound connections also trust the authorities in APELORA_CA_BUNDLE* with the number of certificates. If the file is wrong, the service does not start and its log says why.
+5. Open **Administration → System → Certificates**. Expected: one row **Trusted authority (trust bundle)** for each certificate in the file, with its subject and expiry date.
+
+The services read the trust bundle only at start. Restart both after you change the file. Certificates that an authority already in the file renews need no change and no restart.
 
 ### Incus: the pinned certificate
 
-Apelora does not trust an authority for Incus. It trusts exactly one certificate, the one in the file `APELORA_INCUS_SERVER_CERT` names. This is called pinning.
+By default, Apelora does not trust an authority for Incus. It trusts exactly one certificate, the one in the file `APELORA_INCUS_SERVER_CERT` names. This is called pinning (`APELORA_INCUS_TRUST=pin`, the default).
+
+Pinning works only with a self-signed certificate, such as the one Incus makes for itself. A certificate your authority issued cannot be pinned: every connection fails with *invalid peer certificate: UnknownIssuer*. For such a certificate, trust Incus by authority instead ([below](#incus-trusted-by-authority)).
 
 - That certificate is the cluster certificate: `/var/lib/incus/cluster.crt` on a member, the same on every member ([collect what Apelora needs](apelora-project.md#5-collect-what-apelora-needs)).
 - Apelora checks it against the host name in `APELORA_INCUS_URL`.
@@ -119,7 +155,29 @@ What that means when the cluster certificate changes, for example because it was
 3. If its name changed, update `APELORA_INCUS_TLS_SERVER_NAME` (`openssl x509 -in cluster.crt -noout -text | grep DNS:`).
 4. Restart the control plane and every worker. Expected: Health shows Incus reachable, and Preflight passes.
 
-Plan the cluster certificate change and these steps together. Servers → Certificates shows when the pinned certificate expires, as **Incus server (pinned)**.
+Plan the cluster certificate change and these steps together. **Administration → System → Certificates** shows when the pinned certificate expires, as **Incus server certificate**.
+
+### Incus trusted by authority
+
+With `APELORA_INCUS_TRUST=ca`, Apelora trusts any certificate Incus presents that an authority in the trust bundle issued for the expected name. The system's own authorities are not trusted for Incus. When your authority renews the Incus certificates, Apelora needs no change and no restart.
+
+Before you start: the trust bundle is set up ([above](#trust-your-authorities-everywhere)), and each Incus member serves a certificate from one of its authorities. The certificate must name the host in `APELORA_INCUS_URL`, or the name you set in `APELORA_INCUS_TLS_SERVER_NAME`. An address in the URL needs that address in the certificate.
+
+1. Check what a member presents, from the host that runs the control plane:
+
+   ```sh
+   INCUS=incus.example.org:8443
+   openssl s_client -connect $INCUS -CAfile /etc/apelora/ca-bundle.pem </dev/null 2>/dev/null | grep 'Verify return code'
+   ```
+
+   Expected: `Verify return code: 0 (ok)`.
+2. In `/etc/apelora/apelora.env`, on every host that runs the control plane or a worker, set `APELORA_INCUS_TRUST=ca` and remove the `APELORA_INCUS_SERVER_CERT` line. Apelora refuses to start with both, so a pin cannot be left behind by mistake.
+3. Restart both services: `systemctl restart apelora-control-plane apelora-deployment-worker`. Expected: Health shows Incus reachable, and Preflight passes.
+4. Open **Administration → System → Certificates**. Expected: **Incus server certificate** shows the certificate Incus presented, issued by your authority, and the setting `APELORA_INCUS_TRUST`.
+
+A sector is set the same way, with `APELORA_SECTOR_<NAME>_TRUST=ca`.
+
+To go back to pinning, set `APELORA_INCUS_TRUST=pin`, set `APELORA_INCUS_SERVER_CERT` to a self-signed certificate Incus serves, and restart both services.
 
 ## Apelora's Incus client certificates
 
@@ -130,9 +188,26 @@ Apelora signs in to Incus with two client certificates:
 
 They can come from your authority or be a self-signed pair ([make the two client certificates](apelora-project.md#3-make-the-two-client-certificates)). Incus trusts each one individually.
 
-- **Servers → Certificates** in the Fabric Console lists the deploy identity, the admin identity and the pinned server certificate, with the days left. It turns to a warning 30 days before one expires. The API answers the same in `GET /api/v1/system`, under `certificates`.
-- The built-in alert **A certificate expires soon** fires for the certificate the worker uses and the server certificate it trusts ([alerts](../runbooks/alerts.md#a-certificate-expires-soon)).
+- They are on the certificate list ([below](#the-certificate-list-and-expiry-alerts)).
 - Rotation without losing access, and what to do when a key may have leaked: [rotate Apelora's Incus certificates](../runbooks/certificates.md).
+
+## The certificate list and expiry alerts
+
+**Administration → System → Certificates** in the Fabric Console lists every certificate this control plane uses or trusts:
+
+- the web certificate and its intermediate authorities;
+- the Incus deploy identity, the admin identity and the Incus server certificate;
+- the same for each registered sector;
+- each authority in the trust bundle, in `APELORA_MAAS_CA`, and pasted into a directory.
+
+Each row shows what the certificate is for, its subject, who issued it, the names it is valid for, the setting that names it and the days left. A certificate turns to a warning 30 days before it expires. The ones that need attention come first. The API answers the same in `GET /api/v1/system`, under `certificates`. The list shows no keys.
+
+Two built-in alerts watch the same certificates ([alerts](../runbooks/alerts.md)):
+
+- **A certificate expires soon** (`certificate-expiry`): a warning 30 days before.
+- **A certificate expires within a week** (`certificate-expiry-urgent`): critical, 7 days before.
+
+The worker evaluates them. It checks its own Incus certificates, and reads the rest from the control planes, which report their list every 10 minutes. Thresholds can be changed on the Alerts page.
 
 ## Names inside an application
 
@@ -156,10 +231,10 @@ What a cable becomes, and publishing through a gateway: [designing in the Studio
 - **Certificates for deployed applications.** A module's certificate setting, such as NGINX's *Certificate secret reference*, holds only the name of a secret. Apelora passes that name to the instance as a variable. The image does not read it, and no certificate is installed in the module. To serve HTTPS from an application today, end HTTPS outside Apelora, in front of the service address.
 - **Automatic certificates** (ACME, or any other issuing protocol).
 - **DNS names for published applications.** The gateway's *Public DNS name* is kept in the design; no record is created anywhere. Publish the service address under a name in your own DNS.
-- **One trust bundle setting** for every outgoing connection; each connection has its own setting, or the system store, as in the table above.
 - **TLS to PostgreSQL** from the control plane and the worker.
+- **A changed trust bundle without a restart.** The services read `APELORA_CA_BUNDLE` only at start.
 
-A design for certificates and names is in progress: [the design note](../design/certificates-and-names.md), [ADR 0019](../adr/0019-certificates-and-tls.md) and [ADR 0020](../adr/0020-names-for-published-applications.md). They are proposals, not agreed yet, and nothing in them is built.
+A design for certificates and names is in progress: [the design note](../design/certificates-and-names.md), [ADR 0019](../adr/0019-certificates-and-tls.md) and [ADR 0020](../adr/0020-names-for-published-applications.md). Its first part is built: the trust bundle, Incus trusted by authority, the web certificate's reload and the certificate list with its alerts.
 
 ## If it goes wrong
 
@@ -169,16 +244,24 @@ A design for certificates and names is in progress: [the design note](../design/
 | *APELORA_TLS_CERT is set but APELORA_TLS_KEY is not* (or the reverse) | Only one of the two is set | Set both, or neither |
 | *APELORA_TLS_CERT (…): no certificate found* or *cannot read a PEM …* | Wrong file, or not PEM | Point it at the PEM chain; check the `apelora` account can read it |
 | *APELORA_TLS_CERT/APELORA_TLS_KEY do not form a usable pair* | The key does not match the first certificate, or the chain's order is wrong | Put the server's certificate first; use its own key |
+| The log says *web certificate refused* and the old one is still served | The new files did not load: the reason follows (an expired certificate, one not valid yet, or a key that does not match) | Fix the files. The control plane tries again when they change. The certificate list shows the reason until a good pair loads |
 | Browsers warn about the certificate | The chain lacks an intermediate, or the browser does not trust your authority | Add the intermediates after the server certificate; distribute your authority to the browsers |
 | Health shows Incus not reachable after a cluster certificate change | The pinned certificate no longer matches | [Incus: the pinned certificate](#incus-the-pinned-certificate) |
 | *the server certificate is valid neither for … nor for "unspecified"* | The pinned certificate carries another name | Set `APELORA_INCUS_TLS_SERVER_NAME` to a name in it |
+| Incus calls fail with *invalid peer certificate: UnknownIssuer* while pinning | The pinned certificate was issued by an authority: only a self-signed certificate can be pinned | Trust Incus by authority ([Incus trusted by authority](#incus-trusted-by-authority)) |
+| With `APELORA_INCUS_TRUST=ca`, Incus calls fail with *UnknownIssuer* | No authority in the trust bundle issued the certificate Incus presents | Add the issuing authority to `APELORA_CA_BUNDLE`; restart both services |
+| With `APELORA_INCUS_TRUST=ca`, Incus calls fail with *NotValidForName* | The certificate does not name the host in `APELORA_INCUS_URL` | Set `APELORA_INCUS_TLS_SERVER_NAME` to a name in it, or have the certificate issued for that name |
+| A service does not start: *APELORA_INCUS_TRUST=ca trusts the authorities in APELORA_CA_BUNDLE, but APELORA_INCUS_SERVER_CERT pins one certificate* | Both are set | Remove `APELORA_INCUS_SERVER_CERT`, or set `APELORA_INCUS_TRUST=pin` |
+| A service does not start: *APELORA_INCUS_TRUST=ca needs APELORA_CA_BUNDLE* | CA mode with no trust bundle | Set up the trust bundle first |
+| A service does not start and names `APELORA_CA_BUNDLE` | The file is missing, holds no certificate, holds more than 500, or holds a private key | Point it at a PEM file of authority certificates only |
 | A directory says *The certificate is not trusted* | The directory's authority is missing | Paste it into the directory's settings ([signing in](signing-in.md#troubleshooting-directories)) |
-| An identity provider is *Not reachable*, or a webhook or MAAS call fails with a certificate error | The host does not trust that service's authority | Add the authority to the host's system store (or `APELORA_MAAS_CA`), restart the service |
-| Servers → Certificates says *rotate it soon* | An Incus certificate expires within 30 days | [Rotate Apelora's Incus certificates](../runbooks/certificates.md) |
+| An identity provider is *Not reachable*, or a webhook or MAAS call fails with a certificate error | Neither the host nor the trust bundle trusts that service's authority | Add the authority to `APELORA_CA_BUNDLE` (or `APELORA_MAAS_CA` for MAAS) and restart both services |
+| The certificate list says *renew it soon* | A certificate expires within 30 days | Renew it: the row's setting says which file. For the Incus identities, [rotate Apelora's Incus certificates](../runbooks/certificates.md) |
 
 ## Before you rely on it
 
-- The control plane's own TLS has been tried in tests, not on a production host.
+- The control plane's own TLS, and its reload without a restart, have been tried in tests and on a development machine with a throwaway authority, not on a production host.
+- Incus trusted by authority has been tried in tests and against one standalone Incus server, including a renewal of its certificate. It has not been tried on a cluster of several members.
 - The example proxy with its certificates has run on a test server only.
-- Trusting a private authority has been tried for MAAS and for a directory, in test setups. For an identity provider, webhooks and a BMC, it has not been tried against a real one.
+- Trusting a private authority has been tried for MAAS and for a directory, in test setups. The trust bundle has been tried in tests against a local HTTPS server. For an identity provider, webhooks and a BMC, it has not been tried against a real one.
 - Replacing a pinned Incus cluster certificate has not been rehearsed. Try it on a test cluster before you change the certificate of a cluster that runs applications.

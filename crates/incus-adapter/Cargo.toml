@@ -17,6 +17,8 @@ test-util = []
 apelora-domain = { version = "0.0.0", path = "../domain" }
 # Request counts, latency and reachability per endpoint template (no dependencies of its own).
 apelora-metrics = { version = "0.0.0", path = "../metrics" }
+# Incus in CA mode trusts the bundle (APELORA_CA_BUNDLE); certificates for the certificate list.
+apelora-tls = { version = "0.0.0", path = "../tls" }
 # Join tokens are base64-encoded JSON (Incus's format); already in the tree via reqwest/rustls.
 base64 = "0.23.1"
 # Mock timestamps (snapshots, join token expiry) as RFC 3339, like Incus's; the version the

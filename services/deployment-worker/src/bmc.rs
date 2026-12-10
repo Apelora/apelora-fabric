@@ -382,17 +382,24 @@ fn http_error(e: reqwest::Error) -> String {
 
 impl Mapping {
     fn client(&self, ca: Option<&PathBuf>) -> Result<reqwest::Client, String> {
-        let mut b = reqwest::Client::builder()
+        let b = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .https_only(true);
-        if let Some(ca) = ca {
-            let pem = std::fs::read(ca).map_err(|e| format!("CA file {}: {e}", ca.display()))?;
-            let cert = reqwest::Certificate::from_pem(&pem)
-                .map_err(|e| format!("CA file {}: {e}", ca.display()))?;
-            b = b.add_root_certificate(cert);
-        }
-        b.build().map_err(|e| format!("http client: {e}"))
+        // The entry's own authority replaces the trust bundle for this BMC; the system roots stay.
+        let specific = match ca {
+            Some(ca) => {
+                let pem =
+                    std::fs::read(ca).map_err(|e| format!("CA file {}: {e}", ca.display()))?;
+                let cert = reqwest::Certificate::from_pem(&pem)
+                    .map_err(|e| format!("CA file {}: {e}", ca.display()))?;
+                Some(vec![cert])
+            }
+            None => None,
+        };
+        apelora_tls::outbound_with(b, specific)
+            .build()
+            .map_err(|e| format!("http client: {e}"))
     }
 
     /// The password in the environment variable named `env_var` (a BMC's `secret_ref`).

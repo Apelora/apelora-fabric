@@ -24,6 +24,7 @@ apelora-maas-adapter = { version = "0.0.0", path = "../../crates/maas-adapter" }
 apelora-metrics = { version = "0.0.0", path = "../../crates/metrics" }
 apelora-persistence = { version = "0.0.0", path = "../../crates/persistence" }
 apelora-telemetry = { version = "0.0.0", path = "../../crates/telemetry" }
+apelora-tls = { version = "0.0.0", path = "../../crates/tls" }
 argon2 = "0.6.0"
 futures-util = { version = "0.3.32", default-features = false, features = ["std"] }
 axum = { version = "0.8.9", features = ["ws"] }

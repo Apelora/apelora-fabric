@@ -2,7 +2,7 @@ import type { WhoAmI } from "@apelora/api-client";
 
 import { MachinesTab } from "../Membership";
 import { PreflightView } from "../Preflight";
-import { CertificatesTab, SettingsTab, UpgradesTab } from "./ClusterTabs";
+import { SettingsTab, UpgradesTab } from "./ClusterTabs";
 import { MembersTab } from "./Members";
 import { SectorsTab } from "./Sectors";
 
@@ -12,7 +12,6 @@ export const SERVER_TABS = [
   { id: "sectors", label: "Sectors" },
   { id: "machines", label: "Machines and join tokens", needsAdmin: true },
   { id: "settings", label: "Cluster settings" },
-  { id: "certificates", label: "Certificates" },
   { id: "upgrades", label: "Upgrades" },
   { id: "preflight", label: "Preflight" },
 ] as const;
@@ -40,7 +39,6 @@ export function ServersView({ tab, me, onAuth }: { tab: ServerTab; me: WhoAmI | 
         {current === "sectors" && <SectorsTab me={me} onAuth={onAuth} />}
         {current === "machines" && <MachinesTab me={me} onAuth={onAuth} />}
         {current === "settings" && <SettingsTab me={me} onAuth={onAuth} />}
-        {current === "certificates" && <CertificatesTab onAuth={onAuth} />}
         {current === "upgrades" && <UpgradesTab me={me} onAuth={onAuth} />}
         {current === "preflight" && <PreflightView onAuth={onAuth} level={2} />}
       </div>

@@ -9,6 +9,7 @@ members = [
   "crates/metrics",
   "crates/persistence",
   "crates/telemetry",
+  "crates/tls",
   "services/control-plane",
   "services/deployment-worker",
   "services/desktop-tunnel",

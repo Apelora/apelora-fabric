@@ -164,9 +164,22 @@ The server is Offline, and it holds modules on shared storage. Apelora restarts 
 See [Modules on shared storage](member-failure.md#modules-on-shared-storage).
 
 ### A certificate expires soon
-`certificate-expiry` · subject: `deploy` (Apelora's Incus identity) or `server` (the pinned Incus server certificate).
+`certificate-expiry` · subject: the certificate's id on the list in *Administration → System → Certificates*. For example `web` (the control plane's web certificate), `deploy` or `admin` (Apelora's Incus identities), `server` (the Incus server certificate), `sector-<name>-server`, or `ca-bundle-<fingerprint>` (an authority in the trust bundle).
 
-See [Rotate Apelora's Incus certificates](certificates.md). The worker does not load the admin identity's certificate, so this rule does not cover it. Watch that one with the control plane's `apelora_certificate_expiry_timestamp_seconds` metric.
+The worker checks its own Incus certificates. Each control plane reports the rest of its list every 10 minutes, and at once after it reloads its web certificate. A report older than a day is dropped, so a control plane that has stopped no longer raises alerts.
+
+1. Open *Administration → System → Certificates*. The row says what the certificate is used for and which setting names it.
+2. Renew it:
+   - The web certificate: replace the files named by `APELORA_TLS_CERT` and `APELORA_TLS_KEY`. The control plane loads them within seconds, with no restart. See [Certificates and names](../guides/certificates-and-names.md).
+   - An Incus identity or a pinned server certificate: see [Rotate Apelora's Incus certificates](certificates.md).
+   - An Incus server certificate in CA mode (`APELORA_INCUS_TRUST=ca`): have your authority issue a new one for the same name and install it on the Incus servers. Apelora needs no change.
+   - An authority in the trust bundle: add the new authority to the file named by `APELORA_CA_BUNDLE`, restart both services, and remove the old authority once nothing uses it.
+3. The alert resolves at the next evaluation after the new certificate is in use. For a control plane's certificates, that is after its next report, at most 10 minutes later.
+
+### A certificate expires within a week
+`certificate-expiry-urgent` · subject: as for [A certificate expires soon](#a-certificate-expires-soon).
+
+The same check with a shorter threshold, and critical. Renew the certificate today, as in the steps above. Once it expires, the connections that use it fail: for the web certificate, browsers refuse the Console and the Studio; for Incus, every deployment and health check fails.
 
 ### A scheduled snapshot or backup failed
 `backup-failed` · subject: `project/volume snapshot` or `project/volume backup`.
@@ -224,6 +237,7 @@ The threshold can be changed within its bounds. Rules marked *while it lasts* ha
 | A cluster member is not online | `member-offline` | while it lasts | — | 120 s | Critical |
 | A failed server is waiting for fencing | `member-unfenced` | while it lasts | — | 300 s | Critical |
 | A certificate expires soon | `certificate-expiry` | days left fall to | 30 (1–365) | 0 s | Warning |
+| A certificate expires within a week | `certificate-expiry-urgent` | days left fall to | 7 (1–30) | 0 s | Critical |
 | A scheduled snapshot or backup failed | `backup-failed` | while it lasts | — | 0 s | Warning |
 | A backup is overdue | `backup-age` | schedule periods since the newest backup reach | 2 (1–100) | 0 s | Warning |
 | Messages are not being delivered | `outbox-stuck` | the oldest undelivered message has waited, in seconds | 600 (60–86400) | 0 s | Warning |

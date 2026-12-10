@@ -52,5 +52,6 @@ pub fn cfg(
         client_key_pem: client.key.clone().into_bytes(),
         server_cert_pem: pinned_server.cert.clone().into_bytes(),
         tls_server_name: tls_name.map(str::to_owned),
+        trust: apelora_incus_adapter::ServerTrust::Pinned,
     }
 }

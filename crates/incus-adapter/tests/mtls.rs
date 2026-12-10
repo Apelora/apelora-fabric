@@ -109,6 +109,8 @@ async fn a_sector_checks_its_server_certificate_against_its_own_tls_name() {
             let f = k.strip_prefix("APELORA_SECTOR_SITE_B_")?;
             match f {
                 "TLS_SERVER_NAME" => with_name.then(|| "site-b-host".to_owned()),
+                // Pinned, the default.
+                "TRUST" => None,
                 _ => Some(dir.join(f).display().to_string()),
             }
         }
@@ -215,11 +217,12 @@ fn the_client_knows_when_its_certificates_expire() {
         key_der: key.serialize_der(),
     };
     let c = IncusClient::mtls(&cfg(8443, "127.0.0.1", &client, &server, None)).expect("client");
-    let expiry = c.certificate_expiry().expect("expiry");
+    let certs = c.certificates().expect("certificates");
     // 2027-01-15T00:00:00Z
-    assert_eq!(expiry.client, 1_799_971_200);
+    assert_eq!(certs.client.not_after, 1_799_971_200);
+    assert_eq!(certs.trust, "pin");
     assert_eq!(
-        Some(expiry.server),
+        certs.server.map(|s| s.not_after),
         apelora_incus_adapter::certificate_not_after(server.cert.as_bytes()).ok()
     );
     assert!(apelora_incus_adapter::certificate_not_after(b"not a certificate").is_err());

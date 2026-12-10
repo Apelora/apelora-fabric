@@ -55,6 +55,8 @@ const MOVED: Record<string, string> = {
   membership: "servers/machines",
   preflight: "servers/preflight",
   infrastructure: "networks",
+  // The certificate list moved from a Servers tab to Administration → System.
+  "servers/certificates": "administration",
 };
 
 /** The view, the Servers tab, and the whole address (detail pages under a view read it). */
@@ -63,7 +65,7 @@ type Route = { view: ViewId; tab: ServerTab; hash: string };
 /** The view (and Servers tab) the address names; an old address is rewritten in place first. */
 const routeFromHash = (): Route => {
   let path = window.location.hash.replace(/^#\/?/, "");
-  const moved = MOVED[path.split("/")[0] ?? ""];
+  const moved = MOVED[path.replace(/\?.*$/, "")] ?? MOVED[path.split("/")[0] ?? ""];
   if (moved) {
     path = moved;
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/${moved}`);

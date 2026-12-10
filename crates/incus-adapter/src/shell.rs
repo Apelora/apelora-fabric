@@ -263,7 +263,8 @@ impl WsTarget {
     pub(crate) fn build(
         client_cert_pem: &[u8],
         client_key_pem: &[u8],
-        server_cert_pem: &[u8],
+        // The pinned server certificate, or in CA mode the trust bundle.
+        roots: rustls::RootCertStore,
         connect_host: String,
         port: u16,
         server_name: String,
@@ -273,13 +274,6 @@ impl WsTarget {
         let invalid = |what: &str, e: &dyn std::fmt::Display| {
             AdapterError::InvalidConfig(format!("{what}: {e}"))
         };
-        let mut roots = rustls::RootCertStore::empty();
-        roots
-            .add(
-                CertificateDer::from_pem_slice(server_cert_pem)
-                    .map_err(|e| invalid("server certificate", &e))?,
-            )
-            .map_err(|e| invalid("server certificate", &e))?;
         let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(client_cert_pem)
             .collect::<Result<_, _>>()
             .map_err(|e| invalid("client certificate", &e))?;

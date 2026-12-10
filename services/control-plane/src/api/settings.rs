@@ -67,6 +67,7 @@ pub enum Group {
     Database,
     Incus,
     Serving,
+    Trust,
     SignIn,
     Networking,
     Storage,
@@ -80,10 +81,11 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 13] = [
+    pub const ALL: [Group; 14] = [
         Group::Database,
         Group::Incus,
         Group::Serving,
+        Group::Trust,
         Group::SignIn,
         Group::Networking,
         Group::Storage,
@@ -101,6 +103,7 @@ impl Group {
             Group::Database => "Database",
             Group::Incus => "Incus connection",
             Group::Serving => "Serving the API",
+            Group::Trust => "Certificates and trust",
             Group::SignIn => "Sign-in",
             Group::Networking => "Networking",
             Group::Storage => "Storage and backups",
@@ -133,6 +136,13 @@ impl Group {
                  On any address other than loopback, the control plane needs TLS of its own or a TLS-terminating proxy in front, and a database. \
                  Otherwise it refuses to start. \
                  The rate limits are kept in memory, per control plane process. A refused request gets `429 rate_limited` with a `Retry-After` header."
+            }
+            Group::Trust => {
+                "Which certificate authorities Apelora trusts when it connects to other servers ([certificates and names](../guides/certificates-and-names.md)). \
+                 Every connection Apelora makes checks the server's certificate against the system's root certificates. \
+                 `APELORA_CA_BUNDLE` adds your organisation's authorities to them, once, for every connection. \
+                 A setting for one connection, such as `APELORA_MAAS_CA` or a directory's own authority, replaces the bundle for that connection. \
+                 The control plane's own web certificate is under [Serving the API](#serving-the-api)."
             }
             Group::SignIn => {
                 "How people and programs prove who they are ([signing in](../guides/signing-in.md)). \
@@ -232,7 +242,7 @@ const BASE: Setting = Setting {
 
 use Group::{
     Alerts, Database, Development, Fencing, Incus, Networking, Observability, Replicas, Sectors,
-    Serving, Sessions, SignIn, Storage,
+    Serving, Sessions, SignIn, Storage, Trust,
 };
 use Reads::{Both, DevServer, DnsResolver, Worker};
 
@@ -316,12 +326,12 @@ pub const SETTINGS: &[Setting] = &[
         group: Incus,
         reads: Both,
         shown: false,
-        what: "The Incus cluster's certificate. Apelora trusts only this certificate: it is pinned.",
-        required: "With `APELORA_INCUS_URL`",
-        values: "Path of a PEM certificate.",
+        what: "The Incus cluster's certificate. Apelora trusts only this certificate: it is pinned. Not used when `APELORA_INCUS_TRUST=ca`.",
+        required: "With `APELORA_INCUS_URL`, unless `APELORA_INCUS_TRUST=ca`",
+        values: "Path of a PEM certificate: the self-signed certificate Incus makes for itself. A certificate an authority issued cannot be pinned: use `APELORA_INCUS_TRUST=ca` for it.",
         example: "`/etc/apelora/cluster.crt`",
-        wrong: "Missing or unreadable, or not valid for the expected name: the service refuses to start. A certificate other than the one Incus presents fails every call with a TLS error.",
-        related: &["APELORA_INCUS_TLS_SERVER_NAME"],
+        wrong: "Missing or unreadable, or not valid for the expected name: the service refuses to start. Set together with `APELORA_INCUS_TRUST=ca`: the service refuses to start. A certificate other than the one Incus presents, or one an authority issued, fails every call with a TLS error.",
+        related: &["APELORA_INCUS_TRUST", "APELORA_INCUS_TLS_SERVER_NAME"],
         ..BASE
     },
     Setting {
@@ -329,11 +339,46 @@ pub const SETTINGS: &[Setting] = &[
         group: Incus,
         reads: Both,
         what: "The name to expect in the Incus server certificate, when it is not the host in `APELORA_INCUS_URL`.",
-        unset: "The URL's host, else `unspecified`",
+        unset: "The URL's host. When pinning, `unspecified` if the pinned certificate does not cover the host",
         values: "A name the server certificate covers.",
         example: "`incus.internal`",
-        wrong: "Not in the certificate: the service refuses to start. When it differs from the URL's host, that host is resolved once at start and a host that does not resolve stops the start.",
-        related: &["APELORA_INCUS_URL", "APELORA_INCUS_SERVER_CERT"],
+        wrong: "Not in the pinned certificate: the service refuses to start. Not in a certificate checked by authority (`APELORA_INCUS_TRUST=ca`): every call fails with a TLS error. When it differs from the URL's host, that host is resolved once at start and a host that does not resolve stops the start.",
+        related: &[
+            "APELORA_INCUS_URL",
+            "APELORA_INCUS_SERVER_CERT",
+            "APELORA_INCUS_TRUST",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_INCUS_TRUST",
+        group: Incus,
+        reads: Both,
+        default: Some("pin"),
+        what: "How both services check the Incus server's certificate. `pin` trusts only the certificate in `APELORA_INCUS_SERVER_CERT`. `ca` trusts a certificate that an authority in `APELORA_CA_BUNDLE` issued for the server's name, so a renewed Incus certificate needs no change in Apelora.",
+        values: "`pin` or `ca`.",
+        example: "`ca`",
+        wrong: "Another value, `ca` without `APELORA_CA_BUNDLE`, or `ca` with `APELORA_INCUS_SERVER_CERT` also set: the service refuses to start and says which. With `ca`, a certificate no authority in the bundle issued, or one that does not cover the name, fails every call with a TLS error.",
+        related: &[
+            "APELORA_CA_BUNDLE",
+            "APELORA_INCUS_SERVER_CERT",
+            "APELORA_INCUS_TLS_SERVER_NAME",
+        ],
+        ..BASE
+    },
+    // Certificates and trust
+    Setting {
+        name: "APELORA_CA_BUNDLE",
+        group: Trust,
+        reads: Both,
+        shown: false,
+        what: "Certificate authorities to trust besides the system's roots, for every connection Apelora makes: the identity provider, directories, MAAS, BMCs, alert webhooks, image mirrors, traces, and Incus with `APELORA_INCUS_TRUST=ca`. Read at start: after changing the file, restart both services. Certificates renewed by an authority already in it need no restart.",
+        unset: "None: the system's root certificates only",
+        required: "With `APELORA_INCUS_TRUST=ca`, and when your organisation's authority issued a certificate Apelora checks",
+        values: "Path of a PEM file of 1 to 500 CA certificates, with no private key in it.",
+        example: "`/etc/apelora/ca-bundle.pem`",
+        wrong: "Set but missing or unreadable, with no certificate, with more than 500, or with a private key in it: the service refuses to start and says which. An authority missing from it: connections to the servers it issued certificates for fail with a certificate error.",
+        related: &["APELORA_INCUS_TRUST", "APELORA_MAAS_CA"],
         ..BASE
     },
     Setting {
@@ -412,12 +457,12 @@ pub const SETTINGS: &[Setting] = &[
         name: "APELORA_TLS_CERT",
         group: Serving,
         shown: false,
-        what: "The certificate chain the API serves HTTPS with. With TLS, the API also sends HSTS. The file is read at start: a new certificate needs a restart.",
+        what: "The certificate chain the API serves HTTPS with. With TLS, the API also sends HSTS. When the file changes, or on `SIGHUP`, the control plane loads the new certificate without a restart: new connections get it, open ones carry on.",
         unset: "None: plain HTTP",
         required: "On an address other than loopback, unless behind a proxy",
         values: "Path of a PEM certificate chain. Set it with `APELORA_TLS_KEY`.",
         example: "`/etc/apelora/tls/api.crt`",
-        wrong: "Only one of the pair set, a file unreadable, no certificate in it, or a key that does not match: the control plane refuses to start and says which.",
+        wrong: "Only one of the pair set, a file unreadable, no certificate in it, or a key that does not match: the control plane refuses to start and says which. A new certificate that is unreadable, does not match the key, has expired or is not yet valid: the control plane keeps serving the old one, logs an error, records a failed `tls.certificate.reload` in the audit trail and shows it under Administration → System.",
         related: &[
             "APELORA_TLS_KEY",
             "APELORA_BEHIND_PROXY",
@@ -431,7 +476,7 @@ pub const SETTINGS: &[Setting] = &[
         shown: false,
         what: "The private key of `APELORA_TLS_CERT`.",
         required: "With `APELORA_TLS_CERT`",
-        values: "Path of a PEM private key.",
+        values: "Path of a PEM private key. When renewing, replace the key before or together with the certificate: a pair that does not match is not loaded until it does.",
         example: "`/etc/apelora/tls/api.key`",
         wrong: "Only one of the pair set, unreadable, or not matching the certificate: the control plane refuses to start.",
         related: &["APELORA_TLS_CERT"],
@@ -1034,12 +1079,12 @@ pub const SETTINGS: &[Setting] = &[
         name: "APELORA_MAAS_CA",
         group: Fencing,
         reads: Both,
-        what: "The certificate authority that signed MAAS's certificate, when the system's roots do not cover it.",
-        unset: "The system's root certificates",
+        what: "The certificate authority that signed MAAS's certificate, when the system's roots do not cover it. For MAAS, it replaces `APELORA_CA_BUNDLE`.",
+        unset: "The system's root certificates and `APELORA_CA_BUNDLE`",
         values: "Path of a PEM certificate file.",
         example: "`/etc/apelora/maas-ca.crt`",
         wrong: "Missing or not PEM: the service refuses to start. An empty value counts as not set.",
-        related: &["APELORA_MAAS_URL"],
+        related: &["APELORA_MAAS_URL", "APELORA_CA_BUNDLE"],
         ..BASE
     },
     // Alerts and audit messages
@@ -1400,6 +1445,21 @@ pub const OTHER_SETTINGS: &[Setting] = &[
         example: "`APELORA_SECTOR_DC2_TLS_SERVER_NAME=incus-dc2`",
         wrong: "Not set or not in the certificate: the sector shows `unreachable` with a certificate error.",
         related: &["APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_SECTOR_<CREDENTIALS>_TRUST",
+        group: Sectors,
+        reads: Both,
+        default: Some("pin"),
+        what: "How the registered sector's Incus certificate is checked, like `APELORA_INCUS_TRUST`: `pin` trusts only `APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT`, `ca` trusts what an authority in `APELORA_CA_BUNDLE` issued for the sector's name.",
+        values: "`pin` or `ca`.",
+        example: "`APELORA_SECTOR_DC2_TRUST=ca`",
+        wrong: "Another value, `ca` without `APELORA_CA_BUNDLE`, or `ca` with the sector's server certificate also set: the sector shows `not-configured` with the reason.",
+        related: &[
+            "APELORA_CA_BUNDLE",
+            "APELORA_SECTOR_<CREDENTIALS>_SERVER_CERT",
+        ],
         ..BASE
     },
     Setting {
@@ -2001,6 +2061,7 @@ mod tests {
             ("APELORA_SECTOR_SITE_B_CLIENT_KEY", "/srv/planted/b.key"),
             ("APELORA_SECTOR_DC2_SERVER_CERT", "/srv/planted/dc2.crt"),
             ("APELORA_SECTOR_DC2_TLS_SERVER_NAME", "incus-dc2"),
+            ("APELORA_SECTOR_DC2_TRUST", "ca"),
             ("APELORA_BMC_SECRET_", "planted-empty-name"),
             ("APELORA_ALERT_SECRET_ops", "planted-lower-case"),
             ("APELORA_SECTOR__CLIENT_CERT", "planted-no-credentials"),
@@ -2040,6 +2101,9 @@ mod tests {
         let name = find(&items, "APELORA_SECTOR_DC2_TLS_SERVER_NAME");
         assert!(name.known && name.hidden.is_none(), "{name:?}");
         assert_eq!(name.value.as_deref(), Some("incus-dc2"));
+        let trust = find(&items, "APELORA_SECTOR_DC2_TRUST");
+        assert!(trust.known && trust.hidden.is_none(), "{trust:?}");
+        assert_eq!(trust.value.as_deref(), Some("ca"));
         let all = serde_json::to_string(&items).expect("json");
         assert!(!all.contains("planted"), "a value leaked: {all}");
     }
@@ -2167,6 +2231,7 @@ mod tests {
             "crates/incus-adapter/src",
             "crates/metrics/src",
             "crates/telemetry/src",
+            "crates/tls/src",
         ] {
             let mut stack = vec![std::path::PathBuf::from(root).join(dir)];
             while let Some(d) = stack.pop() {

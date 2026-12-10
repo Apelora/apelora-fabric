@@ -23,7 +23,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("apelora-deployment-worker {}", apelora_domain::VERSION);
         return Ok(());
     }
+    // Before any outbound client is built (traces, webhooks, BMCs, MAAS, Incus in CA mode).
+    let bundle = apelora_tls::Bundle::from_env(|k| std::env::var(k).ok())?;
+    let bundle_path = bundle.path().map(str::to_owned);
+    let bundle_size = bundle.certificates().len();
+    apelora_tls::install(bundle);
     apelora_telemetry::init("apelora-deployment-worker");
+    if let Some(path) = bundle_path {
+        tracing::info!(%path, certificates = bundle_size, "outbound connections also trust the authorities in APELORA_CA_BUNDLE");
+    }
     let Some(url) = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty()) else {
         tracing::warn!("DATABASE_URL is not set; the worker has no job queue to read and exits");
         return Ok(());

@@ -6,6 +6,7 @@ import type { Role, SystemInfo, TokenCreated, TokenInfo, TokenList, WhoAmI } fro
 import { ConfirmDialog, ErrorPanel, FormDialog, Section, SectionHeader, TableFrame } from "../components/ui";
 import { client, messageOf, useLoad } from "../lib/api";
 import { holdsPlatform } from "../lib/identity";
+import { CertificatesList } from "./Certificates";
 import { EffectiveSettingsSection } from "./EffectiveSettings";
 import { ImageMirrorsSection } from "./ImageMirrors";
 import { ProjectsSection } from "./Projects";
@@ -47,6 +48,8 @@ function SystemSection({ onAuth }: { onAuth: (m: string) => void }) {
                 </div>
               ))}
             </dl>
+            {/* An older control plane may not report certificates. */}
+            <div className="mt-6"><CertificatesList certificates={s.certificates ?? []} /></div>
           </>
         );
       }}

@@ -13,6 +13,7 @@ pub use sqlx::PgPool as Pool;
 
 pub mod alerts;
 pub mod auth_settings;
+pub mod certificates;
 pub mod coordination;
 pub mod directories;
 pub mod drains;

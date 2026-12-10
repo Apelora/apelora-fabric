@@ -123,7 +123,10 @@ impl OtlpLayer {
         };
         let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(256);
         handle.spawn(async move {
-            let client = reqwest::Client::new();
+            // The system roots and the trust bundle (`APELORA_CA_BUNDLE`) for an https:// receiver.
+            let client = apelora_tls::outbound(reqwest::Client::builder())
+                .build()
+                .unwrap_or_default();
             while let Some(body) = rx.recv().await {
                 match client
                     .post(&url)

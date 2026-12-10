@@ -238,6 +238,9 @@ static SYSTEM_ROOTS: LazyLock<Vec<CertificateDer<'static>>> = LazyLock::new(|| {
     loaded.certs
 });
 
+/// The authorities a directory's certificate is checked against: the one pasted into its
+/// settings, which replaces everything else for that directory; otherwise the system's trusted
+/// authorities and the trust bundle (`APELORA_CA_BUNDLE`).
 fn tls_config(ca_pem: Option<&str>) -> Result<Arc<rustls::ClientConfig>, Failure> {
     let mut roots = rustls::RootCertStore::empty();
     match ca_pem {
@@ -248,6 +251,8 @@ fn tls_config(ca_pem: Option<&str>) -> Result<Arc<rustls::ClientConfig>, Failure
         }
         None => {
             roots.add_parsable_certificates(SYSTEM_ROOTS.iter().cloned());
+            roots
+                .add_parsable_certificates(apelora_tls::installed().certificates().iter().cloned());
         }
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());

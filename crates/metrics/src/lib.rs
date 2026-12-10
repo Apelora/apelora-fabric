@@ -403,7 +403,7 @@ pub static APPLICATIONS: Gauge = Gauge::new(
 );
 pub static CERTIFICATE_EXPIRY: Gauge = Gauge::new(
     "apelora_certificate_expiry_timestamp_seconds",
-    "When the certificates Apelora uses to reach Incus expire (Unix seconds), by certificate (deploy, admin, server).",
+    "When the certificates the control plane uses expire (Unix seconds), by certificate (deploy, admin, server, web).",
     &["certificate"],
 );
 pub static INVENTORY_LAST_READ: Gauge = Gauge::new(

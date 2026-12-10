@@ -262,13 +262,27 @@ pub const RULES: &[AlertRule] = &[
         ..rule(
             "certificate-expiry",
             "A certificate expires soon",
-            "Days left before the certificate the worker uses to reach Incus, or the Incus server certificate it trusts, expires.",
+            "Days left before a certificate Apelora uses or trusts expires: the web certificate, the Incus identities, the Incus server certificates and the trust bundle's authorities (Administration → System lists them all).",
             "days left",
             (30.0, 1.0, 365.0),
             0,
             Warning,
-            "Worker's Incus configuration",
+            "Certificate list and the worker's Incus configuration",
             "alerts.md#a-certificate-expires-soon",
+        )
+    },
+    AlertRule {
+        comparison: AlertComparison::AtMost,
+        ..rule(
+            "certificate-expiry-urgent",
+            "A certificate expires within a week",
+            "The same certificates in their last week: nobody has replaced the certificate yet, and connections that need it will fail when it expires.",
+            "days left",
+            (7.0, 1.0, 30.0),
+            0,
+            Critical,
+            "Certificate list and the worker's Incus configuration",
+            "alerts.md#a-certificate-expires-within-a-week",
         )
     },
     state_rule(
@@ -508,7 +522,7 @@ mod tests {
             assert_eq!(r.check(&r.defaults()), Ok(()), "{}", r.id);
             assert!(r.threshold_min <= r.threshold && r.threshold <= r.threshold_max);
         }
-        assert_eq!(RULES.len(), 16);
+        assert_eq!(RULES.len(), 17);
         assert!(alert_rule("job-failures").is_some());
         assert!(alert_rule("nope").is_none());
     }
@@ -519,6 +533,12 @@ mod tests {
         assert!(wait.holds(300.0, 300.0) && !wait.holds(299.0, 300.0));
         let cert = alert_rule("certificate-expiry").expect("rule");
         assert!(cert.holds(29.0, 30.0) && cert.holds(30.0, 30.0) && !cert.holds(31.0, 30.0));
+        let urgent = alert_rule("certificate-expiry-urgent").expect("rule");
+        assert_eq!(
+            (urgent.threshold, urgent.severity),
+            (7.0, AlertSeverity::Critical)
+        );
+        assert!(urgent.holds(7.0, 7.0) && urgent.holds(-1.0, 7.0) && !urgent.holds(8.0, 7.0));
         let mut s = wait.defaults();
         s.threshold = 5.0;
         assert!(wait.check(&s).is_err(), "below its minimum");

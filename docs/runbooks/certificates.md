@@ -18,7 +18,7 @@ Apelora uses two client certificates, called identities:
 
 ## See when they expire
 
-1. **Open the certificates list.** In the Fabric Console, open **Servers → Certificates**. Each certificate shows the days left and the date it expires. A certificate within 30 days of expiry shows "rotate it soon". An expired one shows "Expired … rotate it".
+1. **Open the certificates list.** In the Fabric Console, open **Administration → System → Certificates**. Each certificate shows what it is used for, its subject and issuer, the days left and the date it expires. A certificate within 30 days of expiry shows "renew it soon" and comes first. An expired one shows "Expired … renew it". The alerts **A certificate expires soon** (30 days) and **A certificate expires within a week** (7 days) fire for the same certificates.
 
 Certificates made as [the project and identities page](../guides/apelora-project.md#3-make-the-two-client-certificates) shows last 90 days. Rotate them well before then.
 
@@ -98,7 +98,7 @@ Rotate one identity at a time. Repeat these steps for the other.
    incus config trust remove "$OLD_FP"
    ```
 
-8. **Check that Apelora works.** **Servers → Preflight** passes. **Workloads → Instances** lists the instances. The audit log shows normal activity. **Servers → Certificates** shows the new expiry date.
+8. **Check that Apelora works.** **Servers → Preflight** passes. **Workloads → Instances** lists the instances. The audit log shows normal activity. **Administration → System → Certificates** shows the new expiry date.
 
 ## If a key may have leaked
 

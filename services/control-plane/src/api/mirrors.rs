@@ -162,8 +162,9 @@ impl Default for Prober {
 impl Prober {
     pub fn new(ttl: Duration, timeout: Duration) -> Self {
         // Redirects are not followed: a mirror answers itself. Certificates are verified against
-        // the system's trust store, so an internal certificate authority works once installed.
-        let client = reqwest::Client::builder()
+        // the system's trust store and the trust bundle (`APELORA_CA_BUNDLE`), so a mirror with a
+        // certificate from the organisation's authority works.
+        let client = apelora_tls::outbound(reqwest::Client::builder())
             .timeout(timeout)
             .connect_timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())

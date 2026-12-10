@@ -8,7 +8,7 @@ This page explains how to watch an Apelora installation: what Apelora measures a
 - Apelora's metrics are in the standard text format, on the control plane's `GET /metrics` behind a permission, and on the worker's loopback listener.
 - Labels come from small fixed sets, so metrics stay cheap and never carry personal data.
 - Apelora pushes nothing. Collectors ask, and traces are sent only when you name a receiver inside the site.
-- Apelora's sixteen built-in alerts complement the collector's alerts. They do not replace them.
+- Apelora's seventeen built-in alerts complement the collector's alerts. They do not replace them.
 
 ## 1. Principles
 
@@ -107,7 +107,7 @@ All names start with `apelora_`. Counters end in `_total`. Durations are in seco
 | Storage | `volume_schedule_runs_total` (kind = snapshot, backup; outcome = ok, failed, not_configured) · `volume_last_backup_timestamp_seconds` (pool) | counter · gauge | The storage schedule, and the newest backup per pool from PostgreSQL. |
 | Incus calls | `incus_requests_total` (endpoint, method, outcome) · `incus_request_duration_seconds` (endpoint, method) · `incus_operation_wait_seconds` · `incus_up` · `incus_last_success_timestamp_seconds` | counter · histograms · gauges | The one HTTP client to Incus (`incus-adapter/src/client.rs`), in both services. |
 | Inventory | `incus_members` (status) · `incus_instances` (status, kind) · `applications` (status = derived status) · `inventory_last_read_timestamp_seconds` | gauges | The control plane at scrape, at most every 30 s: one member list and one instance list, derived the same way as the Applications page. |
-| Certificates | `certificate_expiry_timestamp_seconds` (certificate = deploy, admin, server) | gauge | The certificates the System panel shows. |
+| Certificates | `certificate_expiry_timestamp_seconds` (certificate = deploy, admin, server, web) | gauge | The Incus identities, the Incus server certificate and the web certificate. The full list, with the trust bundle, is on Administration → System. |
 | Identity | `identity_key_fetches_total` (source = discovery, key_set; result) | counter | The identity provider client (`crates/identity`). |
 | Recovery | `member_failures` (state = waiting, fenced) · `fence_probes_total` (outcome = ok, failed) · `recoveries_total` (outcome = queued, succeeded, failed) · `bmc_power_offs_total` (outcome = success, failed, refused, unreadable) | gauge · counters | Failed members and fencing ([ADR 0013](../adr/0013-fencing-before-restart.md), [ADR 0014](../adr/0014-bmc-power-off-fencing.md)). The worker holding the `replica-supervisor` lease sets `member_failures` each pass. The others report none. |
 | Process | `build_info` (component, version, commit) · `provider_info` (mode) · `process_start_time_seconds`; on Linux also `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds`, `process_max_fds` | gauges, counter | `/proc/self` at scrape. |
@@ -184,7 +184,7 @@ The layers are those in [connections and scale §1](CONNECTIONS-AND-SCALE.md#1-w
 
 ### Built-in alerts and the collector's alerts
 
-Apelora also raises a small set of **built-in alerts** itself ([design](../design/alerts.md), [runbook](../runbooks/alerts.md)). The worker holding the `alert-evaluator` lease checks sixteen rules every 30 s against what Apelora already knows: jobs, worker heartbeats, leader leases, supervisor actions, replica health, application status, Incus reachability and members, certificate expiry, volume schedules, the outbox, and the restore drill's record. It shows the alerts in the Console and sends them to webhooks through the outbox.
+Apelora also raises a small set of **built-in alerts** itself ([design](../design/alerts.md), [runbook](../runbooks/alerts.md)). The worker holding the `alert-evaluator` lease checks seventeen rules every 30 s against what Apelora already knows: jobs, worker heartbeats, leader leases, supervisor actions, replica health, application status, Incus reachability and members, certificate expiry, volume schedules, the outbox, and the restore drill's record. It shows the alerts in the Console and sends them to webhooks through the outbox.
 
 - **They do not replace the rows above.** They cannot see what only the lower layers measure: instance memory, OVN, SAN paths, PostgreSQL replication, the API's error ratio. They also stop when no worker runs. Alert on those in your collector.
 - **The overlap is intended.** Some rows above and some built-in rules watch the same thing: oldest runnable job, expired leases, member status, certificate expiry, backup age, outbox age. The built-in rule exists so that an installation without a collector still hears about it. With a collector you get both, which is harmless. To route a condition through your collector only, turn the built-in rule off (Console → Alerts → Rules).

@@ -16,7 +16,7 @@ mod shell;
 pub mod tenancy;
 mod wire;
 
-pub use client::{CertificateExpiry, IncusClient, IncusConfig, certificate_not_after};
+pub use client::{IncusCertificates, IncusClient, IncusConfig, ServerTrust, certificate_not_after};
 pub use shell::{MAX_CHUNK, MockShell, ShellInput, ShellRequest, ShellSession};
 pub use tenancy::{IncusProfile, MOCK_DEPLOY_FINGERPRINT, MockTenancy};
 pub use wire::Operation;
@@ -228,11 +228,12 @@ pub enum Provider {
 }
 
 impl Provider {
-    /// When the client and pinned server certificates expire (none for the mock).
-    pub fn certificate_expiry(&self) -> Option<CertificateExpiry> {
+    /// The client certificate and the server certificate this connection trusts, as presented
+    /// in the latest handshake (none for the mock).
+    pub fn certificates(&self) -> Option<IncusCertificates> {
         match self {
             Provider::Mock(_) => None,
-            Provider::Incus(c) => c.certificate_expiry(),
+            Provider::Incus(c) => c.certificates(),
         }
     }
 

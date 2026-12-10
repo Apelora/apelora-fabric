@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Incus REST client over mutual TLS.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use apelora_domain::{
@@ -64,16 +65,41 @@ DNSStubListener=no
 ";
 
 /// Connection settings. Certificates are PEM bytes loaded by the caller from outside the
-/// repository; the server certificate is pinned (no public CA roots are trusted).
+/// repository. No public CA roots are ever trusted for Incus: either one server certificate is
+/// pinned, or (CA mode) the server's certificate must chain to the trust bundle.
 #[derive(Clone)]
 pub struct IncusConfig {
     pub url: String,
     pub client_cert_pem: Vec<u8>,
     pub client_key_pem: Vec<u8>,
+    /// The pinned server certificate ([`ServerTrust::Pinned`]); empty in CA mode.
     pub server_cert_pem: Vec<u8>,
     /// Name to verify the server certificate against when it differs from the URL host.
-    /// `None` = automatic: the URL host if the certificate covers it, else `unspecified`.
+    /// `None` = automatic: pinned, the URL host if the certificate covers it, else `unspecified`;
+    /// in CA mode, the URL host.
     pub tls_server_name: Option<String>,
+    pub trust: ServerTrust,
+}
+
+/// How Apelora decides that it is talking to the right Incus server (`APELORA_INCUS_TRUST`).
+#[derive(Clone, Debug, Default)]
+pub enum ServerTrust {
+    /// Exactly the certificate in `server_cert_pem` (`pin`, the default).
+    #[default]
+    Pinned,
+    /// Any certificate that chains to these authorities and names the expected host (`ca`).
+    /// Certificates the authority renews need no change in Apelora.
+    Ca(apelora_tls::Bundle),
+}
+
+impl ServerTrust {
+    /// `pin` or `ca`, as the setting spells it.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ServerTrust::Pinned => "pin",
+            ServerTrust::Ca(_) => "ca",
+        }
+    }
 }
 
 impl std::fmt::Debug for IncusConfig {
@@ -120,6 +146,19 @@ fn tls_name(
             "the server certificate is valid neither for {host} nor for \"unspecified\"; set the TLS server name explicitly"
         )))
     }
+}
+
+/// The pinned server certificate as the only root (for websockets, like the HTTP client).
+fn pinned_roots(server_pem: &[u8]) -> Result<rustls::RootCertStore, AdapterError> {
+    use rustls_pki_types::CertificateDer;
+    use rustls_pki_types::pem::PemObject;
+    let invalid =
+        |e: &dyn std::fmt::Display| AdapterError::InvalidConfig(format!("server certificate: {e}"));
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(server_pem).map_err(|e| invalid(&e))?)
+        .map_err(|e| invalid(&e))?;
+    Ok(roots)
 }
 
 /// TLS libraries reject some client certificates only when the client is built, with an
@@ -550,13 +589,17 @@ fn transport(what: &str, e: reqwest::Error) -> String {
     chain(&e.without_url())
 }
 
-/// When the certificates a client was built with stop being valid (Unix seconds).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CertificateExpiry {
+/// The certificates a client was built with, and the server certificate it trusts, for the
+/// certificate list and the expiry alerts. Never key material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncusCertificates {
     /// Apelora's client certificate (its Incus identity).
-    pub client: i64,
-    /// The pinned Incus server certificate.
-    pub server: i64,
+    pub client: apelora_tls::CertificateInfo,
+    /// The server certificate: the one presented in the latest handshake, or, before the first
+    /// connection, the pinned file. `None` in CA mode until a connection was made.
+    pub server: Option<apelora_tls::CertificateInfo>,
+    /// `pin` or `ca` ([`ServerTrust::as_str`]).
+    pub trust: &'static str,
 }
 
 /// When a PEM certificate stops being valid (Unix seconds).
@@ -570,18 +613,30 @@ pub fn certificate_not_after(pem: &[u8]) -> Result<i64, AdapterError> {
     Ok(cert.validity().not_after.timestamp())
 }
 
+/// The server certificate seen in the latest handshake (DER and what it says).
+type Presented = Arc<std::sync::Mutex<Option<(Vec<u8>, apelora_tls::CertificateInfo)>>>;
+
+#[derive(Debug, Clone)]
+struct Identity {
+    client: apelora_tls::CertificateInfo,
+    pinned: Option<apelora_tls::CertificateInfo>,
+    trust: &'static str,
+    presented: Presented,
+}
+
 #[derive(Debug, Clone)]
 pub struct IncusClient {
     base: String,
     http: reqwest::Client,
-    expiry: Option<CertificateExpiry>,
+    identity: Option<Identity>,
     /// How to open websockets (exec sessions); absent for plain-HTTP test clients.
     pub(crate) ws: Option<crate::shell::WsTarget>,
 }
 
 impl IncusClient {
     /// Builds a client that authenticates with a client certificate and trusts only the
-    /// given server certificate. Plain HTTP is refused.
+    /// pinned server certificate, or in CA mode only certificates that chain to the trust
+    /// bundle and name the expected host. Plain HTTP is refused.
     pub fn mtls(cfg: &IncusConfig) -> Result<Self, AdapterError> {
         if !cfg.url.starts_with("https://") {
             return Err(AdapterError::InvalidConfig(
@@ -594,8 +649,6 @@ impl IncusClient {
         pem.extend_from_slice(&cfg.client_key_pem);
         let identity = reqwest::Identity::from_pem(&pem)
             .map_err(|e| AdapterError::InvalidConfig(format!("client certificate/key: {e}")))?;
-        let server = reqwest::Certificate::from_pem(&cfg.server_cert_pem)
-            .map_err(|e| AdapterError::InvalidConfig(format!("server certificate: {e}")))?;
         let mut url = reqwest::Url::parse(&cfg.url)
             .map_err(|e| AdapterError::InvalidConfig(format!("Incus URL: {e}")))?;
         let host = url
@@ -604,19 +657,53 @@ impl IncusClient {
             .trim_matches(|c| c == '[' || c == ']')
             .to_owned();
         let port = url.port_or_known_default().unwrap_or(8443);
-        let mut builder = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .https_only(true)
-            .tls_certs_only([server])
             .identity(identity)
+            // The certificate each handshake presents, for the certificate list (CA mode shows
+            // the one Incus serves now, not a file).
+            .tls_info(true)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20));
-        // Incus server certificates often name only "unspecified". Verify against the name the
-        // pinned certificate actually carries, while still connecting to the configured address.
-        let name = tls_name(&cfg.server_cert_pem, &host, cfg.tls_server_name.as_deref())?;
+        let (mut builder, roots, name, pinned) = match &cfg.trust {
+            ServerTrust::Pinned => {
+                let server = reqwest::Certificate::from_pem(&cfg.server_cert_pem)
+                    .map_err(|e| AdapterError::InvalidConfig(format!("server certificate: {e}")))?;
+                // Incus server certificates often name only "unspecified". Verify against the
+                // name the pinned certificate actually carries, while still connecting to the
+                // configured address.
+                let name = tls_name(&cfg.server_cert_pem, &host, cfg.tls_server_name.as_deref())?;
+                let pinned = apelora_tls::describe_pem(&cfg.server_cert_pem)
+                    .map_err(|e| AdapterError::InvalidConfig(format!("server certificate: {e}")))?
+                    .remove(0);
+                (
+                    builder.tls_certs_only([server]),
+                    pinned_roots(&cfg.server_cert_pem)?,
+                    name,
+                    Some(pinned),
+                )
+            }
+            ServerTrust::Ca(bundle) => {
+                let builder = bundle.only(builder).map_err(AdapterError::InvalidConfig)?;
+                // The name to expect: the explicit one, else the address dialled. No guessing
+                // ("unspecified" is what Incus's own self-signed certificates carry, never an
+                // authority's).
+                let name = match cfg.tls_server_name.as_deref().map(str::trim) {
+                    Some(n) if !n.is_empty() => {
+                        rustls_pki_types::ServerName::try_from(n.to_owned()).map_err(|e| {
+                            AdapterError::InvalidConfig(format!("TLS server name {n}: {e}"))
+                        })?;
+                        (n != host).then(|| n.to_owned())
+                    }
+                    _ => None,
+                };
+                (builder, bundle.root_store(), name, None)
+            }
+        };
         let ws = crate::shell::WsTarget::build(
             &cfg.client_cert_pem,
             &cfg.client_key_pem,
-            &cfg.server_cert_pem,
+            roots,
             host.clone(),
             port,
             name.clone().unwrap_or_else(|| host.clone()),
@@ -633,21 +720,64 @@ impl IncusClient {
         let http = builder
             .build()
             .map_err(|e| AdapterError::InvalidConfig(chain(&e)))?;
-        let expiry = CertificateExpiry {
-            client: certificate_not_after(&cfg.client_cert_pem)?,
-            server: certificate_not_after(&cfg.server_cert_pem)?,
-        };
+        let client = apelora_tls::describe_pem(&cfg.client_cert_pem)
+            .map_err(|e| AdapterError::InvalidConfig(format!("client certificate: {e}")))?
+            .remove(0);
         Ok(Self {
             base: url.as_str().trim_end_matches('/').to_owned(),
             http,
-            expiry: Some(expiry),
+            identity: Some(Identity {
+                client,
+                pinned,
+                trust: cfg.trust.as_str(),
+                presented: Arc::default(),
+            }),
             ws: Some(ws),
         })
     }
 
-    /// When this client's certificates expire; `None` for test clients without TLS.
-    pub fn certificate_expiry(&self) -> Option<CertificateExpiry> {
-        self.expiry
+    /// The client certificate and the server certificate this client trusts (the one presented
+    /// in the latest handshake once there was one); `None` for test clients without TLS.
+    pub fn certificates(&self) -> Option<IncusCertificates> {
+        let id = self.identity.as_ref()?;
+        let presented = id
+            .presented
+            .lock()
+            .ok()
+            .and_then(|p| p.as_ref().map(|(_, info)| info.clone()));
+        Some(IncusCertificates {
+            client: id.client.clone(),
+            server: presented.or_else(|| id.pinned.clone()),
+            trust: id.trust,
+        })
+    }
+
+    /// Remembers the certificate a response's handshake presented, when it changed.
+    fn saw(&self, res: &reqwest::Response) {
+        let (Some(id), Some(der)) = (
+            self.identity.as_ref(),
+            res.extensions()
+                .get::<reqwest::tls::TlsInfo>()
+                .and_then(|t| t.peer_certificate()),
+        ) else {
+            return;
+        };
+        let Ok(mut slot) = id.presented.lock() else {
+            return;
+        };
+        if slot
+            .as_ref()
+            .is_some_and(|(seen, _)| seen.as_slice() == der)
+        {
+            return;
+        }
+        match apelora_tls::describe(der) {
+            Ok(info) => {
+                tracing::info!(subject = %info.subject, issuer = %info.issuer, not_after = info.not_after, "incus: server certificate presented");
+                *slot = Some((der.to_vec(), info));
+            }
+            Err(e) => tracing::warn!(error = %e, "incus: the presented certificate cannot be read"),
+        }
     }
 
     /// Test-only constructor for contract tests against a local plain-HTTP fixture server.
@@ -657,7 +787,7 @@ impl IncusClient {
         Self {
             base: base.trim_end_matches('/').to_owned(),
             http: reqwest::Client::new(),
-            expiry: None,
+            identity: None,
             ws: None,
         }
     }
@@ -702,6 +832,7 @@ impl IncusClient {
                 )));
             }
         };
+        self.saw(&res);
         let status = res.status().as_u16();
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::debug!(request = %what, status, latency_ms = ms, "incus: response");
@@ -2076,6 +2207,7 @@ impl IncusClient {
                 tracing::debug!(request = %what, "incus: request not sent or not answered");
                 AdapterError::Connectivity(format!("{what}: {}", transport(&what, e)))
             })?;
+        self.saw(&res);
         let status = res.status().as_u16();
         tracing::debug!(request = %what, status, "incus: response");
         let read_err = |e: reqwest::Error| {

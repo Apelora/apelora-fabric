@@ -22972,9 +22972,15 @@
       },
       "CertificateStatus": {
         "type": "object",
-        "description": "One certificate Apelora uses to reach Incus, and when it expires.",
+        "description": "One certificate Apelora uses or trusts, and when it expires.",
         "required": [
           "certificate",
+          "title",
+          "usedFor",
+          "subject",
+          "issuer",
+          "names",
+          "sha256",
           "expiresAt",
           "daysLeft",
           "state"
@@ -22982,7 +22988,7 @@
         "properties": {
           "certificate": {
             "type": "string",
-            "description": "`deploy` (restricted client identity), `admin` (unrestricted client identity) or\n`server` (the pinned Incus server certificate)."
+            "description": "Stable id on the list: `web` (and `web-chain-1`… for its intermediates), `deploy`,\n`admin`, `server` (the Incus server certificate), `sector-<name>-client`,\n`sector-<name>-server`, `ca-bundle-<fingerprint>`, `maas-ca`, `directory-<name>`."
           },
           "daysLeft": {
             "type": "integer",
@@ -22992,11 +22998,52 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time",
-            "description": "RFC 3339."
+            "description": "When it stops being valid, RFC 3339; empty when it could not be read."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Who issued it; equal to the subject for a self-signed certificate."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The DNS names and addresses it is valid for."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anything else to know: where the certificate was read, a refused reload, why it could\nnot be read."
+          },
+          "setting": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The setting, or the Console page, that names it."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 fingerprint of the certificate, lower-case hex."
           },
           "state": {
             "type": "string",
-            "description": "`ok`, `expiring` (within 30 days) or `expired`."
+            "description": "`ok`, `expiring` (within 30 days), `expired`, or `unreadable` (see `note`)."
+          },
+          "subject": {
+            "type": "string",
+            "description": "The subject's distinguished name; empty when the certificate could not be read."
+          },
+          "title": {
+            "type": "string",
+            "description": "What it is, in a few words (\"Web and API certificate\")."
+          },
+          "usedFor": {
+            "type": "string",
+            "description": "Where Apelora uses it."
           }
         }
       },
@@ -33823,7 +33870,7 @@
             "items": {
               "$ref": "#/components/schemas/CertificateStatus"
             },
-            "description": "The certificates Apelora uses to reach Incus and when they expire (empty with the mock)."
+            "description": "Every certificate Apelora uses or trusts, with where it is used and when it expires: the\nweb certificate, the Incus identities and server certificates, the trust bundle's\nauthorities and the per-integration ones (design §3.4)."
           },
           "incus": {
             "$ref": "#/components/schemas/IncusStatus",

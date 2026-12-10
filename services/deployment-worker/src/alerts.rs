@@ -274,25 +274,71 @@ async fn outbox_age(pool: &Pool) -> Result<Vec<Observation>, StoreError> {
     )])
 }
 
-fn certificates(provider: &Provider, now: OffsetDateTime) -> Findings {
-    let Some(e) = provider.certificate_expiry() else {
-        return Findings::NotConfigured(
-            "the worker uses the mock provider, which has no certificates".into(),
-        );
-    };
+/// Days left for every certificate Apelora uses or trusts: the worker's own (its Incus identity
+/// and the server certificate Incus presented to it) and the ones the control planes report
+/// (`certificate_reports`). One observation per certificate id, the soonest when several
+/// processes report the same one. Both certificate rules read these.
+fn certificates(
+    provider: &Provider,
+    reports: Result<Vec<apelora_persistence::certificates::CertificateReport>, StoreError>,
+    now: OffsetDateTime,
+) -> Findings {
     let days = |t: i64| ((t - now.unix_timestamp()) as f64 / 86_400.0).floor();
-    Findings::Observed(
-        [("deploy", e.client), ("server", e.server)]
-            .into_iter()
-            .map(|(which, at)| {
-                let d = days(at);
-                let what = if which == "deploy" {
-                    "Apelora's deploy certificate (its Incus identity)"
+    // id → (not after, what it is)
+    let mut soonest: BTreeMap<String, (i64, String)> = BTreeMap::new();
+    let mut add = |id: &str, at: i64, what: String| {
+        let e = soonest.entry(id.to_owned()).or_insert((at, what.clone()));
+        if at < e.0 {
+            *e = (at, what);
+        }
+    };
+    let own = provider.certificates();
+    if let Some(c) = &own {
+        add(
+            "deploy",
+            c.client.not_after,
+            "Apelora's deploy certificate (its Incus identity)".into(),
+        );
+        if let Some(s) = &c.server {
+            add(
+                "server",
+                s.not_after,
+                if c.trust == "ca" {
+                    format!("the Incus server certificate ({})", s.subject)
                 } else {
-                    "the pinned Incus server certificate"
-                };
+                    "the pinned Incus server certificate".into()
+                },
+            );
+        }
+    }
+    let reports = match reports {
+        Ok(r) => r,
+        Err(e) if own.is_some() => {
+            tracing::warn!(error = %e, "alerts: the control planes' certificate reports could not be read");
+            Vec::new()
+        }
+        Err(e) => return Findings::Unavailable(format!("the database could not be read: {e}")),
+    };
+    for r in &reports {
+        add(
+            &r.certificate,
+            r.not_after.unix_timestamp(),
+            format!("{} ({})", r.title, r.subject),
+        );
+    }
+    if own.is_none() && reports.is_empty() {
+        return Findings::NotConfigured(
+            "no certificates: the worker uses the mock provider and no control plane reported any"
+                .into(),
+        );
+    }
+    Findings::Observed(
+        soonest
+            .into_iter()
+            .map(|(id, (at, what))| {
+                let d = days(at);
                 Observation::new(
-                    which,
+                    &id,
                     d,
                     if d < 0.0 {
                         format!("{what} has expired")
@@ -453,7 +499,13 @@ pub async fn gather(
         },
     );
     out.insert("member-unfenced", observed(unfenced_members(pool).await));
-    out.insert("certificate-expiry", certificates(provider, now));
+    let certs = certificates(
+        provider,
+        apelora_persistence::certificates::current(pool).await,
+        now,
+    );
+    out.insert("certificate-expiry", certs.clone());
+    out.insert("certificate-expiry-urgent", certs);
     match volume_schedules(pool).await {
         Ok((failed, age)) => {
             out.insert("backup-failed", Findings::Observed(failed));
@@ -1050,6 +1102,70 @@ mod tests {
         for m in members.iter_mut().filter(|m| m.name == name) {
             m.status = status.into();
         }
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn certificates_the_control_planes_report_fire_the_30_and_7_day_rules(pool: Pool) {
+        use apelora_persistence::certificates::{Report, replace};
+        // The mock has no certificates of its own: only the control planes' reports count.
+        let provider = Provider::Mock(MockIncus::default());
+        let p = evaluate_once(&pool, &provider, &cfg(), None, "w")
+            .await
+            .expect("pass");
+        assert_eq!(p.sources["certificate-expiry"], "not-configured");
+        let report = |id: &str, days: i64| Report {
+            certificate: id.into(),
+            title: format!("{id} certificate"),
+            subject: format!("CN={id}"),
+            not_after: OffsetDateTime::now_utc()
+                + time::Duration::days(days)
+                + time::Duration::hours(1),
+        };
+        replace(
+            &pool,
+            "control-plane@a",
+            &[
+                report("web", 20),
+                report("ca-bundle-0123456789ab", 5),
+                report("admin", 200),
+            ],
+        )
+        .await
+        .expect("report");
+        // Another control plane reports the same web certificate later: the soonest counts.
+        replace(&pool, "control-plane@b", &[report("web", 60)])
+            .await
+            .expect("report");
+        let p = evaluate_once(&pool, &provider, &cfg(), None, "w")
+            .await
+            .expect("pass");
+        let mut fired = p.fired.clone();
+        fired.sort();
+        assert_eq!(
+            fired,
+            [
+                (
+                    "certificate-expiry".to_owned(),
+                    "ca-bundle-0123456789ab".to_owned()
+                ),
+                ("certificate-expiry".to_owned(), "web".to_owned()),
+                (
+                    "certificate-expiry-urgent".to_owned(),
+                    "ca-bundle-0123456789ab".to_owned()
+                ),
+            ]
+        );
+        let open = db::open_alerts(&pool).await.expect("open");
+        let web = open
+            .iter()
+            .find(|a| a.rule == "certificate-expiry" && a.subject == "web")
+            .expect("web alert");
+        assert!(
+            web.summary
+                .contains("web certificate (CN=web) expires in 20 days"),
+            "{}",
+            web.summary
+        );
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

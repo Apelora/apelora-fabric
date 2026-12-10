@@ -40,6 +40,7 @@ dependencies = [
  "apelora-metrics",
  "apelora-persistence",
  "apelora-telemetry",
+ "apelora-tls",
  "argon2",
  "axum",
  "base64 0.23.1",
@@ -79,6 +80,7 @@ dependencies = [
  "apelora-metrics",
  "apelora-persistence",
  "apelora-telemetry",
+ "apelora-tls",
  "aws-lc-rs",
  "axum",
  "hmac 0.13.0",
@@ -133,6 +135,7 @@ name = "apelora-identity"
 version = "0.0.0"
 dependencies = [
  "apelora-metrics",
+ "apelora-tls",
  "base64 0.23.1",
  "jsonwebtoken",
  "rcgen",
@@ -149,6 +152,7 @@ version = "0.0.0"
 dependencies = [
  "apelora-domain",
  "apelora-metrics",
+ "apelora-tls",
  "axum",
  "base64 0.23.1",
  "futures-util",
@@ -172,6 +176,7 @@ dependencies = [
 name = "apelora-maas-adapter"
 version = "0.0.0"
 dependencies = [
+ "apelora-tls",
  "axum",
  "reqwest",
  "serde",
@@ -207,12 +212,27 @@ dependencies = [
 name = "apelora-telemetry"
 version = "0.0.0"
 dependencies = [
+ "apelora-tls",
  "reqwest",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "apelora-tls"
+version = "0.0.0"
+dependencies = [
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-rustls",
+ "x509-parser",
 ]
 
 [[package]]

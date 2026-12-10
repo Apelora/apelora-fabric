@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { CertificateStatus, ClusterMembersReport, ClusterSetting, ClusterSettingsReport, ClusterVersionComparison, ClusterVersionState, SystemInfo, UpgradeView, WhoAmI } from "@apelora/api-client";
+import type { ClusterMembersReport, ClusterSetting, ClusterSettingsReport, ClusterVersionComparison, ClusterVersionState, UpgradeView, WhoAmI } from "@apelora/api-client";
 
 import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
 import { client, messageOf, useLoad } from "../../lib/api";
@@ -55,61 +55,6 @@ export function SettingsTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
           </dl>
           {editing && <ChangeSetting key={editing.key} setting={editing} needsApproval={me?.credential !== "api-token" && me?.credential !== "development"} onClose={() => setEditing(null)} onChanged={reload} onAuth={onAuth} />}
           <p className="text-xs text-base-content/60">Read with Apelora's unrestricted Incus identity, the only one Incus shows its configuration to.</p>
-        </>
-      )}
-    </Section>
-  );
-}
-
-// ---- Certificates -------------------------------------------------------------------------------
-
-const CERTIFICATES: Record<string, { label: string; what: string }> = {
-  deploy: { label: "Deploy identity", what: "Client certificate the control plane and the worker use (restricted to the deploy projects)" },
-  admin: { label: "Admin identity", what: "Unrestricted client certificate, control plane only (join tokens, evacuation, cluster settings)" },
-  server: { label: "Incus server (pinned)", what: "The cluster certificate Apelora trusts" },
-};
-
-const RUNBOOK = "docs/runbooks/certificates.md";
-
-/** When a certificate expires, in words; expiring and expired ones point to the rotation runbook. */
-export function expiry(c: CertificateStatus): string {
-  const date = new Date(c.expiresAt).toLocaleDateString();
-  if (c.state === "expired") return `Expired ${date}: rotate it (${RUNBOOK})`;
-  const left = `${c.daysLeft} ${c.daysLeft === 1 ? "day" : "days"} left`;
-  return c.state === "expiring" ? `${left}: rotate it soon (${RUNBOOK})` : `${left} · until ${date}`;
-}
-
-const CERT_TONE: Record<string, Tone> = { ok: "ok", expiring: "warn", expired: "error" };
-
-/** Servers → Certificates: the certificates Apelora uses to reach Incus and when they expire. */
-export function CertificatesTab({ onAuth }: { onAuth: (m: string) => void }) {
-  const [info, reload] = useLoad<SystemInfo>(() => client.get("system"), onAuth);
-  return (
-    <Section title="Certificates" state={info} testId="certificates" onRetry={reload}>
-      {(s) => (
-        <>
-          <SectionHeader title="Certificates" count={s.certificates.length} />
-          {s.certificates.length === 0
-            ? <p className="text-sm text-base-content/70">No certificates: the control plane uses mock data, not a real cluster.</p>
-            : (
-              <ul className="divide-y divide-base-300 rounded-box border border-base-300 text-sm">
-                {s.certificates.map((c) => (
-                  <li key={c.certificate} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6" data-testid="certificate-row">
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="font-medium">{CERTIFICATES[c.certificate]?.label ?? c.certificate}</span>
-                      {CERTIFICATES[c.certificate] && <span className="text-base-content/70">{CERTIFICATES[c.certificate]!.what}</span>}
-                    </span>
-                    <span className="flex items-start gap-2 sm:max-w-[50%] sm:justify-end sm:text-right">
-                      <span className={`status mt-1.5 shrink-0 ${c.state === "ok" ? "status-success" : c.state === "expiring" ? "status-warning" : "status-error"}`} aria-hidden="true" />
-                      <span>{expiry(c)}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          {s.certificates.some((c) => CERT_TONE[c.state] !== "ok") && (
-            <Notice tone="warn" testId="certificates-due">Rotate the certificates marked above before they expire: the runbook is {RUNBOOK}.</Notice>
-          )}
         </>
       )}
     </Section>

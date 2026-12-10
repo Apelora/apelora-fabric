@@ -14,6 +14,8 @@ User=apelora
 Group=apelora
 EnvironmentFile=/etc/apelora/apelora.env
 ExecStart=/usr/local/bin/apelora-control-plane
+# Reads the web certificate (APELORA_TLS_CERT) again without a restart; open connections carry on.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=30

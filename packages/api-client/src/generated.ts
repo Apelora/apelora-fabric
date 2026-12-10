@@ -690,16 +690,32 @@ export type CapacityTotals = {
   volumePoolFreeBytes?: number | null;
 };
 
-/** One certificate Apelora uses to reach Incus, and when it expires. */
+/** One certificate Apelora uses or trusts, and when it expires. */
 export type CertificateStatus = {
-  /** `deploy` (restricted client identity), `admin` (unrestricted client identity) or `server` (the pinned Incus server certificate). */
+  /** Stable id on the list: `web` (and `web-chain-1`… for its intermediates), `deploy`, `admin`, `server` (the Incus server certificate), `sector-<name>-client`, `sector-<name>-server`, `ca-bundle-<fingerprint>`, `maas-ca`, `directory-<name>`. */
   certificate: string;
   /** Whole days left; negative once expired. */
   daysLeft: number;
-  /** RFC 3339. */
+  /** When it stops being valid, RFC 3339; empty when it could not be read. */
   expiresAt: string;
-  /** `ok`, `expiring` (within 30 days) or `expired`. */
+  /** Who issued it; equal to the subject for a self-signed certificate. */
+  issuer: string;
+  /** The DNS names and addresses it is valid for. */
+  names: string[];
+  /** Anything else to know: where the certificate was read, a refused reload, why it could not be read. */
+  note?: string | null;
+  /** The setting, or the Console page, that names it. */
+  setting?: string | null;
+  /** SHA-256 fingerprint of the certificate, lower-case hex. */
+  sha256: string;
+  /** `ok`, `expiring` (within 30 days), `expired`, or `unreadable` (see `note`). */
   state: string;
+  /** The subject's distinguished name; empty when the certificate could not be read. */
+  subject: string;
+  /** What it is, in a few words ("Web and API certificate"). */
+  title: string;
+  /** Where Apelora uses it. */
+  usedFor: string;
 };
 
 /** A change to cluster settings: each key is one of the listed settings; an empty or null value removes it so Incus's default applies again. */
@@ -4518,7 +4534,7 @@ export type StorageVolumeList = {
 export type SystemInfo = {
   /** The API's version, `v1`. */
   apiVersion: string;
-  /** The certificates Apelora uses to reach Incus and when they expire (empty with the mock). */
+  /** Every certificate Apelora uses or trusts, with where it is used and when it expires: the web certificate, the Incus identities and server certificates, the trust bundle's authorities and the per-integration ones (design §3.4). */
   certificates: CertificateStatus[];
   /** Incus as observed now: running version, clustering, or why it cannot be reached. (The public `/api/v1/health` says only whether it is reachable.) */
   incus: IncusStatus;

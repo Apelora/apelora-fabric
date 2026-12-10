@@ -248,6 +248,12 @@ pub fn tls_name_var(credentials: &str) -> String {
     format!("APELORA_SECTOR_{credentials}_TLS_SERVER_NAME")
 }
 
+/// The optional variable that says how the sector's Incus certificate is trusted: `pin` (the
+/// default, `_SERVER_CERT`) or `ca` (it chains to `APELORA_CA_BUNDLE`), like `APELORA_INCUS_TRUST`.
+pub fn trust_var(credentials: &str) -> String {
+    format!("APELORA_SECTOR_{credentials}_TRUST")
+}
+
 /// Same shape as a metric place label (`apelora_metrics::valid_place_name`).
 fn invalid_label(kind: &str, value: &str) -> Option<String> {
     let bytes = value.as_bytes();

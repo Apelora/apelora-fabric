@@ -2,11 +2,12 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
 
 import { servers as healthServers, server as healthServer } from "./health-fixtures";
-import { NOW, atRiskQuorum, groups, member, members, mixedBlocked, noRecovery, recovery, settings, system } from "./servers-fixtures";
+import { NOW, atRiskQuorum, groups, member, members, mixedBlocked, noRecovery, recovery, settings } from "./servers-fixtures";
 
 // The Servers area against a stubbed control plane: database roles and majority, members with
-// their releases and capacity, groups, settings with their defaults, certificates, upgrades and
-// the old addresses that now lead here.
+// their releases and capacity, groups, settings with their defaults, upgrades and the old
+// addresses that now lead here. Certificates are on Administration → System
+// (fabric-console-certificates.spec.ts).
 
 const health = { status: "ok", service: "control-plane", version: "0.1.0", apiVersion: "v1", provider: "incus", auth: "tokens", incus: { connected: true }, checkedAt: NOW };
 const ALL = ["read-inventory", "read-audit", "manage-tokens", "manage-infrastructure", "design-applications", "deploy"];
@@ -149,7 +150,7 @@ test("a viewer sees the cluster but no machines tab and no maintenance actions",
   await stub(page, base(viewer));
   await page.goto("/#/servers/machines");
   const tabs = page.getByRole("navigation", { name: "Servers" });
-  await expect(tabs.getByRole("link")).toHaveText(["Members", "Sectors", "Cluster settings", "Certificates", "Upgrades", "Preflight"]);
+  await expect(tabs.getByRole("link")).toHaveText(["Members", "Sectors", "Cluster settings", "Upgrades", "Preflight"]);
   await expect(page.getByTestId("server-member")).toHaveCount(4);
   await expect(page.getByTestId("evacuate-member")).toHaveCount(0);
   await expect(page.getByRole("columnheader", { name: "Actions" })).toHaveCount(0);
@@ -182,25 +183,6 @@ test("cluster settings: set values stand out, defaults are muted, and a missing 
   configured = false;
   await page.reload();
   await expect(page.getByTestId("cluster-settings-error")).toContainText("needs an unrestricted Incus identity");
-});
-
-test("certificates: days left, an expiring one pointing to the runbook, and none with mock data", async ({ page }) => {
-  let certs = [
-    { certificate: "deploy", expiresAt: "2026-11-02T00:00:00Z", daysLeft: 12, state: "expiring" },
-    { certificate: "admin", expiresAt: "2027-01-18T00:00:00Z", daysLeft: 89, state: "ok" },
-    { certificate: "server", expiresAt: "2036-10-18T00:00:00Z", daysLeft: 3650, state: "ok" },
-  ];
-  await stub(page, { ...base(), "/api/v1/system": () => ({ json: system(certs) }) });
-  await page.goto("/#/servers/certificates");
-  const rows = page.getByTestId("certificate-row");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText("Deploy identity");
-  await expect(rows.nth(0)).toContainText("12 days left: rotate it soon (docs/runbooks/certificates.md)");
-  await expect(rows.nth(2)).toContainText("3650 days left");
-  await expect(page.getByTestId("certificates-due")).toBeVisible();
-  certs = [];
-  await page.reload();
-  await expect(page.getByText("No certificates: the control plane uses mock data")).toBeVisible();
 });
 
 test("upgrades: skew against the pin, what blocks the next member, and the rolling procedure", async ({ page }) => {

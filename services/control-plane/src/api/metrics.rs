@@ -180,12 +180,21 @@ async fn refresh_inventory(state: &AppState) {
 
 fn certificates(state: &AppState) {
     let mut rows: Vec<(Vec<&str>, f64)> = Vec::new();
-    if let Some(e) = state.provider.certificate_expiry() {
-        rows.push((vec!["deploy"], e.client as f64));
-        rows.push((vec!["server"], e.server as f64));
+    if let Some(c) = state.provider.certificates() {
+        rows.push((vec!["deploy"], c.client.not_after as f64));
+        if let Some(s) = &c.server {
+            rows.push((vec!["server"], s.not_after as f64));
+        }
     }
-    if let Some(e) = state.admin.as_deref().and_then(|a| a.certificate_expiry()) {
-        rows.push((vec!["admin"], e.client as f64));
+    if let Some(c) = state.admin.as_deref().and_then(|a| a.certificates()) {
+        rows.push((vec!["admin"], c.client.not_after as f64));
+    }
+    let web = state
+        .web
+        .as_deref()
+        .and_then(|w| w.chain().into_iter().next());
+    if let Some(w) = &web {
+        rows.push((vec!["web"], w.not_after as f64));
     }
     m::CERTIFICATE_EXPIRY.replace(rows);
 }

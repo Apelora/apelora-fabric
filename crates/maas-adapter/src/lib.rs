@@ -253,17 +253,21 @@ impl MaasClient {
                 "the MAAS url carries no credentials or query".into(),
             ));
         }
-        let mut b = reqwest::Client::builder()
+        let b = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .redirect(reqwest::redirect::Policy::none());
-        if let Some(ca) = ca {
-            let pem = std::fs::read(ca)
-                .map_err(|e| MaasError::Invalid(format!("CA file {}: {e}", ca.display())))?;
-            let cert = reqwest::Certificate::from_pem(&pem)
-                .map_err(|e| MaasError::Invalid(format!("CA file {}: {e}", ca.display())))?;
-            b = b.add_root_certificate(cert);
-        }
-        let http = b
+        // Its own authority replaces the trust bundle for MAAS; the system roots stay.
+        let specific = match ca {
+            Some(ca) => {
+                let pem = std::fs::read(ca)
+                    .map_err(|e| MaasError::Invalid(format!("CA file {}: {e}", ca.display())))?;
+                let cert = reqwest::Certificate::from_pem(&pem)
+                    .map_err(|e| MaasError::Invalid(format!("CA file {}: {e}", ca.display())))?;
+                Some(vec![cert])
+            }
+            None => None,
+        };
+        let http = apelora_tls::outbound_with(b, specific)
             .build()
             .map_err(|e| MaasError::Invalid(format!("http client: {e}")))?;
         Ok(MaasClient {

@@ -19,6 +19,7 @@ apelora-maas-adapter = { version = "0.0.0", path = "../../crates/maas-adapter" }
 apelora-metrics = { version = "0.0.0", path = "../../crates/metrics" }
 apelora-persistence = { version = "0.0.0", path = "../../crates/persistence" }
 apelora-telemetry = { version = "0.0.0", path = "../../crates/telemetry" }
+apelora-tls = { version = "0.0.0", path = "../../crates/tls" }
 serde = { version = "1.0.229", features = ["derive"] }
 # Alert webhooks (docs/design/alerts.md §2.4): HMAC-SHA256 signatures, MIT OR Apache-2.0.
 # hmac 0.13 pairs with sha2 0.11 (the `digest` 0.11 generation), the sha2 the control plane and

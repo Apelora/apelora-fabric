@@ -101,6 +101,9 @@ pub struct AppState {
     /// How long evacuating or restoring a member waits for the replicas Incus will move to
     /// leave their service addresses (`APELORA_DRAIN_WAIT_SECS`); zero: no drain.
     drain_wait: std::time::Duration,
+    /// The API's own certificate when this process serves TLS (`APELORA_TLS_CERT`), reloaded
+    /// without a restart (`certificates`).
+    web: Option<Arc<crate::serve::WebCertificate>>,
 }
 
 /// Seconds evacuating or restoring a member waits for its replicas to leave their service
@@ -141,7 +144,14 @@ impl AppState {
             environment: Arc::default(),
             maas: provisioners::Maas::Off,
             drain_wait: std::time::Duration::from_secs(DEFAULT_DRAIN_WAIT_SECS),
+            web: None,
         }
+    }
+
+    /// The certificate this process serves HTTPS with, for the certificate list and its reload.
+    pub fn with_web_certificate(mut self, web: Option<Arc<crate::serve::WebCertificate>>) -> Self {
+        self.web = web;
+        self
     }
 
     /// The settings variables this process started with (only what `settings::snapshot` keeps).
@@ -1936,6 +1946,7 @@ mod applications;
 mod audit;
 pub mod auth_config;
 mod authz;
+pub mod certificates;
 mod cluster_admin;
 mod clustering;
 mod db_backups;

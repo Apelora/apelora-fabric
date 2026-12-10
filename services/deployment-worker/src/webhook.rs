@@ -193,15 +193,16 @@ pub struct WebhookSink {
 const ADDRESS_REFUSED: &str = "the receiver's address is not allowed: webhooks are not sent to this computer, link-local, unspecified, multicast or broadcast addresses";
 
 impl WebhookSink {
-    /// With the system trust store and secrets from the process environment. Builds a client
-    /// once, so a worker whose TLS set-up is broken says so when it starts.
+    /// With the system trust store and the trust bundle (`APELORA_CA_BUNDLE`), and secrets from
+    /// the process environment. Builds a client once, so a worker whose TLS set-up is broken says
+    /// so when it starts.
     pub fn new(pool: Pool) -> Result<Self, String> {
-        Self::settings(reqwest::Client::builder())
+        Self::settings(apelora_tls::outbound(reqwest::Client::builder()))
             .build()
             .map_err(|e| format!("cannot build the webhook client: {e}"))?;
         Ok(Self::with(
             pool,
-            Arc::new(reqwest::Client::builder),
+            Arc::new(|| apelora_tls::outbound(reqwest::Client::builder())),
             Arc::new(|k: &str| std::env::var(k).ok()),
         ))
     }

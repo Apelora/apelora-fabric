@@ -884,7 +884,10 @@ test.describe("fabric console operations and administration", () => {
     });
     await page.goto("/#/administration");
     await expect(page.getByTestId("system")).toContainText("7.5.1 (newest 7.x release) · running 7.6.0 differs");
-    await expect(page.getByTestId("certificate-row")).toHaveCount(0);
+    // An older control plane sends the three Incus certificates without titles: the list names them itself.
+    await expect(page.getByTestId("certificate-row")).toHaveCount(2);
+    await expect(page.getByTestId("certificate-row").first()).toContainText("Incus deploy identity");
+    await expect(page.getByTestId("certificate-row").first()).toContainText("12 days left · renew it soon");
     await page.getByTestId("token-open").click();
     await page.getByTestId("token-name").fill("ci");
     await page.getByTestId("token-role").selectOption("auditor");

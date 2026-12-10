@@ -1,8 +1,8 @@
 # Certificates and names
 
-Status: **accepted** (open questions decided, §1.6) · Date: 2026-12-10 · Decisions: [ADR 0019](../adr/0019-certificates-and-tls.md), [ADR 0020](../adr/0020-names-for-published-applications.md)
+Status: **accepted** (open questions decided, §1.6); slice 1 built (§3.5) · Date: 2026-12-10 · Decisions: [ADR 0019](../adr/0019-certificates-and-tls.md), [ADR 0020](../adr/0020-names-for-published-applications.md)
 
-How Apelora gets, stores, renews and uses TLS certificates, both for the applications it deploys and for itself, including when an organisation runs its own certificate authority (CA) or PKI. Also how published applications get DNS names. Nothing on this page is built yet, except what §1.3 lists as existing.
+How Apelora gets, stores, renews and uses TLS certificates, both for the applications it deploys and for itself, including when an organisation runs its own certificate authority (CA) or PKI. Also how published applications get DNS names. Slice 1, Apelora on your PKI, is built: §3.5 says how, and which questions the design left open were decided while building it. Nothing else on this page is built yet, except what §1.3 lists as existing.
 
 ## 1. Problem and scope
 
@@ -34,10 +34,10 @@ Each has a trigger for reconsidering it in §4.5.
 
 | Area | Today |
 |---|---|
-| Apelora web and API | `APELORA_TLS_CERT` / `APELORA_TLS_KEY` PEM files, read once at start (`services/control-plane/src/serve.rs`), or `APELORA_BEHIND_PROXY=1` with the example proxy in `infra/serve/`. No reload without a restart. |
-| Incus server certificate | Pinned: the file in `APELORA_INCUS_SERVER_CERT` is the only trusted root (`crates/incus-adapter`), with `APELORA_INCUS_TLS_SERVER_NAME` for the name. |
+| Apelora web and API | `APELORA_TLS_CERT` / `APELORA_TLS_KEY` PEM files (`services/control-plane/src/serve.rs`), or `APELORA_BEHIND_PROXY=1` with the example proxy in `infra/serve/`. Before slice 1: read once at start, no reload without a restart. Since slice 1: reloaded on file change and `SIGHUP` (§3.5). |
+| Incus server certificate | Pinned: the file in `APELORA_INCUS_SERVER_CERT` is the only trusted root (`crates/incus-adapter`), with `APELORA_INCUS_TLS_SERVER_NAME` for the name. Since slice 1, also `APELORA_INCUS_TRUST=ca` (§3.5). |
 | Incus client certificates | Deploy and admin identities (ADR 0003), 90 days, rotated by hand ([runbook](../runbooks/certificates.md)). Administration → System warns 30 days ahead. |
-| Private CAs for other services | One setting per integration: MAAS (`APELORA_MAAS_CA`), the directory, identity providers. No shared trust bundle. |
+| Private CAs for other services | One setting per integration: MAAS (`APELORA_MAAS_CA`), the directory, a BMC's `ca`. Before slice 1, no shared trust bundle; since slice 1, `APELORA_CA_BUNDLE` (§3.5). |
 | Secrets | References only. A secret is the name of an environment variable on the control plane or worker (alert channels, sectors). There is no encrypted store. |
 | Certificates for deployed applications | None. The NGINX class's `cert-secret` and the gateway's *Terminate TLS* are kept in the design. The certificate reference reaches the instance only as the variable `SECRET_CERT_SECRET=<name>`, which the image does not read. |
 | Publishing | Layer 4. A gateway connection opens a module's port through an OVN load balancer or network forward on a service address. TLS, if any, passes through to the module. |
@@ -256,7 +256,48 @@ For published names the organisation's DNS stays authoritative, and Apelora feed
    - each Incus server certificate presented;
    - each application certificate.
    
-   Alert rules at 21 and 7 days fire when automatic renewal has not succeeded by then.
+   Alert rules at 21 and 7 days fire when automatic renewal has not succeeded by then. Slice 1 has no automatic renewal, so it warns at 30 days instead (§3.5).
+
+### 3.5 Slice 1 as built (2026-12-10)
+
+What slice 1 built, and the decisions this design left open that were made while building it. The administrator's procedures are in [certificates and names](../guides/certificates-and-names.md); the evidence is in [current state](../architecture/current-state.md).
+
+**Code.** A new internal crate, `crates/tls` (`apelora-tls`), holds the trust bundle, its process-wide installation, and reading what a certificate says about itself (subject, issuer, names, dates, SHA-256). It uses only crates already in the tree (rustls, reqwest, x509-parser, sha2), so it adds no external dependency. Every outbound HTTPS client is built through it.
+
+**Trust bundle (`APELORA_CA_BUNDLE`).**
+
+1. Read once, at start, by both services. A set file must be readable and hold 1 to 500 certificates and no private key; otherwise the service does not start. Unset or empty means no bundle. A changed bundle needs a restart; a certificate renewed under an authority already in it needs nothing.
+2. Which roots each connection trusts:
+
+   | Connection | Roots |
+   |---|---|
+   | Identity providers (OIDC discovery, keys), alert webhooks, image mirror probes, traces (OTLP), a directory without a pasted CA | System roots and the bundle |
+   | MAAS with `APELORA_MAAS_CA`, a BMC with its own `ca` | System roots and that CA, not the bundle: the specific setting overrides the bundle |
+   | A directory with a pasted CA | Only the pasted CA, as before |
+   | Incus and sectors in CA mode | Only the bundle: no public authority can vouch for an Incus server |
+   | Incus and sectors pinned (the default) | Only the pinned certificate; the bundle never widens a pin |
+
+3. PostgreSQL has no TLS on main yet. When it gets TLS, its CA setting overrides the bundle like `APELORA_MAAS_CA`, and the bundle is its default.
+
+**Incus CA mode (`APELORA_INCUS_TRUST=ca`, per sector `APELORA_SECTOR_<C>_TRUST`).**
+
+1. The name checked is `APELORA_INCUS_TLS_SERVER_NAME` when set, else the host in the URL. Unlike pinning, there is no fallback to `unspecified`: that name belongs to Incus's own self-signed certificates, never to an authority's.
+2. `ca` together with a pinned server certificate is refused at start, so nobody believes a pin is still in force. `ca` without a bundle is refused at start.
+3. The expiry shown is that of the certificate presented in the latest handshake. When none has been seen yet, the certificate list asks Incus once, with a 4-second limit.
+4. Found while testing: webpki cannot pin an authority-issued leaf on its own (the chain does not end in a trust anchor: `UnknownIssuer`). Pinning works only for self-signed certificates, which is why an organisation-issued Incus certificate needs CA mode.
+
+**Web certificate reload.**
+
+1. Every new handshake asks a certificate resolver for the current certificate, so a reload takes effect for the next connection while open connections, including terminal websockets, finish on the old one.
+2. The files are checked every 5 seconds by the SHA-256 of their contents, and a change is loaded only when two checks in a row read the same, so a key and certificate written one after the other are taken together. `SIGHUP` reloads at once; the example unit gains `ExecReload`, and `SIGHUP` is always caught, also without TLS, so `systemctl reload` never stops the process.
+3. A new pair is refused when it does not parse, the key does not match, the certificate has expired, or it is not valid until more than 5 minutes from now. The old certificate stays. At start an expired certificate only warns, as before, because there is nothing older to keep.
+4. Every reload and refusal is logged, audited as `tls.certificate.reload` (outcome `success` or `failed`, actor `control-plane`, target the certificate file, with the subjects, issuers, expiry dates and fingerprints, or the error) and reported to the certificate list. A refused content is reported once, not every 5 seconds. Changing the setting itself (another path) still needs a restart.
+
+**Certificate list and alerts.**
+
+1. `GET /api/v1/system` lists, under `certificates`, every certificate the control plane uses or trusts: the web chain, the Incus deploy and admin identities and server certificate, the same per sector, each bundle authority, the MAAS CA and directories' pasted CAs. Each entry has a title, where it is used, the setting that names it, subject, issuer, names, SHA-256, expiry, days left, state (`ok`, `expiring` within 30 days, `expired`, `unreadable`) and a note. It lives on Administration → System; the Servers → Certificates tab is gone and its address leads there.
+2. The task asked for 30 and 7 days; this design said 21 and 7 for when automatic renewal exists. With no automatic renewal in slice 1, the existing `certificate-expiry` rule (warning, 30 days) now covers every certificate, and a new `certificate-expiry-urgent` rule (critical, 7 days, adjustable from 1 to 30) is added. When automatic renewal arrives, the warning's default moves to 21 days.
+3. The worker evaluates alerts but cannot read the control plane's files. Each control plane therefore writes its list to `certificate_reports` (migration 0038) every 10 minutes and after each reload, keyed by `control-plane@<host>`. The worker merges those rows with its own Incus certificates and keeps the soonest expiry per id. Rows older than a day are ignored and deleted, so a stopped control plane stops raising alerts.
 
 ## 4. Wrap-up
 
@@ -324,7 +365,7 @@ For published names the organisation's DNS stays authoritative, and Apelora feed
 
 Each slice is reviewable on its own and testable on the lab.
 
-1. **Apelora on your PKI:**
+1. **Apelora on your PKI** (built 2026-12-10, §3.5):
    - `APELORA_CA_BUNDLE`;
    - Incus CA mode;
    - web certificate reload;

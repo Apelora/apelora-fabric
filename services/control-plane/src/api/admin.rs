@@ -115,49 +115,16 @@ pub struct SystemInfo {
     /// The Incus release this version of Apelora was last tested with, e.g. "7.0.2"; empty
     /// when none is recorded.
     pub incus_tested_release: String,
-    /// The certificates Apelora uses to reach Incus and when they expire (empty with the mock).
+    /// Every certificate Apelora uses or trusts, with where it is used and when it expires: the
+    /// web certificate, the Incus identities and server certificates, the trust bundle's
+    /// authorities and the per-integration ones (design §3.4).
     pub certificates: Vec<CertificateStatus>,
     /// Incus as observed now: running version, clustering, or why it cannot be reached. (The
     /// public `/api/v1/health` says only whether it is reachable.)
     pub incus: super::IncusStatus,
 }
 
-/// Certificates expiring sooner than this get a warning.
-const CERTIFICATE_WARNING_DAYS: i64 = 30;
-
-/// One certificate Apelora uses to reach Incus, and when it expires.
-#[derive(Serialize, ToSchema, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CertificateStatus {
-    /// `deploy` (restricted client identity), `admin` (unrestricted client identity) or
-    /// `server` (the pinned Incus server certificate).
-    pub certificate: String,
-    /// RFC 3339.
-    pub expires_at: String,
-    /// Whole days left; negative once expired.
-    pub days_left: i64,
-    /// `ok`, `expiring` (within 30 days) or `expired`.
-    pub state: String,
-}
-
-pub(super) fn certificate_status(certificate: &str, not_after: i64, now: i64) -> CertificateStatus {
-    let days_left = (not_after - now).div_euclid(86_400);
-    CertificateStatus {
-        certificate: certificate.into(),
-        expires_at: time::OffsetDateTime::from_unix_timestamp(not_after)
-            .map(rfc3339)
-            .unwrap_or_default(),
-        days_left,
-        state: if not_after <= now {
-            "expired"
-        } else if days_left < CERTIFICATE_WARNING_DAYS {
-            "expiring"
-        } else {
-            "ok"
-        }
-        .into(),
-    }
-}
+pub use super::certificates::CertificateStatus;
 
 pub(super) fn rfc3339(t: time::OffsetDateTime) -> String {
     t.format(&time::format_description::well_known::Rfc3339)
@@ -364,17 +331,9 @@ pub(super) async fn system(
 ) -> Result<Json<SystemInfo>, ApiError> {
     require(&p, Permission::ReadInventory)?;
     const LOCK: &str = include_str!("../../../../upstream.lock.yaml");
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    // The two client identities first, then the pinned server certificate.
-    let deploy = state.provider.certificate_expiry();
-    let mut certificates: Vec<CertificateStatus> = deploy
-        .map(|e| certificate_status("deploy", e.client, now))
-        .into_iter()
-        .collect();
-    if let Some(e) = state.admin.as_deref().and_then(|a| a.certificate_expiry()) {
-        certificates.push(certificate_status("admin", e.client, now));
-    }
-    certificates.extend(deploy.map(|e| certificate_status("server", e.server, now)));
+    // Incus first: in CA mode its server certificate is the one this handshake presents.
+    let incus = super::incus_status(&state.provider).await;
+    let certificates = super::certificates::inventory(&state).await;
     Ok(Json(SystemInfo {
         version: apelora_domain::VERSION.into(),
         api_version: API_VERSION.into(),
@@ -383,32 +342,12 @@ pub(super) async fn system(
         incus_channel: lock_value(LOCK, "channel"),
         incus_tested_release: lock_value(LOCK, "tested_release"),
         certificates,
-        incus: super::incus_status(&state.provider).await,
+        incus,
     }))
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn certificates_warn_a_month_ahead_and_say_when_they_expired() {
-        let now = 1_800_000_000;
-        let day = 86_400;
-        let s = |t| super::certificate_status("deploy", t, now);
-        assert_eq!(
-            (
-                s(now + 90 * day).days_left,
-                s(now + 90 * day).state.as_str()
-            ),
-            (90, "ok")
-        );
-        assert_eq!(s(now + 29 * day + 5).state, "expiring");
-        assert_eq!(
-            (s(now - day).days_left, s(now - day).state.as_str()),
-            (-1, "expired")
-        );
-        assert!(s(now).expires_at.starts_with("2027-01-15"));
-    }
-
     #[test]
     fn tokens_live_one_to_365_days_and_90_by_default() {
         use super::token_lifetime_days as days;

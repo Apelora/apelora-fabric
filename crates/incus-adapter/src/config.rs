@@ -2,7 +2,7 @@
 //! Chooses the Incus provider from environment variables (shared by the control plane and
 //! the deployment worker).
 
-use crate::{IncusClient, IncusConfig, MockIncus, Provider};
+use crate::{IncusClient, IncusConfig, MockIncus, Provider, ServerTrust};
 
 pub const URL: &str = "APELORA_INCUS_URL";
 /// `upstream=mirror` pairs (ADR 0010); see `apelora_domain::images`.
@@ -14,6 +14,9 @@ pub const CLIENT_KEY: &str = "APELORA_INCUS_CLIENT_KEY";
 pub const SERVER_CERT: &str = "APELORA_INCUS_SERVER_CERT";
 /// Optional: name to verify the server certificate against (default: URL host, else "unspecified").
 pub const TLS_SERVER_NAME: &str = "APELORA_INCUS_TLS_SERVER_NAME";
+/// `pin` (default: trust exactly `APELORA_INCUS_SERVER_CERT`) or `ca` (trust a certificate that
+/// chains to `APELORA_CA_BUNDLE` and names the expected host).
+pub const TRUST: &str = "APELORA_INCUS_TRUST";
 /// Optional, control plane only: an unrestricted identity for cluster administration.
 pub const ADMIN_CLIENT_CERT: &str = "APELORA_INCUS_ADMIN_CLIENT_CERT";
 pub const ADMIN_CLIENT_KEY: &str = "APELORA_INCUS_ADMIN_CLIENT_KEY";
@@ -96,13 +99,23 @@ pub fn sector_provider(
             .ok_or_else(|| format!("{k} is not set on the control plane"))?;
         std::fs::read(&path).map_err(|e| format!("{k}: cannot read {path}: {e}"))
     };
+    let (client_cert_pem, client_key_pem) = (read(&cert_file_var)?, read(&key_file_var)?);
+    let trust = trust_from_env(
+        &get,
+        &apelora_domain::sites::trust_var(credentials),
+        &server_file_var,
+    )?;
     let cfg = IncusConfig {
         url: url.to_owned(),
-        client_cert_pem: read(&cert_file_var)?,
-        client_key_pem: read(&key_file_var)?,
-        server_cert_pem: read(&server_file_var)?,
+        client_cert_pem,
+        client_key_pem,
+        server_cert_pem: match trust {
+            ServerTrust::Pinned => read(&server_file_var)?,
+            ServerTrust::Ca(_) => Vec::new(),
+        },
         tls_server_name: get(&apelora_domain::sites::tls_name_var(credentials))
             .filter(|n| !n.trim().is_empty()),
+        trust,
     };
     IncusClient::mtls(&cfg)
         .map(Provider::Incus)
@@ -123,16 +136,52 @@ fn connect(
             .ok_or_else(|| format!("{URL} is set, so {k} is required"))?;
         std::fs::read(&path).map_err(|e| format!("{k}: cannot read {path}: {e}"))
     };
+    let (client_cert_pem, client_key_pem) = (read(cert_file_var)?, read(key_file_var)?);
+    let trust = trust_from_env(get, TRUST, SERVER_CERT)?;
     let cfg = IncusConfig {
         url,
-        client_cert_pem: read(cert_file_var)?,
-        client_key_pem: read(key_file_var)?,
-        server_cert_pem: read(SERVER_CERT)?,
+        client_cert_pem,
+        client_key_pem,
+        server_cert_pem: match trust {
+            ServerTrust::Pinned => read(SERVER_CERT)?,
+            ServerTrust::Ca(_) => Vec::new(),
+        },
         tls_server_name: get(TLS_SERVER_NAME).filter(|n| !n.trim().is_empty()),
+        trust,
     };
     IncusClient::mtls(&cfg)
         .map(Provider::Incus)
         .map_err(|e| e.to_string())
+}
+
+/// How the server certificate is trusted, from `var` (`APELORA_INCUS_TRUST` or a sector's
+/// `_TRUST`): `pin` (default) needs the pinned file in `pinned_var`; `ca` needs the trust bundle
+/// and refuses a pinned file as well, so that nobody believes a pin is still in force.
+fn trust_from_env(
+    get: &impl Fn(&str) -> Option<String>,
+    var: &str,
+    pinned_var: &str,
+) -> Result<ServerTrust, String> {
+    match get(var).as_deref().map(str::trim) {
+        None | Some("") | Some("pin") => Ok(ServerTrust::Pinned),
+        Some("ca") => {
+            if get(pinned_var).is_some_and(|p| !p.trim().is_empty()) {
+                return Err(format!(
+                    "{var}=ca trusts the authorities in {}, but {pinned_var} pins one certificate; unset {pinned_var}, or set {var}=pin",
+                    apelora_tls::CA_BUNDLE
+                ));
+            }
+            let bundle = apelora_tls::Bundle::from_env(|k| get(k))?;
+            if bundle.is_empty() {
+                return Err(format!(
+                    "{var}=ca needs {}: the PEM file of the authorities that issue the Incus certificates",
+                    apelora_tls::CA_BUNDLE
+                ));
+            }
+            Ok(ServerTrust::Ca(bundle))
+        }
+        Some(v) => Err(format!("{var}: expected pin or ca, got {v:?}")),
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +220,96 @@ mod tests {
             provider_from_env(|k| (k == URL).then(|| "https://incus.invalid:8443".to_owned()))
                 .expect_err("must fail");
         assert!(err.contains(CLIENT_CERT), "{err}");
+    }
+
+    #[test]
+    fn pinning_is_the_default_and_ca_mode_needs_the_bundle_and_no_pin() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert!(matches!(
+            trust_from_env(&env(&[]), TRUST, SERVER_CERT),
+            Ok(ServerTrust::Pinned)
+        ));
+        assert!(matches!(
+            trust_from_env(&env(&[(TRUST, " pin ")]), TRUST, SERVER_CERT),
+            Ok(ServerTrust::Pinned)
+        ));
+        let err =
+            trust_from_env(&env(&[(TRUST, "chain")]), TRUST, SERVER_CERT).expect_err("refused");
+        assert_eq!(
+            err,
+            "APELORA_INCUS_TRUST: expected pin or ca, got \"chain\""
+        );
+        let err = trust_from_env(&env(&[(TRUST, "ca")]), TRUST, SERVER_CERT).expect_err("refused");
+        assert!(err.contains("needs APELORA_CA_BUNDLE"), "{err}");
+        let err = trust_from_env(
+            &env(&[(TRUST, "ca"), (SERVER_CERT, "/etc/apelora/cluster.crt")]),
+            TRUST,
+            SERVER_CERT,
+        )
+        .expect_err("refused");
+        assert!(err.contains("unset APELORA_INCUS_SERVER_CERT"), "{err}");
+        let err = trust_from_env(
+            &env(&[(TRUST, "ca"), ("APELORA_CA_BUNDLE", "/nonexistent/ca.pem")]),
+            TRUST,
+            SERVER_CERT,
+        )
+        .expect_err("refused");
+        assert!(err.contains("cannot read /nonexistent/ca.pem"), "{err}");
+        // A sector has its own variable, read the same way.
+        let var = apelora_domain::sites::trust_var("SITE_B");
+        assert_eq!(var, "APELORA_SECTOR_SITE_B_TRUST");
+    }
+
+    #[test]
+    fn in_ca_mode_the_pinned_file_is_not_required() {
+        let dir = std::env::temp_dir().join(format!("apelora-ca-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
+        p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+        let client = p.self_signed(&key).expect("client");
+        let mut ca = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
+        ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = ca.self_signed(&key).expect("ca");
+        for (f, text) in [
+            ("client.crt", client.pem()),
+            ("client.key", key.serialize_pem()),
+            ("ca.pem", ca.pem()),
+        ] {
+            std::fs::write(dir.join(f), text).expect("write");
+        }
+        let at = |f: &str| Some(dir.join(f).display().to_string());
+        let env = |bundle: bool| {
+            move |k: &str| match k {
+                URL => Some("https://incus.invalid:8443".into()),
+                TRUST => Some("ca".into()),
+                CLIENT_CERT => at("client.crt"),
+                CLIENT_KEY => at("client.key"),
+                apelora_tls::CA_BUNDLE if bundle => at("ca.pem"),
+                _ => None,
+            }
+        };
+        // Without the bundle the message names the bundle, never the pinned file.
+        let Err(err) = provider_from_env(env(false)) else {
+            panic!("CA mode without a bundle must fail")
+        };
+        assert!(err.contains("needs APELORA_CA_BUNDLE"), "{err}");
+        assert!(
+            !err.contains(&format!("{SERVER_CERT} is required")),
+            "{err}"
+        );
+        let p = provider_from_env(env(true)).expect("CA mode without a pinned file");
+        let certs = p.certificates().expect("certificates");
+        assert_eq!(certs.trust, "ca");
+        assert!(certs.server.is_none(), "nothing presented yet");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

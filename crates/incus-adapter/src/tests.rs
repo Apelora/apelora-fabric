@@ -400,6 +400,7 @@ fn mtls_refuses_plain_http_and_bad_certificates() {
         client_key_pem: vec![],
         server_cert_pem: vec![],
         tls_server_name: None,
+        trust: crate::ServerTrust::Pinned,
     };
     assert!(matches!(
         IncusClient::mtls(&cfg),
@@ -411,6 +412,7 @@ fn mtls_refuses_plain_http_and_bad_certificates() {
         client_key_pem: b"not a key".to_vec(),
         server_cert_pem: b"nope".to_vec(),
         tls_server_name: None,
+        trust: crate::ServerTrust::Pinned,
     };
     assert!(matches!(
         IncusClient::mtls(&cfg),

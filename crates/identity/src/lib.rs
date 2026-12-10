@@ -420,9 +420,9 @@ pub fn secure_url(u: &str) -> bool {
 
 /// The client for discovery documents and key sets: a short deadline, and no redirects, so a
 /// provider (or anything between) cannot send the request to an address `secure_url` never
-/// checked.
+/// checked. Trusts the system roots and the trust bundle (`APELORA_CA_BUNDLE`).
 fn http_client() -> Result<reqwest::Client, TokenError> {
-    reqwest::Client::builder()
+    apelora_tls::outbound(reqwest::Client::builder())
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
         .build()
