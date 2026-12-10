@@ -190,7 +190,7 @@ Everything Apelora keeps crosses the connection to PostgreSQL: designs, accounts
 
 Any other `DATABASE_URL` stops both services at start, with a message that says what to change. This includes `sslmode=require`, which encrypts without checking the certificate, and `sslmode=verify-ca`, which does not check the name. `APELORA_DATABASE_ALLOW_PLAINTEXT=1` accepts such a connection anyway, with a warning at every start. Use it only on a network you trust, while you set up TLS.
 
-TLS to PostgreSQL needs a release newer than `v0.1.0-alpha.12`.
+TLS to PostgreSQL needs `v0.1.0-alpha.13` or newer.
 
 ### What the connection trusts
 

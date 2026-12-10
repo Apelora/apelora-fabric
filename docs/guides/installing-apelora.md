@@ -46,7 +46,7 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 
 | Variable | Example | What it is, and where it comes from |
 |---|---|---|
-| `TAG` | `v0.1.0-alpha.12` | The release to install: the newest one, as step 3 shows. |
+| `TAG` | `v0.1.0-alpha.13` | The release to install: the newest one, as step 3 shows. |
 | `ARCH` | `aarch64` | The host's processor: `uname -m` prints `x86_64` or `aarch64`. |
 | `INCUS_URL` | `https://10.0.10.11:8443` | Any cluster member's API address ([collect what Apelora needs](apelora-project.md#5-collect-what-apelora-needs)). |
 | `CERT_NAME` | `srv1` | The name inside `cluster.crt` (same page). |
@@ -96,7 +96,7 @@ Everything Apelora keeps crosses the connection to PostgreSQL, the database pass
 
 With any other `DATABASE_URL`, both services refuse to start and say why. To accept an unprotected connection to another server anyway, on a network you trust, set `APELORA_DATABASE_ALLOW_PLAINTEXT=1`. Each start then logs a warning.
 
-TLS to PostgreSQL needs a release newer than `v0.1.0-alpha.12`. Earlier releases cannot encrypt this connection: with them, keep PostgreSQL on the Apelora host.
+TLS to PostgreSQL needs `v0.1.0-alpha.13` or newer. Earlier releases cannot encrypt this connection: with them, keep PostgreSQL on the Apelora host.
 
 ### On the Apelora host (recommended)
 
@@ -221,7 +221,7 @@ jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
    echo "$TAG $ARCH"
    ```
 
-   Good, at the time of writing: `v0.1.0-alpha.12 aarch64` (or `x86_64`). With the GitHub CLI, `gh release list --repo Apelora/apelora-fabric --limit 3` shows the same. All releases, with their notes: <https://github.com/Apelora/apelora-fabric/releases>.
+   Good, at the time of writing: `v0.1.0-alpha.13 aarch64` (or `x86_64`). With the GitHub CLI, `gh release list --repo Apelora/apelora-fabric --limit 3` shows the same. All releases, with their notes: <https://github.com/Apelora/apelora-fabric/releases>.
 
 2. **Download** the two services for your processor, the two screens, the install files, and the checksum files:
 
@@ -807,7 +807,7 @@ More, with the log lines to look for: [troubleshooting with logs](../runbooks/tr
 - **What has run:** the control plane and worker against the four-server lab. These units, with one environment file (`root:apelora`, `0640`), and the NGINX example were started on one lab member from the October draft release with Debian 13's PostgreSQL 17 (`scripts/test-cluster/install-units.sh`): both units active under `apelora`, health connected to Incus, the Studio and Console answering over TLS through the proxy. CI also parses the units (`systemd-analyze verify`) and the NGINX files (`nginx -t`). Steps 8 to 10 match what the lab's screen test does through the Studio and the Console.
 - **A published release, by this page:** `v0.1.0-alpha.12` was installed by following steps 1 to 10 as written on a fresh two-server Debian 13 arm64 trial cluster (virtual machines built with the Incus pages), with Apelora on one of the members, Debian's PostgreSQL 17, the step 3.6 files from the tag's raw URLs, and self-signed trial certificates. The attestations were checked on a workstation. Both units ran under `apelora`, the first administrator signed in to the Console in a browser, preflight passed apart from the image-mirrors warning, NGINX ran as two replicas on two members and answered, and everything came back after both machines restarted. The worker's drop-in kept the admin key out of the worker's reach, and the worker ran normally with it.
 - **TLS to PostgreSQL:** the control plane and the worker have connected with `verify-full` to PostgreSQL 18 on another address, with a certificate from a private authority, in a test setup on a workstation. A wrong authority and a wrong name were refused.
-- **What has not:** a production host (issue #17): a machine of its own, certificates from a real authority, real DNS names. Also x86-64, a PostgreSQL server on another host with these units, the two environment files (`root:root`, `0600`) on the lab or from a release, the control plane's drop-in for older units, step 3.6 run as written with a published install-files archive (the archive has been packed and listed by the release script on a workstation, not downloaded from a release), uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
+- **What has not:** a production host (issue #17): a machine of its own, certificates from a real authority, real DNS names. Also x86-64, a PostgreSQL server on another host with these units, the two environment files (`root:root`, `0600`) on the lab or from a release, the control plane's drop-in for older units, step 3.6 run as written with a published install-files archive (the `v0.1.0-alpha.13` archive was downloaded on 2026-12-10, its checksum and attestation checked and its contents listed, on a workstation; it has not been installed from), uninstalling, and the upgrade steps run end to end (the staged file upgrade and its rollback are tested; stopping the units and restoring the database are not).
 - `"version"` in the health answer, and `--version`, give the release without its `v` from the first release after `v0.1.0-alpha.12`. Earlier releases report `0.0.0`; the release you run is then the `TAG` you installed. A build from source that is not a release reports `0.0.0-dev`.
 - Releases so far are early previews (alpha versions). Treat your first installation as an evaluation and report what you find.
 
