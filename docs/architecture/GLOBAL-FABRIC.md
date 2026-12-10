@@ -1,158 +1,161 @@
 # The global fabric: from three servers to tens of thousands
 
-Status: **target design** · Date: 2026-10-21 · Decisions: [ADR 0008 — sectors](../adr/0008-sectors.md), [ADR 0009 — global fabric](../adr/0009-global-fabric.md) · Numbers: [capacity estimate](../design/capacity-global-fabric.md) · Today's limits and connections: [connections and scale](CONNECTIONS-AND-SCALE.md) · Where the product is going: [cloud roadmap](CLOUD-ROADMAP.md)
+This page explains how Apelora is meant to grow from three servers into a cloud spread over cities, countries and continents. It shows how the same building blocks repeat at each size, and what has to be added at each step. Read it to see where a design decision has to lead. It is a target design: most of it is not built. What is built today is listed at the end.
 
-Apelora starts on three servers and is meant to grow into a cloud spread over cities, countries and continents. This page explains how the same building blocks scale to that, and what has to be added at each step. One control plane and one sector are what runs. The members report names that site and refuses to plan a second deployment until another site is connected; a second Incus cluster is not managed. Every section ends with what is built today.
+The decisions behind it are [ADR 0008, sectors](../adr/0008-sectors.md), and [ADR 0009, the global fabric](../adr/0009-global-fabric.md). The numbers are in the [capacity estimate](../design/capacity-global-fabric.md). Today's limits are in [connections and scale](CONNECTIONS-AND-SCALE.md), and where the product is going in the [cloud roadmap](CLOUD-ROADMAP.md).
 
 ![Regions, sites and sectors](../assets/diagrams/global-fabric.svg)
 
 ## 1. Levels
 
-| Level | Is | Limit that defines it | Owns |
+| Level | What it is | Limit that defines it | What it owns |
 |---|---|---|---|
-| Fabric | everything one operator runs | — | the global plane |
-| Region | a country or nearby countries | jurisdiction; ~30 ms between its sites; up to ~200 sectors | a regional control plane and its PostgreSQL |
-| Site | one data centre (a city) or an edge location | its own power, cooling and network; under 2 ms inside | a backup target for its sectors, ingress addresses, a backbone link |
-| Sector | one Incus cluster | Incus: about 50 servers, under 10 ms | its cluster database, OVN, storage pools |
-| Server | a physical server | hardware | instances |
+| Fabric | Everything one operator runs | — | The global plane |
+| Region | A country, or nearby countries | Jurisdiction. About 30 ms between its sites. Up to about 200 sectors | A regional control plane and its PostgreSQL |
+| Site | One data centre in a city, or an edge location | Its own power, cooling and network. Under 2 ms inside | A backup target for its sectors, ingress addresses, a link to the backbone |
+| Sector | One Incus cluster | Incus: about 50 servers, under 10 ms apart | Its cluster database, OVN and storage pools |
+| Server | One physical server | The hardware | Instances |
 
 How it grows:
 
 | Step | Servers | Shape |
 |---|---|---|
-| Start | 3 | one sector, one site, one region |
-| Rack | 3–50 | one sector |
-| Data centre | 50–1,000 | up to 20 sectors in one site, linked by OVN interconnection |
-| Country | 1,000–10,000 | several sites in one region |
-| Continents | 10,000–100,000+ | many regions under one global plane |
+| Start | 3 | One sector, one site, one region |
+| Rack | 3 to 50 | One sector |
+| Data centre | 50 to 1,000 | Up to 20 sectors in one site, linked by OVN interconnection |
+| Country | 1,000 to 10,000 | Several sites in one region |
+| Continents | 10,000 to 100,000 and more | Many regions under one global plane |
 
 ## 2. Control planes
 
-- **Regional plane** (today's control plane, scoped to a region):
-  - desired state, deployments, jobs, workers, health, capacity, terminal sessions and audit for its region;
-  - its own PostgreSQL: a primary plus a synchronous standby in another site of the region;
-  - workers sharded by sector;
-  - it talks to its sectors' Incus APIs over at most ~30 ms.
-- **Global plane:**
-  - people, groups, roles, sign-in methods;
-  - module classes, application designs and versions;
-  - placement and residency policies;
-  - the address plan; regions and sites;
-  - read-only roll-ups; the audit archive.
+There are two kinds of control plane, and the Console uses both.
 
-  It sees few writes and many reads. Its PostgreSQL has a primary in one region and read replicas in every region.
-- **Static stability.** Each region keeps local copies of what it needs from the global plane, so it keeps operating when the global plane or the links between regions are down:
-  - verification keys for identity-provider tokens;
-  - role assignments;
-  - module classes;
-  - the designs it runs;
-  - policies.
+| Plane | What it holds | How it is run |
+|---|---|---|
+| Regional plane: today's control plane, scoped to one region | Desired state, deployments, jobs, workers, health, capacity, terminal sessions and audit for its region | Its own PostgreSQL, with a primary and a synchronous standby in another site of the region. Workers are split by sector. It reaches its sectors' Incus APIs over at most about 30 ms |
+| Global plane | People, groups, roles and sign-in methods. Module classes, application designs and versions. Placement and residency policies. The address plan, regions and sites. Read-only roll-ups. The audit archive | Few writes, many reads. Its PostgreSQL has a primary in one region and read replicas in every region |
 
-  Revoking a role takes effect in a region as soon as the copy reaches it (seconds). Identity-provider tokens are short-lived (at most an hour), which bounds the rest.
-- **One Console.** It asks the global plane for shared things and the region's plane for operations, with the same sign-in. Lists across regions come from the global roll-ups and say how fresh they are.
+**Each region keeps working on its own.** This is called *static stability*. Each region keeps local copies of what it needs from the global plane:
 
-*Built today:* one control plane, one sector. Servers → Members names that site and sector and says a second deployment is not planned (MOCK VERIFIED). A second Incus cluster is not connected.
+- the keys that verify identity-provider tokens;
+- role assignments;
+- module classes;
+- the designs it runs;
+- policies.
+
+So it keeps operating when the global plane, or the links between regions, are down. Revoking a role takes effect in a region as soon as the copy reaches it, within seconds. Identity-provider tokens live at most an hour, which bounds the rest.
+
+**One Console.** It asks the global plane for shared things, and the region's plane for operations, with the same sign-in. Lists across regions come from the global roll-ups, and say how fresh they are.
 
 ## 3. Networking
 
-### What is there and how far it carries
+### What carries traffic, and how far
 
 | Scope | Technology | Carries to |
 |---|---|---|
-| Inside a sector | OVN: a logical network per application, ACLs, load balancers; Geneve overlay between servers (built) | the sector's 50 servers (OVN itself runs at hundreds of hypervisors) |
-| Between sectors of a site | OVN interconnection: transit switches and gateway servers, layer-3 routes | a site's ~20 sectors |
-| Between sites of a region | OVN interconnection over the regional backbone, encrypted (IPsec, or MACsec on owned fibre) | ~30 ms between sites |
-| Between regions | no shared application networks; published services with mutual TLS; private backbone or encrypted tunnels | the world |
-| People → applications | published addresses per site; geographic DNS or anycast to the nearest healthy region | the world |
+| Inside a sector | OVN: a logical network per application, access rules and load balancers. A Geneve overlay between servers | The sector's 50 servers. OVN itself runs at hundreds of hypervisors |
+| Between sectors of a site | OVN interconnection: transit switches, gateway servers, layer-3 routes | A site's 20 or so sectors |
+| Between sites of a region | OVN interconnection over the regional backbone, encrypted with IPsec, or MACsec on owned fibre | About 30 ms between sites |
+| Between regions | No shared application networks. Published services with mutual TLS, over a private backbone or encrypted tunnels | The world |
+| From people to applications | Published addresses per site. Geographic DNS, or anycast to the nearest healthy region | The world |
 
-### What to augment, and when
+### What to add, and when
 
-The current stack (OVN on Geneve, driven through Incus) does not need replacing to grow. These additions make it carry more, run faster and need fewer hand-made steps. All of them are standards-based and can be driven through Incus or the switches' own APIs.
+The current stack, OVN on Geneve driven through Incus, does not need replacing to grow. These additions make it carry more, run faster and need fewer manual steps. All are based on standards, and can be driven through Incus or the switches' own APIs.
 
-| Augmentation | What it gives | When |
+| Addition | What it gives | When |
 |---|---|---|
-| **Routed underlay** (leaf-spine, BGP to every server, equal-cost multipath) | no large layer-2 domains, no spanning tree; any server reaches any other over several paths; failures reroute in under a second | from the first data centre beyond one rack |
-| **BGP from Incus** (`core.bgp_*` on members; OVN uplinks announce external subnets and forward addresses) | published and service addresses are routed, not NATed; an address can move with its application between sectors by being re-announced | with the routed underlay |
-| **Anycast for published addresses** (the same address announced from several sectors or sites) | load spreads across sites; a failed site stops announcing and traffic moves | multi-site applications |
-| **EVPN with VXLAN in the underlay** | tenant isolation and layer-2 extension *between racks* where an application truly needs it (rare; layer 3 is the default) | only on request |
-| **Hardware offload** (`acceleration=sriov` or `vdpa` on OVN NICs; switchdev NICs, DPUs) | line-rate virtual networking with almost no host CPU; needed for high-throughput VMs | performance tiers |
-| **Separate traffic classes** (storage and replication, migration, tenant traffic, management) on separate VLANs or queues | backups and moves never starve applications | from the first SAN or cross-site copy |
-| **Jumbo frames in the underlay** (MTU 9000; tenant MTU 1500 stays intact under Geneve's ~50-byte overhead) | no fragmentation; faster copies | from the start in new sites |
-| **Global address management** (in the global plane) | non-overlapping IPv4 and IPv6 for every region, site, sector and application network | before the second sector |
+| Routed underlay: leaf-spine, BGP to every server, equal-cost multipath | No large layer-2 domains and no spanning tree. Any server reaches any other over several paths. Failures reroute in under a second | From the first data centre beyond one rack |
+| BGP from Incus: `core.bgp_*` on members. OVN uplinks announce external subnets and forward addresses | Published and service addresses are routed, not translated (NAT). An address can follow its application to another sector by being announced again | With the routed underlay |
+| Anycast for published addresses: the same address announced from several sectors or sites | Load spreads across sites. A failed site stops announcing, and traffic moves | Applications in several sites |
+| EVPN with VXLAN in the underlay | Tenant isolation, and layer 2 stretched *between racks* where an application truly needs it. That is rare: layer 3 is the default | Only on request |
+| Hardware offload: `acceleration=sriov` or `vdpa` on OVN network cards, switchdev cards, DPUs | Virtual networking at line rate, with almost no host CPU. Needed for VMs with high throughput | Performance tiers |
+| Separate traffic classes on separate VLANs or queues: storage and replication, migration, tenant traffic, management | Backups and moves never starve applications | From the first SAN or copy between sites |
+| Jumbo frames in the underlay: MTU 9000 | No fragmentation, and faster copies. Tenants keep MTU 1500 under Geneve's overhead of about 50 bytes | From the start, in new sites |
+| Global address management, in the global plane | IPv4 and IPv6 ranges that never overlap, for every region, site, sector and application network | Before the second sector |
 
-The address plan is hierarchical, for example:
-- IPv6: a /32 per fabric → /40 per region → /48 per site → /56 per sector → /64 per application network.
-- IPv4: private space split the same way; small public blocks only for published addresses.
+The address plan is hierarchical. For example:
 
-Apelora allocates; Incus and OVN apply.
+- IPv6: a /32 per fabric, a /40 per region, a /48 per site, a /56 per sector, a /64 per application network.
+- IPv4: private space split the same way. Small public blocks only for published addresses.
 
-*Built today:* OVN networks per application with ACLs, service addresses and published addresses in one sector (REAL INCUS TESTED on the lab).
+Apelora allocates the addresses. Incus and OVN apply them.
 
 ## 4. Moving things
 
-One mechanism, used at every distance; what changes is bandwidth, downtime and policy.
+One mechanism works at every distance. What changes is the bandwidth, the downtime and the policy.
 
-| Distance | How | Downtime | Built |
-|---|---|---|---|
-| Between servers of a sector | Incus move. VMs with live migration move running (0.26 s longest pause measured). Others stop, copy and start. | ~0 s for live VMs; seconds to minutes otherwise | yes, REAL INCUS TESTED |
-| Between sectors of a site | Apelora job. Pre-copy with `incus copy --refresh` while running, stop, final refresh, start in the target, re-point service and published addresses, delete the source once healthy. | the final refresh: seconds to minutes | no |
-| Between sites of a region | the same job, over the regional backbone | the same, plus the backbone's speed | no |
-| Between regions | the same job, **only if the residency policy allows it**; usually a second deployment plus application-level replication instead | — | no |
-| A whole sector or site (maintenance, migration of hardware) | the job in waves, capped so the backbone keeps headroom | per application, as above | no |
+| Distance | How | Downtime |
+|---|---|---|
+| Between servers of a sector | An Incus move. A VM with live migration moves while running: the longest pause measured was 0.26 s. Others stop, copy and start | About 0 s for a live VM. Seconds to minutes otherwise |
+| Between sectors of a site | An Apelora job. A first copy with `incus copy --refresh` while the instance runs. Then stop, copy what changed, start in the target sector, point the service and published addresses at it, and delete the source once it is healthy | The final copy: seconds to minutes |
+| Between sites of a region | The same job, over the regional backbone | The same, plus the backbone's speed |
+| Between regions | The same job, **only if the residency policy allows it**. Usually a second deployment, with the application replicating its own data, instead | — |
+| A whole sector or site, for maintenance or new hardware | The job in waves, capped so the backbone keeps spare capacity | Per application, as above |
 
-How long a copy takes (pre-copy, before any downtime):
+How long the first copy takes, before any downtime:
 
 | Data | 1 Gbit/s | 10 Gbit/s | 100 Gbit/s |
 |---|---|---|---|
-| 100 GB | ~14 min | ~1.5 min | ~8 s |
-| 1 TB | ~2.3 h | ~14 min | ~1.5 min |
-| 10 TB | ~23 h | ~2.3 h | ~14 min |
+| 100 GB | About 14 min | About 1.5 min | About 8 s |
+| 1 TB | About 2.3 h | About 14 min | About 1.5 min |
+| 10 TB | About 23 h | About 2.3 h | About 14 min |
 
-The final refresh only moves what changed since the pre-copy (typically 1–5 %), so downtime stays in the seconds-to-minutes range even for large volumes on 10 Gbit/s links.
+The final copy moves only what changed since the first, typically 1 to 5 %. So downtime stays between seconds and minutes, even for large volumes on 10 Gbit/s links.
 
 ## 5. Backups and recovery
 
-| Tier | Where | Protects against | Built |
-|---|---|---|---|
-| 0 | snapshots on the volume's own pool, on a schedule | mistakes, bad updates | yes |
-| 1 | a copy in the `backup` pool on another server; later in another sector of the same site | a server or a sector lost | another server: yes; another sector: no |
-| 2 | a copy in another site of the same region | a site lost (fire, power, flood) | no |
-| 3 | an exported, encrypted, immutable archive in object storage, outside the region only where policy allows | ransomware, a region lost, legal retention | no |
+| Tier | Where the copy is | Protects against |
+|---|---|---|
+| 0 | Snapshots on the volume's own pool, on a schedule | Mistakes and bad updates |
+| 1 | A copy in the `backup` pool on another server. Later, in another sector of the same site | Losing a server or a sector |
+| 2 | A copy in another site of the same region | Losing a site, to fire, power loss or flood |
+| 3 | An exported, encrypted archive that cannot be changed, in object storage. Outside the region only where policy allows | Ransomware, losing a region, legal retention |
 
-- **Recovery classes** per application, chosen in the Studio and shown in the Console:
-  - Gold: recovery point 15 minutes, recovery time 1 hour (tiers 0–2 plus database-level replication in the application).
-  - Silver: 4 h / 8 h.
-  - Bronze: 24 h / 72 h.
-- **Restore drills.** A scheduled job restores a sample of backups into an isolated project and checks that they start. The result is part of the Health page.
-- **Losing a region.** The global plane holds the designs and the last desired state. The standby region redeploys from them and from tier 2 or 3 copies. People see what is older than the recovery point before anything starts.
+**Recovery classes.** Each application gets one, chosen in the Studio and shown in the Console. The first figure is the recovery point, how much recent data may be lost. The second is the recovery time, how long until it runs again.
+
+| Class | Recovery point | Recovery time | How |
+|---|---|---|---|
+| Gold | 15 minutes | 1 hour | Tiers 0 to 2, plus replication inside the application's database |
+| Silver | 4 hours | 8 hours | — |
+| Bronze | 24 hours | 72 hours | — |
+
+**Restore drills.** A scheduled job restores a sample of backups into an isolated project, and checks that they start. The result appears on the Health page.
+
+**Losing a region.** The global plane holds the designs and the last desired state. A standby region deploys again from them, and from tier 2 or 3 copies. People see what is older than the recovery point before anything starts.
 
 ## 6. Other things that change with distance
 
-- **Residency.** Policies per organisation or project list allowed regions or countries. Placement, moves, backups and the audit archive obey them; a refusal says which policy and which country.
-- **Identity.**
-  - Identity-provider tokens are checked in each region with cached keys, so no call to the global plane is needed.
-  - Local accounts and their sessions live in the global plane, with regional read copies; revocation reaches regions within seconds.
-  - Directories can be per region (a country's own directory).
-- **Images.** Each region keeps a cache of module images; a new image version is pulled once per region, not once per server.
-- **Time.** Every site runs NTP (or PTP for timing-sensitive workloads). Incus and the Raft database need synchronised clocks.
-- **Upgrades.** In waves:
-  1. a canary sector;
-  2. one site;
-  3. one region;
-  4. the rest.
-
-  Incus is upgraded per sector (LTS releases; schema changes only between LTS releases). Regional planes are upgraded region by region and must accept one version of skew with the global plane.
-- **Observability.** Metrics and logs stay in the region. The global plane keeps roll-ups and alert states. Every request carries a request id across planes.
-- **Security.** Each sector has its own Incus client certificates; each region has its own intermediate certificate authority. Taking one region's credentials does not reach another.
-- **Operations.** On-call per region, with a follow-the-sun handover. A region can be put in maintenance as a whole.
+| Concern | How the fabric handles it |
+|---|---|
+| Residency | Policies per organisation or project list the regions or countries allowed. Placement, moves, backups and the audit archive obey them. A refusal names the policy and the country |
+| Identity | Identity-provider tokens are checked in each region with cached keys, so no call to the global plane is needed. Local accounts and their sessions live in the global plane, with read copies in each region. Revocation reaches regions within seconds. Directories can be per region, such as a country's own directory |
+| Images | Each region keeps a cache of module images. A new image version is downloaded once per region, not once per server |
+| Time | Every site runs NTP, or PTP for workloads that need precise timing. Incus and its Raft database need synchronised clocks |
+| Upgrades | In waves: a first test sector, then one site, then one region, then the rest. Incus is upgraded per sector, to the newest release that passed Apelora's tests ([ADR 0017](../adr/0017-follow-the-newest-incus-release.md)). Incus upgrades its cluster database one way only, so a sector cannot go back to an older release. Regional planes are upgraded one region at a time, and must accept a global plane one version apart |
+| Observability | Metrics and logs stay in their region. The global plane keeps roll-ups and the state of alerts. Every request carries a request id across planes |
+| Security | Each sector has its own Incus client certificates. Each region has its own intermediate certificate authority. Taking one region's credentials does not reach another |
+| Operations | On-call per region, with handovers that follow the sun. A whole region can be put in maintenance |
 
 ## 7. Order of work
 
-1. Sectors (ADR 0008): a `sectors` table, an adapter per sector, `sector` on applications.
-2. Regions and sites as labels, residency policies, global address management.
-3. The per-process fixes (supervisor leader, sign-in reload, shared session tickets), so a plane runs as several processes.
-4. Moves between sectors, then between sites (§4).
-5. Backup tiers 1–3 and restore drills (§5).
-6. A routed underlay with BGP from Incus, anycast for published addresses (§3).
-7. Splitting the global plane from the regional plane, with replication and static stability (§2).
-8. Global traffic steering.
+1. **Sectors** ([ADR 0008](../adr/0008-sectors.md)): a `sectors` table, an adapter per sector, and `sector` on applications.
+2. **Regions and sites as labels**, residency policies and global address management.
+3. **Shared state between processes**, so a plane runs as several processes: a leader for the replica supervisor, sign-in settings reloaded in every process, and terminal-session tickets shared between processes.
+4. **Moves between sectors**, then between sites (§4).
+5. **Backup tiers 1 to 3**, and restore drills (§5).
+6. **A routed underlay** with BGP from Incus, and anycast for published addresses (§3).
+7. **A global plane split from the regional planes**, with replication and static stability (§2).
+8. **Global traffic steering.**
+
+## What is built today
+
+| Part | State |
+|---|---|
+| Control planes | One control plane runs, with one home sector. Other Incus clusters can be registered as sectors. Apelora checks each through its own Incus connection and lists them under Servers → Sectors. Applications still deploy only to the home sector. When a sector of another site answers, the members report names it for a second deployment, which is not started |
+| Networking | OVN networks per application, with access rules, service addresses and published addresses, in one sector |
+| Moves | Moves between servers of a sector, including live migration of VMs. Nothing moves between sectors or sites |
+| Backups | Tiers 0 and 1 on another server. Not in another sector, site or region |
+| Order of work | Step 1: the `sectors` table, its API and one connection per sector exist; deploying into a sector does not. Step 3: the supervisor runs under a leader lease. Sign-in reload and shared session tickets are not built. Nothing of steps 2 and 4 to 8 |
+
+How each part was verified, and when, is in [current state](current-state.md).
