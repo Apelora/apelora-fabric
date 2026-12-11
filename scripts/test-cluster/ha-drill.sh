@@ -202,6 +202,8 @@ say "HA drill $APP; run directory $run"
 docker exec apelora-dev-db psql -U apelora -d apelora -q -c "CREATE DATABASE $DB;" >/dev/null
 (cd "$repo" && cargo build -q -p apelora-control-plane -p apelora-deployment-worker)
 umask 077
+# Command line tools never change the schema (ADR 0023): bring the database up to date first.
+"$repo/target/debug/apelora-control-plane" migrate >/dev/null || { echo "apelora-control-plane migrate failed" >&2; exit 1; }
 "$repo/target/debug/apelora-control-plane" token create --name ha-drill --role fabric-admin 2>/dev/null | tail -1 | tr -d '[:space:]' > "$run/token"
 (
   export APELORA_API_ADDR=$API_ADDR APELORA_SHARED_POOL=$POOL APELORA_VOLUME_POOL=local RUST_LOG=info

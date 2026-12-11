@@ -89,6 +89,8 @@ say "members: $members"
 (cd "$repo" && cargo build -q --release -p apelora-control-plane -p apelora-deployment-worker)
 bin="$repo/target/release"
 umask 077
+# Command line tools never change the schema (ADR 0023): bring the database up to date first.
+"$bin/apelora-control-plane" migrate >/dev/null || fail "apelora-control-plane migrate failed"
 out=$("$bin/apelora-control-plane" token create --name measure --role fabric-admin 2>&1)
 echo "$out" | tail -1 | tr -d '[:space:]' > "$run/token"
 echo "$out" | grep -o '^Created token [a-f0-9-]*' | awk '{print $3}' > "$run/token-id"

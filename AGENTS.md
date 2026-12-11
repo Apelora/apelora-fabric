@@ -39,6 +39,7 @@ DATABASE_URL= cargo run -p apelora-control-plane   # API at http://127.0.0.1:808
 cargo run -p apelora-control-plane   # same, with the dev database from .cargo/config.toml: sign-in required
 APELORA_MOCK_WORKER=1 cargo run -p apelora-control-plane --features dev-worker   # same, with the deployment worker inside it on the same mock cluster: deployments show their instances
 docker compose -f infra/dev/compose.yaml up -d   # PostgreSQL 18 on 127.0.0.1:15432 for Rust tests and the worker
+DATABASE_URL=… cargo run -p apelora-control-plane -- migrate   # schema changes, as the database owner; command line tools never migrate (ADR 0023)
 DATABASE_URL=… cargo run -p apelora-control-plane -- token create --name me --role fabric-admin   # API token (shown once)
 npm run api:generate   # after API changes: OpenAPI document + TypeScript client (packages/api-client)
 npm run typecheck && npm run lint && npm test && npm run build

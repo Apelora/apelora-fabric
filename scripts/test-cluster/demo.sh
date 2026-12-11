@@ -102,6 +102,8 @@ pass "$(echo "$members" | grep -c ONLINE) members online (three needed)"
 # --- Control plane and worker, with a short-lived administrator token ------------------
 (cd "$repo" && cargo build -q -p apelora-control-plane -p apelora-deployment-worker)
 umask 077
+# Command line tools never change the schema (ADR 0023): bring the database up to date first.
+"$repo/target/debug/apelora-control-plane" migrate >/dev/null || fail "apelora-control-plane migrate failed"
 out=$("$repo/target/debug/apelora-control-plane" token create --name demo --role fabric-admin 2>&1)
 echo "$out" | tail -1 | tr -d '[:space:]' > "$run/token"
 echo "$out" | grep -o '^Created token [a-f0-9-]*' | awk '{print $3}' > "$run/token-id"

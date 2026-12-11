@@ -88,6 +88,8 @@ docker exec -i "$DB_CONTAINER" createdb -U apelora "$db" || fail "cannot create 
 APELORA_DNS_BINARY=$(bash "$here/build-dns.sh") || fail "could not build the Linux resolver"
 export APELORA_DNS_BINARY
 umask 077
+# Command line tools never change the schema (ADR 0023): bring the database up to date first.
+"$repo/target/debug/apelora-control-plane" migrate >/dev/null || fail "apelora-control-plane migrate failed"
 "$repo/target/debug/apelora-control-plane" token create --name ui-e2e --role fabric-admin --expires-in-days 1 2>>"$log" \
   | tail -1 | tr -d '[:space:]' > "$run/token"
 [ -s "$run/token" ] || fail "no administrator token"
