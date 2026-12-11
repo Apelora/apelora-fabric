@@ -186,4 +186,19 @@ test.describe("fabric console API tokens", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     });
   });
+
+  test("revoked and expired tokens stay readable: their rows are muted, but at 4.5:1", async ({ page }) => {
+    const revoked = { ...token("t2", "old-ci", "auditor", false), revokedAt: "2026-12-01T00:00:00Z" };
+    const expired = { ...token("t3", "last-year", "auditor", false), expiresAt: "2025-12-01T00:00:00Z" };
+    await stub(page, base([token("t1", "new-reader", "auditor", false), revoked, expired]));
+    await page.goto("/#/administration");
+    const rows = page.getByTestId("token-row");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(1)).toContainText("Revoked");
+    await expect(rows.nth(2)).toContainText("Expired");
+    const axe = await new AxeBuilder({ page }).include("[data-testid=token-row]").withRules(["color-contrast"]).analyze();
+    expect(axe.violations).toEqual([]);
+    await page.getByTestId("token-open").click();
+    expect((await new AxeBuilder({ page }).include("[data-testid=token-dialog]").withRules(["color-contrast"]).analyze()).violations).toEqual([]);
+  });
 });

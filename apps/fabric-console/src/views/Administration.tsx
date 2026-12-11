@@ -124,7 +124,7 @@ function CreateTokenForm({ onClose, onCreated }: { onClose: () => void; onCreate
       <label className="flex flex-col gap-1 text-sm">
         <span>Name</span>
         <input className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" maxLength={64} autoComplete="off" data-testid="token-name" />
-        <span className="text-xs text-base-content/60">Who or what will use it.</span>
+        <span className="text-xs text-base-content/70">Who or what will use it.</span>
       </label>
       <fieldset className="flex flex-col gap-2 text-sm" data-testid="token-role">
         <legend className="mb-1">Role</legend>
@@ -219,7 +219,7 @@ function TokensSection({ onAuth }: { onAuth: (m: string) => void }) {
               <thead><tr><th>Name</th><th>Role</th><th>State</th><th className="max-sm:hidden">Last used</th><th className="max-sm:hidden">Expires</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {l.items.map((t) => (
-                  <tr key={t.id} data-testid="token-row" className={state(t) === "Active" ? undefined : "text-base-content/50"}>
+                  <tr key={t.id} data-testid="token-row" className={state(t) === "Active" ? undefined : "text-base-content/70"}>
                     <td className="font-medium">{t.name}</td>
                     <td data-testid="token-role-cell">
                       <span className="flex flex-wrap items-center gap-2">
