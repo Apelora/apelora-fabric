@@ -62,6 +62,8 @@ if [ "$APPLY" = 1 ]; then
       --pattern "SHA256SUMS-services-$ARCH" \
       --pattern "apelora-studio-*.tar.gz" \
       --pattern "apelora-fabric-console-*.tar.gz" \
+      --pattern "apelora-install-files-$TAG.tar.gz" \
+      --pattern "apelora-bundle-$TAG-$ARCH.tar.gz" \
       --pattern "SHA256SUMS-apps"
   fi
   (cd "$CACHE" && sha256sum -c "SHA256SUMS-services-$ARCH" SHA256SUMS-apps)
@@ -74,7 +76,7 @@ if [ "$APPLY" != 1 ]; then
   echo "DRY-RUN useradd apelora; apt-get install postgresql nginx"
   echo "DRY-RUN install binaries under /usr/local/bin and screens under /srv/apelora"
   echo "DRY-RUN copy Incus client certificates into /etc/apelora (not a home directory)"
-  echo "DRY-RUN systemctl enable --now apelora-control-plane apelora-deployment-worker nginx"
+  echo "DRY-RUN systemctl enable nginx and both units; restart the units (an upgrade replaces running ones)"
   echo "DRY-RUN GET /api/v1/health and https://studio.example.internal/"
   exit 0
 fi
@@ -172,7 +174,10 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl daemon-reload
 systemctl enable --now postgresql
-systemctl enable --now apelora-control-plane apelora-deployment-worker nginx
+systemctl enable --now nginx
+systemctl enable apelora-control-plane apelora-deployment-worker
+# 'start' leaves a running unit alone, so an upgrade would keep the old programs: restart.
+systemctl restart apelora-control-plane apelora-deployment-worker
 # apt may have started nginx on :80 before apelora.conf was linked; reload picks up :443.
 systemctl reload nginx
 " | on
@@ -184,4 +189,4 @@ echo
 curl -sS -m 10 -o /dev/null -w "studio %{http_code}\\n" -k --resolve studio.example.internal:443:127.0.0.1 https://studio.example.internal/
 curl -sS -m 10 -o /dev/null -w "console %{http_code}\\n" -k --resolve console.example.internal:443:127.0.0.1 https://console.example.internal/
 ' | on
-echo "done: units started on $VM from $TAG (draft). Issue #17 stays open until a published release on a production host."
+echo "done: units started on $VM from $TAG. Issue #17 stays open until a published release on a production host."
