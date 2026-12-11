@@ -9,7 +9,7 @@ Values you choose are written as variables, for example `$STUDIO_HOST`. Each is 
 You need all of these. Tick them off first.
 
 - [ ] **The Incus cluster**, built with the five Incus pages from [install Incus](install-incus.md) to [the project and identities](apelora-project.md). From the last of them you have, in `/root/apelora-incus/` on the machine where you made them: `cluster.crt`, `deploy.crt`, `deploy.key`, `admin.crt`, `admin.key`, and the name inside `cluster.crt`.
-- [ ] **A machine for Apelora** (the *Apelora host*), described below.
+- [ ] **A machine for Apelora** (the *Apelora host*), outside the Incus cluster for production, described below.
 - [ ] **PostgreSQL**: installed on the Apelora host in step 2 (recommended), or an existing server reached over TLS with a certificate from your certificate authority (step 2 explains).
 - [ ] **Two DNS names** pointing at the Apelora host, one for the Studio and one for the Console, for example `studio.example.internal` and `console.example.internal`.
 - [ ] **A TLS certificate and key for each name**, from your organisation's certificate authority or a public one. Browsers must trust it.
@@ -22,7 +22,7 @@ You need all of these. Tick them off first.
 | What | Recommended | Notes |
 |---|---|---|
 | Operating system | **Debian 13**, x86-64 or arm64 | The lab ran these units on a Debian 13 arm64 cluster member. Releases are built for `x86_64` and `aarch64` Linux. |
-| Where | **A machine of its own** (a small VM outside the cluster, or a server) | Apelora is not in the data path: running instances keep running if it is down. It can run on a cluster member (the lab does), but then losing that member also takes away the tool you would use to deal with it. Do not run it as an instance on the cluster it manages. |
+| Where | **A machine of its own, outside the Incus cluster** (a small VM on other hardware, or a server) | **In production, the control plane, the worker and PostgreSQL run outside the cluster they manage** ([ADR 0024](../adr/0024-enterprise-roadmap-decisions.md), decision 3). Losing a member must not take away the tool you would use to deal with it. Running Apelora on a cluster member is for evaluation installations only (the lab and the trials of this page do it). Never run it as an instance on the cluster it manages. Apelora is not in the data path: running instances keep running while it is down. |
 | CPU and memory | 2 CPUs, 4 GiB of memory | A recommendation with room to spare. Measured on the lab: the control plane uses 17 to 27 MiB and a worker 15 to 20 MiB of memory with 40 to 120 containers ([lab sizing](../design/capacity-lab-sizing.md)); PostgreSQL grew by under a megabyte. |
 | Disk | 20 GiB, plus room for database backups | Apelora's own records are small. |
 | Address | A static address on the management network | Example `10.0.10.5`. [Install Incus, step 3](install-incus.md#3-prepare-each-server) shows how to set the address, host name and time; do the same here. |

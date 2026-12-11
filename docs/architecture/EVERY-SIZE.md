@@ -24,7 +24,7 @@ Terms used below:
 
 | Profile | Servers | Sectors | Control plane | Database | What a failure costs |
 |---|---|---|---|---|---|
-| **Small** | 3–10 | 1 | 1 API process and 1 worker. They may run as system containers on the cluster they manage (see [High availability](#high-availability)). | 1 primary, a standby recommended | One member: nothing, because Incus keeps quorum with 2 of 3. The plane: changes wait, and workloads keep running. |
+| **Small** | 3–10 | 1 | 1 API process and 1 worker, outside the cluster they manage. On that cluster only for evaluation installations ([ADR 0024](../adr/0024-enterprise-roadmap-decisions.md), decision 3). | 1 primary, a standby recommended | One member: nothing, because Incus keeps quorum with 2 of 3. The plane: changes wait, and workloads keep running. |
 | **Data centre** | 10s–1,000 | 2–20 in one site | 2 or more API processes behind a load balancer, and 2 or more workers, outside the sectors in a management sector | a primary and a synchronous standby | One sector: only its applications. |
 | **National** | 1,000s | 20–200 over several sites | one regional plane | a primary in one site, a standby in another | One site: its sectors. The region keeps operating. |
 | **Global** | 10,000s | 1,000s | regional planes and a small global plane | per region. The global plane is replicated read-only to every region. | One region: only that region. The global plane down: nothing stops, by static stability. |
@@ -249,7 +249,7 @@ Two rules prevent split brain, where two copies write the same data:
   - Incus keeps working with one member down, because quorum is two of three;
   - replicas are spread apart by anti-affinity;
   - stateful modules on the shared pool restart after fencing ([ADR 0013](../adr/0013-fencing-before-restart.md));
-  - the plane itself can be two processes on two members, with a database standby;
+  - the plane itself runs outside the cluster, and can be two processes on two hosts, with a database standby (a plane that survives the loss of one host is not built yet);
   - if the whole plane is down, workloads keep running and only changes wait (§2.3).
 - **Large:**
   - a site's sectors sit in different failure domains, for power and network;

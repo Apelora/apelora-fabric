@@ -22,7 +22,7 @@ This page says what the servers need, how many network cards to give them, and w
 | **Clocks** | Synchronised on every server (NTP or chrony) | Clock drift can make a member look offline or fail to join. It also affects certificate validity and join-token expiry. |
 | **Management controller** (optional) | A baseboard management controller (BMC) with Redfish | Lets Apelora switch off a failed server to fence it. |
 
-Apelora itself (the control plane, the worker, PostgreSQL and the web server for the two screens) can run on a server of its own or on a cluster member. It is not in the data path: running instances keep running if it is down.
+Apelora itself (the control plane, the worker, PostgreSQL and the web server for the two screens) needs one more machine. In production it runs outside the Incus cluster it manages, on a server or virtual machine of its own ([ADR 0024](../adr/0024-enterprise-roadmap-decisions.md), decision 3). Running it on a cluster member is for evaluation installations only: losing that member would also take away the tool you need to deal with it. It is not in the data path: running instances keep running if it is down.
 
 ### Servers of two architectures
 

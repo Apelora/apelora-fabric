@@ -49,6 +49,8 @@ Today the code has a few of the first kind:
 6. **Apelora's own database is backed up outside the cluster it manages, and restores are drilled.** The Console shows the age of the last verified restore.
 7. **A small installation may run its control plane as system containers on the cluster it manages.** Workloads do not depend on the plane (static stability), and its database backup lives outside the cluster. From the data-centre profile on, the plane runs outside the sectors it manages.
 
+**Amended 2026-12-11 by [ADR 0024](0024-enterprise-roadmap-decisions.md), decision 3:** in production the plane runs outside the cluster it manages, at every size. Running it on that cluster, as point 7 allows, is for evaluation installations only.
+
 ## Consequences
 
 - Wave 0 S4 becomes "audit in the same transaction, then the outbox"; alerts (wave 3) and replication between planes (ADR 0009) reuse the outbox instead of adding their own delivery.

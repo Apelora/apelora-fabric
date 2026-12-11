@@ -71,7 +71,7 @@ Good: the first lines of the script. Use the `key=value` form shown: with `key v
 
 ## 3. Make the two client certificates
 
-Each is an ordinary X.509 version 3 client certificate with an ECDSA P-384 key, for client authentication only. Make them on the machine that will run Apelora if it exists already (the keys then never travel), otherwise on your workstation, in a directory only root can read:
+Each is an ordinary X.509 version 3 client certificate with an ECDSA P-384 key, for client authentication only. Make them on the machine that will run Apelora if it exists already (the keys then never travel), otherwise on your workstation, in a directory only root can read. In production that machine is outside this Incus cluster ([install Apelora, the Apelora host](installing-apelora.md#the-apelora-host)); a cluster member is for evaluation installations only:
 
 ```sh
 DIR=/root/apelora-incus
