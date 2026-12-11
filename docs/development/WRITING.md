@@ -4,6 +4,8 @@ How we write the pages people follow: runbooks, guides, and anything published o
 
 Rules in [AGENTS.md](../../AGENTS.md) come first. In particular, write in your own words (No. 9) and never invent results (No. 1).
 
+Coding agents apply this standard through the `technical-writing` skill (`.agents/skills/technical-writing/SKILL.md`), which adds the page types, the checks against the code and a checklist to run before pushing.
+
 ## The standard
 
 1. **Start with the reader's situation.** The first lines say who the page is for and what they can do once they finish it. A short **Before you start** list follows: the role or permission they need, the access (a shell on a member, the Fabric Console), and the tools.

@@ -65,8 +65,8 @@ bash scripts/test-cluster/ui-e2e.sh   # sign-in to deploy to traffic, through th
 - Keep changes focused; prefer the smallest change that fits the current design.
 - New dependencies (npm or Cargo), new public Rust items and new crates are architectural decisions: justify them, check their licence (`license-compliance`), and prefer what is already in the tree.
 - For a bug, first reproduce it with the smallest failing test, then fix it.
-- Documentation that people follow (runbooks, guides) is written to [the writing standard](docs/development/WRITING.md).
-- Generated files (`docs/architecture/CATALOG.md`, `packages/module-catalog/catalog-images.json`, `packages/assembly-model/schema/*.json`, `packages/api-client/openapi.json`, `packages/api-client/src/generated.ts`) are regenerated with their scripts, never edited by hand.
+- Documentation that people follow (runbooks, guides) is written to [the writing standard](docs/development/WRITING.md), with the `technical-writing` skill.
+- Generated files (`docs/architecture/CATALOG.md`, `docs/architecture/SETTINGS.md`, `packages/module-catalog/catalog-images.json`, `packages/assembly-model/schema/*.json`, `packages/api-client/openapi.json`, `packages/api-client/src/generated.ts`) are regenerated with their scripts, never edited by hand.
 
 ## Definition of done
 
@@ -95,6 +95,7 @@ bash scripts/test-cluster/ui-e2e.sh   # sign-in to deploy to traffic, through th
 | Terminal, PowerShell and remote desktop into modules (built; PowerShell and RDP unverified and off by default) | `secure-remote-access`, `identity-authorization`, `security-review` |
 | Mutation testing, strengthening tests | `mutation-testing`, `testing-operations`, `quality-assurance` |
 | Design work and scaling | `system-design-framework`, `capacity-estimation`, `scalability-patterns` |
+| Documentation: guides, runbooks, concept pages, ADRs, design notes, the glossary, current state, the website import | `technical-writing`, `release-management` (release-dependent text) |
 
 ## MCP
 
