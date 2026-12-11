@@ -20,6 +20,9 @@
   --color-primary-content: oklch(98% 0 0);
   --color-neutral: oklch(30% 0.01 260);
   --color-neutral-content: oklch(98% 0 0);
+  /* Red text (`text-error`) and white text on red buttons reach 4.5:1 on base-100 and base-200 (WCAG AA). */
+  --color-error: oklch(53% 0.21 27);
+  --color-error-content: oklch(98% 0 0);
   --radius-selector: 0.375rem;
   --radius-field: 0.375rem;
   --radius-box: 0.5rem;
@@ -34,10 +37,6 @@ html, body, #root { height: 100%; }
   /* Disclosures keep their marker (list-item) and get the same 44 px through padding. */
   details > summary { padding-block: 0.75rem; }
 }
-
-/* Text in the error colour must reach 4.5:1 on white (WCAG AA); the theme's error colour is too light for text. */
-.text-error { color: color-mix(in oklab, var(--color-error) 62%, black); }
-
 
 /* Safety net for people who ask for less motion: any transition or animation ends at once. */
 @media (prefers-reduced-motion: reduce) {

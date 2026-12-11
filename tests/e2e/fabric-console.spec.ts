@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { contrastRatio } from "./helpers";
 import { member as serverMember, members as serverMembers } from "./servers-fixtures";
 
 // The console must report the control plane, Incus and the data's origin honestly: never
@@ -1089,5 +1090,16 @@ test.describe("fabric console monitoring", () => {
       await expect(page.getByTestId("metrics-endpoint")).toHaveCount(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     });
+  });
+});
+
+test.describe("error colour", () => {
+  // `text-error` was about 2.9:1 on white: red row actions and error messages failed WCAG AA.
+  test("red text and red buttons read at 4.5:1 or more in the light theme", async ({ page }) => {
+    await page.route("**/api/**", (route) => route.abort());
+    await page.goto("/");
+    await expect(page.getByTestId("status")).toBeVisible();
+    for (const on of ["bg-base-100", "bg-base-200"]) expect(await contrastRatio(page, "text-error", on), `text-error on ${on}`).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastRatio(page, "btn btn-error"), "btn-error").toBeGreaterThanOrEqual(4.5);
   });
 });

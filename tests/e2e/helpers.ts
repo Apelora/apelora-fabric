@@ -102,6 +102,39 @@ export async function resolvedColor(page: Page, selector: string, prop = "backgr
   }, prop);
 }
 
+/**
+ * WCAG contrast ratio of a probe's text colour against the background it sits on, measured in the
+ * page with the app's own CSS: `text` classes on an element inside one with the `on` classes (or the
+ * element's own background when `on` is empty, as for a button). Colours are resolved through a
+ * canvas, so oklch and color-mix count as the browser paints them.
+ */
+export async function contrastRatio(page: Page, text: string, on = ""): Promise<number> {
+  return page.evaluate(([text, on]) => {
+    const outer = document.createElement("div");
+    outer.className = on;
+    const inner = document.createElement(on ? "span" : "button");
+    inner.className = text;
+    inner.textContent = "Aa";
+    outer.append(inner);
+    document.body.append(outer);
+    const rgb = (css: string) => {
+      const c = document.createElement("canvas").getContext("2d")!;
+      c.fillStyle = "#000";
+      c.fillStyle = css;
+      c.fillRect(0, 0, 1, 1);
+      return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const lum = (v: number[]) => {
+      const [r, g, b] = v.map((x) => (x /= 255, x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const fg = lum(rgb(getComputedStyle(inner).color));
+    const bg = lum(rgb(getComputedStyle(on ? outer : inner).backgroundColor));
+    outer.remove();
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+  }, [text, on]);
+}
+
 /** Screen position of a point along a cable (fraction t of its path length). */
 export async function cablePoint(page: Page, id: string, t = 0.5) {
   return page.evaluate(({ id, t }) => {

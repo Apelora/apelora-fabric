@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { MODULE_CLASSES } from "../../packages/module-catalog/src/classes";
 import { CATEGORIES, SUBCATEGORIES } from "../../packages/assembly-model/src/constants";
 import { test } from "@playwright/test";
-import { openProps, addPorts, assemblyState, cablePoint, catalogTile, center, dragHandle, edgeCount, expect, expectEdgesAnchored, flowSize, handle, node, open, resolvedColor, viewport } from "./helpers";
+import { openProps, addPorts, assemblyState, cablePoint, catalogTile, center, contrastRatio, dragHandle, edgeCount, expect, expectEdgesAnchored, flowSize, handle, node, open, resolvedColor, viewport } from "./helpers";
 
 const rgb = (page: import("@playwright/test").Page, sel: string, prop = "backgroundColor") => (prop === "backgroundColor" ? resolvedColor(page, sel) : page.locator(sel).first().evaluate((el, p) => getComputedStyle(el)[p as "color"], prop));
 
@@ -1903,5 +1903,15 @@ test.describe("canvas grid", () => {
     await expect(layers).toHaveCount(0);
     await btn.click();
     await expect(layers).toHaveCount(2);
+  });
+});
+
+test.describe("error colour", () => {
+  // `text-error` was about 2.9:1 on white: the Stop button and error messages failed WCAG AA.
+  test("red text and red buttons read at 4.5:1 or more in the light theme", async ({ page }) => {
+    await open(page);
+    for (const on of ["bg-base-100", "bg-base-200"]) expect(await contrastRatio(page, "text-error", on), `text-error on ${on}`).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastRatio(page, "btn btn-error"), "btn-error").toBeGreaterThanOrEqual(4.5);
+    expect(await contrastRatio(page, "badge badge-soft badge-error"), "soft error badge").toBeGreaterThanOrEqual(4.5);
   });
 });

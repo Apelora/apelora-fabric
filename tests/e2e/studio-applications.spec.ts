@@ -61,6 +61,9 @@ test.describe("applications in this browser (no control plane)", () => {
       await expect(b.locator("xpath=..")).toHaveAttribute("title", /control plane/i);
     }
     await expect(page.getByTestId("stale-banner")).toContainText("kept in this browser");
+    // A disabled Stop looks disabled like the others: red text would say it can be pressed.
+    const color = (k: string) => card.getByTestId(`action-${k}`).evaluate((el) => getComputedStyle(el).color);
+    expect(await color("stop")).toBe(await color("start"));
   });
 
   test("cards and list show the same data, and the layout choice survives a reload", async ({ page }) => {

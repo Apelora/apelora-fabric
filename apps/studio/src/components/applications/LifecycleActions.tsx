@@ -55,7 +55,7 @@ export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "x
           <span key={kind} title={reason}>
             <button
               type="button"
-              className={`btn btn-${size} btn-outline ${danger ? "text-error" : ""}`}
+              className={`btn btn-${size} btn-outline ${danger && !disabled ? "text-error" : ""}`}
               disabled={disabled}
               aria-label={`${label.replace("…", "")} ${app.name}`}
               data-testid={`action-${kind}`}

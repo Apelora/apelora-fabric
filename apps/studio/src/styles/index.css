@@ -20,10 +20,20 @@
   --color-primary-content: oklch(98% 0 0);
   --color-neutral: oklch(30% 0.01 260);
   --color-neutral-content: oklch(98% 0 0);
+  /* Red text (`text-error`) and white text on red buttons reach 4.5:1 on base-100 and base-200 (WCAG AA). */
+  --color-error: oklch(53% 0.21 27);
+  --color-error-content: oklch(98% 0 0);
   --radius-selector: 0.375rem;
   --radius-field: 0.375rem;
   --radius-box: 0.5rem;
   --noise: 0;
+}
+
+/* Winter keeps its own colours but takes the same readable red as light (its own is about 2.5:1 on white). */
+@plugin "daisyui/theme" {
+  name: "winter";
+  --color-error: oklch(53% 0.21 27);
+  --color-error-content: oklch(98% 0 0);
 }
 
 :root {
@@ -243,9 +253,8 @@ body[data-menu="open"] .apl-port-tip { display: none; }
 .apl-guide { stroke: oklch(62% 0.2 25); stroke-width: 1; stroke-dasharray: 4 3; }
 .react-flow__minimap { border: 1px solid var(--apl-canvas-border); border-radius: 8px; overflow: hidden; box-shadow: none; }
 
-/* Soft status badges: darken the text so it meets WCAG AA on the tinted background. */
+/* Soft status badges: darken the text so it meets WCAG AA on the tinted background (the themes' error colour is dark enough already). */
 .badge-soft.badge-success { color: color-mix(in oklab, var(--color-success) 45%, black); }
 .badge-soft.badge-warning { color: color-mix(in oklab, var(--color-warning) 40%, black); }
-.badge-soft.badge-error { color: color-mix(in oklab, var(--color-error) 60%, black); }
 .badge-soft.badge-info { color: color-mix(in oklab, var(--color-info) 55%, black); }
-[data-theme="night"] .badge-soft.badge-success, [data-theme="night"] .badge-soft.badge-warning, [data-theme="night"] .badge-soft.badge-error, [data-theme="night"] .badge-soft.badge-info { color: revert-layer; }
+[data-theme="night"] .badge-soft.badge-success, [data-theme="night"] .badge-soft.badge-warning, [data-theme="night"] .badge-soft.badge-info { color: revert-layer; }
