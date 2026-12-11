@@ -33,10 +33,10 @@ The control plane refuses only a draft that is broken in its structure. It then 
 
 In the Designer, the header chip says **Capacity: fits on one server**, **fits across servers** or **does not fit**.
 
-1. Choose the chip. A panel compares what the design asks for with what each server has free. It counts vCPU, memory and volumes, with replicas counted. Each module counts only the servers of an architecture it runs on. A module from a container registry (OCI), such as NGINX, runs only on the architecture of the server Apelora connects to, so it counts only those servers. It also lists which servers take new modules.
+1. Choose the chip. A panel compares what the design asks for with what each server has free. It counts vCPU, memory and volumes of the instances that deploy, one per replica, and says how many modules are design-only and left out. The footer under the canvas counts the whole design, design-only modules included. Each module counts only the servers of an architecture it runs on. A module from a container registry (OCI), such as NGINX, runs only on the architecture of the server Apelora connects to, so it counts only those servers. It also lists which servers take new modules.
 
 <p align="center">
-  <img src="../screenshots/30-studio-capacity-1440x900.png" alt="The capacity panel open under the header chip Capacity: fits on one server. A table compares what the design asks for with what is free: vCPU 2 of 8 threads, memory 1 GiB with 13 GiB of 16 GiB free, volumes none with 34 GiB free. Below, Servers (2 of 3 take new modules): Server 1 and Server 2 with free memory and threads, Server 3 offline. A note says root disks and design-only modules are not counted and nothing is reserved until you deploy." width="720">
+  <img src="../screenshots/30-studio-capacity-1440x900.png" alt="The capacity panel open under the header chip Capacity: fits on one server. A line says it counts the 2 instances that deploy, from 2 of 6 modules, the other 4 being design-only. A table compares what they ask for with what is free: vCPU 2 of 8 threads, memory 1 GiB with 13 GiB of 16 GiB free, volumes none with 34 GiB free. Below, Servers (2 of 3 take new modules): Server 1 and Server 2 with free memory and threads, Server 3 offline. A note says root disks are not counted and nothing is reserved until you deploy." width="720">
 </p>
 
 *The capacity check is advice: nothing is reserved until you deploy. Sample data.*

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { DESIGN_LABEL, NEEDS_ATTENTION, RUNTIME_LABEL, healthLine, keepEnvironment, type AppView, type EnvChoice } from "./model";
+import { DESIGN_LABEL, NEEDS_ATTENTION, RUNTIME_LABEL, environmentLabel, healthLine, keepEnvironment, replicaLine, type AppView, type EnvChoice } from "./model";
 
 const denied = { allowed: false };
 const actions = { migrate: denied, restart: denied, shutdown: denied, start: denied, stop: denied };
@@ -35,6 +35,19 @@ test("healthLine names the statuses people read on a card", () => {
   expect(healthLine(app("running", { desired: 0, healthy: 0 }))).toBe("—");
   expect(healthLine(app("running", { desired: 2, healthy: 2 }))).toBe("2/2 healthy");
   expect(healthLine(app("degraded", { desired: 2, healthy: 1 }))).toBe("1/2 healthy");
+});
+
+test("environmentLabel names an environment once and adds its kind only where it says more", () => {
+  expect(environmentLabel({ name: "Default", kind: "other" })).toBe("Default");
+  expect(environmentLabel({ name: "production", kind: "production" })).toBe("production");
+  expect(environmentLabel({ name: "Staging", kind: "staging" })).toBe("Staging");
+  expect(environmentLabel({ name: "Live", kind: "production" })).toBe("Live (production)");
+});
+
+test("replicaLine adds the replica count only where the status badge does not already say it", () => {
+  for (const s of ["not-deployed", "unknown", "stopped"] as const) expect(replicaLine(app(s, { desired: 2, healthy: 0 }))).toBeNull();
+  expect(replicaLine(app("running", { desired: 0, healthy: 0 }))).toBeNull();
+  expect(replicaLine(app("degraded", { desired: 3, healthy: 2 }))).toBe("2/3 healthy");
 });
 
 test("needs-attention and labels keep the words people read", () => {

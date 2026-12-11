@@ -285,6 +285,11 @@ test("instance page: someone who may not change it or read its logs is told why;
   });
   await page.goto("/#/instances/apelora/web-01");
   await expect(page.getByTestId("instance-start")).toBeDisabled();
+  // A disabled Delete… looks as unavailable as a disabled Move…: its error colour made it look
+  // enabled (Better Design review item 12).
+  await expect(page.getByTestId("instance-delete")).toBeDisabled();
+  const color = (id: string) => page.getByTestId(id).evaluate((el) => getComputedStyle(el).color);
+  expect(await color("instance-delete")).toBe(await color("instance-move"));
   await expectTargets(page.getByRole("navigation", { name: "Breadcrumb" }), { links: true });
   await expect(page.getByTestId("instance-actions-reason")).toHaveText("You may not change instances in this project (instance.manage).");
   await expect(page.getByTestId("logs-not-allowed")).toContainText("application.logs.read");

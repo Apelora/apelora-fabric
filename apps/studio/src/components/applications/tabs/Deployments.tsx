@@ -3,8 +3,15 @@ import { timeAgo } from "../common";
 
 const STATE_TONE: Record<string, string> = { succeeded: "badge-success", failed: "badge-error", running: "badge-info", pending: "badge-ghost", cancelled: "badge-neutral" };
 
-export function OperationList({ operations }: { operations: OperationDto[] }) {
-  if (operations.length === 0) return <p className="rounded-box border border-dashed border-base-300 px-4 py-6 text-center text-xs text-base-content/60" data-testid="no-operations">No start, stop or restart has been run yet.</p>;
+/** Start, stop, restart and the like; a deployment is not one of them, so the empty list says what is deployed. */
+export function OperationList({ operations, deployedVersion = null }: { operations: OperationDto[]; deployedVersion?: number | null }) {
+  if (operations.length === 0) {
+    return (
+      <p className="rounded-box border border-dashed border-base-300 px-4 py-6 text-center text-xs text-base-content/60" data-testid="no-operations">
+        {deployedVersion != null ? `Version ${deployedVersion} is deployed. No start, stop or restart has been run on this application yet.` : "No start, stop or restart has been run yet."}
+      </p>
+    );
+  }
   return (
     <ul className="flex flex-col gap-2" data-testid="operations">
       {operations.map((o) => (
@@ -63,7 +70,7 @@ export function Deployments({ detail, onDeploy, canDeploy, deployReason }: { det
       </section>
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold">Operations</h2>
-        <OperationList operations={detail.operations} />
+        <OperationList operations={detail.operations} deployedVersion={deployed ?? null} />
       </section>
     </div>
   );

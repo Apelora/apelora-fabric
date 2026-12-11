@@ -377,8 +377,37 @@ test.describe("applications on the control plane (stubbed API)", () => {
     expect(await allowed("web-deg")).toEqual({ start: false, restart: true, stop: true });
     expect(await allowed("web-new")).toEqual({ start: false, restart: false, stop: false });
     expect(await allowed("web-ro")).toEqual({ start: false, restart: false, stop: false });
+    // A disabled Stop looks as unavailable as the others: the error colour made it look enabled
+    // on an application that is not deployed (Better Design review item 12).
+    const color = (app: string, k: string) => act(page, app, k).evaluate((el) => getComputedStyle(el).color);
+    expect(await color("web-new", "stop")).toBe(await color("web-new", "start"));
+    expect(await color("web-run", "stop")).not.toBe(await color("web-new", "stop"));
     await expect(act(page, "web-ro", "start").locator("xpath=..")).toHaveAttribute("title", /not operate/);
     await expect(act(page, "web-new", "start").locator("xpath=..")).toHaveAttribute("title", /published version/);
+  });
+
+  test("the Overview's status card says Not deployed once", async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], apps: { "web-new": { status: "not-deployed", versions: 0 } } };
+    await installApi(page, sim);
+    await page.goto("/studio/applications/web-new");
+    const card = page.getByTestId("card-status");
+    await expect(card.getByTestId("runtime-status")).toHaveText("Not deployed");
+    await expect(card).toContainText("Not deployed");
+    expect((await card.innerText()).match(/Not deployed/g)).toHaveLength(1);
+  });
+
+  test("a deployed application's Overview names its environment once and says a version is deployed before any operation", async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } };
+    await installApi(page, sim);
+    await page.goto("/studio/applications/web-run");
+    // The environment "production" of kind production read "production (production)".
+    const where = page.getByTestId("card-where");
+    await expect(where.getByRole("definition").nth(2)).toHaveText("production");
+    await expect(where).toContainText("Organization");
+    // Deployed, but no start, stop or restart yet: the empty list does not read as if nothing happened.
+    await expect(page.getByTestId("no-operations")).toHaveText("Version 1 is deployed. No start, stop or restart has been run on this application yet.");
+    await page.goto("/studio/applications/web-run/deployments");
+    await expect(page.getByTestId("no-operations")).toHaveText("Version 1 is deployed. No start, stop or restart has been run on this application yet.");
   });
 
   test("Start stays pending until the control plane confirms, then Stop becomes the only action", async ({ page }) => {

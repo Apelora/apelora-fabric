@@ -1,4 +1,4 @@
-import { healthLine, type AppDetailView } from "../../../features/applications/model";
+import { environmentLabel, replicaLine, type AppDetailView } from "../../../features/applications/model";
 import { onLinkClick, paths } from "../../../features/router";
 import { DesignBadge, RuntimeBadge, ScrollTable, timeAgo } from "../common";
 import { IconAlert } from "../../icons";
@@ -20,7 +20,7 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
     <div className="flex flex-col gap-4" data-testid="tab-overview">
       <div className="grid gap-3 md:grid-cols-3">
         <Card title="Status" testId="card-status">
-          <div className="flex items-center gap-2"><RuntimeBadge app={a} /><span className="text-sm" data-testid="overview-health">{healthLine(a)}</span></div>
+          <div className="flex items-center gap-2"><RuntimeBadge app={a} />{replicaLine(a) && <span className="text-sm" data-testid="overview-health">{replicaLine(a)}</span>}</div>
           <p className="text-xs text-base-content/70">{d.source === "none" ? "This browser cannot observe a cluster, so the runtime state is unknown." : `Observed ${timeAgo(d.observedAt)}${d.source === "mock" ? " from mock data, not a real cluster" : " from the cluster"}.`}</p>
           {d.stale && d.source !== "none" && <p role="status" className="flex w-fit items-start gap-1 rounded bg-warning/15 px-2 py-1 text-xs text-warning-content" data-testid="overview-stale"><span className="mt-1 shrink-0"><IconAlert size={12} /></span>Could not refresh; this is not shown as healthy.</p>}
           {d.deployedVersion != null && <p className="text-xs">Deployed from version {d.deployedVersion}</p>}
@@ -41,7 +41,7 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
           <dl className="grid grid-cols-2 gap-1 text-xs">
             <dt className="text-base-content/70">Organization</dt><dd>{a.project.organizationSlug}</dd>
             <dt className="text-base-content/70">Project</dt><dd>{a.project.name}</dd>
-            <dt className="text-base-content/70">Environment</dt><dd>{a.environment ? `${a.environment.name} (${a.environment.kind})` : "—"}</dd>
+            <dt className="text-base-content/70">Environment</dt><dd>{a.environment ? environmentLabel(a.environment) : "—"}</dd>
             <dt className="text-base-content/70">Cluster project</dt><dd>{a.environment?.incusProject ?? "—"}</dd>
           </dl>
         </Card>
@@ -63,7 +63,7 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
       </section>
       <section className="flex flex-col gap-2" aria-label="Recent operations">
         <h2 className="text-sm font-semibold">Recent operations</h2>
-        <OperationList operations={detail.operations.slice(0, 5)} />
+        <OperationList operations={detail.operations.slice(0, 5)} deployedVersion={d.deployedVersion ?? null} />
       </section>
     </div>
   );

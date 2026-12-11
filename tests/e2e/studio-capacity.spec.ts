@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, type Page, type Route } from "@playwright/test";
 
 import { capacity } from "./health-fixtures";
-import { catalogTile, expect, open } from "./helpers";
+import { catalogTile, expect, open, openProps } from "./helpers";
 
 // The Studio's capacity chip: what the design asks for next to what the cluster has free,
 // only when connected to a control plane; otherwise it says capacity is unknown here.
@@ -53,7 +53,8 @@ test("connected: the design fits on one server; servers are numbered, numbers co
   await expect(p.getByRole("row", { name: /Memory/ })).toContainText("13 GiB of 16 GiB");
   await expect(p.getByRole("row", { name: /vCPU/ })).toContainText("8 threads");
   await expect(p.getByTestId("capacity-servers").locator("li")).toHaveText([/Server 1\s*6 GiB free, 4 threads/, /Server 2\s*7 GiB free, 4 threads/, /Server 3\s*It is Offline/]);
-  await expect(p).toContainText("root disks. Nothing is reserved until you deploy.");
+  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 2 instances that deploy, from 2 of 6 modules; the other 4 are design-only.");
+  await expect(p).toContainText("Root disks are not counted. Nothing is reserved until you deploy.");
   const r = await new AxeBuilder({ page }).include("[data-testid=capacity-panel]").include("[data-testid=capacity-chip]").withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(r.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
 });
@@ -134,7 +135,9 @@ test("connected: an OCI module counts only servers of the architecture Apelora c
   await expect(p).toContainText("OCI modules run only on x86_64, the architecture of the server Apelora connects to.");
   await expect(p).toContainText(/Only 1 of 2 servers runs x86_64, which .+ needs?\./);
   await expect(p.getByTestId("capacity-architectures").locator("li")).toHaveText([/^x86_64\s*31 GiB, 8 threads$/, /^aarch64\s*31 GiB, 8 threads$/]);
-  await expect(p.getByTestId("capacity-connected")).toHaveText("The server Apelora connects to runs x86_64, so OCI modules run only on x86_64 servers.");
+  // The OCI rule is said once, by the verdict, not again under the architectures.
+  await expect(p.getByTestId("capacity-connected")).toHaveCount(0);
+  expect((await p.innerText()).match(/OCI modules run only/g)).toHaveLength(1);
 
   // Almost nothing free on the x86_64 server: it does not fit, though the aarch64 one has room.
   x86Free = 0.1;
@@ -149,7 +152,36 @@ test("connected: an OCI module counts only servers of the architecture Apelora c
   await expect(chip(page)).toHaveText("Capacity: unknown");
   await expect(p.getByTestId("capacity-verdict")).toHaveText("Whether the design fits is not known.");
   await expect(p).toContainText(/It is not known which architecture the server Apelora connects to runs, and OCI modules run only on that one: whether .+ fits? is uncertain\./);
-  await expect(p.getByTestId("capacity-connected")).toHaveText("Which architecture the server Apelora connects to runs is not known; OCI modules run only on that one.");
+  expect((await p.innerText()).match(/OCI modules run only/g)).toHaveLength(1);
+});
+
+test("connected: the panel and the canvas footer count the same design, replicas included, and say what differs", async ({ page }) => {
+  // Better Design review item 12: the panel said 1 vCPU asked for while the footer said 10 vCPU,
+  // with nothing to say why; and the servers' names were cut to "mock-me…".
+  await signedIn(page);
+  const member = (n: number, architecture: string) => ({ label: `mock-member-0${n}`, acceptsModules: true, reason: null, architecture, cpuThreads: 8, load: 0.1, memory: { usedBytes: 1 * GIB, totalBytes: 32 * GIB }, volumePool: null });
+  const sums = { serversAccepting: 3, cpuThreads: 24, memoryFreeBytes: 93 * GIB, memoryTotalBytes: 96 * GIB, volumePoolFreeBytes: null };
+  const report = capacity({
+    source: { provider: "mock", observedAt: "2026-10-21T10:00:00Z" }, named: true, volumePool: null,
+    servers: [member(1, "x86_64"), member(2, "x86_64"), member(3, "aarch64")], totals: sums, connectedArchitecture: "x86_64",
+    architectures: [{ architecture: "x86_64", servers: 2, totals: sums }, { architecture: "aarch64", servers: 1, totals: sums }],
+  });
+  await stub(page, { "/api/v1/health": { json: health }, "/api/v1/whoami": { json: designer }, "/api/v1/capacity": { json: report } });
+  await open(page);
+  // nginx-01 runs as three replicas: both the footer and the panel count each one.
+  await openProps(page, "nginx-01");
+  await page.getByTestId("replicas").fill("3");
+  await page.getByTestId("replicas").press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("totals-chip")).toHaveText("6 modules · 9 vCPU · 5.3 GiB");
+  await chip(page).click();
+  const p = panel(page);
+  await expect(p.getByRole("row", { name: /vCPU/ })).toHaveText(/^vCPU\s*4\s*24 threads$/);
+  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 4 instances that deploy, from 2 of 6 modules; the other 4 are design-only.");
+  // Each server's whole name is readable.
+  const labels = p.getByTestId("capacity-servers").locator("li > span:first-child");
+  await expect(labels).toHaveText(["mock-member-01", "mock-member-02", "mock-member-03"]);
+  for (const l of await labels.all()) expect(await l.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 test("mock data is labelled; a refused permission is explained", async ({ page }) => {

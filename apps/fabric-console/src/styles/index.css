@@ -48,6 +48,10 @@ html, body, #root { height: 100%; }
   details > summary { padding-block: 0.75rem; }
 }
 
+/* A disabled button keeps daisyUI's disabled colour even when it carries a text colour: text-error
+   (a utility, which wins over the component layer) made a disabled Stop or Delete look available. */
+.btn:is(:disabled, [disabled], .btn-disabled, [aria-disabled="true"]) { color: color-mix(in oklch, var(--color-base-content) 20%, #0000); }
+
 /* Safety net for people who ask for less motion: any transition or animation ends at once. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

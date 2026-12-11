@@ -76,6 +76,10 @@ body { overflow: hidden; }
 .scroll-cue::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--color-base-content) 30%, transparent); border-radius: 4px; }
 @supports not selector(::-webkit-scrollbar) { .scroll-cue { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--color-base-content) 30%, transparent) transparent; } }
 
+/* A disabled button keeps daisyUI's disabled colour even when it carries a text colour: text-error
+   (a utility, which wins over the component layer) made a disabled Stop or Delete look available. */
+.btn:is(:disabled, [disabled], .btn-disabled, [aria-disabled="true"]) { color: color-mix(in oklch, var(--color-base-content) 20%, #0000); }
+
 /* ---- canvas frame ---- */
 .apl-canvas-frame {
   background: var(--apl-canvas);

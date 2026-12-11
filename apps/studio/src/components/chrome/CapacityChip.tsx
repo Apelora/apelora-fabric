@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiRequestError, type CapacityReport } from "@apelora/api-client";
-import { capacityDemand, capacityFit, deploymentModules, formatBytes, formatMemory, type CapacityFit, type FitVerdict } from "@apelora/assembly-model";
+import { capacityDemand, capacityFit, deploymentModules, formatBytes, formatMemory, plural, type CapacityFit, type FitVerdict } from "@apelora/assembly-model";
 import { lookupClass } from "@apelora/module-catalog";
 
 import { useBackend } from "../../features/applications/backend";
@@ -107,14 +107,14 @@ export function CapacityChip() {
               {!load.forbidden && <button type="button" className="btn btn-xs" onClick={read}>Try again</button>}
             </div>
           )}
-          {load.kind === "ok" && fit && <Details report={load.report} fit={fit} demand={demand} designOnly={split.designOnly.length} />}
+          {load.kind === "ok" && fit && <Details report={load.report} fit={fit} demand={demand} deployable={split.deployable.length} designOnly={split.designOnly.length} />}
         </div>
       )}
     </div>
   );
 }
 
-function Details({ report, fit, demand, designOnly }: { report: CapacityReport; fit: CapacityFit; demand: ReturnType<typeof capacityDemand>; designOnly: number }) {
+function Details({ report, fit, demand, deployable, designOnly }: { report: CapacityReport; fit: CapacityFit; demand: ReturnType<typeof capacityDemand>; deployable: number; designOnly: number }) {
   const t = report.totals;
   // Each server's architecture, when the cluster mixes them: it decides which servers count for a module.
   const mixed = new Set(report.servers.map((s) => s.architecture)).size > 1;
@@ -131,6 +131,12 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
         <p className="font-medium" data-testid="capacity-verdict">{fit.verdict === "nothing-to-run" ? "Nothing in this design can be deployed yet." : fit.verdict === "unknown" ? "Whether the design fits is not known." : `The design ${VERDICT[fit.verdict]}.`}</p>
         {[...fit.reasons, ...fit.notes].map((x) => <p key={x} className="text-base-content/70">{x}</p>)}
       </div>
+      {/* What "Asked for" counts, so it can be told from the canvas footer, which counts the whole design. */}
+      {demand.instances.length > 0 && (
+        <p className="text-xs text-base-content/70" data-testid="capacity-scope">
+          Counts the {plural(demand.instances.length, "instance")} that {demand.instances.length === 1 ? "deploys" : "deploy"}, from {deployable} of {plural(deployable + designOnly, "module")}{designOnly ? `; the other ${designOnly} ${designOnly === 1 ? "is" : "are"} design-only` : ""}.
+        </p>
+      )}
       <table className="table table-xs">
         <thead><tr><th scope="col"><span className="sr-only">Resource</span></th><th scope="col" className="text-right">Asked for</th><th scope="col" className="text-right">Free</th></tr></thead>
         <tbody>
@@ -150,19 +156,14 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-xs text-base-content/60" data-testid="capacity-connected">
-            {report.connectedArchitecture
-              ? `The server Apelora connects to runs ${report.connectedArchitecture}, so OCI modules run only on ${report.connectedArchitecture} servers.`
-              : "Which architecture the server Apelora connects to runs is not known; OCI modules run only on that one."}
-          </p>
         </div>
       )}
       <div>
         <h3 className="text-xs font-semibold text-base-content/70">Servers ({t.serversAccepting} of {report.servers.length} take new modules)</h3>
         <ul className="mt-1 flex flex-col gap-1" data-testid="capacity-servers">
           {report.servers.map((s) => (
-            <li key={s.label} className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0 truncate">{s.label}</span>
+            <li key={s.label} className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="min-w-0 break-all">{s.label}</span>
               <span className="shrink-0 text-right tabular-nums text-base-content/70">
                 {s.acceptsModules && s.memory ? `${formatBytes(s.memory.totalBytes - s.memory.usedBytes)} free, ${s.cpuThreads ?? "?"} threads${mixed ? `, ${s.architecture}` : ""}` : s.reason ?? "unknown"}
               </span>
@@ -171,7 +172,7 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
         </ul>
       </div>
       <p className="text-xs text-base-content/60">
-        Counts {demand.instances.length} instance{demand.instances.length === 1 ? "" : "s"} with replicas; not {designOnly ? `${designOnly} design-only module${designOnly === 1 ? "" : "s"} or ` : ""}root disks. Nothing is reserved until you deploy.
+        Root disks are not counted. Nothing is reserved until you deploy.
       </p>
     </div>
   );

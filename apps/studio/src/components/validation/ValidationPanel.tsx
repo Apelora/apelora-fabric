@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { assemblyTotals, formatMemory, type Diagnostic } from "@apelora/assembly-model";
+import { applicationDemand, formatMemory, plural, type Diagnostic } from "@apelora/assembly-model";
+import { lookupClass } from "@apelora/module-catalog";
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import { IconAlert, IconCheck, IconChevron } from "../icons";
 import { ms } from "../../features/editor/motion";
@@ -10,7 +11,9 @@ export function ValidationPanel({ diagnostics }: { diagnostics: Diagnostic[] }) 
   const { fitView } = useReactFlow();
   const [open, setOpen] = useState(false);
   const assembly = useStudio((st) => st.assembly);
-  const totals = assemblyTotals(assembly);
+  const modules = assembly.spec.modules.length;
+  // Once per replica, as the budget and the capacity panel count it.
+  const demand = applicationDemand(assembly, lookupClass);
   const errors = diagnostics.filter((d) => d.severity === "error").length;
   const warnings = diagnostics.length - errors;
 
@@ -45,9 +48,9 @@ export function ValidationPanel({ diagnostics }: { diagnostics: Diagnostic[] }) 
           </ul>
         )}
       </div>
-      {totals.modules > 0 && (
-        <button type="button" className="rounded-box border border-base-300 bg-base-100 px-3 py-2 text-xs shadow-sm" data-testid="totals-chip" title="Total vCPU and memory requested by every module. Click for details." onClick={() => api.getState().openProps({ kind: "assembly" })}>
-          {totals.modules} module{totals.modules === 1 ? "" : "s"} · {totals.cpu} vCPU · {formatMemory(totals.memoryMiB)}
+      {modules > 0 && (
+        <button type="button" className="rounded-box border border-base-300 bg-base-100 px-3 py-2 text-xs shadow-sm" data-testid="totals-chip" title="vCPU and memory the whole design asks for, once per replica. Click for details." onClick={() => api.getState().openProps({ kind: "assembly" })}>
+          {plural(modules, "module")} · {demand.cpu} vCPU · {formatMemory(demand.memoryMiB)}
         </button>
       )}
     </div>

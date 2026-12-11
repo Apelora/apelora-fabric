@@ -97,6 +97,20 @@ export function healthLine(a: AppView): string {
   if (d.status === "not-deployed") return "Not deployed";
   if (d.status === "unknown") return "Unknown";
   if (d.status === "stopped") return "Not running";
-  if (d.replicas.desired === 0) return "—";
+  return replicaLine(a) ?? "—";
+}
+
+/**
+ * An environment by its name, with its kind only where that adds something: "Default", not
+ * "Default (other)"; "production", not "production (production)"; "Live (production)".
+ */
+export function environmentLabel(e: { name: string; kind: string }): string {
+  return e.kind === "other" || e.kind.toLowerCase() === e.name.toLowerCase() ? e.name : `${e.name} (${e.kind})`;
+}
+
+/** "2/3 healthy" while replicas are wanted and the state is known; null where it would only repeat the status. */
+export function replicaLine(a: AppView): string | null {
+  const d = a.deployment;
+  if (d.status === "not-deployed" || d.status === "unknown" || d.status === "stopped" || d.replicas.desired === 0) return null;
   return `${d.replicas.healthy}/${d.replicas.desired} healthy`;
 }

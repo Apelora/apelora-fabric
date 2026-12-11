@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ModuleInstanceSchema, MAX_VOLUMES, MAX_REPLICAS, PLATFORMS, PLATFORM_INFO, applicationDemand, assemblyTotals, availabilityOf, budgetIssues, cableColorOf, readinessOf, ReadinessSchema, restartsElsewhere, effectiveSize, formatMemory, platformOf, portOf, replicasOf, tagNet, volumesOf, type ModuleClass, type ApplicationAssembly, type InternetAccess, type PlatformId, type Readiness, type ResourceBudget, type Volume } from "@apelora/assembly-model";
+import { ModuleInstanceSchema, MAX_VOLUMES, MAX_REPLICAS, PLATFORMS, PLATFORM_INFO, applicationDemand, availabilityOf, budgetIssues, cableColorOf, readinessOf, ReadinessSchema, restartsElsewhere, effectiveSize, formatMemory, platformOf, portOf, replicasOf, tagNet, volumesOf, type ModuleClass, type ApplicationAssembly, type InternetAccess, type PlatformId, type Readiness, type ResourceBudget, type Volume } from "@apelora/assembly-model";
 import type { InstanceViewAddress } from "@apelora/api-client";
 import { lookupClass } from "@apelora/module-catalog";
 import { client, messageOf } from "../../features/deploy/api";
@@ -367,18 +367,18 @@ function AssemblyBody({ assembly }: { assembly: ApplicationAssembly }) {
   const api = useStudioApi();
   const d = useMemo(() => diagnosticsFor(assembly), [assembly]);
   const errors = d.filter((x) => x.severity === "error").length;
-  const totals = assemblyTotals(assembly);
+  const demand = applicationDemand(assembly, lookupClass);
   const platform = platformOf(assembly);
   const info = PLATFORM_INFO[platform];
   return (
     <div className="flex flex-col gap-4">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs" data-testid="inspector-assembly">
         <dt className="text-base-content/60">Assembly</dt><dd className="truncate">{assembly.metadata.name}</dd>
-        <dt className="text-base-content/60">Modules</dt><dd>{totals.modules}</dd>
+        <dt className="text-base-content/60">Modules</dt><dd>{assembly.spec.modules.length}</dd>
         <dt className="text-base-content/60">Connections</dt><dd>{assembly.spec.connections.length}</dd>
         <dt className="text-base-content/60">Link tags</dt><dd>{(assembly.spec.links ?? []).length}</dd>
         <dt className="text-base-content/60">Zones and shapes</dt><dd>{(assembly.editor.shapes ?? []).length}</dd>
-        <dt className="text-base-content/60">Requested</dt><dd data-testid="assembly-totals">{totals.cpu} vCPU · {formatMemory(totals.memoryMiB)}</dd>
+        <dt className="text-base-content/60">Requested</dt><dd data-testid="assembly-totals">{demand.cpu} vCPU · {formatMemory(demand.memoryMiB)}, once per replica</dd>
         <dt className="text-base-content/60">Issues</dt><dd>{errors} errors, {d.length - errors} warnings</dd>
         <dt className="text-base-content/60">Format</dt><dd className="truncate font-mono">{assembly.apiVersion}</dd>
       </dl>
