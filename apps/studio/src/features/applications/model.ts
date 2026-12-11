@@ -23,6 +23,13 @@ export interface EnvChoice {
   kind: string;
 }
 
+/**
+ * The environment to select when a list of choices arrives: the current one while the list still
+ * offers it, else the first. A choice from another backend's list (the browser's `local`) is never
+ * kept, so what is shown is what is sent.
+ */
+export const keepEnvironment = (current: string, choices: EnvChoice[]): string => (choices.some((e) => e.id === current) ? current : choices[0]?.id ?? "");
+
 export interface ListResult {
   items: AppView[];
   observedAt: string;

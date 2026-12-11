@@ -118,7 +118,7 @@ Whichever way you use, the sign-in is kept only for this browser tab. Closing th
 
 ### The Studio
 
-The Studio starts with designs kept in the browser; the header chip says **This browser · not connected**. To work with the control plane:
+The Studio starts with designs kept in the browser; the header chip says **This browser · not connected**. Just after a page loads it says **Looking for the control plane…** while the Studio checks a saved sign-in, and nothing can be created or imported until it knows. To work with the control plane:
 
 1. Choose that chip. The dialog **Connect to a control plane** opens.
 2. Sign in one of three ways:

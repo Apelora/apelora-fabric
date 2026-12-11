@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { DESIGN_LABEL, NEEDS_ATTENTION, RUNTIME_LABEL, healthLine, type AppView } from "./model";
+import { DESIGN_LABEL, NEEDS_ATTENTION, RUNTIME_LABEL, healthLine, keepEnvironment, type AppView, type EnvChoice } from "./model";
 
 const denied = { allowed: false };
 const actions = { migrate: denied, restart: denied, shutdown: denied, start: denied, stop: denied };
@@ -46,4 +46,15 @@ test("needs-attention and labels keep the words people read", () => {
   expect(DESIGN_LABEL.draft).toBe("Draft");
   expect(DESIGN_LABEL.validated).toBe("Validated");
   expect(DESIGN_LABEL.published).toBe("Published");
+});
+
+test("an environment choice is kept only while the new list still offers it", () => {
+  const env = (id: string): EnvChoice => ({ id, label: `acme / Shop · ${id}`, project: "Shop", organization: "acme", kind: "other" });
+  const api = [env("0b6a3c1e-0000-4000-8000-000000000001"), env("0b6a3c1e-0000-4000-8000-000000000002")];
+  // The browser-only choice made before the control plane answered is not carried into its list (2026-12-11, ui-e2e.sh step 4).
+  expect(keepEnvironment("local", api)).toBe(api[0]!.id);
+  expect(keepEnvironment("", api)).toBe(api[0]!.id);
+  expect(keepEnvironment(api[1]!.id, api)).toBe(api[1]!.id);
+  expect(keepEnvironment(api[1]!.id, [api[0]!])).toBe(api[0]!.id);
+  expect(keepEnvironment("local", [])).toBe("");
 });

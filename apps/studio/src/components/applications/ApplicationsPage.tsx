@@ -65,6 +65,9 @@ export function ApplicationsPage() {
   const [list, reload] = useAppList(archived);
   const bump = useLifecycle((s) => s.bump);
   const backend = useBackend((s) => s.backend);
+  // Until the control plane answers (or is found missing), where an application would be kept is not known yet.
+  const detecting = useBackend((s) => s.status === "detecting");
+  const waitReason = detecting ? "Still looking for the control plane. Applications can be created once it is known where they are kept." : undefined;
   useEffect(() => { if (bump) reload(); }, [bump]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => savePrefs(prefs), [prefs]);
   const set = (p: Partial<Prefs>) => setPrefs((c) => ({ ...c, ...p }));
@@ -91,9 +94,9 @@ export function ApplicationsPage() {
           <p className="text-sm text-base-content/60">Design, deploy, and manage your application assemblies.</p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" className="btn btn-sm" onClick={() => file.current?.click()} data-testid="import-application"><IconUpload size={14} />Import</button>
-          <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-application-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = ""; }} />
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => setCreating(true)} data-testid="new-application"><IconPlus size={14} />New application</button>
+          <span title={waitReason}><button type="button" className="btn btn-sm" disabled={detecting} onClick={() => file.current?.click()} data-testid="import-application"><IconUpload size={14} />Import</button></span>
+          <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-application-input" onChange={(e) => { const f = e.target.files?.[0]; if (f && !detecting) void doImport(f); e.target.value = ""; }} />
+          <span title={waitReason}><button type="button" className="btn btn-sm btn-primary" disabled={detecting} onClick={() => setCreating(true)} data-testid="new-application"><IconPlus size={14} />New application</button></span>
         </div>
       </div>
 

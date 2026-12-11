@@ -500,6 +500,53 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await expect(page.getByTestId("deploy-version")).toBeDisabled();
   });
 
+  // Found on a loaded lab workstation (2026-12-11, ui-e2e.sh step 4): until whoami answered, the page
+  // worked on this browser's storage, so New application created the application in the browser or
+  // kept the browser-only environment id "local" after the control plane's list arrived.
+  test("nothing is created until the Studio knows the control plane, then it is created there in the listed environment", { tag: "@smoke" }, async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], apps: {} };
+    await installApi(page, sim);
+    const envId = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b";
+    let answerWhoami!: () => void;
+    const whoamiHeld = new Promise<void>((r) => { answerWhoami = r; });
+    const slow = () => new Promise((r) => setTimeout(r, 400));
+    await page.route("**/api/v1/whoami", async (route) => { await whoamiHeld; await route.fallback(); });
+    await page.route("**/api/v1/identity/projects**", async (route) => {
+      await slow();
+      if (new URL(route.request().url()).pathname.endsWith("/environments")) return route.fulfill({ json: { items: [{ id: envId, name: "Default", slug: "default", kind: "other", projectId: "p-default" }] } });
+      return route.fulfill({ json: { items: [{ id: "p-default", name: "Default", slug: "default", organizationId: "o-default", organizationSlug: "default" }] } });
+    });
+    const created: { environmentId?: string; name?: string }[] = [];
+    await page.route("**/api/v1/applications", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const body = route.request().postDataJSON() as { name: string; environmentId: string };
+      created.push(body);
+      await slow();
+      sim.apps[body.name] = { status: "not-deployed", versions: 0 };
+      return route.fulfill({ status: 201, json: appInfo(sim, body.name) });
+    });
+
+    await page.goto("/studio/applications");
+    // Still finding out where applications live: nothing can be created or imported, and the page says why.
+    await expect(page.getByTestId("source-chip")).toHaveAttribute("data-status", "detecting");
+    await expect(page.getByTestId("new-application")).toBeDisabled();
+    await expect(page.getByTestId("import-application")).toBeDisabled();
+    await expect(page.getByTestId("new-application").locator("xpath=..")).toHaveAttribute("title", /control plane/);
+
+    answerWhoami();
+    await expect(page.getByTestId("source-chip")).toHaveAttribute("data-source", "api");
+    await expect(page.getByTestId("new-application")).toBeEnabled();
+    await page.getByTestId("new-application").click();
+    await page.getByTestId("new-app-name").fill("shop-new");
+    // The create waits for the control plane's own list, and then sends the environment it shows.
+    await expect(page.getByTestId("new-app-env")).toHaveValue(envId);
+    await expect(page.getByTestId("new-app-env").locator("option:checked")).toHaveText("default / Default · Default");
+    await page.getByTestId("new-app-create").click();
+    await page.waitForURL("**/studio/applications/shop-new/designer");
+    expect(created).toEqual([expect.objectContaining({ name: "shop-new", environmentId: envId })]);
+    expect(await page.evaluate(() => localStorage.getItem("apelora.studio.apps.v1")), "nothing was kept in this browser").toBeNull();
+  });
+
   test("pagination works in both layouts", async ({ page }) => {
     const sim: Sim = { ops: {}, posted: [], apps: Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`app-${String(i + 1).padStart(2, "0")}`, { status: "stopped" as Status, versions: 1 }])) };
     await installApi(page, sim);

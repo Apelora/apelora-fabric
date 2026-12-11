@@ -4,7 +4,7 @@ import { TEMPLATES } from "@apelora/module-catalog";
 import { applicationName, randomUid, serializeAssembly, type ApplicationAssembly } from "@apelora/assembly-model";
 
 import { useBackend } from "../../features/applications/backend";
-import { AppError, type EnvChoice } from "../../features/applications/model";
+import { AppError, keepEnvironment, type EnvChoice } from "../../features/applications/model";
 import { useAppToasts } from "../../features/applications/toast";
 import { loadAssembly } from "../../features/editor/persistence";
 import { navigate, paths } from "../../features/router";
@@ -15,6 +15,7 @@ const NAME = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 /** Creates an application: where it lives, what it is called, its icon, and what to start from. */
 export function NewApplicationDialog({ onClose, imported }: { onClose: () => void; imported?: { assembly: ApplicationAssembly; fileName: string } }) {
   const backend = useBackend((s) => s.backend);
+  const detecting = useBackend((s) => s.status === "detecting");
   const toast = useAppToasts((s) => s.push);
   const [name, setName] = useState(() => (imported ? applicationName(imported.assembly.metadata.name) : ""));
   const [description, setDescription] = useState("");
@@ -29,7 +30,10 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
 
   useEffect(() => {
     let live = true;
-    backend.environments().then((e) => { if (live) { setEnvs(e); setEnv((cur) => cur || e[0]?.id || ""); } }, (e: unknown) => { if (live) { setEnvs([]); setEnvError(e instanceof Error ? e.message : String(e)); } });
+    // Another backend's choices are gone until this one's arrive; a choice survives only if the new list has it.
+    setEnvs(null);
+    setEnvError(null);
+    backend.environments().then((e) => { if (live) { setEnvs(e); setEnv((cur) => keepEnvironment(cur, e)); } }, (e: unknown) => { if (live) { setEnvs([]); setEnvError(e instanceof Error ? e.message : String(e)); } });
     return () => { live = false; };
   }, [backend]);
   useEffect(() => {
@@ -40,7 +44,8 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
 
   const nameError = name && !NAME.test(name) ? "Lowercase letters, digits and hyphens, starting with a letter (at most 40). It cannot be changed later." : null;
   const library = useMemo(() => loadAssembly().assembly, []);
-  const ready = !!name && !nameError && !!env && !busy;
+  // Nothing is created while the Studio is still finding out where applications live, or with an environment the list does not show.
+  const ready = !!name && !nameError && !detecting && !!envs?.some((e) => e.id === env) && !busy;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

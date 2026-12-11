@@ -10,7 +10,7 @@ The Studio has two places to design. Both are reached from the header.
 
 | Place | What it is | Where it is kept |
 |---|---|---|
-| **Applications** | Designs you can version, deploy and operate. Each opens on its own workspace with the tabs Overview, Designer, Deployments, Monitoring, Versions and Settings | On the control plane when the header chip says **Control plane · *you***. In this browser when it says **This browser · not connected** |
+| **Applications** | Designs you can version, deploy and operate. Each opens on its own workspace with the tabs Overview, Designer, Deployments, Monitoring, Versions and Settings | On the control plane when the header chip says **Control plane · *you***. In this browser when it says **This browser · not connected**. While it says **Looking for the control plane…**, just after a page loads, **New application** and **Import** are greyed out |
 | **Assembly library** | A scratch canvas for trying things out | Always in this browser |
 
 To connect, choose the chip in the header. The **Connect to a control plane** dialog offers your organisation's identity provider, an Apelora account, or **Use an access token instead**. Without a control plane you can design and publish applications in this browser, but nothing can run.
