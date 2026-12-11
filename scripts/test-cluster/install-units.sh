@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Run the install page's systemd units and NGINX example on one lab member (issue #17).
-# Uses release artefacts (default v0.1.0-alpha.13: control plane, worker, Studio and Console
+# Uses release artefacts (default v0.1.0-alpha.14: control plane, worker, Studio and Console
 # from the same commit, including GET /api/v1/sign-in) and a Lima VM standing in for a server.
 # Dry-run unless APPLY=1. Does not close #17: that needs a published release on a
 # production-like host. Certificates stay under /etc/apelora on the VM (ProtectHome=true).
@@ -15,7 +15,7 @@ set -euo pipefail
 
 APPLY=${APPLY:-0}
 STOP=${STOP:-0}
-TAG=${APELORA_INSTALL_TAG:-v0.1.0-alpha.13}
+TAG=${APELORA_INSTALL_TAG:-v0.1.0-alpha.14}
 ARCH=${APELORA_INSTALL_ARCH:-aarch64}
 VM=${APELORA_INSTALL_VM:-apelora-incus}
 DIR=${APELORA_TEST_DIR:-$HOME/.config/apelora/test-cluster}
@@ -128,9 +128,10 @@ chown root:apelora /etc/apelora/deploy.crt /etc/apelora/deploy.key /etc/apelora/
 chmod 0640 /etc/apelora/deploy.crt /etc/apelora/admin.crt /etc/apelora/cluster.crt
 chmod 0640 /etc/apelora/deploy.key /etc/apelora/admin.key
 rm -f /tmp/deploy.crt /tmp/deploy.key /tmp/admin.crt /tmp/admin.key /tmp/cluster.crt /tmp/*.service /tmp/*.conf /tmp/installing-apelora.md
-# One role that owns the database: $TAG creates its tables when it starts, which the separate
-# service role of the install guide (ADR 0023) may not. Switch to two roles and run
-# 'apelora-control-plane migrate' here once the default tag is a release that has it.
+# One role that owns the database, and the services apply migrations when they start
+# (APELORA_DATABASE_MIGRATE_ON_START defaults to on in the alphas). Releases up to
+# v0.1.0-alpha.13 need this; from v0.1.0-alpha.14 the guide's two roles and
+# 'apelora-control-plane migrate' work too, but this script has not been switched or run with them.
 if ! sudo -u postgres psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='apelora'\" | grep -q 1; then
   sudo -u postgres psql -c \"CREATE ROLE apelora LOGIN PASSWORD '$pw'\"
 fi
