@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { BackupState, DatabaseBackupReport } from "@apelora/api-client";
+import { plural } from "@apelora/assembly-model";
 
 import { Badge, DocsLink, Notice, Section, SectionHeader, type Tone } from "../components/ui";
 import { DOCS } from "../lib/docs";
@@ -44,7 +45,7 @@ export function DatabaseBackupsSection({ onAuth }: { onAuth: (m: string) => void
             <div className="flex flex-col gap-3">
               <p className="flex flex-wrap items-center gap-2 text-sm" data-testid="backups-state" data-state={a.state}>
                 <Badge tone={s.tone}>{s.label}</Badge>
-                <span className="text-base-content/70">{r.backups} backup{r.backups === 1 ? "" : "s"} in <code className="text-xs">{r.directory}</code></span>
+                <span className="text-base-content/70">{plural(r.backups, "backup")} in <code className="text-xs">{r.directory}</code></span>
               </p>
               <ul className="flex flex-col gap-2" data-testid="backups-findings">
                 {a.findings.map((f) => <li key={f.text}><Notice tone={f.level === "ok" ? "ok" : f.level === "warning" ? "warn" : "error"}>{f.text}</Notice></li>)}
@@ -54,14 +55,14 @@ export function DatabaseBackupsSection({ onAuth }: { onAuth: (m: string) => void
                   <dt className="font-medium">Newest backup</dt>
                   <dd className="text-base-content/70 sm:text-right">
                     {r.newestBackup
-                      ? <>{fmtTime(r.newestBackup.createdAt)}{a.backupAgeHours != null ? ` · ${a.backupAgeHours} h ago` : ""}<span className="block text-xs">{size(r.newestBackup.sizeBytes)} · {r.newestBackup.encryption === "none" ? "not encrypted" : `encrypted (${r.newestBackup.encryption})`}{r.newestBackup.migrations != null ? ` · ${r.newestBackup.migrations} migrations` : ""}</span></>
+                      ? <>{fmtTime(r.newestBackup.createdAt)}{a.backupAgeHours != null ? ` · ${a.backupAgeHours} h ago` : ""}<span className="block text-xs">{size(r.newestBackup.sizeBytes)} · {r.newestBackup.encryption === "none" ? "not encrypted" : `encrypted (${r.newestBackup.encryption})`}{r.newestBackup.migrations != null ? ` · ${plural(r.newestBackup.migrations, "migration")}` : ""}</span></>
                       : "none found"}
                   </dd>
                 </div>
                 <div className={ROW} data-testid="backups-row">
                   <dt className="font-medium">Last verified restore</dt>
                   <dd className="text-base-content/70 sm:text-right">
-                    {r.lastVerified ? <>{fmtTime(r.lastVerified.drilledAt)}{a.drillAgeDays != null ? ` · ${a.drillAgeDays} days ago` : ""}<span className="block text-xs">took {r.lastVerified.durationSeconds} s</span></> : "never recorded"}
+                    {r.lastVerified ? <>{fmtTime(r.lastVerified.drilledAt)}{a.drillAgeDays != null ? ` · ${plural(a.drillAgeDays, "day")} ago` : ""}<span className="block text-xs">took {r.lastVerified.durationSeconds} s</span></> : "never recorded"}
                   </dd>
                 </div>
                 {r.lastDrill && !r.lastDrill.passed && (

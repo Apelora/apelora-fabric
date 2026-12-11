@@ -970,7 +970,7 @@ test.describe("fabric console operations and administration", () => {
     await expect(mirrors.nth(1)).toContainText("no answer within 3 s");
     const servers = page.getByTestId("image-server-row");
     await expect(servers).toHaveCount(2);
-    await expect(servers.nth(0)).toContainText("OCI images for NGINX (channel stable, mainline)");
+    await expect(servers.nth(0)).toContainText("container images (OCI) for NGINX (channel stable, mainline)");
     await expect(servers.nth(0)).toContainText("Refused");
     await expect(servers.nth(1)).toContainText("system and VM images for Linux base, Debian (version 12, 13)");
     await expect(servers.nth(1)).toContainText("Mirrored");

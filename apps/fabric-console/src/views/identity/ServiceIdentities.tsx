@@ -8,11 +8,11 @@ import { client, useLoad } from "../../lib/api";
 import { fmtDate, fmtTime, useRun } from "../../lib/identity";
 
 const KINDS: { value: ServiceKind; label: string; what: string }[] = [
-  { value: "workload", label: "Workload", what: "creates and changes instances in the tenants' Incus projects" },
-  { value: "network", label: "Network", what: "manages networks, ACLs and load balancers" },
-  { value: "storage", label: "Storage", what: "manages storage volumes" },
-  { value: "provisioning", label: "Provisioning", what: "commissions, installs and powers physical machines and issues join tokens" },
-  { value: "automation", label: "Automation", what: "a script or pipeline that calls the Apelora API with its own token and ordinary role assignments" },
+  { value: "workload", label: "Workload", what: "Creates and changes instances in the tenants' Incus projects." },
+  { value: "network", label: "Network", what: "Manages networks, ACLs (access control lists) and load balancers." },
+  { value: "storage", label: "Storage", what: "Manages storage volumes." },
+  { value: "provisioning", label: "Provisioning", what: "Commissions, installs and powers physical machines, and issues join tokens." },
+  { value: "automation", label: "Automation", what: "A script or pipeline that calls the Apelora API with its own token and ordinary role assignments." },
 ];
 const CREDENTIAL = /^[A-Za-z0-9._/-]{1,80}$/;
 
@@ -59,7 +59,7 @@ function CreateForm({ onAuth, onClose, onCreated }: { onAuth: (m: string) => voi
         <select id={ids[1]} className="select select-sm w-full" value={kind} onChange={(e) => setKind(e.target.value as ServiceKind)} data-testid="service-kind">
           {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
         </select>
-        <span className="text-xs text-base-content/60" data-testid="service-kind-note">{KINDS.find((k) => k.value === kind)?.what}.</span>
+        <span className="text-xs text-base-content/60" data-testid="service-kind-note">{KINDS.find((k) => k.value === kind)?.what}</span>
       </div>
       {automation ? (
         <div className="flex flex-col gap-1 text-sm">

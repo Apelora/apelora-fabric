@@ -11,7 +11,7 @@ const PROBE: Record<ProbeState, { label: string; tone: Tone }> = {
   "not-checked": { label: "Not checked", tone: "neutral" },
 };
 
-const PROTOCOL = { simplestreams: "system and VM images", oci: "OCI images" } as const;
+const PROTOCOL = { simplestreams: "system and VM images", oci: "container images (OCI)" } as const;
 
 /** "NGINX (channel stable, mainline)": each class once, with the settings that pick its images. */
 function usedBy(images: ClassImage[]): string {

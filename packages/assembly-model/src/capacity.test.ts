@@ -110,7 +110,7 @@ describe("capacity fit", () => {
     const f = capacityFit(capacityDemand([mod("web", 1, 1024, 2, [], ["x86_64", "aarch64"])]), [server("a", 4, 1), arm("b", 4, 4)], { volumePool: false });
     expect(f).toEqual({ verdict: "one-server", reasons: [], notes: [] });
   });
-  describe("OCI modules run only on the architecture of the server Apelora connects to", () => {
+  describe("Modules from a container registry (OCI) run only on the architecture of the server Apelora connects to", () => {
     const both = ["x86_64", "aarch64"];
     const oci = (name: string, memoryMiB: number, replicas = 1, architectures = both) => mod(name, 1, memoryMiB, replicas, [], architectures, "oci");
     it("counts only the servers of that architecture, though the module is built for both", () => {
@@ -121,11 +121,11 @@ describe("capacity fit", () => {
       // Without OCI, or with the arm server as the one Apelora connects to, it fits on b.
       expect(capacityFit(capacityDemand([mod("web", 1, 1024, 2, [], both)]), servers, { volumePool: false, connectedArchitecture: "x86_64" }).verdict).toBe("one-server");
       expect(capacityFit(capacityDemand([oci("web", 1024, 2)]), servers, { volumePool: false, connectedArchitecture: "aarch64" }))
-        .toEqual({ verdict: "one-server", reasons: [], notes: ["Only 1 of 2 servers runs aarch64, which web needs.", "OCI modules run only on aarch64, the architecture of the server Apelora connects to."] });
+        .toEqual({ verdict: "one-server", reasons: [], notes: ["Only 1 of 2 servers runs aarch64, which web needs.", "Modules from a container registry (OCI) run only on aarch64, the architecture of the server Apelora connects to."] });
       const f = capacityFit(capacityDemand([oci("web", 1024, 2)]), servers, { volumePool: false, connectedArchitecture: "x86_64" });
       expect(f.verdict).toBe("does-not-fit");
       expect(f.reasons).toEqual(["Not enough free memory on x86_64 servers: web needs 2 GiB, 512 MiB is free."]);
-      expect(f.notes).toContain("OCI modules run only on x86_64, the architecture of the server Apelora connects to.");
+      expect(f.notes).toContain("Modules from a container registry (OCI) run only on x86_64, the architecture of the server Apelora connects to.");
     });
     it("other modules still count every server of the architectures they are built for", () => {
       const f = capacityFit(capacityDemand([oci("web", 1024), mod("os", 1, 2048, 1, [], both)]), [server("a", 4, 1), arm("b", 4, 2)], { volumePool: false, connectedArchitecture: "x86_64" });
@@ -133,18 +133,18 @@ describe("capacity fit", () => {
     });
     it("does not fit when the module is not built for that architecture", () => {
       const f = capacityFit(capacityDemand([oci("web", 512, 1, ["aarch64"]), oci("cache", 512, 1, ["aarch64"]), oci("ok", 512)]), [server("a", 4, 8), arm("b", 4, 8)], { volumePool: false, connectedArchitecture: "x86_64" });
-      expect(f).toEqual({ verdict: "does-not-fit", reasons: ["web and cache are not built for x86_64, the architecture of the server Apelora connects to, and OCI modules run only on that one."], notes: [] });
+      expect(f).toEqual({ verdict: "does-not-fit", reasons: ["web and cache are not built for x86_64, the architecture of the server Apelora connects to, and modules from a container registry (OCI) run only on that one."], notes: [] });
     });
     it("is uncertain, never fits, when that architecture is not known on a mixed cluster", () => {
       const mixed = [server("a", 4, 8), arm("b", 4, 8)];
       for (const connectedArchitecture of [null, undefined]) {
         const f = capacityFit(capacityDemand([oci("web", 512), mod("os", 1, 512)]), mixed, { volumePool: false, connectedArchitecture });
-        expect(f).toEqual({ verdict: "unknown", reasons: ["It is not known which architecture the server Apelora connects to runs, and OCI modules run only on that one: whether web fits is uncertain."], notes: [] });
+        expect(f).toEqual({ verdict: "unknown", reasons: ["It is not known which architecture the server Apelora connects to runs, and modules from a container registry (OCI) run only on that one: whether web fits is uncertain."], notes: [] });
       }
       // Too big even counting every server: it does not fit, whichever architecture it is.
       const big = capacityFit(capacityDemand([oci("web", 32 * 1024), oci("db", 512)]), mixed, { volumePool: false, connectedArchitecture: null });
       expect(big.verdict).toBe("does-not-fit");
-      expect(big.notes).toContain("It is not known which architecture the server Apelora connects to runs, and OCI modules run only on that one: whether web and db fit is uncertain.");
+      expect(big.notes).toContain("It is not known which architecture the server Apelora connects to runs, and modules from a container registry (OCI) run only on that one: whether web and db fit is uncertain.");
       // A design without OCI modules does not depend on it.
       expect(capacityFit(capacityDemand([mod("os", 1, 512, 1, [], both)]), mixed, { volumePool: false, connectedArchitecture: null }).verdict).toBe("one-server");
     });
@@ -152,7 +152,7 @@ describe("capacity fit", () => {
       const f = capacityFit(capacityDemand([oci("web", 1024, 2)]), [server("a", 4, 4), server("b", 4, 4)], { volumePool: false, connectedArchitecture: null });
       expect(f).toEqual({ verdict: "one-server", reasons: [], notes: [] });
       const arm64 = capacityFit(capacityDemand([oci("web", 512, 1, ["x86_64"])]), [arm("a", 4, 4)], { volumePool: false });
-      expect(arm64.reasons).toEqual(["web is not built for aarch64, the architecture of the server Apelora connects to, and OCI modules run only on that one."]);
+      expect(arm64.reasons).toEqual(["web is not built for aarch64, the architecture of the server Apelora connects to, and modules from a container registry (OCI) run only on that one."]);
     });
   });
   it("formats bytes", () => {

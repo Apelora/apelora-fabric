@@ -8,12 +8,12 @@ import { useModal } from "../chrome/useModal";
 import { MigrateDialog } from "./MigrateDialog";
 
 /** What a person can ask for; an update comes from deploying a changed version. */
-const BUTTONS: { kind: Exclude<OperationKind, "update">; label: string; icon: typeof IconPlay; danger?: boolean }[] = [
-  { kind: "start", label: "Start", icon: IconPlay },
-  { kind: "restart", label: "Restart", icon: IconRestart },
-  { kind: "shutdown", label: "Shut down", icon: IconPower },
-  { kind: "stop", label: "Stop", icon: IconStop, danger: true },
-  { kind: "migrate", label: "Migrate…", icon: IconMove },
+const BUTTONS: { kind: Exclude<OperationKind, "update">; label: string; icon: typeof IconPlay; danger?: boolean; does: (app: string) => string }[] = [
+  { kind: "start", label: "Start", icon: IconPlay, does: (a) => `Starts every instance of ${a}` },
+  { kind: "restart", label: "Restart", icon: IconRestart, does: (a) => `Restarts every instance of ${a}` },
+  { kind: "shutdown", label: "Shut down", icon: IconPower, does: (a) => `Asks every instance of ${a} to shut down` },
+  { kind: "stop", label: "Stop", icon: IconStop, danger: true, does: (a) => `Stops every instance of ${a} at once, like cutting the power` },
+  { kind: "migrate", label: "Migrate…", icon: IconMove, does: (a) => `Moves ${a}'s instances to another server` },
 ];
 
 const PROGRESS: Record<OperationKind, string> = { start: "Starting", restart: "Restarting", shutdown: "Shutting down", stop: "Stopping", migrate: "Migrating", update: "Updating" };
@@ -45,11 +45,13 @@ export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "x
 
   return (
     <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`Lifecycle of ${app.name}`} data-testid="lifecycle" data-busy={busy}>
-      {BUTTONS.map(({ kind, label, icon: Icon, danger }) => {
+      {BUTTONS.map(({ kind, label: short, icon: Icon, danger, does }) => {
+        // On an application's own page the buttons stand alone, so they name what they act on.
+        const label = size === "sm" && kind !== "migrate" ? `${short} application` : short;
         // A control plane older than ADR 0015 has no shutdown or migrate.
         const a = app.actions[kind] ?? { allowed: false, reason: "This control plane does not offer it yet" };
         const disabled = busy || !a.allowed;
-        const reason = busyReason ?? (a.allowed ? `${label.replace("…", "")} ${app.name}` : (a.reason ?? "Not available"));
+        const reason = busyReason ?? (a.allowed ? does(app.name) : (a.reason ?? "Not available"));
         const showSpinner = tracked?.kind === kind;
         return (
           <span key={kind} title={reason}>
@@ -57,7 +59,7 @@ export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "x
               type="button"
               className={`btn btn-${size} btn-outline ${danger && !disabled ? "text-error" : ""}`}
               disabled={disabled}
-              aria-label={`${label.replace("…", "")} ${app.name}`}
+              aria-label={`${short.replace("…", "")} ${app.name}`}
               data-testid={`action-${kind}`}
               data-allowed={a.allowed}
               onClick={() => void click(kind)}

@@ -19,9 +19,9 @@ export function ComposeDialog() {
       <div className="mb-2 flex items-center gap-2">
         <button type="button" className="btn btn-sm" onClick={() => file.current?.click()}>Choose file…</button>
         <input ref={file} type="file" accept=".yml,.yaml,text/yaml,text/plain" hidden data-testid="compose-file" onChange={async (e) => { const f = e.target.files?.[0]; if (f) analyse(await f.text()); e.target.value = ""; }} />
-        <span className="text-xs text-base-content/60">or paste the YAML below</span>
+        <span className="text-xs text-base-content/60">or paste the Compose file's text (YAML) below</span>
       </div>
-      <textarea className="textarea textarea-sm h-44 w-full font-mono text-xs" data-testid="compose-text" aria-label="Compose YAML" value={text} placeholder={"services:\n  web:\n    image: nginx\n    depends_on: [db]\n  db:\n    image: postgres:17"} onChange={(e) => analyse(e.target.value)} />
+      <textarea className="textarea textarea-sm h-44 w-full font-mono text-xs" data-testid="compose-text" aria-label="Compose file text" value={text} placeholder={"services:\n  web:\n    image: nginx\n    depends_on: [db]\n  db:\n    image: postgres:17"} onChange={(e) => analyse(e.target.value)} />
       {result && !result.ok && <ul className="mt-2 list-disc pl-6 text-xs text-error" data-testid="compose-errors">{result.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
       {result?.ok && (
         <div className="mt-2 text-xs" data-testid="compose-summary">

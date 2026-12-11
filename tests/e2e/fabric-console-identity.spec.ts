@@ -153,7 +153,7 @@ test.describe("assignment dialog", () => {
     const { calls, dialog } = await open(page, {
       "POST /api/v1/identity/assignments": (c) => ({ status: 201, json: assignment(1, (c.body as { principal: unknown }).principal, "Application Operator", { type: "organization", id: ACME.id }) }),
     });
-    await expect(dialog.getByTestId("preview-waiting")).toContainText("Choose a role, where");
+    await expect(dialog.getByTestId("preview-waiting")).toHaveText("To see what this would grant, choose a role and where it applies.");
     await expect(dialog.getByTestId("assignment-save")).toBeDisabled();
     await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
     await expect(dialog.getByTestId("assignment-role-note")).toContainText("Can be assigned at: Project, Application");
@@ -798,7 +798,7 @@ test.describe("service identities", () => {
     const dialog = page.getByRole("dialog", { name: "Create a service identity" });
     await dialog.getByTestId("service-name").fill("net-manager");
     await dialog.getByTestId("service-kind").selectOption("network");
-    await expect(dialog.getByTestId("service-kind-note")).toContainText("manages networks, ACLs and load balancers");
+    await expect(dialog.getByTestId("service-kind-note")).toHaveText("Manages networks, ACLs (access control lists) and load balancers.");
     await expect(dialog.getByTestId("service-days")).toHaveCount(0);
     await dialog.getByTestId("service-credential").fill("my secret value");
     await expect(dialog.getByTestId("service-submit")).toBeDisabled();

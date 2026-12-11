@@ -153,19 +153,19 @@ function QuotaForm({ target, onAuth, onClose, onSaved }: { target: Target; onAut
   });
   return (
     <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (!invalid) submit(); }}>
-      <p className="text-sm text-base-content/70">Totals for the whole {SCOPE_NOUN[target.kind]}. Empty means no limit.</p>
+      <p className="text-sm text-base-content/70">Totals for the whole {SCOPE_NOUN[target.kind]}. Leave a field empty for no limit.</p>
       {loadError && <ErrorPanel message={loadError} testId="quota-load-error" />}
       <div className="grid gap-3 sm:grid-cols-2">
         {parsed.map((p, i) => {
           const bound = view ? limitOf(view.bound, p.dim) : null;
-          const hint = p.bad ? "A whole number, 0 or more." : bound != null ? `Limit above: ${show(p.dim, bound)}` : "No limit above";
+          const hint = p.bad ? "A whole number, 0 or more." : bound != null ? `At most ${show(p.dim, bound)}, the limit above` : null;
           return (
             <div key={p.field} className="flex flex-col gap-1 text-sm">
               <label htmlFor={`${base}-${p.field}`}>{p.label}{p.unit && ` (${p.unit})`}</label>
               <input ref={i === 0 ? first : undefined} id={`${base}-${p.field}`} className="input input-sm w-full tabular-nums" inputMode="numeric" autoComplete="off"
                 value={values[p.field] ?? ""} onChange={(e) => setValues({ ...values, [p.field]: e.target.value })}
-                aria-invalid={p.bad} aria-describedby={`${base}-${p.field}-hint`} placeholder="No limit" data-testid={`quota-${p.dim}`} />
-              <span id={`${base}-${p.field}-hint`} className={`text-xs ${p.bad ? "text-error" : "text-base-content/60"}`}>{hint}</span>
+                aria-invalid={p.bad} aria-describedby={hint ? `${base}-${p.field}-hint` : undefined} placeholder="No limit" data-testid={`quota-${p.dim}`} />
+              {hint && <span id={`${base}-${p.field}-hint`} className={`text-xs ${p.bad ? "text-error" : "text-base-content/60"}`}>{hint}</span>}
             </div>
           );
         })}

@@ -76,6 +76,8 @@ test.describe("deploying from the Studio", () => {
     await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(2);
     await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(4);
     await expect(dialog.getByTestId("deploy-design-only").first()).toContainText("Design only");
+    // The row already names the module: the reason does not repeat it.
+    for (const row of await dialog.getByTestId("deploy-design-only").all()) await expect(row).not.toContainText("is design-only");
     await expect(dialog.getByTestId("deploy-replicas")).toHaveText("× 2 replicas");
     await expect(dialog.getByTestId("deploy-resources").first()).toHaveText("1 CPU · 512 MiB each");
 
@@ -259,6 +261,8 @@ test.describe("deploying from the Studio", () => {
     await expect(page.getByTestId("deploy-dialog")).toContainText("Stays where it was first deployed.");
     await page.getByTestId("deploy-preview").click();
     expect(planBody).toMatchObject({ sector: "rack-b1" });
+    // Nothing changes in the cluster: the button says what pressing it does.
+    await expect(page.getByTestId("deploy-apply")).toHaveText(/^Record version \d+ as deployed$/);
   });
 
   test("a changed CPU or memory size is shown as a resize in place and counts as a change", async ({ page }) => {

@@ -326,7 +326,8 @@ const SOURCE: Record<string, { tone: Tone; label: string }> = {
 };
 
 const sameParams = (r: AlertRuleItem) => JSON.stringify(r.params) === JSON.stringify(r.defaults);
-const condition = (r: AlertRuleItem, threshold: number) => (r.thresholdEditable ? `${r.comparison === "at-most" ? "≤" : "≥"} ${threshold} ${r.unit}` : "While it lasts");
+/** "300 or more seconds", "7 or fewer days": the threshold in words, without symbols or a wrong plural. */
+const condition = (r: AlertRuleItem, threshold: number) => (r.thresholdEditable ? `${threshold} or ${r.comparison === "at-most" ? "fewer" : "more"} ${r.unit}` : "While it lasts");
 
 function RuleDialog({ rule, onClose, onDone, onAuth }: { rule: AlertRuleItem; onClose: () => void; onDone: (msg: string) => void; onAuth: (m: string) => void }) {
   const [enabled, setEnabled] = useState(rule.params.enabled);

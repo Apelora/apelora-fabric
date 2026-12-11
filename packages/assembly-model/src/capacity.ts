@@ -147,7 +147,7 @@ export function capacityFit(demand: CapacityDemand, servers: readonly FitServer[
   const connected = opts.connectedArchitecture ?? (kinds.size === 1 ? [...kinds][0]! : null);
   if (connected === null) {
     const ociNames = [...new Set(oci.map((i) => i.moduleName))];
-    const uncertain = `It is not known which architecture the server Apelora connects to runs, and OCI modules run only on that one: whether ${names(ociNames)} ${ociNames.length === 1 ? "fits" : "fit"} is uncertain.`;
+    const uncertain = `It is not known which architecture the server Apelora connects to runs, and modules from a container registry (OCI) run only on that one: whether ${names(ociNames)} ${ociNames.length === 1 ? "fits" : "fit"} is uncertain.`;
     // Counting every server of their architectures is the most room they could have: if the
     // design does not fit even so, it does not fit.
     const f = fitOn(demand, servers, opts);
@@ -156,10 +156,10 @@ export function capacityFit(demand: CapacityDemand, servers: readonly FitServer[
   }
   const wrong = [...new Set(oci.filter((i) => !runsOn(i.architectures, connected)).map((i) => i.moduleName))];
   if (wrong.length > 0) {
-    return { verdict: "does-not-fit", reasons: [`${names(wrong)} ${wrong.length === 1 ? "is" : "are"} not built for ${connected}, the architecture of the server Apelora connects to, and OCI modules run only on that one.`], notes: [] };
+    return { verdict: "does-not-fit", reasons: [`${names(wrong)} ${wrong.length === 1 ? "is" : "are"} not built for ${connected}, the architecture of the server Apelora connects to, and modules from a container registry (OCI) run only on that one.`], notes: [] };
   }
   const f = fitOn({ ...demand, instances: demand.instances.map((i) => (i.oci ? { ...i, architectures: [connected] } : i)) }, servers, opts);
-  if (kinds.size > 1) f.notes.push(`OCI modules run only on ${connected}, the architecture of the server Apelora connects to.`);
+  if (kinds.size > 1) f.notes.push(`Modules from a container registry (OCI) run only on ${connected}, the architecture of the server Apelora connects to.`);
   return f;
 }
 

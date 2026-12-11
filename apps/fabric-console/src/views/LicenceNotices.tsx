@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { plural } from "@apelora/assembly-model";
+
 import { Notice, Section, SectionHeader } from "../components/ui";
 import { useLoad } from "../lib/api";
 
@@ -16,8 +18,6 @@ export type LicenceNotices = {
   problems: string[];
   components: { ecosystem: "cargo" | "npm"; name: string; version: string; license: string }[];
 };
-
-const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 async function loadNotices(): Promise<LicenceNotices> {
   const res = await fetch("/licenses.json", { headers: { accept: "application/json" } });

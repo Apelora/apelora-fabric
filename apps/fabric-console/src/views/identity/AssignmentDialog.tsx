@@ -194,13 +194,14 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
   };
 
   const missing: string[] = [];
-  if (!principal) missing.push("who");
+  if (!principal) missing.push("who gets it");
   if (!role) missing.push("a role");
-  if (!scope) missing.push("where");
+  if (!scope) missing.push("where it applies");
+  const missingText = missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0] ?? "";
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-base-content/70">Choose who gets which role where. Nothing is saved until you press Save, and the preview shows exactly what would change.</p>
+      <p className="text-sm text-base-content/70">Choose who gets which role, and where; the preview shows exactly what would change before you choose Save assignment.</p>
       <PrincipalFields ptype={ptype} setPtype={setPtype} person={person} setPerson={setPerson} groupId={groupId} setGroupId={setGroupId} serviceId={serviceId} setServiceId={setServiceId} dir={dir} onAuth={onAuth} />
 
       <div className="flex flex-col gap-1 text-sm">
@@ -251,7 +252,7 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
       </div>
 
       <div className="flex flex-col gap-3" data-testid="assignment-preview-area">
-        {!body && <p className="text-sm text-base-content/60" data-testid="preview-waiting">{expiry.error ? "Fix the expiry to see the preview." : `Choose ${missing.join(", ")} to see what this would grant.`}</p>}
+        {!body && <p className="text-sm text-base-content/60" data-testid="preview-waiting">{expiry.error ? "Fix the expiry to see the preview." : `To see what this would grant, choose ${missingText}.`}</p>}
         {body && !(fresh && preview.status !== "loading") && <p className="text-sm text-base-content/60" role="status" data-testid="preview-loading">Checking what this would grant…</p>}
         {body && fresh && preview.status === "error" && <Notice tone="error" testId="preview-error">{preview.message}</Notice>}
         {body && preview?.status === "ok" && <PreviewPanel preview={preview.data} names={dir.names} who={who ?? "They"} scopeLabel={where} stale={!fresh} />}

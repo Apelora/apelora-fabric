@@ -275,7 +275,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
               {split.designOnly.map((d) => (
                 <li key={d.module} className="flex items-center justify-between gap-3 px-3 py-2 text-base-content/60" data-testid="deploy-design-only">
                   <span>{d.name}</span>
-                  <span className="text-xs">Design only: {d.reason}</span>
+                  <span className="text-xs">Design only: {d.reason.replace(/^.+? is design-only: /, "")}</span>
                 </li>
               ))}
             </ul>
@@ -313,7 +313,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             <div className="modal-action mt-0">
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStep({ kind: "configure" })}>Back</button>
               <button type="button" className="btn btn-sm btn-primary" disabled={busy || conflicts(step.plan) || overQuota(step.plan) || (rebuilt(step.plan).length > 0 && !confirmDisruption)} onClick={() => void apply(step.plan)} data-testid="deploy-apply">
-                {busy ? "Deploying…" : changes(step.plan) ? `Deploy ${changes(step.plan)} change${changes(step.plan) === 1 ? "" : "s"}` : "Save revision (no changes)"}
+                {busy ? "Deploying…" : changes(step.plan) ? `Deploy ${changes(step.plan)} change${changes(step.plan) === 1 ? "" : "s"}` : `Record version ${target.version} as deployed`}
               </button>
             </div>
           </div>

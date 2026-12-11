@@ -171,7 +171,7 @@ test("alerts: a rule's threshold is edited and the server's refusal is shown", a
   await expect(page.getByTestId("alerts-none")).toBeVisible();
   await page.getByTestId("tab-rules").click();
   const row = page.locator('[data-rule="job-queue-wait"]');
-  await expect(row.getByTestId("rule-condition")).toHaveText("≥ 300 seconds");
+  await expect(row.getByTestId("rule-condition")).toHaveText("300 or more seconds");
   await row.getByTestId("rule-edit").click();
   await expect(page.getByTestId("rule-enabled")).toBeFocused();
   // Below the rule's minimum the browser stops it; what passes it, the server still decides.
@@ -187,7 +187,7 @@ test("alerts: a rule's threshold is edited and the server's refusal is shown", a
   await page.getByTestId("rule-save").click();
   await expect(page.getByTestId("rules-notice")).toContainText("saved");
   expect(saved).toEqual({ enabled: true, threshold: 900, forSecs: 60, severity: "critical" });
-  await expect(row.getByTestId("rule-condition")).toHaveText("≥ 900 seconds");
+  await expect(row.getByTestId("rule-condition")).toHaveText("900 or more seconds");
 });
 
 test("alerts: a webhook is added with a secret reference, tested, shows its failures and is deleted", async ({ page }) => {
@@ -292,7 +292,7 @@ test.describe("phone", () => {
     // The name was squeezed to about 50 px and wrapped over four lines.
     const name = (await row.locator("td").first().boundingBox())!;
     expect(name.width).toBeGreaterThanOrEqual(160);
-    await expect(row.locator("td").first()).toContainText("300 seconds");
+    await expect(row.locator("td").first()).toContainText("300 or more seconds");
     const edit = (await row.getByTestId("rule-edit").boundingBox())!;
     expect(edit.x + edit.width).toBeLessThanOrEqual(390);
   });

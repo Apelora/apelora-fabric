@@ -132,12 +132,13 @@ test("connected: an OCI module counts only servers of the architecture Apelora c
   const reopen = async () => { await chip(page).click(); await chip(page).click(); };
   await chip(page).click();
   await expect(chip(page)).toHaveText("Capacity: fits on one server");
-  await expect(p).toContainText("OCI modules run only on x86_64, the architecture of the server Apelora connects to.");
+  // OCI is said in words where it first appears (Better Design review item 26).
+  await expect(p).toContainText("Modules from a container registry (OCI) run only on x86_64, the architecture of the server Apelora connects to.");
   await expect(p).toContainText(/Only 1 of 2 servers runs x86_64, which .+ needs?\./);
   await expect(p.getByTestId("capacity-architectures").locator("li")).toHaveText([/^x86_64\s*31 GiB, 8 threads$/, /^aarch64\s*31 GiB, 8 threads$/]);
   // The OCI rule is said once, by the verdict, not again under the architectures.
   await expect(p.getByTestId("capacity-connected")).toHaveCount(0);
-  expect((await p.innerText()).match(/OCI modules run only/g)).toHaveLength(1);
+  expect((await p.innerText()).match(/\(OCI\) run only/g)).toHaveLength(1);
 
   // Almost nothing free on the x86_64 server: it does not fit, though the aarch64 one has room.
   x86Free = 0.1;
@@ -151,8 +152,8 @@ test("connected: an OCI module counts only servers of the architecture Apelora c
   await reopen();
   await expect(chip(page)).toHaveText("Capacity: unknown");
   await expect(p.getByTestId("capacity-verdict")).toHaveText("Whether the design fits is not known.");
-  await expect(p).toContainText(/It is not known which architecture the server Apelora connects to runs, and OCI modules run only on that one: whether .+ fits? is uncertain\./);
-  expect((await p.innerText()).match(/OCI modules run only/g)).toHaveLength(1);
+  await expect(p).toContainText(/It is not known which architecture the server Apelora connects to runs, and modules from a container registry \(OCI\) run only on that one: whether .+ fits? is uncertain\./);
+  expect((await p.innerText()).match(/\(OCI\) run only/g)).toHaveLength(1);
 });
 
 test("connected: the panel and the canvas footer count the same design, replicas included, and say what differs", async ({ page }) => {

@@ -4,6 +4,8 @@ import type {
   Job, OrphanList, RestorePlan, ScheduleState, StoragePoolReport, StorageVolume, StorageVolumeList, VolumeBackupItem, VolumeBackupList, WhoAmI,
 } from "@apelora/api-client";
 
+import { plural } from "@apelora/assembly-model";
+
 import { Badge, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../components/ui";
 import { settingDoc } from "../lib/docs";
 import { JobStatus } from "../components/jobs";
@@ -22,7 +24,6 @@ export function every(minutes: number): string {
   return `every ${minutes} minutes`;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function scheduleText(kind: "Snapshots" | "Backups", s: ScheduleState | null | undefined): string {
   return s ? `${kind} ${every(s.everyMinutes)}, keeping ${s.keep}` : `${kind}: not scheduled`;

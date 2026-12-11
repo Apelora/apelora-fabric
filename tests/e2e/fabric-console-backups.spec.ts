@@ -55,7 +55,7 @@ test("a recent encrypted backup and a verified restore", async ({ page }) => {
   await expect(s).toContainText("5.0 MiB");
   await expect(s).toContainText("encrypted (age)");
   await expect(s).toContainText("28 migrations");
-  await expect(s).toContainText("1 days ago");
+  await expect(s).toContainText("1 day ago");
 });
 
 test("stale, unencrypted and failed-drill findings are listed worst first", async ({ page }) => {

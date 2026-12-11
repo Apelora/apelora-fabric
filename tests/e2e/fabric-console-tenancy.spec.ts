@@ -143,8 +143,11 @@ test("the server's refusal stays in the dialog, and the bound above is shown", a
   await page.goto("/#/identity/tenancy");
   await page.getByRole("button", { name: "Set quota of project Shop" }).click();
   const dialog = page.getByRole("dialog", { name: "Quota of project Shop" });
-  await expect(dialog).toContainText("Limit above: 16");
-  await expect(dialog).toContainText("Limit above: 10");
+  // "No limit" is said one way: an empty field, its placeholder, and only a real bound as a hint.
+  await expect(dialog).toContainText("At most 16, the limit above");
+  await expect(dialog).toContainText("At most 10, the limit above");
+  await expect(dialog).not.toContainText("No limit above");
+  await expect(dialog).toContainText("Leave a field empty for no limit.");
   await dialog.getByTestId("quota-cpu").fill("32");
   await dialog.getByTestId("quota-save").click();
   await expect(dialog.getByTestId("quota-error")).toHaveText("a quota may not allow more than the quota above it: CPUs");

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { TEMPLATES } from "@apelora/module-catalog";
-import { applicationName, randomUid, serializeAssembly, type ApplicationAssembly } from "@apelora/assembly-model";
+import { applicationName, plural, randomUid, serializeAssembly, type ApplicationAssembly } from "@apelora/assembly-model";
 
 import { useBackend } from "../../features/applications/backend";
 import { AppError, keepEnvironment, type EnvChoice } from "../../features/applications/model";
@@ -96,7 +96,7 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
         </div>
         <fieldset className="flex flex-col gap-2 text-sm">
           <legend className="mb-1 font-medium">Start from</legend>
-          {imported && <label className="flex min-h-6 items-center gap-2"><input type="radio" className="radio radio-xs" name="from" checked={from === "file"} onChange={() => setFrom("file")} data-testid="from-file" />The imported file {imported.fileName} ({imported.assembly.spec.modules.length} modules)</label>}
+          {imported && <label className="flex min-h-6 items-center gap-2"><input type="radio" className="radio radio-xs" name="from" checked={from === "file"} onChange={() => setFrom("file")} data-testid="from-file" />The imported file {imported.fileName} ({plural(imported.assembly.spec.modules.length, "module")})</label>}
           <label className="flex min-h-6 items-center gap-2"><input type="radio" className="radio radio-xs" name="from" checked={from === "blank"} onChange={() => setFrom("blank")} data-testid="from-blank" />A blank canvas</label>
           <label className="flex min-h-6 flex-wrap items-center gap-2">
             <input type="radio" className="radio radio-xs" name="from" checked={from === "template"} onChange={() => setFrom("template")} data-testid="from-template" />
@@ -105,7 +105,7 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
               {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
             </select>
           </label>
-          <label className={`flex min-h-6 items-center gap-2 ${library ? "" : "opacity-50"}`}><input type="radio" className="radio radio-xs" name="from" disabled={!library} checked={from === "library"} onChange={() => setFrom("library")} data-testid="from-library" />A copy of the diagram in the Assembly Library{library ? ` (${library.spec.modules.length} modules)` : " (none saved)"}</label>
+          <label className={`flex min-h-6 items-center gap-2 ${library ? "" : "opacity-50"}`}><input type="radio" className="radio radio-xs" name="from" disabled={!library} checked={from === "library"} onChange={() => setFrom("library")} data-testid="from-library" />A copy of the diagram in the Assembly Library{library ? ` (${plural(library.spec.modules.length, "module")})` : " (none saved)"}</label>
         </fieldset>
         {error && <p role="alert" className="text-sm text-error" data-testid="new-app-error">{error}</p>}
         <div className="modal-action mt-0">

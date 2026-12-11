@@ -90,7 +90,7 @@ Read the rest of the review too:
 
 ### 5. Deploy
 
-1. Choose **Deploy N changes**. When the plan changes nothing, the button says **Save revision (no changes)**.
+1. Choose **Deploy N changes**. When the plan changes nothing, the button says **Record version N as deployed**: nothing changes in the cluster, and the version is recorded as the one deployed.
 
 The control plane saves the version as a new revision and queues one job per change. The dialog follows each job. A job shows *queued*, then its status. If it fails, the dialog shows its attempt and error.
 

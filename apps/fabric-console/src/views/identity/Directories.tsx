@@ -180,7 +180,7 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
           </span>
         </div>
         <div className="flex flex-col gap-1 text-sm">
-          <label htmlFor={`${id}-ca`}>Certificate authority (PEM, optional)</label>
+          <label htmlFor={`${id}-ca`}>Certificate authority (optional, a PEM certificate file's text)</label>
           <textarea id={`${id}-ca`} className="textarea textarea-sm w-full font-mono text-xs" rows={3} value={f.caPem} onChange={(e) => set("caPem")(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" spellCheck={false}
             aria-describedby={`${id}-ca-hint`} data-testid="directory-ca" />
           <span id={`${id}-ca-hint`} className="text-xs text-base-content/60">Empty: this server's trusted authorities. The host name is always checked.</span>

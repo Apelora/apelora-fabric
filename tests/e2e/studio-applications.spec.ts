@@ -396,6 +396,17 @@ test.describe("applications on the control plane (stubbed API)", () => {
     expect((await card.innerText()).match(/Not deployed/g)).toHaveLength(1);
   });
 
+  test("on an application's page the lifecycle buttons say what they act on and what happens", async ({ page }) => {
+    // Better Design review item 26: "Start" alone did not say what starts.
+    const sim: Sim = { ops: {}, posted: [], apps: { "web-stop": { status: "stopped", versions: 1 } } };
+    await installApi(page, sim);
+    await page.goto("/studio/applications/web-stop");
+    const start = page.getByTestId("action-start");
+    await expect(start).toHaveText("Start application");
+    await expect(start.locator("xpath=..")).toHaveAttribute("title", "Starts every instance of web-stop");
+    await expect(page.getByTestId("action-stop")).toHaveText("Stop application");
+  });
+
   test("Monitoring names each event in words and its outcome, with the event's key only as a tooltip", async ({ page }) => {
     // Better Design review item 13: raw keys such as application.deploy.requested were the event's name.
     const ev = (id: number, action: string, outcome: string) => ({ id, action, actor: "user:alex", actorName: "alex", actorType: "user", at: T, detail: {}, outcome, target: "web-run" });
