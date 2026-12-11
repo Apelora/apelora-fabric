@@ -252,6 +252,8 @@ These fix defects or remove risks that would hurt the first production installat
 
 ## Decisions for the owner
 
+**Decided 2026-12-11:** the owner accepted every recommendation below, recorded in [ADR 0024](../adr/0024-enterprise-roadmap-decisions.md). Decisions 3, 7 and 14 take effect now. The others take effect with the item they unblock. Decision 6 still needs the owner's key pair, and decision 11 needs a lawyer's review.
+
 | # | Decision | Options | Recommendation | What it unblocks |
 |---|---|---|---|---|
 | 1 | Availability target for Apelora's plane | 99.5 %; 99.9 %; 99.95 % for the API and the recovery path | 99.9 % for both, measured per month. It requires B1 and B2. | B1, B2, A17 |
