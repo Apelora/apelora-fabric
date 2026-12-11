@@ -62,7 +62,7 @@ The built-in alerts stop when no worker runs, and they cannot report that the co
    grep -c 'alert:' alerts.yml
    ```
 
-   Good: the number of rules, `8` in `v0.1.0-alpha.14`. Releases up to `v0.1.0-alpha.13` have no such file. The rules of a newer tag have not been tried against them.
+   Good: the number of rules, `8` in `v0.1.0-alpha.14`. Releases up to `v0.1.0-alpha.13` have no such file. The rules of a newer tag have not been tried against them. From the release after `v0.1.0-alpha.14`, the install-files archive carries the same file at `infra/observe/alerts.yml`.
 3. **Add the file to your collector's rule files,** check it with your collector's own tool, and reload the collector. Adjust the thresholds to your installation.
 4. **Send the collector's alerts somewhere.** The rules only raise alerts in the collector. Connect it to your paging or chat system as you do for your other systems.
 

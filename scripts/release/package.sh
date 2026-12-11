@@ -14,6 +14,7 @@
 #           the workflow runs first), its checksum goes into SHA256SUMS-services-<arch> too.
 # apps:     apelora-studio-<tag>.tar.gz and apelora-fabric-console-<tag>.tar.gz (each app's
 #           dist/), apelora-install-files-<tag>.tar.gz (the systemd units, the NGINX files,
+#           the alert rules for a metrics collector,
 #           the database backup scripts, the upgrade scripts (scripts/ops/upgrade.sh and
 #           scripts/release/verify.sh) and the install guide, at their paths in the
 #           repository), and SHA256SUMS-apps for all three.
@@ -77,6 +78,7 @@ INSTALL_FILES=(
   infra/systemd/*.service
   infra/systemd/*.timer
   infra/serve/*.conf
+  infra/observe/alerts.yml
   scripts/ops/db-*.sh
   scripts/ops/db-verify.sql
   scripts/ops/wal-*.sh
