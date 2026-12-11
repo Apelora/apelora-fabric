@@ -312,9 +312,10 @@ impl AppState {
 #[derive(Debug, Clone)]
 pub struct Principal {
     pub name: String,
-    /// The role of a legacy platform-wide API token. `None` for people and service identities,
-    /// whose permissions come only from their role assignments (`caller`).
-    pub role: Option<Role>,
+    /// The role of a legacy platform-wide API token: an older role, or a built-in role held
+    /// exactly. `None` for people and service identities, whose permissions come only from
+    /// their role assignments (`caller`).
+    pub role: Option<authz::TokenRole>,
     pub caller: Option<Arc<authz::Caller>>,
     /// The Apelora session (password or directory sign-in) the request was made with.
     pub session: Option<sessions_auth::SessionRef>,
@@ -1133,7 +1134,7 @@ async fn resolve_principal(
         ));
     }
     match apelora_persistence::authenticate(pool, token).await {
-        Ok(Some(rec)) => match Role::parse(&rec.role) {
+        Ok(Some(rec)) => match authz::TokenRole::from_stored(&rec.role) {
             Some(role) => Ok(Principal {
                 name: rec.name,
                 role: Some(role),
@@ -1192,7 +1193,7 @@ async fn authenticate(State(state): State<AppState>, mut req: Request, next: Nex
             apelora_metrics::AUTH_ATTEMPTS.inc(&["development", "ok"]);
             Principal {
                 name: "development".into(),
-                role: Some(Role::FabricAdmin),
+                role: Some(authz::TokenRole::Legacy(Role::FabricAdmin)),
                 caller: None,
                 session: None,
                 personal_token: None,
@@ -1427,7 +1428,8 @@ pub struct WhoAmI {
     pub kind: String,
     /// The user or service identity id; absent for legacy tokens.
     pub id: Option<uuid::Uuid>,
-    /// The role of a legacy API token; `null` for people and service identities.
+    /// The older role of a legacy API token; `null` for people, service identities and API
+    /// tokens with a built-in role (listed under `roles` as a platform-wide assignment).
     pub role: Option<Role>,
     /// What the older, coarse permissions amount to for this caller at platform level.
     pub permissions: Vec<Permission>,
@@ -1773,7 +1775,17 @@ async fn whoami(State(state): State<AppState>, Extension(p): Extension<Principal
                 })
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_else(|| match p.role {
+            // An API token with a built-in role holds it across the whole platform.
+            Some(authz::TokenRole::Builtin(b)) => vec![RoleGrant {
+                role: b.name().to_owned(),
+                scope: apelora_auth::Scope::Platform,
+                via_group: false,
+                emergency: false,
+                expires_at: None,
+            }],
+            _ => Vec::new(),
+        });
     Json(WhoAmI {
         kind: match (&p.caller, p.actor_type()) {
             (Some(_), t) => t.to_owned(),
@@ -1782,7 +1794,7 @@ async fn whoami(State(state): State<AppState>, Extension(p): Extension<Principal
         },
         id: p.caller.as_ref().map(|c| c.id),
         name: p.name,
-        role: p.role,
+        role: p.role.and_then(authz::TokenRole::legacy),
         permissions,
         capabilities,
         platform_permissions,
@@ -2134,6 +2146,9 @@ mod health_cache;
 mod identity;
 mod sectors;
 pub use identity::bind_unsourced_mappings;
+// The command line names a token's role exactly as the API does.
+pub use admin::TokenRoleName;
+pub use authz::TokenRole;
 mod instance_detail;
 mod jobs;
 mod ldap;

@@ -1131,10 +1131,13 @@ async fn api_tokens_are_created_once_listed_without_secrets_and_revoked(pool: Po
         "API tokens always expire"
     );
 
+    assert_eq!(created["info"]["legacy"], false);
+    // `auditor` is the built-in role key: no older role, the built-in Auditor platform-wide.
     let (status, me) = send(state.clone(), "GET", "/api/v1/whoami", &secret, None, None).await;
     assert_eq!(
-        (status, me["role"].as_str()),
-        (StatusCode::OK, Some("auditor"))
+        (status, me["role"].as_str(), me["roles"][0]["role"].as_str()),
+        (StatusCode::OK, None, Some("Auditor")),
+        "{me}"
     );
     let (_, list) = send(state.clone(), "GET", "/api/v1/tokens", &admin, None, None).await;
     assert_eq!(list["items"].as_array().map(Vec::len), Some(3));

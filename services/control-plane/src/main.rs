@@ -28,7 +28,6 @@ mod serve;
 
 use std::net::SocketAddr;
 
-use apelora_domain::Role;
 use serde_json::json;
 
 /// Logging is set up first (right after the trust bundle, which traces need), so a setting that is
@@ -723,23 +722,22 @@ async fn token_command(
     match args.first().map(String::as_str) {
         Some("create") => {
             let name = flag("--name").ok_or("--name is required")?;
-            let given = flag("--role").ok_or("--role is required (fabric-administrator, application-operator, application-designer or auditor; the older names fabric-admin, operator and studio-designer still work)")?;
-            // Stored under the legacy name, whichever name was given.
-            let role = Role::parse(&given).ok_or_else(|| format!("unknown role {given}"))?.as_str();
+            let given = flag("--role").ok_or("--role is required (fabric-administrator, application-operator, application-designer or auditor for exactly that built-in role; the older names fabric-admin, operator and studio-designer for the wider older role)")?;
+            let role = cli_token_role(&given)?;
             let days = cli_token_days(flag("--expires-in-days").or_else(|| flag("--expires-days")).as_deref())?;
             let expires = time::OffsetDateTime::now_utc() + time::Duration::days(days);
             let mut tx = apelora_persistence::begin(pool).await?;
-            let (secret, rec) = apelora_persistence::create_token(&mut *tx, &name, role, Some(expires)).await?;
+            let (secret, rec) = apelora_persistence::create_token(&mut *tx, &name, &role.stored(), Some(expires)).await?;
             apelora_persistence::audit(&mut *tx, "cli", "token.create", &rec.name, &json!({ "id": rec.id, "role": rec.role, "expiresInDays": days, "osUser": os_user(|k| std::env::var(k).ok()) })).await?;
             apelora_persistence::commit(tx).await?;
             // The command exists to hand the new token to the person at the terminal, once. It is
             // never logged and never in the audit row (which holds only the token's id).
-            println!("Created token {} ({}, role {}, expires in {days} days). It is shown only once:\n{secret}", rec.id, rec.name, rec.role);
+            println!("Created token {} ({}, role {}, expires in {days} days). It is shown only once:\n{secret}", rec.id, rec.name, role_label(&rec.role));
         }
         Some("list") => {
             for t in apelora_persistence::list_tokens(pool).await? {
                 let state = if t.revoked_at.is_some() { "revoked" } else { "active" };
-                println!("{}  {:<20} {:<16} {state}", t.id, t.name, t.role);
+                println!("{}  {:<20} {:<24} {state}", t.id, t.name, role_label(&t.role));
             }
         }
         Some("revoke") => {
@@ -753,6 +751,24 @@ async fn token_command(
         _ => return Err("usage: token create --name <n> --role <r> [--expires-in-days <1-365, default 90>] | token list | token revoke <id>".into()),
     }
     Ok(())
+}
+
+/// The role `token create --role` gives a token: read exactly as `POST /api/v1/tokens` reads it, so
+/// a built-in role key gives that built-in role and an older name the older role.
+fn cli_token_role(given: &str) -> Result<api::TokenRole, String> {
+    api::TokenRoleName::parse(given)
+        .map(api::TokenRoleName::token_role)
+        .ok_or_else(|| format!("unknown role {given}"))
+}
+
+/// A stored token role as `token create` and `token list` print it: the built-in role key, or
+/// the older name marked `(legacy)`.
+fn role_label(stored: &str) -> String {
+    match api::TokenRole::from_stored(stored) {
+        Some(r @ api::TokenRole::Builtin(_)) => r.name().to_owned(),
+        Some(r) => format!("{} (legacy)", r.name()),
+        None => format!("{stored} (unknown)"),
+    }
 }
 
 /// Who ran a command, as the operating system says (`USER`, else `LOGNAME`), for the audit row
@@ -823,5 +839,58 @@ mod cli_tests {
             days(Some("400")),
             Err("--expires-in-days: tokens expire after 1–365 days".to_owned())
         );
+    }
+
+    /// The command line and `POST /api/v1/tokens` give a token the same role for every name, and
+    /// refuse the same names.
+    #[test]
+    fn the_command_line_and_the_api_give_a_token_the_same_role() {
+        use super::api::{TokenRole, TokenRoleName};
+        use apelora_auth::Builtin;
+        use apelora_domain::Role;
+        use serde_json::json;
+        let expected = [
+            (
+                "fabric-administrator",
+                TokenRole::Builtin(Builtin::FabricAdministrator),
+            ),
+            (
+                "application-operator",
+                TokenRole::Builtin(Builtin::ApplicationOperator),
+            ),
+            (
+                "application-designer",
+                TokenRole::Builtin(Builtin::ApplicationDesigner),
+            ),
+            ("auditor", TokenRole::Builtin(Builtin::Auditor)),
+            ("fabric-admin", TokenRole::Legacy(Role::FabricAdmin)),
+            ("operator", TokenRole::Legacy(Role::Operator)),
+            ("studio-designer", TokenRole::Legacy(Role::StudioDesigner)),
+        ];
+        for (name, role) in expected {
+            // As the API reads the request body.
+            let api: TokenRoleName =
+                serde_json::from_value(json!(name)).expect("the API takes the name");
+            assert_eq!(api.token_role(), role, "{name}");
+            assert_eq!(super::cli_token_role(name), Ok(role), "{name}");
+            assert_eq!(
+                TokenRoleName::of(role),
+                (api, role.legacy().is_some()),
+                "{name}"
+            );
+        }
+        for refused in [
+            "viewer",
+            "platform-super-admin",
+            "builtin:auditor",
+            "Fabric-Admin",
+            "",
+        ] {
+            assert!(serde_json::from_value::<TokenRoleName>(json!(refused)).is_err());
+            assert!(super::cli_token_role(refused).is_err(), "{refused}");
+        }
+        assert_eq!(super::role_label("builtin:auditor"), "auditor");
+        assert_eq!(super::role_label("auditor"), "auditor (legacy)");
+        assert_eq!(super::role_label("root"), "root (unknown)");
     }
 }

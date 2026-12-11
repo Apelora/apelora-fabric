@@ -107,9 +107,12 @@ You must be signed in to create or replace a personal token. A personal token ca
 Use these to begin with, and for tools that need a platform-wide role. **Administration → API tokens → Create token** asks for a **Name**, a **Role** and **Expires after (days)** (1 to 365).
 
 - Legacy tokens are being retired. For new automation, use a service identity (above): it takes any role at any scope.
-- Through the API or the command line, name the role by its built-in role key: `fabric-administrator`, `application-operator`, `application-designer` or `auditor`. The older names `fabric-admin`, `operator` and `studio-designer` still work. The token keeps what its legacy role allows, and its record shows the older name.
+- Through the API or the command line, name the role by its built-in role key: `fabric-administrator`, `application-operator`, `application-designer` or `auditor`. The token then holds exactly that built-in role, across the whole platform, and nothing more. Its record shows the key. For example, a `fabric-administrator` token runs the cluster but cannot manage tokens or people, and an `application-operator` token deploys and operates applications but cannot edit designs or read the cluster's servers.
+- The older names `fabric-admin`, `operator` and `studio-designer` still make a token with the older role, which reaches further. Its record shows the older name and is marked as legacy. Use `fabric-admin` only for a first administrator who must also create tokens and manage people.
+- Tokens made before 11 December 2026 keep the role they had. An `auditor` token made before then is a legacy auditor, which can also read capacity. An `auditor` token made now holds the built-in Auditor role.
+- In the Console, **Auditor** makes a token with the built-in Auditor role. **Studio designer**, **Operator** and **Fabric admin** make legacy tokens.
 - A token never carries more than its creator holds.
-- A `fabric-admin` token needs another person's approval first. A token cannot present one, so only a signed-in person (with an approval) or the server's command line can make it.
+- A `fabric-administrator` or `fabric-admin` token needs another person's approval first. A token cannot present one, so only a signed-in person (with an approval) or the server's command line can make it.
 - Legacy tokens are not subject to approvals or multi-factor rules. Once people sign in through a provider, turn them off: **Identity & Access → Sign-in → API tokens** ([signing in, section 8](signing-in.md#8-turning-api-tokens-off)).
 
 ## Approvals: a second person for risky actions
@@ -120,7 +123,7 @@ Some actions run only after a different person approves them. These always need 
 - evacuating a server when it is not safe;
 - confirming that a failed server is powered off;
 - changing sensitive cluster settings;
-- creating a `fabric-admin` token;
+- creating a `fabric-administrator` or `fabric-admin` token;
 - opening a terminal or remote desktop in a production environment.
 
 An access policy can add more actions (see below).

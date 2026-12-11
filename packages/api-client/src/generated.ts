@@ -1063,13 +1063,13 @@ export type CreatePersonalToken = {
   name: string;
 };
 
-/** A new API token. It never holds more than its creator, and a `fabric-admin` token needs another person's approval first. */
+/** A new API token. It never holds more than its creator, and a `fabric-administrator` or `fabric-admin` token needs another person's approval first. */
 export type CreateToken = {
   /** 1–365 days; 90 when omitted. */
   expiresInDays?: number | null;
   /** Who or what uses it, e.g. "ci" or a person's name. */
   name: string;
-  /** The token's role, by the built-in role key or by its older name. */
+  /** The token's role: a built-in role key (exactly that role) or an older name (the older, wider role). */
   role: TokenRoleName;
 };
 
@@ -4737,12 +4737,14 @@ export type TokenInfo = {
   id: string;
   /** When it was last used (RFC 3339); absent if never. */
   lastUsedAt?: string | null;
+  /** True when the token holds an older role, whose reach is wider than the built-in role of the same family; false when it holds exactly the built-in role named by `role`. */
+  legacy: boolean;
   /** Who or what uses it. */
   name: string;
   /** When it was revoked (RFC 3339); absent unless revoked. */
   revokedAt?: string | null;
-  /** `fabric-admin`, `operator`, `studio-designer` or `auditor`. */
-  role: Role;
+  /** The role the token holds: a built-in role key (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`) when `legacy` is false, or an older role's name (`fabric-admin`, `operator`, `studio-designer`, `auditor`) when it is true. */
+  role: TokenRoleName;
 };
 
 /** API tokens, oldest first. */
@@ -4751,7 +4753,7 @@ export type TokenList = {
   items: TokenInfo[];
 };
 
-/** The role of a new API token. The built-in role keys name the four legacy roles: `fabric-administrator` (older name `fabric-admin`: everything, tokens and membership included), `application-operator` (`operator`: design, deploy and operate), `application-designer` (`studio-designer`: design only) and `auditor` (read only, with the audit log). The token keeps the reach of its legacy role, and its record answers the older name. Legacy API tokens are being retired in favour of service identities, which take any role at any scope. */
+/** The role of an API token. A built-in role key gives the token exactly that built-in role, across the whole platform: `fabric-administrator` (runs the cluster; no tokens, people or applications), `application-operator` (deploys and operates applications; no design), `application-designer` (designs applications; cannot deploy) or `auditor` (reads, with the audit trail). An older name gives the older role, which reaches further than the built-in role of the same family: `fabric-admin` (everything, tokens and people included), `operator` (design, deploy and operate, and read the cluster) or `studio-designer` (design, and read the cluster). `auditor` tokens made before 11 December 2026 hold the older auditor role, which also reads capacity; their record says `legacy: true`. Legacy API tokens are being retired in favour of service identities, which take any role at any scope. */
 export type TokenRoleName = "fabric-administrator" | "application-operator" | "application-designer" | "auditor" | "fabric-admin" | "operator" | "studio-designer";
 
 /** Changes to an application's description or icon. Omitted fields are left as they are. */
@@ -5535,7 +5537,7 @@ export type Responses = {
   system: SystemInfo;
   /** API tokens, active and revoked (never the tokens themselves). Needs `manage-tokens`. */
   tokens: TokenList;
-  /** Creates an API token, shown only in this response. Needs `manage-tokens` and every permission the token's role carries (a token never does more than its creator). The role is named by its built-in role key (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`) or by its older name. A `fabric-administrator` token also needs another person's approval of `token.create_admin` on `token:fabric-admin`, sent as `Apelora-Approval`; an API token cannot present one, so it cannot create such tokens. Legacy API tokens are being retired in favour of service identities (`POST /api/v1/identity/service-identities`). */
+  /** Creates an API token, shown only in this response. Needs `manage-tokens` and every permission the token's role carries (a token never does more than its creator). A built-in role key (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`) gives the token exactly that built-in role, across the whole platform; an older name (`fabric-admin`, `operator`, `studio-designer`) gives the wider older role. The record answers the role and whether it is an older one (`legacy`). A `fabric-administrator` or `fabric-admin` token also needs another person's approval of `token.create_admin` on `token:fabric-admin`, sent as `Apelora-Approval`; an API token cannot present one, so it cannot create such tokens. Legacy API tokens are being retired in favour of service identities (`POST /api/v1/identity/service-identities`). */
   create_token: TokenCreated;
   /** Revokes an API token; it stops working at once. Needs `manage-tokens`. */
   revoke_token: null;

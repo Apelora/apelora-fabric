@@ -166,5 +166,32 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn unknown_roles_are_rejected_by_the_database(pool: Pool) {
         assert!(create_token(&pool, "x", "root", None).await.is_err());
+        // The four built-in roles a token may hold are stored with their prefix; a bare key, or
+        // any other built-in role, is refused.
+        for role in [
+            "builtin:fabric-administrator",
+            "builtin:application-operator",
+            "builtin:application-designer",
+            "builtin:auditor",
+            "fabric-admin",
+            "operator",
+            "studio-designer",
+            "auditor",
+        ] {
+            let (_, rec) = create_token(&pool, role, role, None).await.expect(role);
+            assert_eq!(rec.role, role);
+        }
+        for role in [
+            "fabric-administrator",
+            "application-operator",
+            "builtin:platform-super-admin",
+            "builtin:viewer",
+            "builtin:",
+        ] {
+            assert!(
+                create_token(&pool, "x", role, None).await.is_err(),
+                "{role}"
+            );
+        }
     }
 }

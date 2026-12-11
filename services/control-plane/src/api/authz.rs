@@ -12,7 +12,7 @@
 //! gate in front of the handlers refuses any route that is not listed in [`GATES`] for every
 //! caller, so a new route is denied until someone decides who may use it.
 
-use apelora_auth::{Engine, Resource, Subject};
+use apelora_auth::{Builtin, Engine, Resource, Subject};
 use apelora_domain::{Permission, Role};
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -59,7 +59,9 @@ impl Principal {
                 CallerKind::User => format!("user:{}", c.id),
                 CallerKind::Service => format!("service:{}", c.id),
             },
-            None if self.role == Some(Role::FabricAdmin) && self.name == "development" => {
+            None if self.role == Some(TokenRole::Legacy(Role::FabricAdmin))
+                && self.name == "development" =>
+            {
                 "development".into()
             }
             None => format!("token:{}", self.name),
@@ -161,14 +163,109 @@ fn legacy_requirement(permission: &str) -> Option<Permission> {
     })
 }
 
+/// The role a legacy platform-wide API token (`apl_…`) holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenRole {
+    /// One of the four older roles, with the coarse reach it always had ([`legacy_requirement`]).
+    Legacy(Role),
+    /// One of the built-in roles in [`TOKEN_BUILTINS`], with exactly that role's permissions
+    /// across the whole platform. Never the wider older role of the same family.
+    Builtin(Builtin),
+}
+
+/// The built-in roles an API token may hold.
+pub const TOKEN_BUILTINS: [Builtin; 4] = [
+    Builtin::FabricAdministrator,
+    Builtin::ApplicationOperator,
+    Builtin::ApplicationDesigner,
+    Builtin::Auditor,
+];
+
+/// How a built-in role is stored in `api_tokens.role`: apart from the older names (`auditor`
+/// is both), and unknown to releases before it, which refuse the token instead of reading it as
+/// an older role (migration 0040).
+const STORED_BUILTIN: &str = "builtin:";
+
+impl TokenRole {
+    /// The value stored in `api_tokens.role` and written to audit details.
+    pub fn stored(self) -> String {
+        match self {
+            TokenRole::Legacy(r) => r.as_str().to_owned(),
+            TokenRole::Builtin(b) => format!("{STORED_BUILTIN}{}", b.key()),
+        }
+    }
+
+    /// The role of a stored token; `None` for anything else (an unknown value is refused).
+    pub fn from_stored(s: &str) -> Option<Self> {
+        match s.strip_prefix(STORED_BUILTIN) {
+            Some(key) => TOKEN_BUILTINS
+                .into_iter()
+                .find(|b| b.key() == key)
+                .map(TokenRole::Builtin),
+            None => Role::parse(s).map(TokenRole::Legacy),
+        }
+    }
+
+    /// The role's name: the older name, or the built-in role key.
+    pub fn name(self) -> &'static str {
+        match self {
+            TokenRole::Legacy(r) => r.as_str(),
+            TokenRole::Builtin(b) => b.key(),
+        }
+    }
+
+    /// The older role, when the token holds one.
+    pub fn legacy(self) -> Option<Role> {
+        match self {
+            TokenRole::Legacy(r) => Some(r),
+            TokenRole::Builtin(_) => None,
+        }
+    }
+
+    /// Does a token of this role hold the permission (platform-wide)? Only permissions some API
+    /// token may hold count at all: interactive access never does, whatever the role says.
+    pub fn permits(self, permission: &str) -> bool {
+        let Some(need) = legacy_requirement(permission) else {
+            return false;
+        };
+        match self {
+            TokenRole::Legacy(r) => r.allows(need),
+            TokenRole::Builtin(b) => b.permissions().contains(permission),
+        }
+    }
+
+    /// The older, coarse permission check of platform-level routes.
+    fn allows(self, perm: Permission) -> bool {
+        match self {
+            TokenRole::Legacy(r) => r.allows(perm),
+            TokenRole::Builtin(_) => self.permits(platform_permission(perm)),
+        }
+    }
+
+    /// Creating a token of this role needs another person's approval of `token.create_admin`.
+    pub fn needs_admin_approval(self) -> bool {
+        matches!(
+            self,
+            TokenRole::Legacy(Role::FabricAdmin) | TokenRole::Builtin(Builtin::FabricAdministrator)
+        )
+    }
+}
+
+/// Audit details name the role as it is stored (`fabric-admin`, `builtin:auditor`).
+impl serde::Serialize for TokenRole {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.stored())
+    }
+}
+
 /// What an API token of `role` would be able to do and the caller may not (at platform level),
 /// in catalogue order. Empty when the caller may create such a token: a token never carries more
 /// than its creator holds.
-pub(super) fn beyond_caller(p: &Principal, role: Role) -> Vec<&'static str> {
+pub(super) fn beyond_caller(p: &Principal, role: TokenRole) -> Vec<&'static str> {
     apelora_auth::PERMISSIONS
         .iter()
         .map(|d| d.id)
-        .filter(|id| legacy_requirement(id).is_some_and(|need| role.allows(need)))
+        .filter(|id| role.permits(id))
         .filter(|id| allow_platform(p, id).is_err())
         .collect()
 }
@@ -200,11 +297,8 @@ pub(super) fn allow(p: &Principal, permission: &str, resource: &Resource) -> Res
                 ))
             }
         }
-        (None, Some(role)) => match legacy_requirement(permission) {
-            Some(need) if role.allows(need) => Ok(()),
-            _ => Err(forbidden(permission, false)),
-        },
-        (None, None) => Err(forbidden(permission, false)),
+        (None, Some(role)) if role.permits(permission) => Ok(()),
+        (None, _) => Err(forbidden(permission, false)),
     }
 }
 
@@ -235,7 +329,7 @@ pub(super) fn require(p: &Principal, perm: Permission) -> Result<(), ApiError> {
             ApiError::new(
                 StatusCode::FORBIDDEN,
                 "forbidden",
-                format!("role {} may not {perm:?}", role.as_str()),
+                format!("role {} may not {perm:?}", role.name()),
             )
         }),
         (None, None) => Err(forbidden("access", false)),
@@ -246,11 +340,7 @@ pub(super) fn require(p: &Principal, perm: Permission) -> Result<(), ApiError> {
 pub(super) fn filter_for(p: &Principal, permission: &str) -> apelora_auth::AccessFilter {
     match (&p.caller, p.role) {
         (Some(c), _) => c.engine.filter(&c.subject, permission, now()),
-        (None, Some(role))
-            if legacy_requirement(permission).is_some_and(|need| role.allows(need)) =>
-        {
-            apelora_auth::AccessFilter::All
-        }
+        (None, Some(role)) if role.permits(permission) => apelora_auth::AccessFilter::All,
         _ => apelora_auth::AccessFilter::Limited {
             organizations: vec![],
             projects: vec![],
@@ -263,7 +353,7 @@ pub(super) fn filter_for(p: &Principal, permission: &str) -> apelora_auth::Acces
 pub(super) fn holds_anywhere(p: &Principal, permission: &str) -> bool {
     match (&p.caller, p.role) {
         (Some(c), _) => c.engine.holds_anywhere(&c.subject, permission, now()),
-        (None, Some(role)) => legacy_requirement(permission).is_some_and(|need| role.allows(need)),
+        (None, Some(role)) => role.permits(permission),
         (None, None) => false,
     }
 }
@@ -1239,7 +1329,7 @@ async fn write_audit(
     if let Some(o) = detail.as_object_mut() {
         o.entry("name").or_insert_with(|| json!(p.name));
         if let Some(r) = p.role {
-            o.entry("role").or_insert_with(|| json!(r.as_str()));
+            o.entry("role").or_insert_with(|| json!(r.stored()));
         }
         if p.caller.as_ref().is_some_and(|c| c.emergency) {
             o.insert("emergencyAccess".into(), json!(true));
@@ -1375,11 +1465,139 @@ mod tests {
     fn legacy(name: &str, role: Role) -> Principal {
         Principal {
             name: name.into(),
+            role: Some(TokenRole::Legacy(role)),
+            caller: None,
+            session: None,
+            personal_token: None,
+        }
+    }
+
+    fn token(role: TokenRole) -> Principal {
+        Principal {
+            name: "ci".into(),
             role: Some(role),
             caller: None,
             session: None,
             personal_token: None,
         }
+    }
+
+    /// A token named by a built-in role key holds exactly that role's permissions: no more (not
+    /// the older role of the same family) and no fewer (every permission of these roles is one
+    /// an API token may hold, so nothing is silently dropped).
+    #[test]
+    fn a_built_in_token_holds_exactly_its_role() {
+        for b in TOKEN_BUILTINS {
+            let role = TokenRole::Builtin(b);
+            let p = token(role);
+            let held = b.permissions();
+            for d in apelora_auth::PERMISSIONS {
+                assert_eq!(role.permits(d.id), held.contains(d.id), "{b:?} {}", d.id);
+                assert_eq!(
+                    allow_platform(&p, d.id).is_ok(),
+                    held.contains(d.id),
+                    "{b:?} {}",
+                    d.id
+                );
+                assert_eq!(holds_anywhere(&p, d.id), held.contains(d.id), "{b:?}");
+                assert_eq!(
+                    filter_for(&p, d.id) == apelora_auth::AccessFilter::All,
+                    held.contains(d.id),
+                    "{b:?} {}",
+                    d.id
+                );
+            }
+            for perm in held {
+                assert!(legacy_requirement(perm).is_some(), "{b:?} {perm}");
+            }
+            for perm in [
+                Permission::ReadInventory,
+                Permission::ReadAudit,
+                Permission::ManageTokens,
+                Permission::ManageInfrastructure,
+                Permission::DesignApplications,
+                Permission::Deploy,
+            ] {
+                assert_eq!(
+                    require(&p, perm).is_ok(),
+                    b.permissions().contains(platform_permission(perm)),
+                    "{b:?} {perm:?}"
+                );
+            }
+        }
+        // Each is narrower than the older role of the same family.
+        let fa = token(TokenRole::Builtin(Builtin::FabricAdministrator));
+        let old = legacy("ci", Role::FabricAdmin);
+        for perm in [
+            "token.manage",
+            "user.manage",
+            "role.assign",
+            "application.deploy",
+        ] {
+            assert!(allow_platform(&fa, perm).is_err(), "{perm}");
+            assert!(allow_platform(&old, perm).is_ok(), "{perm}");
+        }
+        assert!(require(&fa, Permission::ManageTokens).is_err());
+        assert!(require(&old, Permission::ManageTokens).is_ok());
+        for (b, older, perm) in [
+            (
+                Builtin::ApplicationOperator,
+                Role::Operator,
+                "application.design",
+            ),
+            (
+                Builtin::ApplicationDesigner,
+                Role::StudioDesigner,
+                "cluster.view",
+            ),
+            (Builtin::Auditor, Role::Auditor, "capacity.view"),
+        ] {
+            assert!(!TokenRole::Builtin(b).permits(perm), "{b:?} {perm}");
+            assert!(TokenRole::Legacy(older).permits(perm), "{older:?} {perm}");
+        }
+        // Interactive access stays out of reach, as for every API token.
+        for b in TOKEN_BUILTINS {
+            assert!(!TokenRole::Builtin(b).permits("instance.console"));
+        }
+    }
+
+    #[test]
+    fn a_token_role_is_stored_apart_from_the_older_names_and_read_back() {
+        let all = TOKEN_BUILTINS
+            .into_iter()
+            .map(TokenRole::Builtin)
+            .chain(Role::ALL.into_iter().map(TokenRole::Legacy));
+        for role in all {
+            assert_eq!(
+                TokenRole::from_stored(&role.stored()),
+                Some(role),
+                "{role:?}"
+            );
+            assert_eq!(serde_json::to_value(role).ok(), Some(json!(role.stored())));
+        }
+        assert_eq!(
+            TokenRole::from_stored("auditor"),
+            Some(TokenRole::Legacy(Role::Auditor)),
+            "tokens made before keep their role"
+        );
+        assert_eq!(
+            TokenRole::Builtin(Builtin::Auditor).stored(),
+            "builtin:auditor"
+        );
+        for other in [
+            "fabric-administrator",
+            "builtin:platform-super-admin",
+            "builtin:viewer",
+            "builtin:fabric-admin",
+            "builtin:",
+            "",
+        ] {
+            assert_eq!(TokenRole::from_stored(other), None, "{other}");
+        }
+        assert!(TokenRole::Builtin(Builtin::FabricAdministrator).needs_admin_approval());
+        assert!(TokenRole::Legacy(Role::FabricAdmin).needs_admin_approval());
+        assert!(!TokenRole::Builtin(Builtin::ApplicationOperator).needs_admin_approval());
+        assert!(!TokenRole::Legacy(Role::Operator).needs_admin_approval());
     }
 
     #[test]

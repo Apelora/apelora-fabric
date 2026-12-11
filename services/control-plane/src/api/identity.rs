@@ -82,20 +82,28 @@ fn valid_name(s: &str) -> Res<&str> {
 
 /// The engine and subject the caller acts as. Legacy platform administrators (and development
 /// mode) act as platform super admins, as they always could; other legacy roles hold nothing here.
+/// An API token with a built-in role holds exactly that role, platform-wide.
 fn actor(p: &Principal) -> (Engine, Subject) {
     if let Some(c) = &p.caller {
         return (c.engine.clone(), c.subject.clone());
     }
     let me = Uuid::nil();
     let mut e = Engine::default();
-    if p.role
-        .is_some_and(|r| r.allows(apelora_domain::Permission::ManageTokens))
-    {
+    let held = match p.role {
+        Some(super::authz::TokenRole::Legacy(r))
+            if r.allows(apelora_domain::Permission::ManageTokens) =>
+        {
+            Some(Builtin::PlatformSuperAdmin)
+        }
+        Some(super::authz::TokenRole::Builtin(b)) => Some(b),
+        _ => None,
+    };
+    if let Some(b) = held {
         e.assignments.push(Assignment {
             id: Uuid::nil(),
             principal: PrincipalRef::User { id: me },
             role: RoleRef::Builtin {
-                key: Builtin::PlatformSuperAdmin.key().into(),
+                key: b.key().into(),
             },
             scope: Scope::Platform,
             conditions: Conditions::default(),

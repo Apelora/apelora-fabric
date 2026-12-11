@@ -21015,13 +21015,13 @@
         "tags": [
           "administration"
         ],
-        "summary": "Creates an API token, shown only in this response. Needs `manage-tokens` and every permission\nthe token's role carries (a token never does more than its creator). The role is named by its\nbuilt-in role key (`fabric-administrator`, `application-operator`, `application-designer`,\n`auditor`) or by its older name. A `fabric-administrator` token also needs another person's\napproval of `token.create_admin` on `token:fabric-admin`, sent as `Apelora-Approval`; an API\ntoken cannot present one, so it cannot create such tokens. Legacy API tokens are being retired\nin favour of service identities (`POST /api/v1/identity/service-identities`).",
+        "summary": "Creates an API token, shown only in this response. Needs `manage-tokens` and every permission\nthe token's role carries (a token never does more than its creator). A built-in role key\n(`fabric-administrator`, `application-operator`, `application-designer`, `auditor`) gives the\ntoken exactly that built-in role, across the whole platform; an older name (`fabric-admin`,\n`operator`, `studio-designer`) gives the wider older role. The record answers the role and\nwhether it is an older one (`legacy`). A `fabric-administrator` or `fabric-admin` token also\nneeds another person's approval of `token.create_admin` on `token:fabric-admin`, sent as\n`Apelora-Approval`; an API token cannot present one, so it cannot create such tokens. Legacy API tokens are being retired\nin favour of service identities (`POST /api/v1/identity/service-identities`).",
         "operationId": "create_token",
         "parameters": [
           {
             "name": "Apelora-Approval",
             "in": "header",
-            "description": "For a fabric-admin token: the approval another person granted for token.create_admin on token:fabric-admin",
+            "description": "For a fabric-administrator or fabric-admin token: the approval another person granted for token.create_admin on token:fabric-admin",
             "required": false,
             "schema": {
               "type": [
@@ -24375,7 +24375,7 @@
       },
       "CreateToken": {
         "type": "object",
-        "description": "A new API token. It never holds more than its creator, and a `fabric-admin` token needs another\nperson's approval first.",
+        "description": "A new API token. It never holds more than its creator, and a `fabric-administrator` or\n`fabric-admin` token needs another person's approval first.",
         "required": [
           "name",
           "role"
@@ -24395,7 +24395,7 @@
           },
           "role": {
             "$ref": "#/components/schemas/TokenRoleName",
-            "description": "The token's role, by the built-in role key or by its older name."
+            "description": "The token's role: a built-in role key (exactly that role) or an older name (the older,\nwider role)."
           }
         }
       },
@@ -34817,6 +34817,7 @@
           "id",
           "name",
           "role",
+          "legacy",
           "createdAt"
         ],
         "properties": {
@@ -34846,6 +34847,10 @@
             "format": "date-time",
             "description": "When it was last used (RFC 3339); absent if never."
           },
+          "legacy": {
+            "type": "boolean",
+            "description": "True when the token holds an older role, whose reach is wider than the built-in role of\nthe same family; false when it holds exactly the built-in role named by `role`."
+          },
           "name": {
             "type": "string",
             "description": "Who or what uses it."
@@ -34859,8 +34864,8 @@
             "description": "When it was revoked (RFC 3339); absent unless revoked."
           },
           "role": {
-            "$ref": "#/components/schemas/Role",
-            "description": "`fabric-admin`, `operator`, `studio-designer` or `auditor`."
+            "$ref": "#/components/schemas/TokenRoleName",
+            "description": "The role the token holds: a built-in role key (`fabric-administrator`,\n`application-operator`, `application-designer`, `auditor`) when `legacy` is false, or an\nolder role's name (`fabric-admin`, `operator`, `studio-designer`, `auditor`) when it is\ntrue."
           }
         }
       },
@@ -34882,7 +34887,7 @@
       },
       "TokenRoleName": {
         "type": "string",
-        "description": "The role of a new API token. The built-in role keys name the four legacy roles:\n`fabric-administrator` (older name `fabric-admin`: everything, tokens and membership included),\n`application-operator` (`operator`: design, deploy and operate), `application-designer`\n(`studio-designer`: design only) and `auditor` (read only, with the audit log). The token keeps\nthe reach of its legacy role, and its record answers the older name. Legacy API tokens are\nbeing retired in favour of service identities, which take any role at any scope.",
+        "description": "The role of an API token. A built-in role key gives the token exactly that built-in role,\nacross the whole platform: `fabric-administrator` (runs the cluster; no tokens, people or\napplications), `application-operator` (deploys and operates applications; no design),\n`application-designer` (designs applications; cannot deploy) or `auditor` (reads, with the\naudit trail). An older name gives the older role, which reaches further than the built-in\nrole of the same family: `fabric-admin` (everything, tokens and people included), `operator`\n(design, deploy and operate, and read the cluster) or `studio-designer` (design, and read the\ncluster). `auditor` tokens made before 11 December 2026 hold the older auditor role, which\nalso reads capacity; their record says `legacy: true`. Legacy API tokens are being retired in\nfavour of service identities, which take any role at any scope.",
         "enum": [
           "fabric-administrator",
           "application-operator",
@@ -35454,7 +35459,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Role",
-                "description": "The role of a legacy API token; `null` for people and service identities."
+                "description": "The older role of a legacy API token; `null` for people, service identities and API\ntokens with a built-in role (listed under `roles` as a platform-wide assignment)."
               },
               {
                 "type": "null"

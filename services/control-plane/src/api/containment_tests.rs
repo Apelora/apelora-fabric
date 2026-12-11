@@ -95,8 +95,7 @@ async fn a_token_never_carries_more_than_its_creator_holds(pool: Pool) {
         )
         .await;
     assert_eq!(s, StatusCode::CREATED, "{b}");
-    // An operator token could deploy; the clerk cannot: refused, with what is missing. The
-    // built-in role key names the legacy role (issue #49).
+    // An operator token could deploy; the clerk cannot: refused, with what is missing.
     let (s, b) = l
         .req(
             "POST",
@@ -168,7 +167,8 @@ async fn a_token_never_carries_more_than_its_creator_holds(pool: Pool) {
         .fetch_all(&pool)
         .await
         .expect("tokens");
-    assert_eq!(roles, ["auditor"]);
+    // `auditor` is the built-in role key: stored apart from the legacy auditor role.
+    assert_eq!(roles, ["builtin:auditor"]);
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
@@ -186,7 +186,7 @@ async fn a_fabric_admin_token_needs_another_persons_approval(pool: Pool) {
         .await;
     assert_eq!(s, StatusCode::CREATED);
     let approver = l.token("sub-fa", "fa");
-    // Named by the built-in role key; the record answers the legacy name (issue #49).
+    // Named by the built-in role key: the token holds that built-in role.
     let body = json!({ "name": "break-glass", "role": "fabric-administrator", "expiresInDays": 7 });
 
     let (s, b) = with_approval(&l, &w.admin, "/api/v1/tokens", None, body.clone()).await;
@@ -229,7 +229,24 @@ async fn a_fabric_admin_token_needs_another_persons_approval(pool: Pool) {
     );
     let (s, b) = with_approval(&l, &w.admin, "/api/v1/tokens", Some(&id), body.clone()).await;
     assert_eq!(s, StatusCode::CREATED, "{b}");
-    assert_eq!(b["info"]["role"], "fabric-admin");
+    // The token holds the built-in Fabric Administrator role, not the wider legacy fabric-admin.
+    assert_eq!(
+        (b["info"]["role"].as_str(), b["info"]["legacy"].as_bool()),
+        (Some("fabric-administrator"), Some(false)),
+        "{b}"
+    );
+    let fabric = b["token"].as_str().expect("token").to_owned();
+    let (held, _) = platform_permissions(&l, &fabric).await;
+    assert_eq!(held, builtin_set("fabric-administrator"));
+    assert_eq!(
+        l.req("GET", "/api/v1/cluster", &fabric, None).await.0,
+        StatusCode::OK
+    );
+    // It manages no tokens and no people, as the role says; a legacy fabric-admin token does.
+    for path in ["/api/v1/tokens", "/api/v1/identity/users"] {
+        let (s, b) = l.req("GET", path, &fabric, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {b}");
+    }
     let (s, b) = with_approval(&l, &w.admin, "/api/v1/tokens", Some(&id), body.clone()).await;
     assert_eq!(
         (s, code(&b)),
@@ -260,7 +277,25 @@ async fn a_fabric_admin_token_needs_another_persons_approval(pool: Pool) {
     let (legacy, _) = apelora_persistence::create_token(&pool, "old-admin", "fabric-admin", None)
         .await
         .expect("token");
+    for path in ["/api/v1/tokens", "/api/v1/identity/users"] {
+        let (s, b) = l.req("GET", path, &legacy, None).await;
+        assert_eq!(s, StatusCode::OK, "{path}: {b}");
+    }
     let (s, b) = l.req("POST", "/api/v1/tokens", &legacy, Some(body)).await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::FORBIDDEN, Some("approval_unavailable")),
+        "{b}"
+    );
+    // The older name needs the same approval.
+    let (s, b) = l
+        .req(
+            "POST",
+            "/api/v1/tokens",
+            &legacy,
+            Some(json!({ "name": "root", "role": "fabric-admin" })),
+        )
+        .await;
     assert_eq!(
         (s, code(&b)),
         (StatusCode::FORBIDDEN, Some("approval_unavailable")),
@@ -777,4 +812,251 @@ async fn only_a_person_decides_an_approval(pool: Pool) {
     .await
     .expect("audit");
     assert_eq!(denied, ["approval.grant", "approval.reject"]);
+}
+
+// ---- S1b: a token named by a built-in role key holds exactly that role -------------------------
+
+/// The built-in role's permissions, in catalogue order (`apelora_auth::Builtin::permissions`).
+fn builtin_set(key: &str) -> Vec<String> {
+    let held = apelora_auth::Builtin::parse(key)
+        .expect("built-in key")
+        .permissions();
+    apelora_auth::PERMISSIONS
+        .iter()
+        .map(|d| d.id)
+        .filter(|id| held.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What a legacy token of each older role reaches, in catalogue order.
+fn legacy_set(role: &str) -> Vec<String> {
+    let design = ["application.design", "application.create"];
+    let deploy = [
+        "application.deploy",
+        "application.operate",
+        "application.delete",
+        "instance.manage",
+    ];
+    let mut held: Vec<&str> = AUDITOR_TOKEN_CAN
+        .iter()
+        .copied()
+        .filter(|p| *p != "audit.read")
+        .collect();
+    match role {
+        "auditor" => held.push("audit.read"),
+        "studio-designer" => held.extend(design),
+        "operator" => held.extend(design.into_iter().chain(deploy)),
+        other => panic!("not listed here: {other}"),
+    }
+    apelora_auth::PERMISSIONS
+        .iter()
+        .map(|d| d.id)
+        .filter(|id| held.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The permission ids the token holds across the platform, as `GET /api/v1/whoami` reports them.
+async fn platform_permissions(l: &Lab, token: &str) -> (Vec<String>, serde_json::Value) {
+    let (s, me) = l.req("GET", "/api/v1/whoami", token, None).await;
+    assert_eq!(s, StatusCode::OK, "{me}");
+    let held = me["platformPermissions"]
+        .as_array()
+        .expect("platformPermissions")
+        .iter()
+        .map(|v| v.as_str().expect("id").to_owned())
+        .collect();
+    (held, me)
+}
+
+async fn new_token(l: &Lab, by: &str, name: &str, role: &str) -> (String, serde_json::Value) {
+    let (s, b) = l
+        .req(
+            "POST",
+            "/api/v1/tokens",
+            by,
+            Some(json!({ "name": name, "role": role })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{role}: {b}");
+    (
+        b["token"].as_str().expect("token").to_owned(),
+        b["info"].clone(),
+    )
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_token_named_by_a_built_in_role_key_holds_exactly_that_role(pool: Pool) {
+    let l = lab(pool.clone());
+    let w = world(&l).await;
+    for (key, older, refused) in [
+        ("application-operator", "operator", "/api/v1/cluster"),
+        ("application-designer", "studio-designer", "/api/v1/cluster"),
+        ("auditor", "auditor", ""),
+    ] {
+        let (token, info) = new_token(&l, &w.admin, &format!("new-{key}"), key).await;
+        assert_eq!(
+            (info["role"].as_str(), info["legacy"].as_bool()),
+            (Some(key), Some(false)),
+            "the record names the role the token has: {info}"
+        );
+        let (held, me) = platform_permissions(&l, &token).await;
+        assert_eq!(held, builtin_set(key), "{key}: exactly the built-in role");
+        assert!(me["role"].is_null(), "no legacy role: {me}");
+        let name = apelora_auth::Builtin::parse(key).expect("key").name();
+        assert_eq!(me["roles"][0]["role"], name, "{me}");
+        assert_eq!(me["roles"][0]["scope"]["type"], "platform", "{me}");
+
+        // The legacy role of the same family reaches further; the built-in one does not.
+        let (old, _) =
+            apelora_persistence::create_token(&pool, &format!("old-{older}"), older, None)
+                .await
+                .expect("token");
+        let (wider, _) = platform_permissions(&l, &old).await;
+        assert_eq!(wider, legacy_set(older), "{older}: as before");
+        let beyond: Vec<&String> = wider.iter().filter(|p| !held.contains(p)).collect();
+        assert!(!beyond.is_empty(), "{key} must be narrower than {older}");
+        if !refused.is_empty() {
+            let (s, b) = l.req("GET", refused, &token, None).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{key} {refused}: {b}");
+            assert_eq!(
+                l.req("GET", refused, &old, None).await.0,
+                StatusCode::OK,
+                "{older}"
+            );
+        }
+    }
+    // What the roles do allow still works.
+    let (designer, _) = new_token(&l, &w.admin, "d2", "application-designer").await;
+    let (operator, _) = new_token(&l, &w.admin, "o2", "application-operator").await;
+    let (auditor, _) = new_token(&l, &w.admin, "a2", "auditor").await;
+    for (token, path) in [
+        (&designer, "/api/v1/applications"),
+        (&operator, "/api/v1/applications"),
+        (&auditor, "/api/v1/audit"),
+        (&auditor, "/api/v1/cluster"),
+    ] {
+        assert_eq!(
+            l.req("GET", path, token, None).await.0,
+            StatusCode::OK,
+            "{path}"
+        );
+    }
+    // The auditor reads no capacity; the legacy auditor did.
+    let (held, _) = platform_permissions(&l, &auditor).await;
+    assert!(!held.iter().any(|p| p == "capacity.view"), "{held:?}");
+
+    // The list shows the role each token really has.
+    let (s, list) = l.req("GET", "/api/v1/tokens", &w.admin, None).await;
+    assert_eq!(s, StatusCode::OK, "{list}");
+    let shown: Vec<(String, bool)> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|t| {
+            (
+                t["role"].as_str().expect("role").to_owned(),
+                t["legacy"].as_bool().expect("legacy"),
+            )
+        })
+        .collect();
+    assert!(
+        shown.contains(&("application-operator".into(), false)),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&("operator".into(), true)), "{shown:?}");
+    assert!(shown.contains(&("auditor".into(), false)), "{shown:?}");
+    assert!(shown.contains(&("auditor".into(), true)), "{shown:?}");
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_token_named_by_its_older_name_keeps_the_legacy_reach(pool: Pool) {
+    let l = lab(pool.clone());
+    let w = world(&l).await;
+    for older in ["operator", "studio-designer"] {
+        let (token, info) = new_token(&l, &w.admin, older, older).await;
+        assert_eq!(
+            (info["role"].as_str(), info["legacy"].as_bool()),
+            (Some(older), Some(true)),
+            "{info}"
+        );
+        let (held, me) = platform_permissions(&l, &token).await;
+        assert_eq!(held, legacy_set(older), "{older}");
+        assert_eq!(me["role"], older, "{me}");
+        assert_eq!(
+            l.req("GET", "/api/v1/cluster", &token, None).await.0,
+            StatusCode::OK
+        );
+    }
+    // A legacy fabric-admin token still manages tokens and people.
+    let (admin, _) = apelora_persistence::create_token(&pool, "old-admin", "fabric-admin", None)
+        .await
+        .expect("token");
+    let (held, _) = platform_permissions(&l, &admin).await;
+    for p in [
+        "token.manage",
+        "user.manage",
+        "role.assign",
+        "application.deploy",
+    ] {
+        assert!(held.iter().any(|h| h == p), "{p}: {held:?}");
+    }
+    assert_eq!(
+        l.req("GET", "/api/v1/tokens", &admin, None).await.0,
+        StatusCode::OK
+    );
+    let stored: Vec<String> = sqlx::query_scalar("SELECT role FROM api_tokens ORDER BY created_at")
+        .fetch_all(&pool)
+        .await
+        .expect("tokens");
+    assert_eq!(stored, ["operator", "studio-designer", "fabric-admin"]);
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_built_in_token_is_capped_by_its_creator_with_the_built_in_set(pool: Pool) {
+    let l = lab(pool.clone());
+    let w = world(&l).await;
+    let clerk = l.user("sub-ops-clerk", "ops-clerk").await;
+    let mut perms = vec!["token.manage".to_owned()];
+    perms.extend(builtin_set("application-operator"));
+    let perms: Vec<&str> = perms.iter().map(String::as_str).collect();
+    custom_at_platform(&l, &w.admin, clerk, "Operator clerk", &perms).await;
+    let t = l.token("sub-ops-clerk", "ops-clerk");
+    // Everything an application-operator token holds, the clerk holds.
+    let (_, info) = new_token(&l, &t, "deployer", "application-operator").await;
+    assert_eq!(info["role"], "application-operator");
+    // The legacy operator token could also design and read the cluster: refused.
+    let (s, b) = l
+        .req(
+            "POST",
+            "/api/v1/tokens",
+            &t,
+            Some(json!({ "name": "old-style", "role": "operator" })),
+        )
+        .await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::FORBIDDEN, Some("token_exceeds_caller")),
+        "{b}"
+    );
+    let msg = b["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains("application.design") && msg.contains("cluster.view"),
+        "{msg}"
+    );
+    // And a designer token holds what the clerk lacks (application.design): refused.
+    let (s, b) = l
+        .req(
+            "POST",
+            "/api/v1/tokens",
+            &t,
+            Some(json!({ "name": "designer", "role": "application-designer" })),
+        )
+        .await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::FORBIDDEN, Some("token_exceeds_caller")),
+        "{b}"
+    );
 }

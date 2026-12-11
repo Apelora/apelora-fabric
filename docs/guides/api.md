@@ -570,7 +570,7 @@ Send a credential as `Authorization: Bearer <token>`. Apelora tells the kinds ap
 |---|---|---|
 | `aps_` | A **service identity's** token, for automation. It holds only the roles assigned to the identity | Console: **Identity & Access → Service identities**, kind *automation*; or `POST /api/v1/identity/service-identities` |
 | `apt_` | A **personal token**. It acts as the person who made it, with what they hold when it is used | Console user menu → **Your tokens**; or `POST /api/v1/me/tokens` |
-| `apl_` | A legacy **API token** with one of four roles. Name it by its built-in role key (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`) or by its older name (`fabric-admin`, `operator`, `studio-designer`). Legacy tokens are being retired: use a service identity for new automation | Console: **Administration → API tokens**; `POST /api/v1/tokens`; or on the server, `apelora-control-plane token create --name <name> --role <role>` |
+| `apl_` | A legacy **API token**, platform-wide. Named by a built-in role key (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`), it holds exactly that built-in role. Named by an older name (`fabric-admin`, `operator`, `studio-designer`), it holds the wider older role, and its record says `legacy: true`. Legacy tokens are being retired: use a service identity for new automation | Console: **Administration → API tokens**; `POST /api/v1/tokens`; or on the server, `apelora-control-plane token create --name <name> --role <role>` |
 | `apu_` | A session after a password sign-in | `POST /api/v1/sign-in/password` |
 | (none) | An access token from your identity provider | Your provider |
 

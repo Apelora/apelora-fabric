@@ -52,7 +52,7 @@ fn spec(project: &str, config: &[(&str, &str)]) -> InstanceSpec {
 fn principal() -> Principal {
     Principal {
         name: "real-tenancy-test".into(),
-        role: Role::parse("fabric-admin"),
+        role: Role::parse("fabric-admin").map(authz::TokenRole::Legacy),
         caller: None,
         session: None,
         personal_token: None,

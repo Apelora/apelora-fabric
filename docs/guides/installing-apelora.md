@@ -909,7 +909,7 @@ Deleting the Incus project (`incus project delete apelora`) is refused while it 
 | Permission denied reading `/etc/apelora/…` | The `apelora` group cannot read a certificate or key | `chown root:apelora` and `chmod 0640` them (step 4). The environment files stay `root:root`, `0600` (step 5). |
 | The service fails reading a file under `/home` or `/root` | The units set `ProtectHome=true` | Keep every file the services read under `/etc/apelora`. |
 | Port 443 refuses connections after installing NGINX | NGINX started its default site before Apelora's was linked | `nginx -t && systemctl reload nginx`. |
-| `token create` prints `--role is required` or `unknown role` | Roles are `fabric-administrator`, `application-operator`, `application-designer` and `auditor` (the older names `fabric-admin`, `operator` and `studio-designer` also work) | Give `--role fabric-admin` for the first administrator. |
+| `token create` prints `--role is required` or `unknown role` | Roles are the built-in keys `fabric-administrator`, `application-operator`, `application-designer` and `auditor`, and the older names `fabric-admin`, `operator` and `studio-designer` | Give `--role fabric-admin` for the first administrator: it is the role that can also create tokens and manage people. A `fabric-administrator` token holds only the built-in Fabric Administrator role, which cannot. |
 | The sign-in page refuses the token | Mistyped, revoked or expired | Make another one (step 8). |
 | Every browser hits `429 rate_limited` together | The control plane sees only the proxy's address | Only when the proxy is on another host: set `APELORA_TRUSTED_PROXIES` to its address. |
 | Jobs stay *queued* | No worker is running | `systemctl status apelora-deployment-worker`. |

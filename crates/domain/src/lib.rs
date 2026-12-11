@@ -757,23 +757,11 @@ impl Role {
         }
     }
 
-    /// The built-in role key that names this legacy role when a token is created
-    /// (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`). The
-    /// token keeps the reach of the legacy role, which is not always the built-in role's.
-    pub fn builtin_key(self) -> &'static str {
-        match self {
-            Role::FabricAdmin => "fabric-administrator",
-            Role::Operator => "application-operator",
-            Role::StudioDesigner => "application-designer",
-            Role::Auditor => "auditor",
-        }
-    }
-
-    /// A legacy role by its own name, or by the built-in role key that names it.
+    /// A legacy role by its own name. A built-in role key is not one: a token named by a
+    /// built-in role key holds that built-in role, whose reach differs from the legacy role of
+    /// the same family (`TokenRole` in the control plane).
     pub fn parse(s: &str) -> Option<Role> {
-        Role::ALL
-            .into_iter()
-            .find(|r| r.as_str() == s || r.builtin_key() == s)
+        Role::ALL.into_iter().find(|r| r.as_str() == s)
     }
 }
 
@@ -833,11 +821,18 @@ mod tests {
         for r in Role::ALL {
             assert!(r.allows(ReadInventory));
             assert_eq!(Role::parse(r.as_str()), Some(r));
-            assert_eq!(Role::parse(r.builtin_key()), Some(r), "{r:?}");
         }
         assert_eq!(Role::parse("root"), None);
-        assert_eq!(Role::parse("fabric-administrator"), Some(Role::FabricAdmin));
-        assert_eq!(Role::parse("viewer"), None, "no legacy role stands for it");
+        // Built-in role keys are not legacy names: an alias would give a token the wider
+        // legacy reach.
+        for key in [
+            "fabric-administrator",
+            "application-operator",
+            "application-designer",
+            "viewer",
+        ] {
+            assert_eq!(Role::parse(key), None, "{key}");
+        }
     }
 
     use super::*;

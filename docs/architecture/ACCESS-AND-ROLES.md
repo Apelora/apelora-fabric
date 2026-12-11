@@ -221,6 +221,8 @@ Not built yet:
 
 Before scoped roles existed, Apelora had four platform-wide roles. They remain for one purpose: an API token (`apl_`) carries one of them. Each request made with such a token passes the same route gate as everyone else. Its role is mapped onto the catalogue permissions (`legacy_requirement` in `services/control-plane/src/api/authz.rs`, roles in `Role::allows`, `crates/domain`). Turn these tokens off with `APELORA_LEGACY_TOKENS=disabled` once people sign in through a provider.
 
+A token can instead hold one of four built-in roles: `fabric-administrator`, `application-operator`, `application-designer` or `auditor`. It then holds exactly that role's permissions ([section 2.1](#21-roles) lists them), across the whole platform, and passes the gate through that list (`TokenRole` in `authz.rs`). A built-in role key never gives a token the wider older role of the same family: a `fabric-administrator` token cannot manage tokens or people, and an `auditor` token made since 11 December 2026 does not read capacity. The table below is for tokens made with the older names `fabric-admin`, `operator` and `studio-designer`, and for `auditor` tokens made before that date.
+
 | Capability | fabric-admin | operator | studio-designer | auditor |
 |---|:-:|:-:|:-:|:-:|
 | See inventory and application status | ✓ | ✓ | ✓ | ✓ |
@@ -243,7 +245,7 @@ The six legacy permissions behind these roles, and the catalogue permissions eac
 | `manage-infrastructure` | fabric-admin | cluster, network, storage, enrolment, hardware, alerts, quotas, support bundle, approvals |
 | `manage-tokens` | fabric-admin | tokens, and all identity and platform-security administration |
 
-Legacy tokens never get terminal or remote-desktop sessions. They are exempt from approvals and multi-factor rules, except that they cannot create `fabric-admin` tokens.
+Legacy tokens never get terminal or remote-desktop sessions. They are exempt from approvals and multi-factor rules, except that they cannot create `fabric-administrator` or `fabric-admin` tokens.
 
 ## 7. Identities
 
