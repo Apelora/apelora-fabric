@@ -4,6 +4,7 @@ import { startOidcSignIn, type SignInOptions } from "@apelora/api-client";
 
 import { useBackend } from "../../features/applications/backend";
 import { client, messageOf } from "../../features/deploy/api";
+import { useModal } from "../chrome/useModal";
 
 type Provider = SignInOptions["providers"][number];
 
@@ -27,11 +28,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
   const userInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [onClose]);
+  const modal = useModal(onClose);
   useEffect(() => {
     if (backend.kind === "api") return;
     // Without the options a token still works: the control plane decides.
@@ -82,7 +79,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <dialog className="modal modal-open" aria-labelledby="connect-title" data-testid="connect-dialog">
+    <dialog {...modal} className="modal modal-open" aria-labelledby="connect-title" data-testid="connect-dialog">
       <div className="modal-box flex max-w-md flex-col gap-3">
         <h3 id="connect-title" className="text-base font-semibold">{backend.kind === "api" ? "Control plane" : "Connect to a control plane"}</h3>
         {backend.kind === "api" ? (

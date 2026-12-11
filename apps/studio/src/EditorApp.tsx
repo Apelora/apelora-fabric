@@ -68,7 +68,8 @@ function Shortcuts() {
       }
       else if (!mod && !e.shiftKey && k === "v") api.getState().setTool("select");
       else if (!mod && !e.shiftKey && k === "h") api.getState().setTool("pan");
-      else if (!mod && e.key === "Enter") { const st = api.getState(); if (st.selection.nodes.length === 1 && !st.menu) { e.preventDefault(); st.openProps({ kind: "module", id: st.selection.nodes[0]! }); } }
+      // Enter on a focused control presses it; only Enter on the canvas opens the selection's properties.
+      else if (!mod && e.key === "Enter" && !t?.closest("button, a[href], summary, [role=button], [role=menuitem], [role=tab], [role=radio], [role=option]")) { const st = api.getState(); if (st.selection.nodes.length === 1 && !st.menu) { e.preventDefault(); st.openProps({ kind: "module", id: st.selection.nodes[0]! }); } }
       else if (!mod && (e.key === "+" || e.key === "=")) void zoomIn({ duration: ms(120) });
       else if (!mod && e.key === "-") void zoomOut({ duration: ms(120) });
       else if (!mod && k === "f") void fitView({ padding: 0.2, maxZoom: 1.2, duration: ms(250) });

@@ -6,6 +6,7 @@ import { client, messageOf } from "../../features/deploy/api";
 import { useLifecycle } from "../../features/applications/lifecycle";
 import type { AppView } from "../../features/applications/model";
 import { useAppToasts } from "../../features/applications/toast";
+import { useModal } from "../chrome/useModal";
 
 type Load<T> = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; data: T };
 
@@ -34,11 +35,7 @@ export function MigrateDialog({ app, onClose }: { app: AppView; onClose: () => v
     );
     return () => { live = false; };
   }, []);
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [onClose]);
+  const modal = useModal(onClose);
   useEffect(() => {
     setAgree(false);
     setError(null);
@@ -70,7 +67,7 @@ export function MigrateDialog({ app, onClose }: { app: AppView; onClose: () => v
   const how = (i: MigrationPreview["items"][number]) => i.alreadyThere ? "Already there" : i.blocked.length ? "Cannot move" : i.live ? "Keeps running" : i.stops ? "Stops while it moves" : "Moves (stopped)";
   const servers = members.kind === "ready" ? members.data : [];
   return (
-    <dialog className="modal modal-open" aria-labelledby="mg-title" data-testid="migrate-dialog">
+    <dialog {...modal} className="modal modal-open" aria-labelledby="mg-title" data-testid="migrate-dialog">
       <div className="modal-box flex max-w-2xl flex-col gap-3">
         <h3 id="mg-title" className="text-base font-semibold">Migrate {app.name}</h3>
         <p className="text-sm text-base-content/80">Moves every instance of this application to one server. What can keep running while it moves does; the rest stops, moves, and starts again. Data and volumes go with it.</p>

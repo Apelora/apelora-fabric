@@ -3,12 +3,13 @@
 // Shared by the Studio and the Fabric Console; both pages get the same protocol handling.
 // Output is written to the emulator as terminal text, never as HTML.
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { SessionTicket } from "@apelora/api-client";
 
+import { LEAVE_KEYS, isLeaveKey } from "./keys";
 import { endedBecause, openSocket } from "./protocol";
 
 const THEME = { background: "#1b1f24", foreground: "#e6e8eb", cursor: "#e6e8eb", selectionBackground: "#3b4452" };
@@ -26,20 +27,33 @@ export interface TerminalScreenProps {
   onError: (message: string) => void;
   /** Filled with a function that ends the session from outside (an "End session" button). */
   endRef?: RefObject<(() => void) | null>;
+  /**
+   * The person pressed the leave combination (Ctrl+Shift+X): move focus out of the terminal, to the
+   * dialog's buttons. The terminal keeps Tab and Escape for the program, so this is the way out.
+   */
+  onLeave: () => void;
   testId?: string;
 }
 
-export function TerminalScreen({ ticket, label, onLive, onEnded, onError, endRef, testId = "session-terminal" }: TerminalScreenProps) {
+export function TerminalScreen({ ticket, label, onLive, onEnded, onError, onLeave, endRef, testId = "session-terminal" }: TerminalScreenProps) {
   const host = useRef<HTMLDivElement>(null);
+  const hintId = useId();
+  const [running, setRunning] = useState(true);
   // The callbacks may change on every render; the connection must not.
-  const handlers = useRef({ onLive, onEnded, onError });
-  handlers.current = { onLive, onEnded, onError };
+  const handlers = useRef({ onLive, onEnded, onError, onLeave });
+  handlers.current = { onLive, onEnded, onError, onLeave };
 
   useEffect(() => {
     if (!host.current) return;
     const term = new Terminal({ cursorBlink: true, fontSize: 13, scrollback: 2000, theme: THEME, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    // The one key the terminal does not take: it leaves, so the keyboard is never trapped inside.
+    term.attachCustomKeyEventHandler((e) => {
+      if (!isLeaveKey(e)) return true;
+      if (e.type === "keydown") { e.preventDefault(); handlers.current.onLeave(); }
+      return false;
+    });
     term.open(host.current);
     fit.fit();
     const enc = new TextEncoder();
@@ -48,6 +62,7 @@ export function TerminalScreen({ ticket, label, onLive, onEnded, onError, endRef
     const finish = (why: string) => {
       if (finished) return;
       finished = true;
+      setRunning(false);
       handlers.current.onEnded(endedBecause(why, ticket.idleSecs, ticket.maxSecs));
       term.options.cursorBlink = false;
     };
@@ -99,5 +114,14 @@ export function TerminalScreen({ ticket, label, onLive, onEnded, onError, endRef
     };
   }, [ticket, endRef]);
 
-  return <div ref={host} className="min-h-72 flex-1 overflow-hidden rounded-box bg-[#1b1f24] p-2" role="region" aria-label={label} data-testid={testId} />;
+  return (
+    <>
+      <div ref={host} className="min-h-72 flex-1 overflow-hidden rounded-box bg-[#1b1f24] p-2" role="region" aria-label={label} aria-describedby={hintId} data-testid={testId} />
+      <p id={hintId} className="text-xs text-base-content/70" data-testid="session-leave-hint">
+        {running ? "Tab and Escape go to the program. To leave the terminal for the buttons below, press " : "To leave the terminal for the buttons below, press "}
+        {LEAVE_KEYS.map((k, i) => <span key={k}>{i > 0 && "+"}<kbd className="kbd kbd-xs">{k}</kbd></span>)}
+        {running ? "; the session keeps running." : "."}
+      </p>
+    </>
+  );
 }

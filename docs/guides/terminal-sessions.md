@@ -13,7 +13,7 @@ That permission is called `instance.console`. The **Instance Access** role inclu
    The terminal dialog opens and says *Checking what you may open…*.
 2. Read the dialog. When you may open a terminal, it lists how the session is limited and offers **Open terminal**. When you may not, it shows **Not available** and the reason (see [troubleshooting](#troubleshooting)).
 3. Choose **Open terminal**. The dialog says *Connecting…*, then **Connected**.
-4. Work in the terminal. It has the keyboard focus, and Escape goes to the program running in it.
+4. Work in the terminal. It has the keyboard focus, and Tab and Escape go to the program running in it. To reach the dialog's buttons with the keyboard, press **Ctrl+Shift+X** (on a Mac too: Control, not Command). Focus moves to **End session** and the session keeps running; Shift+Tab goes back into the terminal.
 5. Choose **End session** when you are done. The dialog shows why the session ended, and **Close** closes it.
 
 From the Studio, open an application that is deployed and right-click one of its modules. Choose **Open terminal… (*instance*)**. When the module has several replicas, choose the instance from the submenu. The application's **Monitoring** tab offers the same entry for each instance. Both open the same kind of session, with the same rules, as the Console.

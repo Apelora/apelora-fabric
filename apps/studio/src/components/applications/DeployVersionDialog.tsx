@@ -8,6 +8,7 @@ import { assemblyFromDocument } from "../../features/applications/document";
 import type { AppView, VersionInfo } from "../../features/applications/model";
 import type { ApplicationAssembly } from "@apelora/assembly-model";
 import { DeployDialog } from "../deploy/DeployDialog";
+import { useModal, useReturnFocus } from "../chrome/useModal";
 
 /** Loads one published version and opens the deployment review for exactly that version. */
 function DeployLoaded({ app, version, onClose, onDone }: { app: AppView; version: number; onClose: () => void; onDone: () => void }) {
@@ -28,13 +29,7 @@ function DeployLoaded({ app, version, onClose, onDone }: { app: AppView; version
   // DeployDialog reads the editor store for toasts; give it a throwaway one holding this version.
   const store = useMemo(() => (state.kind === "ready" ? createStudioStore(state.assembly, loadView()) : null), [state]);
   if (state.kind === "loading") return null;
-  if (state.kind === "error" || !store) {
-    return (
-      <dialog className="modal modal-open" aria-labelledby="dv-err">
-        <div className="modal-box max-w-md"><h3 id="dv-err" className="font-semibold">Cannot deploy version {version}</h3><p role="alert" className="mt-2 text-sm text-error">{state.kind === "error" ? state.message : ""}</p><div className="modal-action"><button className="btn btn-sm" onClick={onClose}>Close</button></div></div>
-      </dialog>
-    );
-  }
+  if (state.kind === "error" || !store) return <CannotDeploy version={version} message={state.kind === "error" ? state.message : ""} onClose={onClose} />;
   const project = app.environment?.incusProject ?? app.project.slug;
   return (
     <StudioContext.Provider value={store}>
@@ -43,18 +38,23 @@ function DeployLoaded({ app, version, onClose, onDone }: { app: AppView; version
   );
 }
 
-/**
- * Deploys a published version. With `initial` it goes straight to the review; without, it first asks
- * which version. Only the control plane can deploy, so without one this says why instead.
- */
-export function DeployVersionDialog({ app, versions, initial, onClose, onDone }: { app: AppView; versions: VersionInfo[]; initial?: number; onClose: () => void; onDone?: () => void }) {
-  const backend = useBackend((s) => s.backend);
-  const published = versions.filter((v) => v.published).sort((a, b) => b.revision - a.revision);
-  const [version, setVersion] = useState<number | undefined>(initial);
-  const [pick, setPick] = useState<number | undefined>(published[0]?.revision);
-  if (version !== undefined) return <DeployLoaded app={app} version={version} onClose={onClose} onDone={() => onDone?.()} />;
+function CannotDeploy({ version, message, onClose }: { version: number; message: string; onClose: () => void }) {
+  const modal = useModal(onClose);
   return (
-    <dialog className="modal modal-open" aria-labelledby="dv-title" data-testid="deploy-version-dialog">
+    <dialog {...modal} className="modal modal-open" aria-labelledby="dv-err">
+      <div className="modal-box max-w-md"><h3 id="dv-err" className="font-semibold">Cannot deploy version {version}</h3><p role="alert" className="mt-2 text-sm text-error">{message}</p><div className="modal-action"><button className="btn btn-sm" onClick={onClose}>Close</button></div></div>
+      <div className="modal-backdrop" onClick={onClose} />
+    </dialog>
+  );
+}
+
+/** Asks which published version to deploy. */
+function PickVersion({ app, published, onPick, onClose }: { app: AppView; published: VersionInfo[]; onPick: (version: number) => void; onClose: () => void }) {
+  const backend = useBackend((s) => s.backend);
+  const [pick, setPick] = useState<number | undefined>(published[0]?.revision);
+  const modal = useModal(onClose);
+  return (
+    <dialog {...modal} className="modal modal-open" aria-labelledby="dv-title" data-testid="deploy-version-dialog">
       <div className="modal-box max-w-md">
         <h3 id="dv-title" className="text-base font-semibold">Deploy a version of {app.name}</h3>
         {backend.kind !== "api" ? (
@@ -70,10 +70,23 @@ export function DeployVersionDialog({ app, versions, initial, onClose, onDone }:
         )}
         <div className="modal-action">
           <button type="button" className="btn btn-sm" onClick={onClose}>Cancel</button>
-          {backend.kind === "api" && published.length > 0 && <button type="button" className="btn btn-sm btn-primary" disabled={pick === undefined} onClick={() => setVersion(pick)} data-testid="deploy-version-continue">Review deployment</button>}
+          {backend.kind === "api" && published.length > 0 && <button type="button" className="btn btn-sm btn-primary" disabled={pick === undefined} onClick={() => { if (pick !== undefined) onPick(pick); }} data-testid="deploy-version-continue">Review deployment</button>}
         </div>
       </div>
       <div className="modal-backdrop" onClick={onClose} />
     </dialog>
   );
+}
+
+/**
+ * Deploys a published version. With `initial` it goes straight to the review; without, it first asks
+ * which version. Only the control plane can deploy, so without one this says why instead.
+ */
+export function DeployVersionDialog({ app, versions, initial, onClose, onDone }: { app: AppView; versions: VersionInfo[]; initial?: number; onClose: () => void; onDone?: () => void }) {
+  const published = versions.filter((v) => v.published).sort((a, b) => b.revision - a.revision);
+  const [version, setVersion] = useState<number | undefined>(initial);
+  // The picker, then the review, are two dialogs: focus goes back to what opened the first.
+  useReturnFocus();
+  if (version !== undefined) return <DeployLoaded app={app} version={version} onClose={onClose} onDone={() => onDone?.()} />;
+  return <PickVersion app={app} published={published} onPick={setVersion} onClose={onClose} />;
 }

@@ -1,14 +1,20 @@
 import { useState } from "react";
 
 import type { DraftSync } from "../../features/applications/draftSync";
+import { useModal } from "../chrome/useModal";
 
 /** Shown when the draft changed elsewhere: the person chooses; nothing is overwritten silently. */
 export function DraftConflictDialog({ sync }: { sync: DraftSync }) {
+  return sync.kind === "conflict" ? <Conflict sync={sync} /> : null;
+}
+
+function Conflict({ sync }: { sync: DraftSync }) {
   const [busy, setBusy] = useState(false);
-  if (sync.kind !== "conflict") return null;
+  // Escape does not close it: saving stays paused until the person chooses one of the two.
+  const modal = useModal(() => {}, { escape: false });
   const act = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };
   return (
-    <dialog className="modal modal-open" aria-labelledby="conflict-title" data-testid="draft-conflict">
+    <dialog {...modal} className="modal modal-open" aria-labelledby="conflict-title" data-testid="draft-conflict">
       <div className="modal-box max-w-md">
         <h3 id="conflict-title" className="text-base font-semibold">This draft changed elsewhere</h3>
         <p className="mt-2 text-sm text-base-content/80">{sync.message} Your changes since then are not saved yet, and saving is paused so nothing is overwritten by accident.</p>

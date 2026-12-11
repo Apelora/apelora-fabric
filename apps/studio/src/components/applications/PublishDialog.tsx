@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useBackend } from "../../features/applications/backend";
 import { AppError, type VersionInfo } from "../../features/applications/model";
 import { onLinkClick, paths } from "../../features/router";
+import { useModal } from "../chrome/useModal";
 
 /** Freezes the saved draft as an immutable, numbered version. Deployments reference versions, never drafts. */
 export function PublishDialog({ name, onClose, onDone }: { name: string; onClose: () => void; onDone?: (v: VersionInfo) => void }) {
@@ -11,11 +12,7 @@ export function PublishDialog({ name, onClose, onDone }: { name: string; onClose
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<VersionInfo | null>(null);
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [onClose]);
+  const modal = useModal(onClose);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -32,7 +29,7 @@ export function PublishDialog({ name, onClose, onDone }: { name: string; onClose
     }
   };
   return (
-    <dialog className="modal modal-open" aria-labelledby="publish-title" data-testid="publish-dialog">
+    <dialog {...modal} className="modal modal-open" aria-labelledby="publish-title" data-testid="publish-dialog">
       <form className="modal-box max-w-md" onSubmit={(e) => void submit(e)}>
         <h3 id="publish-title" className="text-base font-semibold">Publish a version of {name}</h3>
         {done ? (

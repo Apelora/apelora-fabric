@@ -195,6 +195,9 @@ export function TerminalSession({ target, onClose, onAuth }: { target: TerminalT
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const endSession = useRef<(() => void) | null>(null);
+  // Ctrl+Shift+X in the terminal comes here: the first of the dialog's buttons.
+  const actions = useRef<HTMLDivElement>(null);
+  const leave = useCallback(() => actions.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(), []);
   const titleId = useId();
 
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
@@ -306,6 +309,7 @@ export function TerminalSession({ target, onClose, onAuth }: { target: TerminalT
               onLive={() => setPhase("live")}
               onEnded={(message) => { setEnded(message); setPhase("ended"); }}
               onError={setError}
+              onLeave={leave}
             />
             {phase === "live" && <p className="text-xs text-base-content/60">Ends after {Math.round(ticket.idleSecs / 60)} min without typing, and at {Math.round(ticket.maxSecs / 60)} min. Not recorded.</p>}
             {ended && <p role="status" className="rounded-box border border-base-300 bg-base-200 px-3 py-2 text-sm" data-testid="session-ended">{ended}</p>}
@@ -314,7 +318,7 @@ export function TerminalSession({ target, onClose, onAuth }: { target: TerminalT
 
         {error && <ErrorPanel message={error} testId="session-error" />}
 
-        <div className="modal-action mt-0">
+        <div ref={actions} className="modal-action mt-0">
           {phase === "prepare" ? (
             <>
               <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>

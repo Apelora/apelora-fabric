@@ -1,33 +1,37 @@
 import { useEffect, useMemo, useState } from "react";
 import { groupCandidates, type GroupCandidate } from "@apelora/assembly-model";
 import { useStudio, useStudioApi } from "../../features/editor/context";
+import { useModal } from "../chrome/useModal";
 
 interface Row { key: string; c: GroupCandidate; on: boolean; name: string }
 
 /** Packages the selected modules into one reusable component; the user picks which inner terminals become its ports. */
 export function ComponentDialog() {
-  const api = useStudioApi();
   const ids = useStudio((s) => s.groupDialog);
+  return ids ? <GroupDialog ids={ids} /> : null;
+}
+
+function GroupDialog({ ids }: { ids: string[] }) {
+  const api = useStudioApi();
+  const modal = useModal(() => api.getState().closeGroupDialog());
   const assembly = useStudio((s) => s.assembly);
   const [name, setName] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
 
-  const cands = useMemo(() => (ids ? groupCandidates(assembly, ids) : []), [ids, assembly]);
+  const cands = useMemo(() => groupCandidates(assembly, ids), [ids, assembly]);
   useEffect(() => {
-    if (!ids) return;
     const taken = new Map<string, number>();
     for (const c of cands) taken.set(`${c.port.direction}:${c.port.name}`, (taken.get(`${c.port.direction}:${c.port.name}`) ?? 0) + 1);
     setName("");
     setRows(cands.map((c) => ({ key: `${c.module.id}:${c.port.id}`, c, on: c.external, name: (taken.get(`${c.port.direction}:${c.port.name}`) ?? 0) > 1 ? `${c.module.name}-${c.port.name}` : c.port.name })));
   }, [ids, cands]);
 
-  if (!ids) return null;
   const patch = (key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)));
   const byApp = ids.map((id) => ({ app: assembly.spec.modules.find((a) => a.id === id)!, rows: rows.filter((r) => r.c.module.id === id) })).filter((g) => g.app);
   const create = () => api.getState().groupSelection(name, rows.filter((r) => r.on).map((r) => ({ inner: { moduleId: r.c.module.id, portId: r.c.port.id }, name: r.name })));
 
   return (
-    <dialog className="modal modal-open" data-testid="component-dialog" aria-labelledby="comp-title">
+    <dialog {...modal} className="modal modal-open" data-testid="component-dialog" aria-labelledby="comp-title">
       <div className="modal-box flex max-h-[90vh] w-full max-w-xl flex-col p-0">
         <div className="border-b border-base-300 px-5 py-3">
           <h3 id="comp-title" className="text-base font-semibold">Group into a component</h3>

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useLifecycle } from "../../features/applications/lifecycle";
 import { useAppToasts } from "../../features/applications/toast";
 import type { AppView, OperationKind } from "../../features/applications/model";
 import { IconMove, IconPlay, IconPower, IconRestart, IconSpinner, IconStop } from "../icons";
+import { useModal } from "../chrome/useModal";
 import { MigrateDialog } from "./MigrateDialog";
 
 /** What a person can ask for; an update comes from deploying a changed version. */
@@ -79,19 +80,17 @@ const PAST: Partial<Record<OperationKind, string>> = { shutdown: "shut down", st
 /** The asking dialogs for Shut down, Stop and Restart: what happens, then (if the control plane says clients lose service) a stronger warning. */
 export function LifecycleDialogs() {
   const asking = useLifecycle((s) => s.asking);
+  // A new question is a new dialog: its warning and progress start empty.
+  return asking ? <LifecycleDialog key={`${asking.app.name}:${asking.kind}`} asking={asking} /> : null;
+}
+
+function LifecycleDialog({ asking }: { asking: { app: AppView; kind: OperationKind } }) {
   const close = useLifecycle((s) => s.close);
   const run = useLifecycle((s) => s.run);
   const push = useAppToasts((s) => s.push);
   const [warning, setWarning] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  useEffect(() => { setWarning(null); setSending(false); }, [asking]);
-  useEffect(() => {
-    if (!asking) return;
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [asking, close]);
-  if (!asking) return null;
+  const modal = useModal(close);
   const { app, kind } = asking;
   const verb = TITLE[kind] ?? "Stop";
   const go = async (confirm: boolean) => {
@@ -109,7 +108,7 @@ export function LifecycleDialogs() {
     restart: "Everything that is running stops in dependency order and starts again providers first. Clients are interrupted while it restarts.",
   };
   return (
-    <dialog className="modal modal-open" aria-labelledby="lc-title" data-testid="lifecycle-dialog">
+    <dialog {...modal} className="modal modal-open" aria-labelledby="lc-title" data-testid="lifecycle-dialog">
       <div className="modal-box max-w-md">
         <h3 id="lc-title" className="text-base font-semibold">{kind === "stop" ? `Stop ${app.name} now?` : `${verb} ${app.name}?`}</h3>
         <p className="mt-2 text-sm text-base-content/80">{body[kind]}</p>

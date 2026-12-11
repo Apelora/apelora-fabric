@@ -168,6 +168,37 @@ test.describe("sessions on the Monitoring page", () => {
     await expect(dialog).toHaveCount(0);
   });
 
+  test("the keyboard leaves a live terminal with Ctrl+Shift+X, which the dialog names; Tab stays with the shell", async ({ page }) => {
+    const r = rig();
+    await install(page, r);
+    await page.goto("/studio/applications/shop/monitoring");
+    const opener = page.getByTestId("replica-row").first().getByTestId("open-terminal");
+    await opener.click();
+    const dialog = page.getByTestId("session-dialog");
+    await dialog.getByTestId("session-open").click();
+    await expect(dialog.getByTestId("session-live")).toBeVisible();
+    await expect(dialog.getByTestId("session-leave-hint")).toContainText("Ctrl+Shift+X");
+    const terminal = dialog.getByTestId("session-terminal");
+    await expect(terminal).toHaveAttribute("aria-describedby", /.+/);
+    // Tab belongs to the shell: it is sent to the session and focus stays in the terminal.
+    await page.keyboard.press("Tab");
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-testid=session-terminal]"))).toBe(true);
+    await page.keyboard.press("Control+Shift+X");
+    await expect(dialog.getByTestId("session-end")).toBeFocused();
+    await expect(dialog.getByTestId("session-live")).toBeVisible();
+    // Shift+Tab goes back into the terminal, which still takes typing.
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.type("id");
+    await page.keyboard.press("Enter");
+    await expect(terminal).toContainText(/ran:\s+id/);
+    await page.keyboard.press("Control+Shift+X");
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByTestId("session-ended")).toContainText("You ended the session");
+    await dialog.getByTestId("session-close").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+
   test("when the control plane ends the session, the reason is given in plain words", async ({ page }) => {
     const r = rig({ onSocket: (ws) => { ws.send(Buffer.from("$ ")); setTimeout(() => { ws.send(JSON.stringify({ type: "closed", reason: "idle" })); ws.close(); }, 200); } });
     await install(page, r);

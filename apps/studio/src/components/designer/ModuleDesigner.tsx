@@ -5,6 +5,7 @@ import { classFromDraft, emptyProp, newPortKey, useCustomCatalog, type Draft, ty
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import { Jack } from "../canvas/Jack";
 import { IconPlus, IconTrash, IconUp, IconDown } from "../icons";
+import { useModal } from "../chrome/useModal";
 
 function Preview({ d }: { d: Draft }) {
   const inputs = d.ports.filter((p) => p.direction === "input");
@@ -31,20 +32,24 @@ function Preview({ d }: { d: Draft }) {
 }
 
 export function ModuleDesigner() {
-  const api = useStudioApi();
   const draft = useCustomCatalog((s) => s.draft);
+  return draft ? <Designer draft={draft} /> : null;
+}
+
+function Designer({ draft }: { draft: Draft }) {
+  const api = useStudioApi();
+  const modal = useModal(() => useCustomCatalog.getState().closeDesigner());
   const classes = useCustomCatalog((s) => s.classes);
   const assembly = useStudio((s) => s.assembly);
-  const [d, setD] = useState<Draft | null>(draft);
+  const [d, setD] = useState<Draft>(draft);
   const [errors, setErrors] = useState<string[]>([]);
   const [tab, setTab] = useState<"ports" | "config">("ports");
   useEffect(() => { setD(draft); setErrors([]); setTab("ports"); }, [draft]);
   const store = useCustomCatalog;
 
-  const inUse = useMemo(() => !!d?.editingId && assembly.spec.modules.some((a) => a.classRef.name === d.editingId), [d?.editingId, assembly]);
-  const existing = d?.editingId ? classes.find((c) => c.id === d.editingId) : undefined;
+  const inUse = useMemo(() => !!d.editingId && assembly.spec.modules.some((a) => a.classRef.name === d.editingId), [d.editingId, assembly]);
+  const existing = d.editingId ? classes.find((c) => c.id === d.editingId) : undefined;
 
-  if (!d) return <dialog className="modal" data-testid="designer" />;
   const patch = (p: Partial<Draft>) => setD({ ...d, ...p });
   const setPort = (key: string, p: Partial<DraftPort>) => patch({ ports: d.ports.map((x) => (x.key === key ? { ...x, ...p } : x)) });
   const move = (key: string, delta: -1 | 1) => {
@@ -134,7 +139,7 @@ export function ModuleDesigner() {
   );
 
   return (
-    <dialog className="modal modal-open" data-testid="designer" aria-labelledby="designer-title">
+    <dialog {...modal} className="modal modal-open" data-testid="designer" aria-labelledby="designer-title">
       <div className="modal-box flex max-h-[92vh] w-full max-w-4xl flex-col p-0">
         <div className="border-b border-base-300 px-5 py-3">
           <h3 id="designer-title" className="text-base font-semibold">{existing ? "Edit custom module" : "New custom module"}</h3>

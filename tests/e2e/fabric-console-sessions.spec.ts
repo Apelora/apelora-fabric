@@ -116,6 +116,33 @@ test.describe("terminal from the Console", () => {
     await expect(dialog).toHaveCount(0);
   });
 
+  test("the keyboard leaves a live terminal with Ctrl+Shift+X, which the dialog names; Tab stays with the shell", async ({ page }) => {
+    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }));
+    await page.goto("/#/instances");
+    const opener = page.getByTestId("terminal-open");
+    await opener.click();
+    const dialog = page.getByTestId("session-dialog");
+    await dialog.getByTestId("session-open").click();
+    await expect(dialog.getByTestId("session-live")).toBeVisible();
+    await expect(dialog.getByTestId("session-leave-hint")).toContainText("Ctrl+Shift+X");
+    const terminal = dialog.getByTestId("session-terminal");
+    await expect(terminal).toHaveAttribute("aria-describedby", /.+/);
+    await page.keyboard.press("Tab");
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-testid=session-terminal]"))).toBe(true);
+    await page.keyboard.press("Control+Shift+X");
+    await expect(dialog.getByTestId("session-end")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.type("id");
+    await page.keyboard.press("Enter");
+    await expect(terminal).toContainText(/ran:\s+id/);
+    await page.keyboard.press("Control+Shift+X");
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByTestId("session-ended")).toContainText("You ended the session");
+    await dialog.getByTestId("session-close").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+
   test("the control plane's reason is shown when a session is not available, and nothing can be opened", async ({ page }) => {
     const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }), {
       "GET /api/v1/applications/shop/access": { json: access({ allowed: false, reason: "the instance is stopped; start the application first" }) },

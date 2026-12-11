@@ -8,6 +8,7 @@ import { AppError, keepEnvironment, type EnvChoice } from "../../features/applic
 import { useAppToasts } from "../../features/applications/toast";
 import { loadAssembly } from "../../features/editor/persistence";
 import { navigate, paths } from "../../features/router";
+import { useModal } from "../chrome/useModal";
 import { IconPicker } from "./IconPicker";
 
 const NAME = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -36,11 +37,7 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
     backend.environments().then((e) => { if (live) { setEnvs(e); setEnv((cur) => keepEnvironment(cur, e)); } }, (e: unknown) => { if (live) { setEnvs([]); setEnvError(e instanceof Error ? e.message : String(e)); } });
     return () => { live = false; };
   }, [backend]);
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [onClose]);
+  const modal = useModal(onClose);
 
   const nameError = name && !NAME.test(name) ? "Lowercase letters, digits and hyphens, starting with a letter (at most 40). It cannot be changed later." : null;
   const library = useMemo(() => loadAssembly().assembly, []);
@@ -68,7 +65,7 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
   };
 
   return (
-    <dialog className="modal modal-open" aria-labelledby="new-app-title" data-testid="new-application-dialog">
+    <dialog {...modal} className="modal modal-open" aria-labelledby="new-app-title" data-testid="new-application-dialog">
       <form className="modal-box flex max-h-[92vh] max-w-2xl flex-col gap-4 overflow-y-auto" onSubmit={(e) => void submit(e)}>
         <div>
           <h3 id="new-app-title" className="text-base font-semibold">{imported ? "Import an application" : "New application"}</h3>

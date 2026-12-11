@@ -26,6 +26,10 @@ description: Apply the Apelora Studio visual design contract with Tailwind CSS 4
 3. Keep canvas-specific surfaces on `--apl-canvas*` variables, not on `base-*`.
 4. Check light, winter and night; contrast must stay readable.
 
+## Dialogs
+
+Every Studio dialog is a real modal through `useModal` (`components/chrome/useModal.ts`): spread it on `<dialog className="modal modal-open">` and render the component only while the dialog is open (an outer component decides, as `ModuleDesigner` and `ComponentDialog` do). It opens with `showModal()` (the page behind is inert, Tab stays inside), stops every key at the dialog so canvas shortcuts and the properties window never act behind it, closes on Escape unless `{ escape: false }` (the draft conflict needs an answer; a live terminal keeps Escape), and returns focus to the opener. Where one dialog replaces another (loading, then the session; version picker, then the deploy review), the parent calls `useReturnFocus()`. `Modal` is the titled shell built on it. Tests: `tests/e2e/studio-dialogs.spec.ts`.
+
 ## Verification / acceptance
 
 - `npm run typecheck && npm run lint && npx playwright test` pass (the visual-contract specs assert catalog/inspector white, canvas `rgb(247,247,248)`, 12px radius, panel widths).
