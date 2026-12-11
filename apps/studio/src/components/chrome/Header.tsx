@@ -83,20 +83,20 @@ export function Header({ theme, onTheme, saved, designer }: { theme: string; onT
           <span role="status" className="badge badge-warning badge-soft badge-sm" title={trafficBlocked} data-testid="traffic-blocked">Traffic stuck: a server is unreachable</span>
         )}
         {platform !== DEFAULT_PLATFORM && (
-          <button type="button" className="badge badge-sm badge-warning badge-soft" data-testid="platform-badge" title={`Design target: ${PLATFORM_INFO[platform].name}. Click to change.`} onClick={() => api.getState().openProps({ kind: "assembly" })}>{PLATFORM_INFO[platform].name}{PLATFORM_INFO[platform].status === "planned" ? " (planned)" : ""}</button>
+          <button type="button" className="badge badge-sm badge-warning badge-soft min-h-6" data-testid="platform-badge" title={`Design target: ${PLATFORM_INFO[platform].name}. Click to change.`} onClick={() => api.getState().openProps({ kind: "assembly" })}>{PLATFORM_INFO[platform].name}{PLATFORM_INFO[platform].status === "planned" ? " (planned)" : ""}</button>
         )}
         <CapacityChip />
       </div>
       {designer ? (
-        <nav className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-base-content/60" aria-label="Breadcrumb" data-testid="designer-breadcrumb">
-          <a href={paths.applications()} onClick={onLinkClick} className="hover:underline">Applications</a><span>/</span>
-          <a href={paths.application(designer.binding.name)} onClick={onLinkClick} className="max-w-40 truncate hover:underline" data-testid="designer-app-link">{designer.binding.name}</a><span>/</span>
+        <nav className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-base-content/70" aria-label="Breadcrumb" data-testid="designer-breadcrumb">
+          <a href={paths.applications()} onClick={onLinkClick} className="inline-flex min-h-6 items-center hover:underline">Applications</a><span>/</span>
+          <a href={paths.application(designer.binding.name)} onClick={onLinkClick} className="inline-flex min-h-6 max-w-40 items-center truncate hover:underline" data-testid="designer-app-link">{designer.binding.name}</a><span>/</span>
           <span className="text-base-content">Designer</span>
           <span className={`ml-2 ${designer.sync.kind === "error" || designer.sync.kind === "conflict" ? "text-error" : ""}`} data-testid="save-state" data-sync={designer.sync.kind} role="status" title={designer.sync.message ?? undefined}>{SYNC_TEXT[designer.sync.kind]}</span>
         </nav>
       ) : (
-        <nav className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-base-content/60" aria-label="Breadcrumb">
-          <a href={paths.applications()} onClick={onLinkClick} className="hover:underline" data-testid="library-exit">Applications</a><span>/</span><span>Assembly library</span><span>/</span><span className="max-w-40 truncate text-base-content" data-testid="breadcrumb-name">{name}</span>
+        <nav className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-base-content/70" aria-label="Breadcrumb">
+          <a href={paths.applications()} onClick={onLinkClick} className="inline-flex min-h-6 items-center hover:underline" data-testid="library-exit">Applications</a><span>/</span><span>Assembly library</span><span>/</span><span className="max-w-40 truncate text-base-content" data-testid="breadcrumb-name">{name}</span>
           <span className="ml-2" data-testid="save-state" role="status">{saved ? "All changes saved" : "Saving…"}</span>
         </nav>
       )}
@@ -116,18 +116,18 @@ export function Header({ theme, onTheme, saved, designer }: { theme: string; onT
             <li><button data-testid="new-empty" onClick={() => { api.getState().replace(createEmptyAssembly("untitled-assembly")); (document.activeElement as HTMLElement | null)?.blur(); }}>Empty assembly</button></li>
             <li><button data-testid="new-sample-network" onClick={() => { api.getState().replace(sampleNetworkedStack()); (document.activeElement as HTMLElement | null)?.blur(); }}>Commerce stack + network</button></li>
             <li><button data-testid="new-sample" onClick={() => { api.getState().replace(sampleCommerceStack()); (document.activeElement as HTMLElement | null)?.blur(); }}>Sample commerce stack</button></li>
-            <li className="menu-title px-2 pt-1 text-[10px]">More</li>
+            <li className="menu-title px-2 pt-1 text-[10px] text-base-content/70">More</li>
             <li><button data-testid="new-template" onClick={() => { api.getState().setDialog("templates"); (document.activeElement as HTMLElement | null)?.blur(); }}>From template…</button></li>
             <li><button data-testid="new-compose" onClick={() => { api.getState().setDialog("compose"); (document.activeElement as HTMLElement | null)?.blur(); }}>From Docker Compose…</button></li>
           </ul>
         </div>
         <button className="btn btn-sm" data-testid="import" onClick={() => file.current?.click()}><IconUpload />Import</button>
         <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = ""; }} />
-        {designer && <button className="btn btn-sm" data-testid="publish-open" onClick={() => afterSave(designer.binding.onPublish)} title="Freeze the saved draft as an immutable version">Publish version…</button>}
+        {designer && <button className="btn btn-sm btn-primary" data-testid="publish-open" onClick={() => afterSave(designer.binding.onPublish)} title="Freeze the saved draft as an immutable version">Publish version…</button>}
         <div className="join">
-          <button className="btn btn-sm btn-primary join-item" data-testid="export" onClick={doExport}><IconDownload />Export JSON</button>
+          <button className={`btn btn-sm join-item ${designer ? "" : "btn-primary"}`} data-testid="export" onClick={doExport}><IconDownload />Export JSON</button>
           <div className="dropdown dropdown-end">
-            <button tabIndex={0} className="btn btn-sm btn-primary join-item px-2" aria-label="More export options" data-testid="export-menu"><IconChevron size={14} /></button>
+            <button tabIndex={0} className={`btn btn-sm join-item px-2 ${designer ? "" : "btn-primary"}`} aria-label="More export options" data-testid="export-menu"><IconChevron size={14} /></button>
             <ul tabIndex={0} className="menu dropdown-content z-30 mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1 shadow-sm">
               <li><button data-testid="export-svg" onClick={() => void doImage("svg")}><IconImage size={14} />Image (SVG)</button></li>
               <li><button data-testid="export-png" onClick={() => void doImage("png")}><IconImage size={14} />Image (PNG)</button></li>

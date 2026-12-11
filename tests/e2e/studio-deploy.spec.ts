@@ -116,6 +116,11 @@ test.describe("deploying from the Studio", () => {
     await expect(liveOf("nginx-02")).toHaveAttribute("data-state", "Unhealthy");
     await expect(liveOf("nginx-02")).toHaveAttribute("title", /commerce-stack-nginx-02: Running, failing its port check on node-2/);
     await expect(liveOf("postgresql-01")).toHaveAttribute("data-state", "absent");
+    // Each state has its own shape, so colour is never the only signal, and its name is on the mark.
+    await expect(liveOf("nginx-01")).toHaveAttribute("data-shape", "triangle");
+    await expect(liveOf("nginx-02")).toHaveAttribute("data-shape", "diamond");
+    await expect(liveOf("postgresql-01")).toHaveAttribute("data-shape", "ring");
+    await expect(page.locator(`[data-node-id="nginx-02"]`).getByRole("img", { name: /failing its port check/ })).toBeVisible();
     await expect(page.getByTestId("mock-badge")).toHaveText("Live · 2 running");
     await expect(page.getByTestId("mock-badge")).not.toContainText("Incus");
     await page.waitForTimeout(1500);
@@ -159,6 +164,7 @@ test.describe("deploying from the Studio", () => {
     await page.waitForSelector("[data-testid=module-node]");
     const live = page.locator(`[data-node-id="nginx-01"] [data-testid=live-status]`);
     await expect(live).toHaveAttribute("data-state", "Running");
+    await expect(live).toHaveAttribute("data-shape", "circle");
     await expect(live).toHaveAttribute("title", /shop-nginx-01-r2: Running on node-2[\s\S]*Service address 198\.18\.100\.1/);
     await expect(page.getByTestId("mock-badge")).toHaveText("Live · 2 running");
     await expect(page.getByTestId("traffic-blocked")).toHaveAttribute("title", /while cluster member node-3 is unreachable/);

@@ -105,7 +105,7 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
           <p className="text-xs text-base-content/60">It can do what you can, while you can. It cannot open terminals, create tokens or approve requests.</p>
           {error && <ErrorPanel message={error} testId="personal-token-error" />}
           <div className="modal-action mt-0">
-            <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !name.trim()} data-testid="personal-token-submit">{busy ? "Creating…" : "Create token"}</button>
           </div>
         </form>
@@ -156,7 +156,7 @@ function RotateDialog({ token, onClose, onRotated }: { token: PersonalToken | nu
           </label>
           {error && <ErrorPanel message={error} testId="rotate-error" />}
           <div className="modal-action mt-0">
-            <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="rotate-submit">{busy ? "Replacing…" : "Replace token"}</button>
           </div>
         </form>

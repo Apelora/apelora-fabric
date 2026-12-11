@@ -339,7 +339,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
           )}
         </ReactFlow>
         {assembly.spec.modules.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-base-content/50">Drag a module from the catalog onto the canvas</div>
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-base-content/70">Drag a module from the catalog onto the canvas</div>
         )}
         <ValidationPanel diagnostics={diagnostics} />
         <ContextMenu />

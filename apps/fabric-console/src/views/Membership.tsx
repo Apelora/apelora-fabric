@@ -78,8 +78,8 @@ export function EvacuateDialog({ member, onClose, onStarted }: { member: string 
       {error && <ErrorPanel message={error} testId="evacuate-error" />}
       {busy && <p className="text-sm text-base-content/70" role="status" data-testid="evacuate-draining">Taking its replicas out of their service addresses first, so no request goes to one that is about to move…</p>}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-sm btn-ghost text-error" disabled={!plan || blocked || typed !== member || busy} onClick={() => void start()} data-testid="evacuate-start">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-error" disabled={!plan || blocked || typed !== member || busy} onClick={() => void start()} data-testid="evacuate-start">
           {busy ? "Starting…" : "Evacuate member"}
         </button>
       </div>
@@ -141,8 +141,8 @@ export function RemoveMemberDialog({ member, onClose, onRemoved }: { member: str
       )}
       {error && <ErrorPanel message={error} testId="remove-member-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-sm btn-ghost text-error" disabled={!plan || blocked || typed !== member || busy} onClick={() => void remove()} data-testid="remove-member-start">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-error" disabled={!plan || blocked || typed !== member || busy} onClick={() => void remove()} data-testid="remove-member-start">
           {busy ? "Removing…" : "Remove member"}
         </button>
       </div>

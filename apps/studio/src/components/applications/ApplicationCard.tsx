@@ -12,7 +12,7 @@ export function ApplicationCard({ app }: { app: AppView }) {
         <AppIcon icon={app.icon} size={36} />
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-sm font-semibold" data-testid="app-name"><a href={paths.application(app.name)} onClick={onLinkClick} className="hover:underline">{app.name}</a></h3>
-          <p className="line-clamp-2 min-h-8 text-xs text-base-content/70" data-testid="app-description">{app.description || <span className="text-base-content/40">No description</span>}</p>
+          <p className="line-clamp-2 min-h-8 text-xs text-base-content/70" data-testid="app-description">{app.description || <span className="text-base-content/70">No description</span>}</p>
         </div>
         <RuntimeBadge app={app} />
       </div>
@@ -24,7 +24,7 @@ export function ApplicationCard({ app }: { app: AppView }) {
         <div className="col-span-2"><dt className="text-base-content/70">Last activity</dt><dd title={d.lastActivityAt ?? ""} data-testid="app-activity">{timeAgo(d.lastActivityAt ?? app.updatedAt)}</dd></div>
       </dl>
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-base-300 pt-2.5">
-        <a href={paths.application(app.name)} onClick={onLinkClick} className="btn btn-xs btn-primary" data-testid="app-open">Open</a>
+        <a href={paths.application(app.name)} onClick={onLinkClick} className="btn btn-xs" data-testid="app-open">Open</a>
         <ApplicationActions app={app} />
         <div className="ml-auto"><MoreMenu app={app} /></div>
       </div>

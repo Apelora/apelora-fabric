@@ -166,7 +166,7 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
           </div>
         </div>
         {plain && (
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex min-h-6 items-center gap-2 text-sm">
             <input type="checkbox" className="checkbox checkbox-sm" checked={f.startTls} onChange={(e) => set("startTls")(e.target.checked)} data-testid="directory-start-tls" />
             Use StartTLS (switch this ldap:// connection to TLS before signing in)
           </label>
@@ -186,7 +186,7 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
           <span id={`${id}-ca-hint`} className="text-xs text-base-content/60">Empty: this server's trusted authorities. The host name is always checked.</span>
         </div>
         <details className="rounded-box border border-base-300 px-3 py-2 text-sm" data-testid="directory-advanced">
-          <summary className="cursor-pointer select-none">Finding people and groups</summary>
+          <summary className="min-h-6 cursor-pointer py-0.5 select-none">Finding people and groups</summary>
           <div className="mt-3 flex flex-col gap-3">
             <div className="grid gap-3 sm:grid-cols-2">
               {field("baseDn", "Search people under", { placeholder: "ou=people,dc=example,dc=org" })}
@@ -205,14 +205,14 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
             <p className="text-xs text-base-content/60">Directory groups map onto Apelora groups by external name (Identity &amp; Access → Groups).</p>
           </div>
         </details>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-6 items-center gap-2 text-sm">
           <input type="checkbox" className="checkbox checkbox-sm" checked={f.enabled} onChange={(e) => set("enabled")(e.target.checked)} data-testid="directory-enabled" />
           Offer this directory on the sign-in page
         </label>
         {open && <CheckPanel settings={() => inputOf(f)} directory={editing?.id ?? null} onAuth={onAuth} ready={ok} />}
         {save.error && <ErrorPanel message={save.error} testId="directory-save-error" />}
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-sm btn-primary" disabled={!ok || save.busy} data-testid="directory-save">{save.busy ? "Saving…" : editing ? "Save changes" : "Add directory"}</button>
         </div>
       </form>

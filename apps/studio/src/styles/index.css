@@ -131,6 +131,9 @@ body[data-menu="open"] .apl-port-tip { display: none; }
 .apl-node-class { position: absolute; left: 0; right: 0; bottom: 3px; text-align: center; font-size: 8px; line-height: 1; letter-spacing: 0.02em; color: color-mix(in oklab, var(--color-base-content) 45%, transparent); pointer-events: none; padding: 0 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .apl-canvas-frame[data-category="off"] .apl-node-class { display: none; }
 .apl-tile-accent { border-bottom: 2px solid color-mix(in oklab, var(--apl-cat) 70%, transparent); }
+/* Status marks (StatusMark.tsx): the shape carries the meaning; a darker outline keeps it at 3:1 on the header. */
+.apl-mark svg :is(circle, path) { fill: currentColor; stroke: color-mix(in oklab, currentColor 55%, black); stroke-width: 1; }
+.apl-mark[data-shape="ring"] svg circle { fill: none; stroke: currentColor; stroke-width: 1.6; }
 
 /* ---- components (grouped modules) ---- */
 .apl-node[data-component="true"] { box-shadow: 4px 4px 0 -1px var(--color-base-100), 4px 4px 0 0 var(--color-base-300), 8px 8px 0 -1px var(--color-base-100), 8px 8px 0 0 var(--color-base-300), 0 6px 16px rgba(20, 28, 38, 0.1); }

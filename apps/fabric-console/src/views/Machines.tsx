@@ -115,7 +115,7 @@ function AdmitDialog({ name, onClose, onAdmitted }: { name: string | null; onClo
       )}
       {error && <ErrorPanel message={error} testId="admit-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
         {result && !result.admissible
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRound((r) => r + 1)}>Check again</button>
           : <button type="button" className="btn btn-sm btn-primary" disabled={!result || busy} onClick={() => void admit()} data-testid="admit-start">{busy ? "Admitting…" : "Admit server"}</button>}

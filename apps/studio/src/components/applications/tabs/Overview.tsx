@@ -1,6 +1,7 @@
 import { healthLine, type AppDetailView } from "../../../features/applications/model";
 import { onLinkClick, paths } from "../../../features/router";
 import { DesignBadge, RuntimeBadge, timeAgo } from "../common";
+import { IconAlert } from "../../icons";
 import { OperationList } from "./Deployments";
 
 function Card({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }) {
@@ -21,7 +22,7 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
         <Card title="Status" testId="card-status">
           <div className="flex items-center gap-2"><RuntimeBadge app={a} /><span className="text-sm" data-testid="overview-health">{healthLine(a)}</span></div>
           <p className="text-xs text-base-content/60">{d.source === "none" ? "This browser cannot observe a cluster, so the runtime state is unknown." : `Observed ${timeAgo(d.observedAt)}${d.source === "mock" ? " from mock data, not a real cluster" : " from the cluster"}.`}</p>
-          {d.stale && d.source !== "none" && <p role="status" className="text-xs text-warning" data-testid="overview-stale">Could not refresh; this is not shown as healthy.</p>}
+          {d.stale && d.source !== "none" && <p role="status" className="flex w-fit items-start gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-content" data-testid="overview-stale"><span className="mt-0.5 shrink-0"><IconAlert size={12} /></span>Could not refresh; this is not shown as healthy.</p>}
           {d.deployedVersion != null && <p className="text-xs">Deployed from version {d.deployedVersion}</p>}
         </Card>
         <Card title="Design" testId="card-design">

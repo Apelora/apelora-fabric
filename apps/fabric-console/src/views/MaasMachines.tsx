@@ -141,7 +141,7 @@ export function MaasMachinesSection({ me, onAuth, onChanged }: { me: WhoAmI | nu
             </label>
             {error && <ErrorPanel message={error} testId="maas-register-error" />}
             <div className="modal-action mt-0">
-              <button type="button" className="btn btn-sm btn-outline" onClick={() => setTarget(null)}>Cancel</button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTarget(null)}>Cancel</button>
               <button type="button" className="btn btn-sm btn-primary" disabled={busy || !name || !!nameError} onClick={() => void register()} data-testid="maas-register-confirm">{busy ? "Registering…" : "Register machine"}</button>
             </div>
           </FormDialog>
@@ -227,7 +227,7 @@ function MaasAction({ machine, kind, canErase, onClose, onDone }: { machine: Maa
         <>
           <p className="text-sm text-base-content/80">MAAS returns this machine to its pool. The installed system stops. Disks stay unless you ask to erase them. A secure wipe is not offered.</p>
           {canErase && (
-            <label className="flex items-start gap-2 text-sm">
+            <label className="flex min-h-6 items-start gap-2 text-sm">
               <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={erase} onChange={(e) => setErase(e.target.checked)} data-testid="maas-erase" />
               Erase the disks. This destroys the installed system.
             </label>
@@ -253,8 +253,8 @@ function MaasAction({ machine, kind, canErase, onClose, onDone }: { machine: Maa
       </label>
       {error && <ErrorPanel message={error} testId="maas-action-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
-        <button type="button" className={kind === "release" ? "btn btn-sm btn-ghost text-error" : "btn btn-sm btn-primary"} disabled={busy || typed !== machine.hostname || (kind === "deploy" && (!distro || !!distroError || !cloud.trim())) || (kind === "test" && !!scriptsError)} onClick={() => void go()} data-testid="maas-action-go">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className={kind === "release" ? "btn btn-sm btn-error" : "btn btn-sm btn-primary"} disabled={busy || typed !== machine.hostname || (kind === "deploy" && (!distro || !!distroError || !cloud.trim())) || (kind === "test" && !!scriptsError)} onClick={() => void go()} data-testid="maas-action-go">
           {busy ? "Sending…" : kind === "commission" ? "Commission" : kind === "test" ? "Run tests" : kind === "release" ? (erase ? "Release and erase" : "Release") : "Install"}
         </button>
       </div>

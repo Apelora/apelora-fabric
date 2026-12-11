@@ -83,7 +83,7 @@ export function ChangePasswordDialog({ open, me, onClose, onAuth }: { open: bool
           <p className="text-xs text-base-content/60">You will be signed out everywhere else.</p>
           {error && <Notice tone="error" testId="change-password-error">{error}</Notice>}
           <div className="modal-action mt-0">
-            <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-sm btn-primary" disabled={busy} aria-busy={busy || undefined} data-testid="change-password-submit">
               {busy && <span className="loading loading-spinner loading-xs" aria-hidden="true" />}
               Change password

@@ -49,6 +49,10 @@ test.describe("password sign-in", () => {
     await expect(card.getByTestId("password-input")).toHaveAttribute("autocomplete", "current-password");
     await expect(card.getByTestId("password-submit")).toHaveClass(/btn-primary/);
     await expect(card.getByTestId("sign-in-use-token")).toBeVisible();
+    // The illustration sits on a plain framed panel: no gradient backgrounds, no gradients, masks or glows in the drawing.
+    const art = page.getByTestId("sign-in-page").locator("aside");
+    expect(await art.evaluate((el) => [el, ...el.querySelectorAll("*")].map((e) => getComputedStyle(e).backgroundImage).filter((b) => b !== "none"))).toEqual([]);
+    expect(await art.evaluate((el) => el.querySelectorAll("linearGradient, radialGradient, mask, filter").length)).toBe(0);
     await expect(card.getByTestId("sign-in")).toHaveCount(0);
 
     // Nothing typed: explained next to the field, nothing sent.

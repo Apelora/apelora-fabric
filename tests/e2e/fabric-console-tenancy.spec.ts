@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { expectTargets } from "./helpers";
 import { ACME, GLOBEX, NOW, SHOP, base, error, stub, uid, whoami, type Call } from "./identity-fixtures";
 
 // Tenancy & quotas (ADR 0012) against a stubbed control plane: each environment's Incus project
@@ -73,6 +74,7 @@ test("shows each environment's Incus project, its state, limit use and restricti
   await expect(p.getByTestId("env-incus-project")).toHaveText("acme-shop-prod");
   await expect(p.getByTestId("env-use-cpu")).toContainText("6 of 8 CPUs");
   await expect(p.getByTestId("env-use-disk")).toContainText("30 GiB in use, no limit");
+  await expectTargets(page.locator("main"));
   await expect(p.getByTestId("env-prepare")).toHaveCount(0);
   const r = p.getByTestId("env-restrictions");
   await expect(r.locator("dl")).toBeHidden();

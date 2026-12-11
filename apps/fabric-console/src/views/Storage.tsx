@@ -168,7 +168,7 @@ function RestoreStep({ target, backup, onBack, onDone }: { target: Target; backu
           )}
         </>
       )}
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex min-h-6 items-start gap-2 text-sm">
         <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={safety} onChange={(e) => setSafety(e.target.checked)} disabled={busy || running} data-testid="restore-safety" />
         <span>Take a safety backup of the current data first</span>
       </label>
@@ -185,7 +185,7 @@ function RestoreStep({ target, backup, onBack, onDone }: { target: Target; backu
       {(error ?? followError) && <ErrorPanel message={sentence((error ?? followError)!)} testId="restore-error" />}
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-outline" onClick={onBack} disabled={busy && !job}>Back to backups</button>
-        <button type="button" className="btn btn-sm btn-ghost text-error" disabled={blocked || typed !== target.volume || busy || running} onClick={() => void start()} data-testid="restore-start">
+        <button type="button" className="btn btn-sm btn-error" disabled={blocked || typed !== target.volume || busy || running} onClick={() => void start()} data-testid="restore-start">
           {busy || running ? "Restoring…" : "Restore volume"}
         </button>
       </div>
@@ -232,7 +232,7 @@ function DeleteStep({ target, backup, onBack, onDone }: { target: Target; backup
       {error && <ErrorPanel message={sentence(error)} testId="delete-backup-error" />}
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-outline" onClick={onBack} disabled={busy}>Back to backups</button>
-        <button type="button" className="btn btn-sm btn-ghost text-error" disabled={typed !== backup.name || busy} onClick={() => void remove()} data-testid="delete-backup-confirm">
+        <button type="button" className="btn btn-sm btn-error" disabled={typed !== backup.name || busy} onClick={() => void remove()} data-testid="delete-backup-confirm">
           {busy ? "Deleting…" : "Delete backup"}
         </button>
       </div>
@@ -345,7 +345,7 @@ function ScheduleFields({ legend, value, onChange, disabled, note, testId }: { l
   return (
     <fieldset className="flex flex-col gap-2 rounded-box border border-base-300 p-3" data-testid={testId}>
       <legend className="px-1 text-sm font-semibold">{legend}</legend>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex min-h-6 items-center gap-2 text-sm">
         <input type="checkbox" className="checkbox checkbox-sm" checked={value.on} disabled={disabled} onChange={(e) => onChange({ ...value, on: e.target.checked })} />
         <span>On a schedule</span>
       </label>
@@ -402,7 +402,7 @@ function SchedulesDialog({ volume, backupPool, onClose, onSaved }: { volume: Sto
           note={backupPool ? `Copies into pool ${backupPool}, on another server where there is one.` : "No backup pool is set (APELORA_BACKUP_POOL), so backups cannot be scheduled."} />
         {error && <ErrorPanel message={sentence(error)} testId="schedules-error" />}
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !valid(snap) || !valid(back) || (back.on && !backupPool)} data-testid="schedules-save">{busy ? "Saving…" : "Save schedules"}</button>
         </div>
       </form>

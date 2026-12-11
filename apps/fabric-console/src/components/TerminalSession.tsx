@@ -278,7 +278,7 @@ export function TerminalSession({ target, onClose, onAuth }: { target: TerminalT
               <fieldset className="flex flex-wrap gap-4" data-testid="session-kinds">
                 <legend className="sr-only">What to open</legend>
                 {loaded.kinds.map((k) => (
-                  <label key={k.kind} className="flex items-center gap-2">
+                  <label key={k.kind} className="flex min-h-6 items-center gap-2">
                     <input type="radio" className="radio radio-sm" name="session-kind" checked={k.kind === kind} onChange={() => { setChosen(k.kind); setApproval(null); }} data-testid={`session-kind-${k.kind}`} />
                     {KIND_LABEL[k.kind]}
                   </label>

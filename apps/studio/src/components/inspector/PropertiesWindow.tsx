@@ -13,6 +13,7 @@ import { ConfigForm } from "./ConfigForm";
 import { MetricsSection } from "./MetricsSection";
 import { NumberField, PortSection, nicStatus } from "./PropertiesInspector";
 import { ShapeProperties, Swatches } from "./ShapeProperties";
+import { moveChoice, tabStop } from "../chrome/roving";
 
 const W = 420;
 
@@ -260,7 +261,7 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
           )}
           {cls.runtime.kind === "incus-vm" && (
             <div className="mt-2" data-testid="live-migration">
-              <label className="flex items-center gap-2 text-xs">
+              <label className="flex min-h-6 items-center gap-2 text-xs">
                 <input type="checkbox" className="checkbox checkbox-xs" checked={!!app.liveMigration} disabled={volumesOf(cls, app).length > 0} data-testid="live-migration-toggle" onChange={(e) => api.getState().setModuleLiveMigration(app.id, e.currentTarget.checked)} />
                 Keep running when moved (live migration)
               </label>
@@ -500,9 +501,9 @@ export function PropertiesWindow() {
     subtitle = `${cls?.displayName ?? app?.classRef.name ?? ""} · ${win.id}`;
     accent = cls ? categoryColor(cls.category) : undefined;
     tabs = (
-      <div role="tablist" className="tabs tabs-border px-3" data-testid="props-tabs">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} data-testid={`props-tab-${t.id}`} className={`tab h-9 text-xs ${tab === t.id ? "tab-active" : "text-base-content/70"}`} onClick={() => api.getState().setPropsTab(t.id)}>
+      <div role="tablist" aria-label="Properties" className="tabs tabs-border px-3" data-testid="props-tabs" onKeyDown={moveChoice}>
+        {TABS.map((t, i) => (
+          <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} tabIndex={tabStop(i, TABS.findIndex((x) => x.id === tab))} data-testid={`props-tab-${t.id}`} className={`tab h-9 text-xs ${tab === t.id ? "tab-active" : "text-base-content/70"}`} onClick={() => api.getState().setPropsTab(t.id)}>
             {t.label}{t.id === "config" && cls?.properties?.length ? ` (${cls.properties.length})` : ""}{t.id === "ports" && app ? ` (${app.ports.length})` : ""}{t.id === "issues" && nIssues > 0 ? <span className="badge badge-error badge-xs ml-1">{nIssues}</span> : null}
           </button>
         ))}
@@ -526,7 +527,7 @@ export function PropertiesWindow() {
       aria-label={`Properties: ${title}`}
       data-testid="inspector"
       data-kind={win.kind}
-      className="apl-props fixed z-40 flex flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-xl"
+      className="apl-props fixed z-40 flex flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm"
       style={{ left: pos.x, top: pos.y, width: `min(${W}px, calc(100vw - 16px))`, maxHeight: `min(720px, calc(100vh - ${Math.round(pos.y)}px - 12px))` }}
     >
       <div className="flex cursor-move select-none items-center gap-2 border-b border-base-300 px-3 py-2" onPointerDown={drag} data-testid="props-header" style={accent ? { boxShadow: `inset 0 3px 0 ${accent}` } : undefined}>

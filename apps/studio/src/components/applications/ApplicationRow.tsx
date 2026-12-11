@@ -24,7 +24,7 @@ export function ApplicationRow({ app }: { app: AppView }) {
       <td className="whitespace-nowrap text-xs text-base-content/70" title={d.lastActivityAt ?? ""} data-testid="app-activity">{timeAgo(d.lastActivityAt ?? app.updatedAt)}</td>
       <td>
         <div className="flex items-center justify-end gap-2">
-          <a href={paths.application(app.name)} onClick={onLinkClick} className="btn btn-xs btn-primary" data-testid="app-open">Open</a>
+          <a href={paths.application(app.name)} onClick={onLinkClick} className="btn btn-xs" data-testid="app-open">Open</a>
           <ApplicationActions app={app} />
           <MoreMenu app={app} />
         </div>

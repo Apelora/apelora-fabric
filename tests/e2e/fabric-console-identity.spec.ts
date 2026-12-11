@@ -5,6 +5,7 @@ import {
   ACME, ALEX, BILLING, CUSTOM_ROLE, DIRECTORY_SOURCE, GLOBEX, GROUP_ACME, GROUP_PLATFORM, GROUP_SOURCES, ISSUER, ME, NOW, OFF, PROD, ROLES, SAM, SHOP, SVC_AUTO, SVC_INCUS,
   assignment, auditItem, base, error, items, previewOk, stub, uid, whoami, type Call,
 } from "./identity-fixtures";
+import { expectTargets } from "./helpers";
 
 // The Identity & Access pages against a fully stubbed control plane: nothing reaches a real server.
 
@@ -649,6 +650,8 @@ test.describe("roles and permissions", () => {
       "POST /api/v1/identity/roles": (c) => ({ status: 201, json: { key: `custom:${uid(61)}`, reference: { type: "custom", id: uid(61) }, builtin: false, scopes: ["platform", "organization", "project", "application"], ...(c.body as object) } }),
     });
     await page.goto("/#/identity/roles");
+    await expect(page.locator("main summary").first()).toBeVisible();
+    await expectTargets(page.locator("main"));
     await page.getByTestId("role-open").click();
     const dialog = page.getByRole("dialog", { name: "Create a custom role" });
     await expect(dialog.getByTestId("role-summary")).toContainText("Tick at least one permission");
@@ -658,6 +661,7 @@ test.describe("roles and permissions", () => {
     await dialog.getByTestId("role-name").fill("Shop viewer");
     await dialog.getByTestId("perm-application.view").check();
     await expect(dialog.getByTestId("role-levels")).toHaveText("Platform, Organization, Project, Application");
+    await expectTargets(dialog);
     await dialog.getByTestId("perm-role.assign").check();
     // Down to the narrowest scope among the permissions: application.view reaches applications.
     await expect(dialog.getByTestId("role-levels")).toHaveText("Platform, Organization, Project, Application");
@@ -860,6 +864,7 @@ test.describe("sign-in settings", () => {
     await expect(page.getByTestId("no-providers")).toBeVisible();
     await page.getByTestId("provider-add").click();
     const dialog = page.getByTestId("provider-dialog");
+    await expectTargets(dialog);
     await dialog.getByTestId("provider-name").fill("Globex staff");
     await dialog.getByTestId("provider-issuer").fill("http://id.globex.example/oidc");
     await expect(dialog.getByText("Use https://")).toBeVisible();
@@ -941,6 +946,11 @@ test.describe("sign-in settings", () => {
     await page.goto("/#/identity/sign-in");
     await page.getByTestId("api-tokens-toggle").click();
     await expect(confirmDialog(page)).toContainText("Every API token stops working at once");
+    // A destructive confirmation looks like one: the action is red and filled; Cancel is quiet and focused.
+    await expect(confirmDialog(page).getByTestId("confirm-action")).toHaveClass(/btn-error/);
+    const cancel = confirmDialog(page).getByRole("button", { name: "Cancel" });
+    await expect(cancel).toHaveClass(/btn-ghost/);
+    await expect(cancel).toBeFocused();
     await confirm(page);
     await expect(page.getByTestId("sign-in-settings-error")).toContainText("an API token cannot turn API tokens off");
     expect(bodyOf(calls, "PUT /api/v1/identity/sign-in/api-tokens")).toEqual([{ enabled: false }]);
@@ -978,6 +988,7 @@ test.describe("access policies and approvals", () => {
     await expect(dialog.getByTestId("policy-submit")).toBeDisabled();
     await dialog.getByTestId("policy-name").fill("Staging needs MFA");
     await expect(dialog.getByText("Choose at least one environment kind or infrastructure.")).toBeVisible();
+    await expectTargets(dialog);
     await dialog.getByTestId("policy-env-staging").check();
     await dialog.getByTestId("policy-submit").click();
     await expect(page.getByTestId("policies-notice")).toContainText("The policy Staging needs MFA was saved.");
@@ -1215,10 +1226,12 @@ test.describe("quality", () => {
     await dialog.getByTestId("assignment-org").selectOption({ label: "Acme Corp" });
     await expect(dialog.getByTestId("preview-allowed")).toBeVisible();
     expect(await serious(page)).toEqual([]);
+    await expectTargets(dialog);
     await page.keyboard.press("Escape");
     await page.getByTestId("emergency-open").click();
     await expect(page.getByTestId("emergency-warning")).toBeVisible();
     expect(await serious(page)).toEqual([]);
+    await expectTargets(page.locator("dialog[open]"));
   });
 
   test("the other pages and their dialogs have no serious or critical axe violations", async ({ page }) => {

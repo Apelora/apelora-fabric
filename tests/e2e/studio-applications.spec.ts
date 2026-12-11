@@ -461,6 +461,13 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await expect(page.getByTestId("runtime-status")).toHaveAttribute("data-status", "unknown");
     await expect(page.getByTestId("stale-banner")).toContainText("could not observe");
     for (const k of ["start", "restart", "stop"]) await expect(act(page, "web-run", k)).toBeDisabled();
+    // The overview says so as a warning that reads at AA contrast and does not rely on colour alone.
+    await page.goto("/studio/applications/web-run");
+    const stale = page.getByTestId("overview-stale");
+    await expect(stale).toContainText("Could not refresh");
+    await expect(stale.locator("svg")).toHaveCount(1);
+    const contrast = await new AxeBuilder({ page }).include("[data-testid=overview-stale]").withRules(["color-contrast"]).analyze();
+    expect(contrast.violations).toEqual([]);
   });
 
   test("the list and the workspace agree with the card", async ({ page }) => {

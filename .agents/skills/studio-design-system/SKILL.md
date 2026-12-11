@@ -11,13 +11,17 @@ description: Apply the Apelora Studio visual design contract with Tailwind CSS 4
 
 | Area | Rule |
 |---|---|
-| Shell | White (`base-100`), near-black text; slim 48px header; small neutral buttons (`btn btn-sm`); exactly one `btn-primary` per toolbar (Export) |
+| Shell | White (`base-100`), near-black text; slim 48px header; small neutral buttons (`btn btn-sm`); exactly one `btn-primary` per toolbar or view: Publish version… in an application's designer, Export in the assembly library, the header's New application on the applications page (cards' and rows' Open and the empty state's button are plain `btn`) |
 | Catalog (left) | 160–200px, scrolls independently, two-level collapsible menu (category → subcategory, counts, first category open, state remembered), 2-column compact tiles with logos; sentence-case headers (category semibold with its colour dot, subcategory indented and lighter), no spaced capitals |
 | Canvas | Separate framed workspace: `--apl-canvas` `#F7F7F8`, 1px border, 12px radius, at most one soft frame shadow, title strip with three neutral dots, name, zoom. Dotted grid optional and faint |
 | Inspector (right) | 210–270px, white, labelled fields |
 | Colors | daisyUI semantic tokens only (`base-*`, `neutral`, `error`…). No `dark:` with daisyUI colors. Product logos keep vendor colors. No hard-coded grays for text |
 | Themes | `light` (approved baseline, custom neutral primary), `winter`, `night`; set `--noise: 0` |
-| Avoid | Gradients, glassmorphism, big status banners, heavy shadows, oversized cards |
+| Avoid | Gradients (also in SVG: no `linearGradient`, `radialGradient`, masks or glow filters), glassmorphism, big status banners, heavy shadows (popovers, menus and floating windows use `border border-base-300` with at most `shadow-sm`), oversized cards |
+| Text contrast | 4.5:1 for text: muted text is `text-base-content/70` at least (`/50` is about 3.3:1 on white, `/60` is borderline), also for `.menu-title` (daisyUI draws it at 40%). Never `text-warning` for text: show a warning as `text-warning-content` on `bg-warning/15` with an icon (Overview's stale note; the Console's `WarningText`) |
+| Click targets | 24 px at least: a checkbox or radio and its words are one `<label className="flex min-h-6 items-center …">`; `<summary>` gets `min-h-6 py-0.5`; small text links (breadcrumbs, "Open alerts") get `inline-flex min-h-6 items-center`. Tests: `expectTargets` in `tests/e2e/helpers.ts` (layout size, so a dialog still scaling in does not count) |
+| Status | Never colour alone: `StatusMark` (`components/canvas/StatusMark.tsx`) draws a 9 px shape (circle fine, triangle attention, diamond failing, ring absent) with its name as `role="img"` and tooltip; it fits the 24 px node header |
+| Choices and tabs | Custom radio groups (`role="radiogroup"` + `role="radio"` buttons) and tablists use `components/chrome/roving.ts`: `tabStop(i, chosen)` for a roving tabindex and `moveChoice` on the container (arrows, Home, End move and choose). Links that navigate between pages are a `<nav>` with `aria-current="page"`, never `role="tab"` |
 
 ## Procedure
 

@@ -102,7 +102,7 @@ function DeployDialog({ open, projects, onClose, onQueued }: { open: boolean; pr
             {projects.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-6 items-center gap-2 text-sm">
           <input type="checkbox" className="checkbox checkbox-sm" checked={start} onChange={(e) => setStart(e.target.checked)} />
           <span>Start it once created</span>
         </label>
@@ -185,7 +185,7 @@ export function MoveDialog({ instance, onClose, onQueued }: { instance: Instance
         </>
       )}
       {plan && !plan.live && (plan.stops || blocked) && (
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-6 items-center gap-2 text-sm">
           <input type="checkbox" className="checkbox checkbox-sm" checked={allowStop} onChange={(e) => setAllowStop(e.target.checked)} data-testid="move-allow-stop" />
           Allow a short stop: it cannot move while running
         </label>
@@ -198,7 +198,7 @@ export function MoveDialog({ instance, onClose, onQueued }: { instance: Instance
       )}
       {error && <ErrorPanel message={error} testId="move-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-sm btn-primary" disabled={!plan || blocked || typed !== instance?.name || busy} onClick={() => void start()} data-testid="move-start">
           {busy ? "Queuing…" : plan?.live ? "Move while running" : "Move"}
         </button>
@@ -300,7 +300,7 @@ export function InstancesView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: s
                               )}
                             </span>
                           )}
-                          {!i.managed && <span className="text-xs text-base-content/50" title="Apelora changes only instances it created.">Not managed by Apelora</span>}
+                          {!i.managed && <span className="text-xs text-base-content/70" title="Apelora changes only instances it created.">Not managed by Apelora</span>}
                         </td>
                       </tr>
                     );

@@ -133,7 +133,7 @@ export function ApplicationsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60">
           <span data-testid="result-count" aria-live="polite">{list.kind === "ready" ? `${filtered.length} of ${items.length} applications` : ""}</span>
           <div className="flex items-center gap-3">
-            <label className="flex items-center gap-1.5"><input type="checkbox" className="checkbox checkbox-xs" checked={archived} onChange={(e) => setArchived(e.target.checked)} data-testid="show-archived" />Show archived</label>
+            <label className="flex min-h-6 items-center gap-1.5"><input type="checkbox" className="checkbox checkbox-xs" checked={archived} onChange={(e) => setArchived(e.target.checked)} data-testid="show-archived" />Show archived</label>
             <label className="flex items-center gap-1.5">Sort
               <select className="select select-xs" value={prefs.sort} onChange={(e) => set({ sort: e.target.value as SortKey })} aria-label="Sort by" data-testid="sort-by"><option value="name">Name</option><option value="status">Status</option><option value="updated">Last update</option></select>
             </label>
@@ -145,7 +145,7 @@ export function ApplicationsPage() {
       {list.kind === "loading" && <Skeleton />}
       {list.kind === "error" && <ErrorState message={list.message} onRetry={reload} />}
       {list.kind === "ready" && items.length === 0 && (
-        <Empty title="No applications yet" action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setCreating(true)}>New application</button>}>
+        <Empty title="No applications yet" action={<button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>New application</button>}>
           Create one from a blank canvas or a template. Each application has its own saved canvas, versions and deployments.
         </Empty>
       )}

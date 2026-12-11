@@ -79,7 +79,7 @@ export function CreateLocalAccountDialog({ open, onAuth, onClose, onCreated }: {
         </div>
         {save.error && <ErrorPanel message={save.error} testId="local-account-error" />}
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-sm btn-primary" disabled={save.busy} aria-busy={save.busy || undefined} data-testid="local-account-create">
             {save.busy && <span className="loading loading-spinner loading-xs" aria-hidden="true" />}
             Create account

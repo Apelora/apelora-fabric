@@ -101,19 +101,19 @@ If the request is sent twice, the changes are not queued twice.
 ### 6. Watch it come up
 
 1. Look at the application on the list. Its status follows what the cluster reports, for example **Starting**, then **Running**. All status values are in [application status](#application-status).
-2. Choose **Open**, then the **Designer** tab. The header says *Live · N running*. Each module has a coloured dot:
-   - green: every replica serves.
-   - amber: only some do (*Degraded*).
-   - red: they run, but all fail their check (*Unhealthy*).
-   - grey: the module is not deployed.
-3. Hover or focus a dot. It lists each replica, the server it runs on and its service address.
+2. Choose **Open**, then the **Designer** tab. The header says *Live · N running*. Each module has a small mark in its title bar. The shape tells you the state, so you do not need to tell the colours apart:
+   - green circle: every replica serves.
+   - amber triangle: only some do (*Degraded*), or the replicas are not running.
+   - red diamond: they run, but all fail their check (*Unhealthy*).
+   - grey ring: the module is not deployed.
+3. Hover or focus the mark. It lists each replica, the server it runs on and its service address.
 
 The **Monitoring** tab lists every instance with its status, location, health and recent events.
 
 The recent events are what happened to the application: creation, saves, versions, deployments and operations. With permission to read the audit trail (`audit.read`) for the application, they are its audit rows in full, refusals, sessions and details included. Without it, only its own actions that were carried out or failed are listed, without their details.
 
 <p align="center">
-  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have green dots; the gateway, the load balancer, the database and the dashboard module, which are design only, have grey dots." width="720">
+  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have green marks; the gateway, the load balancer, the database and the dashboard module, which are design only, have grey marks." width="720">
 </p>
 
 *Green: running. Grey: not deployed (design only). The live view never changes the design. Sample data.*

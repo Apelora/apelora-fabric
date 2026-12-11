@@ -14,9 +14,9 @@ const home = { name: "default", site: "default", home: true, url: null, state: "
 const rackB = { name: "rack-b1", site: "site-b", home: false, url: "https://incus.b.example:8443", state: "not-configured", members: null, incusVersion: null, detail: "APELORA_SECTOR_SITE_B_CLIENT_CERT is not set on the control plane", credentialVars: ["APELORA_SECTOR_SITE_B_CLIENT_CERT", "APELORA_SECTOR_SITE_B_CLIENT_KEY", "APELORA_SECTOR_SITE_B_SERVER_CERT"], addedBy: "user:alex", addedAt: NOW, projects: [] };
 const note = "An application can be deployed into a registered sector that admits its project; it then stays there. Networks between sectors, moves between sectors, volumes, quotas and replica supervision in sectors are later steps.";
 
-async function rig(page: Page, platform: string[]) {
+async function rig(page: Page, platform: string[], first: unknown[] = [home]) {
   await page.addInitScript(() => sessionStorage.setItem("apelora.apiToken", "eyJhbGciOiJFUzI1NiJ9.e30.stub"));
-  let items: unknown[] = [home];
+  let items: unknown[] = first;
   const sent: { method: string; body: unknown; confirm?: string | null }[] = [];
   await page.route("**/api/**", async (route: Route) => {
     const req: Request = route.request();
@@ -114,5 +114,15 @@ test.describe("sectors", () => {
     await expect(page.getByTestId("sector-row")).toHaveCount(1);
     await expect(page.getByTestId("sector-add")).toHaveCount(0);
     await expect(page.getByTestId("sector-edit-projects")).toHaveCount(0);
+  });
+
+  test("a sector's warning has an icon and reads at AA contrast", async ({ page }) => {
+    await rig(page, ["cluster.view"], [{ ...home, warning: "one member does not answer" }]);
+    await page.goto("/#/servers/sectors");
+    const warning = page.getByTestId("sector-warning");
+    await expect(warning).toHaveText("One member does not answer");
+    await expect(warning.locator("svg")).toHaveCount(1);
+    const contrast = await new AxeBuilder({ page }).include("[data-testid=sector-row]").withRules(["color-contrast"]).analyze();
+    expect(contrast.violations).toEqual([]);
   });
 });

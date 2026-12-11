@@ -166,3 +166,27 @@ export async function backToLibrary(page: Page) {
   await page.getByTestId("nav-assembly-library").click();
   await page.waitForSelector("[data-testid=module-node]");
 }
+
+/**
+ * Click targets on desktop (WCAG 2.5.8, at least 24 px): every visible checkbox or radio row (its
+ * label, which is the target), disclosure summary and, with `links`, every link in `scope`.
+ * Inline links inside a sentence are exempt, so pass `links` only for navigation and link rows.
+ */
+export async function expectTargets(scope: Locator, { links = false }: { links?: boolean } = {}) {
+  const small = await scope.evaluate((root, withLinks) => {
+    const out: string[] = [];
+    // Layout size, not getBoundingClientRect: a dialog that is still scaling in would measure small.
+    const box = (el: Element) => ({ height: (el as HTMLElement).offsetHeight, width: (el as HTMLElement).offsetWidth });
+    const shown = (el: Element) => { const r = box(el); return r.width > 0 && r.height > 0; };
+    const name = (el: Element) => (el.textContent ?? "").trim().slice(0, 40) || el.outerHTML.slice(0, 60);
+    for (const input of root.querySelectorAll("input[type=checkbox], input[type=radio]")) {
+      if (!shown(input)) continue;
+      const target = input.closest("label") ?? input;
+      if (box(target).height < 23.5) out.push(`${input.getAttribute("type")} "${name(target)}" ${box(target).height}px`);
+    }
+    for (const s of root.querySelectorAll("summary")) if (shown(s) && box(s).height < 23.5) out.push(`summary "${name(s)}" ${box(s).height}px`);
+    if (withLinks) for (const a of root.querySelectorAll("a[href]")) if (shown(a) && box(a).height < 23.5) out.push(`link "${name(a)}" ${box(a).height}px`);
+    return out;
+  }, links);
+  expect(small, "targets under 24 px").toEqual([]);
+}

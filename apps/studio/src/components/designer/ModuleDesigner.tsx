@@ -5,6 +5,7 @@ import { classFromDraft, emptyProp, newPortKey, useCustomCatalog, type Draft, ty
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import { Jack } from "../canvas/Jack";
 import { IconPlus, IconTrash, IconUp, IconDown } from "../icons";
+import { moveChoice, tabStop } from "../chrome/roving";
 import { useModal } from "../chrome/useModal";
 
 function Preview({ d }: { d: Draft }) {
@@ -96,12 +97,12 @@ function Designer({ draft }: { draft: Draft }) {
             </div>
             <div className="mt-1 flex items-center gap-2">
               <input className="input input-xs min-w-0 flex-1" aria-label="Port description" placeholder="what it carries (tooltip)" maxLength={160} value={p.description} onChange={(e) => setPort(p.key, { description: e.target.value })} />
-              <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" className="checkbox checkbox-xs" checked={!p.optional} onChange={(e) => setPort(p.key, { optional: !e.target.checked })} />required</label>
-              <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" className="checkbox checkbox-xs" checked={p.multiplicity === "many"} onChange={(e) => setPort(p.key, { multiplicity: e.target.checked ? "many" : "one" })} />many</label>
+              <label className="flex min-h-6 items-center gap-1 text-[11px]"><input type="checkbox" className="checkbox checkbox-xs" checked={!p.optional} onChange={(e) => setPort(p.key, { optional: !e.target.checked })} />required</label>
+              <label className="flex min-h-6 items-center gap-1 text-[11px]"><input type="checkbox" className="checkbox checkbox-xs" checked={p.multiplicity === "many"} onChange={(e) => setPort(p.key, { multiplicity: e.target.checked ? "many" : "one" })} />many</label>
             </div>
           </li>
         ))}
-        {d.ports.filter((p) => p.direction === direction).length === 0 && <li className="text-xs text-base-content/50">None.</li>}
+        {d.ports.filter((p) => p.direction === direction).length === 0 && <li className="text-xs text-base-content/70">None.</li>}
       </ul>
     </section>
   );
@@ -130,10 +131,10 @@ function Designer({ draft }: { draft: Draft }) {
               {p.type === "int" && <><input className="input input-xs" aria-label="Minimum" placeholder="min" value={p.min} onChange={(e) => setProp(p.key, { min: e.target.value })} /><input className="input input-xs" aria-label="Maximum" placeholder="max" value={p.max} onChange={(e) => setProp(p.key, { max: e.target.value })} /></>}
               <input className="input input-xs col-span-2" aria-label="Description" placeholder="help text (optional)" maxLength={160} value={p.description} onChange={(e) => setProp(p.key, { description: e.target.value })} />
             </div>
-            <label className="mt-1 flex items-center gap-1 text-[11px]"><input type="checkbox" className="checkbox checkbox-xs" checked={p.required} onChange={(e) => setProp(p.key, { required: e.target.checked })} />required</label>
+            <label className="mt-1 flex min-h-6 items-center gap-1 text-[11px]"><input type="checkbox" className="checkbox checkbox-xs" checked={p.required} onChange={(e) => setProp(p.key, { required: e.target.checked })} />required</label>
           </li>
         ))}
-        {d.properties.length === 0 && <li className="text-xs text-base-content/50">No configuration fields yet.</li>}
+        {d.properties.length === 0 && <li className="text-xs text-base-content/70">No configuration fields yet.</li>}
       </ul>
     </section>
   );
@@ -164,21 +165,21 @@ function Designer({ draft }: { draft: Draft }) {
             </div>
             <fieldset>
               <legend className="mb-1 text-[11px] font-semibold">Icon</legend>
-              <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Icon">
-                {GENERIC_ICONS.map((i) => (
-                  <button key={i} type="button" role="radio" aria-checked={d.icon === i} aria-label={i.replace("generic-", "")} className={`flex h-9 items-center justify-center rounded-box border ${d.icon === i ? "border-base-content bg-base-200" : "border-base-300 hover:bg-base-200"}`} onClick={() => patch({ icon: i })}>
+              <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Icon" onKeyDown={moveChoice}>
+                {GENERIC_ICONS.map((i, n) => (
+                  <button key={i} type="button" role="radio" aria-checked={d.icon === i} tabIndex={tabStop(n, GENERIC_ICONS.findIndex((x) => x === d.icon))} aria-label={i.replace("generic-", "")} className={`flex h-9 items-center justify-center rounded-box border ${d.icon === i ? "border-base-content bg-base-200" : "border-base-300 hover:bg-base-200"}`} onClick={() => patch({ icon: i })}>
                     <img src={logoUrl(i)} alt="" className="apl-logo size-5" />
                   </button>
                 ))}
               </div>
-              <p className="mt-1 text-[11px] text-base-content/50">Generic icons only; vendor logos are reserved for catalog modules.</p>
+              <p className="mt-1 text-[11px] text-base-content/70">Generic icons only; vendor logos are reserved for catalog modules.</p>
             </fieldset>
             <Preview d={d} />
           </div>
           <div className="flex flex-col gap-3">
-            <div role="tablist" className="tabs tabs-border">
-              <button role="tab" type="button" aria-selected={tab === "ports"} className={`tab ${tab === "ports" ? "tab-active" : ""}`} data-testid="designer-tab-ports" onClick={() => setTab("ports")}>Ports ({d.ports.length})</button>
-              <button role="tab" type="button" aria-selected={tab === "config"} className={`tab ${tab === "config" ? "tab-active" : ""}`} data-testid="designer-tab-config" onClick={() => setTab("config")}>Configuration ({d.properties.length})</button>
+            <div role="tablist" aria-label="Module parts" className="tabs tabs-border" onKeyDown={moveChoice}>
+              <button role="tab" type="button" aria-selected={tab === "ports"} tabIndex={tab === "ports" ? 0 : -1} className={`tab ${tab === "ports" ? "tab-active" : ""}`} data-testid="designer-tab-ports" onClick={() => setTab("ports")}>Ports ({d.ports.length})</button>
+              <button role="tab" type="button" aria-selected={tab === "config"} tabIndex={tab === "config" ? 0 : -1} className={`tab ${tab === "config" ? "tab-active" : ""}`} data-testid="designer-tab-config" onClick={() => setTab("config")}>Configuration ({d.properties.length})</button>
             </div>
             {tab === "ports" ? <div className="flex flex-col gap-4">{section("input", "Inputs (left jacks)")}{section("output", "Outputs (right plugs)")}</div> : configSection}
           </div>

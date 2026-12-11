@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
 
+import { expectTargets } from "./helpers";
+
 // Operations core against a stubbed control plane: job detail with its attempts and links,
 // retry and cancel as the server allows them, the instance page with restart and logs, and
 // the phone layout. The server decides what is allowed; the page shows its reasons.
@@ -282,6 +284,7 @@ test("instance page: someone who may not change it or read its logs is told why;
   });
   await page.goto("/#/instances/apelora/web-01");
   await expect(page.getByTestId("instance-start")).toBeDisabled();
+  await expectTargets(page.getByRole("navigation", { name: "Breadcrumb" }), { links: true });
   await expect(page.getByTestId("instance-actions-reason")).toHaveText("You may not change instances in this project (instance.manage).");
   await expect(page.getByTestId("logs-not-allowed")).toContainText("application.logs.read");
   await expect(page.getByTestId("instance-detail")).toContainText("Incus reports use only while it runs.");

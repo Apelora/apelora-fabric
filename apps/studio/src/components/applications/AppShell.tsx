@@ -46,7 +46,7 @@ export function AppShell({ route, children, bare = false }: { route: Route; chil
           {link(paths.library(), "Assembly library", false)}
         </nav>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" className="badge badge-ghost badge-sm gap-1.5" onClick={() => setConnect(true)} title={reason ?? (who ? `Signed in as ${who}` : "")} data-testid="source-chip" data-source={backend.kind} data-status={status}>
+          <button type="button" className="badge badge-ghost badge-sm min-h-6 gap-1.5" onClick={() => setConnect(true)} title={reason ?? (who ? `Signed in as ${who}` : "")} data-testid="source-chip" data-source={backend.kind} data-status={status}>
             <span className={`status ${status === "detecting" ? "status-neutral" : backend.kind === "api" ? "status-success" : "status-warning"}`} aria-hidden="true" />
             {status === "detecting" ? "Looking for the control plane…" : backend.kind === "api" ? `Control plane · ${who ?? ""}` : "This browser · not connected"}
           </button>

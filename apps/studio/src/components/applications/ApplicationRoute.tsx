@@ -111,7 +111,7 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-5" data-testid="application-workspace" data-app={a.name}>
-      <nav className="text-xs text-base-content/60" aria-label="Breadcrumb"><a href={paths.applications()} onClick={onLinkClick} className="hover:underline">Applications</a> / <span className="text-base-content">{a.name}</span></nav>
+      <nav className="text-xs text-base-content/70" aria-label="Breadcrumb"><a href={paths.applications()} onClick={onLinkClick} className="inline-flex min-h-6 items-center hover:underline">Applications</a> / <span className="text-base-content">{a.name}</span></nav>
       <header className="flex flex-wrap items-center gap-3">
         <AppIcon icon={a.icon} size={44} />
         <div className="min-w-0 flex-1">
@@ -122,11 +122,12 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
         <ApplicationActions app={a} size="sm" />
       </header>
       {a.archived && <div role="status" className="rounded-box border border-warning/50 bg-warning/10 px-3 py-2 text-xs" data-testid="archived-banner">This application is archived. Restore it in Settings to use it again.</div>}
-      <div role="tablist" className="tabs tabs-border border-b border-base-300" aria-label="Application sections">
+      {/* Each section has its own address, so these are links in a navigation, not a tab widget. */}
+      <nav className="tabs tabs-border border-b border-base-300" aria-label="Application sections">
         {APP_TABS.map((t) => (
-          <a key={t} role="tab" href={paths.application(a.name, t)} onClick={onLinkClick} className={`tab ${t === tab ? "tab-active text-base-content" : "text-base-content/80"}`} aria-selected={t === tab} data-testid={`tab-${t}`}>{TAB_LABEL[t]}</a>
+          <a key={t} href={paths.application(a.name, t)} onClick={onLinkClick} className={`tab ${t === tab ? "tab-active text-base-content" : "text-base-content/80"}`} aria-current={t === tab ? "page" : undefined} data-testid={`tab-${t}`}>{TAB_LABEL[t]}</a>
         ))}
-      </div>
+      </nav>
       {tab === "overview" && <Overview detail={d} onPublish={() => setPublishing(true)} />}
       {tab === "deployments" && <Deployments detail={d} onDeploy={(version) => setDeploy({ version })} canDeploy={canDeploy} deployReason={deployReason} />}
       {tab === "monitoring" && <Monitoring detail={d} />}

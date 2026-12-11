@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { assemblyState, node, open, openProps } from "./helpers";
+import { assemblyState, expectTargets, node, open, openProps } from "./helpers";
 
 // Every Studio dialog is a real modal: opened with showModal(), so the page behind is inert and Tab
 // stays inside; Escape closes it (unless the dialog needs an answer); and focus goes back to the
@@ -77,12 +77,16 @@ test.describe("Studio dialogs are real modals", () => {
     const create = page.getByTestId("new-application").first();
     const dialog = await openFrom(page, create, "new-application-dialog");
     await expect(page.getByTestId("new-app-name")).toBeFocused();
+    await expectTargets(dialog);
     await expectModal(page, dialog, "app-search");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(create).toBeFocused();
+    await expectTargets(page.getByTestId("applications-page"));
 
     await page.goto("/studio/applications/commerce-stack");
+    await expectTargets(page.getByRole("navigation", { name: "Breadcrumb" }), { links: true });
+    expect((await page.getByTestId("source-chip").boundingBox())!.height).toBeGreaterThanOrEqual(24);
     const publish = page.getByTestId("overview-publish");
     const pd = await openFrom(page, publish, "publish-dialog");
     await expect(page.getByTestId("publish-label")).toBeFocused();

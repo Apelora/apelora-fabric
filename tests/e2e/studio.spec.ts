@@ -263,10 +263,13 @@ test.describe("configuration forms", () => {
     await expect(field(page, "max-connections").getByTestId("cfg-error")).toContainText("at least 10");
     await expect(page.getByTestId("error-count")).toBeVisible();
     await expect(node(page, "postgresql-01")).toHaveAttribute("data-status", "error");
+    // The node's mark has a shape and a name, not only a red dot.
+    await expect(node(page, "postgresql-01").getByRole("img", { name: "Has errors" })).toHaveAttribute("data-shape", "diamond");
     await page.getByTestId("cfg-max-connections").fill("250");
     await page.getByTestId("cfg-max-connections").press("Enter");
     await expect(field(page, "max-connections").getByTestId("cfg-error")).toHaveCount(0);
     await expect(node(page, "postgresql-01")).toHaveAttribute("data-status", "ok");
+    await expect(node(page, "postgresql-01").getByTestId("design-status")).toHaveCount(0);
     // required string cannot be emptied silently (falls back to default); secret accepts references only
     await page.getByTestId("cfg-password-secret").fill("My Real Password!");
     await page.getByTestId("cfg-password-secret").press("Enter");

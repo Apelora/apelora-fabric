@@ -83,8 +83,8 @@ function DeleteVolumeDialog({ application, volume, onClose, onDeleted }: { appli
       </label>
       {error && <ErrorPanel message={error} testId="delete-volume-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-sm btn-ghost text-error" disabled={typed !== name || busy} onClick={() => void remove()} data-testid="delete-volume-start">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-error" disabled={typed !== name || busy} onClick={() => void remove()} data-testid="delete-volume-start">
           {busy ? "Deleting…" : "Delete volume"}
         </button>
       </div>
@@ -155,7 +155,7 @@ function SnapshotsDialog({ application, volume, onClose }: { application: string
                   {restoring === sn.name ? (
                     <span className="inline-flex flex-wrap items-center justify-end gap-1">
                       <input className="input input-xs w-44 font-mono" aria-label={`Type ${sn.name} to restore it`} placeholder={sn.name} autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} data-testid="restore-confirm" />
-                      <button type="button" className="btn btn-xs btn-ghost text-error" disabled={typed !== sn.name || busy} onClick={() => void restore(sn.name)} data-testid="restore-start">Restore</button>
+                      <button type="button" className="btn btn-xs btn-error" disabled={typed !== sn.name || busy} onClick={() => void restore(sn.name)} data-testid="restore-start">Restore</button>
                       <button type="button" className="btn btn-xs btn-ghost" onClick={() => { setRestoring(null); setTyped(""); }}>Cancel</button>
                     </span>
                   ) : (
@@ -213,7 +213,7 @@ function GrowVolumeDialog({ application, volume, onClose, onGrown }: { applicati
       </label>
       {error && <ErrorPanel message={error} testId="grow-volume-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-sm btn-primary" disabled={!valid || busy} onClick={() => void grow()} data-testid="grow-volume-start">
           {busy ? "Growing…" : "Grow volume"}
         </button>

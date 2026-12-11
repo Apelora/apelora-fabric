@@ -169,7 +169,7 @@ test("a restore shows the server's dry run, refuses while blocked, needs the vol
   await dialog.getByTestId("restore-confirm-input").fill("shop-db-01");
   await expect(dialog.getByTestId("restore-start")).toBeDisabled();
   await dialog.getByTestId("restore-confirm-input").fill("shop-db-01-data");
-  await expect(dialog.getByTestId("restore-start")).toHaveClass(/text-error/);
+  await expect(dialog.getByTestId("restore-start")).toHaveClass(/btn-error/);
   await dialog.getByTestId("restore-start").click();
   await expect(dialog.getByTestId("backups-notice")).toContainText("now holds the data from");
   expect(sent).toHaveLength(1);
@@ -210,7 +210,7 @@ test("deleting a backup types its name and leaves the volume", async ({ page }) 
   await expect(dialog.getByTestId("delete-backup-safety")).toHaveCount(0);
   await expect(dialog.getByTestId("delete-backup-step")).toContainText("shop-db-01-data is unchanged");
   await dialog.getByTestId("delete-backup-input").fill(BACKUP);
-  await expect(dialog.getByTestId("delete-backup-confirm")).toHaveClass(/text-error/);
+  await expect(dialog.getByTestId("delete-backup-confirm")).toHaveClass(/btn-error/);
   await expect(dialog.locator(".btn-primary")).toHaveCount(0);
   await dialog.getByTestId("delete-backup-confirm").click();
   await expect(dialog.getByTestId("backups-notice")).toContainText("deleted");

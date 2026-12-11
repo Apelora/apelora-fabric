@@ -55,7 +55,7 @@ function Form({ catalogue, roles, me, onAuth, onClose, onCreated }: { catalogue:
               {items.map((p) => {
                 const held = holdsPlatform(me, p.id);
                 return (
-                  <label key={p.id} className={`flex items-start gap-2 py-0.5 text-sm ${held ? "" : "text-base-content/50"}`}>
+                  <label key={p.id} className={`flex min-h-6 items-start gap-2 py-0.5 text-sm ${held ? "" : "text-base-content/50"}`}>
                     <input type="checkbox" className="checkbox checkbox-xs mt-0.5" checked={picked.includes(p.id)} disabled={!held} onChange={(e) => toggle(p.id, e.target.checked)} data-testid={`perm-${p.id}`} />
                     <span>
                       <span className="font-mono text-xs">{p.id}</span> <span className="text-base-content/70">{p.description}</span>

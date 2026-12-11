@@ -148,7 +148,7 @@ export function InstanceDetailView({ project, name, me, onAuth }: { project: str
   return (
     <div className="flex flex-col gap-6" data-testid="instance-detail">
       <nav aria-label="Breadcrumb" className="breadcrumbs py-0 text-sm">
-        <ul><li><a href="#/instances" className="pointer-coarse:min-h-11">Instances</a></li><li aria-current="page">{name}</li></ul>
+        <ul><li><a href="#/instances" className="min-h-6 pointer-coarse:min-h-11">Instances</a></li><li aria-current="page">{name}</li></ul>
       </nav>
       {page.kind === "loading" && <p role="status" className="text-sm text-base-content/60">Loading…</p>}
       {page.kind === "error" && (

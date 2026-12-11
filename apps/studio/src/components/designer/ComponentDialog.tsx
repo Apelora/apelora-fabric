@@ -49,12 +49,12 @@ function GroupDialog({ ids }: { ids: string[] }) {
                       <input type="checkbox" className="checkbox checkbox-xs" aria-label={`Expose ${app.name} ${r.c.port.name}`} checked={r.on} disabled={r.c.external} onChange={(e) => patch(r.key, { on: e.target.checked })} />
                       <span className={`badge badge-xs ${r.c.port.direction === "input" ? "" : "badge-neutral"}`}>{r.c.port.direction === "input" ? "in" : "out"}</span>
                       <span className="w-20 truncate text-xs">{r.c.port.name}</span>
-                      <span className="text-[10px] text-base-content/50">{r.c.port.type}</span>
+                      <span className="text-[10px] text-base-content/70">{r.c.port.type}</span>
                       <input className="input input-xs ml-auto w-32" aria-label={`Port name for ${app.name} ${r.c.port.name}`} value={r.name} disabled={!r.on} maxLength={48} onChange={(e) => patch(r.key, { name: e.target.value })} />
                       {r.c.external && <span className="badge badge-xs badge-warning" title="Linked outside the selection, so it must be exposed">linked</span>}
                     </li>
                   ))}
-                  {rs.length === 0 && <li className="text-xs text-base-content/50">No terminals.</li>}
+                  {rs.length === 0 && <li className="text-xs text-base-content/70">No terminals.</li>}
                 </ul>
               </section>
             ))}

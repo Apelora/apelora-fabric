@@ -68,14 +68,14 @@ function EmergencyForm({ onAuth, onClose, onGranted }: { onAuth: (m: string) => 
         {!minutesOk && <span className="text-xs text-error" role="alert">Emergency access lasts 5 to 240 minutes.</span>}
       </div>
 
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex min-h-6 items-start gap-2 text-sm">
         <input type="checkbox" className="checkbox checkbox-xs mt-0.5" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} data-testid="emergency-ack" />
         I understand this is recorded in the audit history and ends automatically.
       </label>
 
       {error && <ErrorPanel message={error} testId="emergency-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-sm btn-primary" disabled={!ready} onClick={submit} data-testid="emergency-submit">{busy ? "Granting…" : "Grant emergency access"}</button>
       </div>
     </div>

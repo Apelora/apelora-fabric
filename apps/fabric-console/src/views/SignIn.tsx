@@ -28,8 +28,7 @@ export function SignInFrame({ health, testId, children }: { health: Health | nul
   return (
     <main className="grid min-h-full bg-base-100 xl:grid-cols-2" data-testid={testId}>
       <aside className="hidden p-3 xl:flex" aria-hidden="true">
-        <div className="relative flex-1 overflow-hidden rounded-2xl border border-base-300 bg-[linear-gradient(135deg,#ECFDF5_0%,#EEF2FF_45%,#FDF2F8_75%,#F0F9FF_100%)]">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(45%_40%_at_30%_30%,rgba(20,184,166,0.12),transparent_70%),radial-gradient(40%_35%_at_75%_70%,rgba(139,92,246,0.10),transparent_70%)]" />
+        <div className="relative flex-1 overflow-hidden rounded-xl border border-base-300 bg-base-200">
           <div className="pointer-events-none absolute inset-0"><SignInArt /></div>
         </div>
       </aside>

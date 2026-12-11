@@ -4,6 +4,23 @@ import type { Source } from "@apelora/api-client";
 
 import { needsDatabase, type Load } from "../lib/api";
 
+/** A warning triangle, drawn in the text colour; decorative next to words that say the same. */
+export function WarnIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="mt-0.5 shrink-0">
+      <path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18h.01" />
+    </svg>
+  );
+}
+
+/**
+ * A short warning inside a table cell or a card: an icon and dark text on a pale warning fill, so it
+ * reads at AA contrast and does not depend on colour (warning-coloured text on white is under 2:1).
+ */
+export function WarningText({ children, testId }: { children: ReactNode; testId?: string }) {
+  return <span className="mt-1 flex w-fit items-start gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-content" data-testid={testId}><WarnIcon /><span>{children}</span></span>;
+}
+
 /** The API's messages are clauses; shown on their own they start with a capital. */
 export const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -120,8 +137,21 @@ export function TableFrame({ children, fixed }: { children: ReactNode; fixed?: b
 }
 
 /**
- * Confirms an action that cannot be undone. Cancel is the prominent, focused choice; the
- * action itself is quieter. With `typeToConfirm`, the user must type that text first.
+ * Dialog buttons, one rule for every Console dialog: dismissing (Cancel, Close) is quiet, the
+ * dialog's action is the one filled button, and an action that deletes, stops, revokes or cannot
+ * be undone is red instead of dark. Table rows keep their small ghost triggers ("Delete…"); the
+ * red filled button is the step that actually does it.
+ */
+export const DIALOG_BUTTON = {
+  cancel: "btn btn-sm btn-ghost",
+  confirm: "btn btn-sm btn-primary",
+  danger: "btn btn-sm btn-error",
+} as const;
+
+/**
+ * Confirms an action. Cancel is focused, so Enter right away changes nothing; the action is red
+ * when it removes or stops something (`danger`, the default) and dark otherwise. With
+ * `typeToConfirm`, the user must type that text first. The contents exist only while it is open.
  */
 export function ConfirmDialog({ open, title, body, action, dismiss = "Cancel", typeToConfirm, busy, danger = true, onConfirm, onCancel }: {
   open: boolean; title: string; body: ReactNode; action: string; dismiss?: string; typeToConfirm?: string; busy?: boolean; danger?: boolean;
@@ -154,7 +184,7 @@ export function ConfirmDialog({ open, title, body, action, dismiss = "Cancel", t
   const ready = !typeToConfirm || typed === typeToConfirm;
   return (
     <dialog ref={ref} className="modal" aria-labelledby={`${inputId}-title`} onCancel={(e) => { e.preventDefault(); onCancel(); }}>
-      <div className="modal-box flex flex-col gap-3" data-testid="confirm-dialog">
+      {open && <div className="modal-box flex flex-col gap-3" data-testid="confirm-dialog">
         <h3 id={`${inputId}-title`} className="font-semibold">{title}</h3>
         <div className="text-sm text-base-content/80">{body}</div>
         {typeToConfirm && (
@@ -164,10 +194,10 @@ export function ConfirmDialog({ open, title, body, action, dismiss = "Cancel", t
           </label>
         )}
         <div className="modal-action mt-2">
-          <button ref={cancelRef} type="button" className="btn btn-sm btn-outline" onClick={onCancel}>{dismiss}</button>
-          <button type="button" className={`btn btn-sm btn-ghost ${danger ? "text-error" : ""}`} disabled={!ready || busy} onClick={onConfirm} data-testid="confirm-action">{action}</button>
+          <button ref={cancelRef} type="button" className={DIALOG_BUTTON.cancel} onClick={onCancel}>{dismiss}</button>
+          <button type="button" className={danger ? DIALOG_BUTTON.danger : DIALOG_BUTTON.confirm} disabled={!ready || busy} onClick={onConfirm} data-testid="confirm-action">{action}</button>
         </div>
-      </div>
+      </div>}
     </dialog>
   );
 }

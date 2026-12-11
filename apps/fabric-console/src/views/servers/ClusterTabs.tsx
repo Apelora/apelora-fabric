@@ -218,9 +218,9 @@ function UpgradeAssistant({ view, ready, onDone }: { view: UpgradeView; ready: b
         </label>
         {error && <ErrorPanel message={error} testId="upgrade-error" />}
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-outline" onClick={() => setOpen(null)}>Cancel</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setOpen(null)}>Cancel</button>
           {open === "abandon"
-            ? <button type="button" className="btn btn-sm btn-ghost text-error" disabled={busy || typed !== "upgrade"} onClick={() => void send("abandon", "", typed)} data-testid="upgrade-abandon-confirm">{busy ? "Abandoning…" : "Abandon the run"}</button>
+            ? <button type="button" className="btn btn-sm btn-error" disabled={busy || typed !== "upgrade"} onClick={() => void send("abandon", "", typed)} data-testid="upgrade-abandon-confirm">{busy ? "Abandoning…" : "Abandon the run"}</button>
             : <button type="button" className="btn btn-sm btn-primary" disabled={busy || typed !== word} onClick={() => void send(view.next, view.member ?? "", typed)} data-testid="upgrade-step-confirm">{busy ? "Working…" : label}</button>}
         </div>
       </FormDialog>

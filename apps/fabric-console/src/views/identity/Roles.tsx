@@ -36,7 +36,7 @@ function RoleCard({ role, catalogue, onDelete }: { role: RoleDto; catalogue: Per
       {role.description && <p className="text-sm text-base-content/70">{role.description}</p>}
       <p className="text-sm" data-testid="role-scopes">Can be assigned at: {role.scopes.map((l) => LEVEL_LABEL[l]).join(", ") || "nowhere"}.</p>
       <details className="text-sm">
-        <summary className="cursor-pointer">{role.permissions.length} {role.permissions.length === 1 ? "permission" : "permissions"}</summary>
+        <summary className="min-h-6 cursor-pointer py-0.5">{role.permissions.length} {role.permissions.length === 1 ? "permission" : "permissions"}</summary>
         <div className="mt-2 flex flex-col gap-3">
           {[...CLASS_ORDER, "unknown" as const].map((c) => {
             const ids = byClass.get(c);

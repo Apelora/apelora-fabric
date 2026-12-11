@@ -37,8 +37,8 @@ export function FindPalette() {
       <ul className="flex max-h-72 flex-col overflow-y-auto" role="listbox" aria-label="Results">
         {results.map((r, i) => (
           <li key={r.id} role="option" aria-selected={i === idx}>
-            <button type="button" tabIndex={-1} data-testid="find-result" data-id={r.id} className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-sm ${i === idx ? "bg-base-200" : ""}`} onMouseEnter={() => setIdx(i)} onClick={() => go(r)}>
-              <span className="truncate">{r.title}</span><span className="ml-2 shrink-0 text-xs text-base-content/50">{r.sub}</span>
+            <button type="button" tabIndex={-1} aria-label={`${r.title}, ${r.sub}`} data-testid="find-result" data-id={r.id} className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-sm ${i === idx ? "bg-base-200" : ""}`} onMouseEnter={() => setIdx(i)} onClick={() => go(r)}>
+              <span className="truncate">{r.title}</span><span className="ml-2 shrink-0 text-xs text-base-content/70">{r.sub}</span>
             </button>
           </li>
         ))}

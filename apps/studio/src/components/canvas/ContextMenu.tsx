@@ -40,14 +40,14 @@ function Panel({ items, level, title, pos, onRun, onClose, autoFocus }: {
       aria-label={title}
       data-testid={level === 0 ? "context-menu" : "context-submenu"}
       onKeyDown={onKeyDown}
-      className="menu fixed z-[60] max-h-[70vh] w-56 flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-1 text-xs shadow-lg"
+      className="menu fixed z-[60] max-h-[70vh] w-56 flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-1 text-xs shadow-sm"
       style={{ left: placed.x, top: placed.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {title && level === 0 && <li className="menu-title truncate px-2 py-1 text-[11px]" role="presentation">{title}</li>}
+      {title && level === 0 && <li className="menu-title truncate px-2 py-1 text-[11px] text-base-content/70" role="presentation">{title}</li>}
       {items.map((it, i) => {
         if (it.type === "separator") return <li key={`s${i}`} role="separator" className="my-0.5 h-px bg-base-300 p-0" />;
-        if (it.type === "header") return <li key={`h${i}`} role="presentation" className="menu-title px-2 pb-0.5 pt-1.5 text-[10px] uppercase tracking-wide">{it.label}</li>;
+        if (it.type === "header") return <li key={`h${i}`} role="presentation" className="menu-title px-2 pb-0.5 pt-1.5 text-[10px] uppercase tracking-wide text-base-content/70">{it.label}</li>;
         const hasSub = !!it.children;
         const open = sub === it.id;
         return (

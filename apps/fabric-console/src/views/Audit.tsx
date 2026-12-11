@@ -82,7 +82,7 @@ function Row({ item, names, testId }: { item: AuditItem; names: Names; testId: s
         <span className="block break-all font-mono text-xs md:hidden">{item.target}</span>
         {reason && <span className="mt-1 block text-xs" data-testid="audit-reason">Reason: {reason}</span>}
         <details className="mt-1 text-xs">
-          <summary className="cursor-pointer text-base-content/60">Details</summary>
+          <summary className="min-h-6 cursor-pointer py-1 text-base-content/70">Details</summary>
           {request && <p className="mt-1 font-mono">Request {request}</p>}
           <pre tabIndex={0} aria-label={`Details of event ${item.id}`} className="mt-1 max-w-[16rem] overflow-x-auto rounded border border-base-300 bg-base-200 p-2 font-mono sm:max-w-md">{JSON.stringify(detail, null, 2)}</pre>
         </details>

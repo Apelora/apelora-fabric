@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { ApiRequestError, type SectorInfo, type SectorList, type SectorState, type WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, WarningText, sentence, type Tone } from "../../components/ui";
 import { client, messageOf, useLoad } from "../../lib/api";
 import { holdsPlatform } from "../../lib/identity";
 
@@ -59,7 +59,7 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
       </div>
       {error && <ErrorPanel message={error} testId="sector-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-sm btn-primary" disabled={busy || !valid} onClick={() => void save()} data-testid="sector-save">{busy ? "Registering…" : "Register"}</button>
       </div>
     </FormDialog>
@@ -107,7 +107,7 @@ function AdmitProjects({ sector, onClose, onSaved, onAuth }: { sector: SectorInf
       </label>
       {error && <ErrorPanel message={error} testId="sector-projects-error" />}
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-outline" onClick={close}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Cancel</button>
         <button type="button" className="btn btn-sm btn-primary" disabled={busy || !!bad} onClick={() => void save()} data-testid="sector-projects-save">{busy ? "Saving…" : "Save"}</button>
       </div>
     </FormDialog>
@@ -150,7 +150,7 @@ function Row({ s, canManage, onForget, onProjects }: { s: SectorInfo; canManage:
       </td>
       <td className="tabular-nums">
         {s.members ?? "—"}
-        {s.warning && <span className="mt-1 block text-xs text-warning">{sentence(s.warning)}</span>}
+        {s.warning && <WarningText testId="sector-warning">{sentence(s.warning)}</WarningText>}
       </td>
       <td className="tabular-nums">{s.incusVersion ?? "—"}</td>
       <td><Projects s={s} /></td>

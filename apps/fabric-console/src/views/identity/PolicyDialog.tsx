@@ -65,12 +65,12 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
         <fieldset className="flex flex-col gap-2 rounded-box border border-base-300 p-3">
           <legend className="px-1 text-sm font-medium">Require multi-factor sign-in for</legend>
           {ENV_KINDS.map((k) => (
-            <label key={k} className="flex items-center gap-2 text-sm">
+            <label key={k} className="flex min-h-6 items-center gap-2 text-sm">
               <input type="checkbox" className="checkbox checkbox-xs" checked={envs.includes(k)} onChange={(e) => setEnvs(e.target.checked ? [...envs, k] : envs.filter((x) => x !== k))} data-testid={`policy-env-${k}`} />
               Actions in {ENV_LABEL[k].toLowerCase()} environments
             </label>
           ))}
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex min-h-6 items-center gap-2 text-sm">
             <input type="checkbox" className="checkbox checkbox-xs" checked={infra} onChange={(e) => setInfra(e.target.checked)} data-testid="policy-infra" />
             Infrastructure actions (cluster, networks, storage, hardware)
           </label>
@@ -85,7 +85,7 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
           <div className="flex max-h-56 flex-col gap-1 overflow-y-auto rounded-box border border-base-300 p-3" tabIndex={0} aria-label="Actions that need approval" data-testid="policy-actions">
             {candidates.length === 0 && <p className="text-sm text-base-content/60">No actions match.</p>}
             {candidates.map((p) => (
-              <label key={p.id} className="flex items-start gap-2 text-sm">
+              <label key={p.id} className="flex min-h-6 items-start gap-2 text-sm">
                 <input type="checkbox" className="checkbox checkbox-xs mt-0.5" checked={actions.includes(p.id)} onChange={(e) => setActions(e.target.checked ? [...actions, p.id] : actions.filter((x) => x !== p.id))} data-testid={`policy-action-${p.id}`} />
                 <span><span className="font-mono text-xs">{p.id}</span> <span className="text-base-content/70">{p.description}</span></span>
               </label>
@@ -96,7 +96,7 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
       )}
       {!paramsOk && <p className="text-xs text-error" role="alert">{kind === "mfa" ? "Choose at least one environment kind or infrastructure." : "Choose at least one action."}</p>}
 
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex min-h-6 items-center gap-2 text-sm">
         <input type="checkbox" className="checkbox checkbox-xs" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="policy-enabled" />
         Enabled
       </label>

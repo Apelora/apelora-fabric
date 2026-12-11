@@ -127,8 +127,8 @@ function SilenceDialog({ alert, onClose, onDone, onAuth }: { alert: AlertItem; o
         <p className="text-sm text-base-content/80">Pauses notifications. The alert still shows here.</p>
         <fieldset className="flex flex-col gap-1 text-sm">
           <legend className="mb-1">Silence</legend>
-          <label className="flex items-center gap-2"><input type="radio" className="radio radio-sm" name="silence-scope" checked={scope === "subject"} onChange={() => setScope("subject")} /> Only <span className="font-mono text-xs">{alert.subject}</span></label>
-          <label className="flex items-center gap-2"><input type="radio" className="radio radio-sm" name="silence-scope" checked={scope === "rule"} onChange={() => setScope("rule")} data-testid="silence-whole-rule" /> Every alert of this rule</label>
+          <label className="flex min-h-6 items-center gap-2"><input type="radio" className="radio radio-sm" name="silence-scope" checked={scope === "subject"} onChange={() => setScope("subject")} /> Only <span className="font-mono text-xs">{alert.subject}</span></label>
+          <label className="flex min-h-6 items-center gap-2"><input type="radio" className="radio radio-sm" name="silence-scope" checked={scope === "rule"} onChange={() => setScope("rule")} data-testid="silence-whole-rule" /> Every alert of this rule</label>
         </fieldset>
         <label className="flex flex-col gap-1 text-sm">
           <span>For</span>
@@ -345,7 +345,7 @@ function RuleDialog({ rule, onClose, onDone, onAuth }: { rule: AlertRuleItem; on
     <FormDialog open title={`Edit “${rule.title}”`} onClose={onClose} testId="rule-dialog">
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <p className="text-sm text-base-content/80">{rule.description}</p>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="toggle toggle-sm" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} ref={first} data-testid="rule-enabled" /> Check this rule</label>
+        <label className="flex min-h-6 items-center gap-2 text-sm"><input type="checkbox" className="toggle toggle-sm" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} ref={first} data-testid="rule-enabled" /> Check this rule</label>
         {rule.thresholdEditable && (
           <label className="flex flex-col gap-1 text-sm">
             <span>Fire when the value is {rule.comparison === "at-most" ? "at most" : "at least"} ({rule.unit}; {rule.thresholdMin}–{rule.thresholdMax})</span>
@@ -456,7 +456,7 @@ function ChannelDialog({ channel, prefix, onClose, onDone, onDelete, onAuth }: {
             <option value="info">Every severity</option>
           </select>
         </label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="toggle toggle-sm" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Send notifications</label>
+        <label className="flex min-h-6 items-center gap-2 text-sm"><input type="checkbox" className="toggle toggle-sm" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Send notifications</label>
         {error && <ErrorPanel message={error} testId="channel-error" />}
         <div className="modal-action mt-0 flex-wrap">
           {channel && <button type="button" className="btn btn-sm btn-ghost mr-auto text-error" onClick={() => onDelete(channel)} data-testid="channel-delete">Delete…</button>}
@@ -597,7 +597,7 @@ export function AlertsAtAGlance({ onAuth }: { onAuth: (m: string) => void }) {
         <span className="flex items-center gap-2 text-sm text-base-content/70">
           <span className={`status ${tone}`} aria-hidden="true" />
           <span className="tabular-nums">{value}</span>
-          <a href="#/alerts" className="link link-hover ml-2" data-testid="overview-alerts-link">Open alerts</a>
+          <a href="#/alerts" className="link link-hover ml-2 inline-flex min-h-6 items-center" data-testid="overview-alerts-link">Open alerts</a>
         </span>
       </div>
       {list.data.evaluator.stale && <p className="border-t border-base-300 px-4 py-2 text-xs text-base-content/70">{list.data.evaluator.message}</p>}

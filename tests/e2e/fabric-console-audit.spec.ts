@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+import { expectTargets } from "./helpers";
 import { auditItem, base, error, items, stub, whoami, type Call } from "./identity-fixtures";
 
 // The Audit log (`#/audit`): filters kept in the address, paging, and the export. The API is
@@ -80,6 +81,7 @@ test.describe("audit log", () => {
     await expect(denied).toContainText("Role assign");
     await expect(denied.getByTestId("audit-outcome")).toHaveText("Denied");
     await expect(denied.getByTestId("audit-reason")).toHaveText("Reason: you cannot grant more than you hold");
+    await expectTargets(denied);
     await denied.getByText("Details").click();
     await expect(denied).toContainText("Request req-1");
     // An older row without a recorded name: the person by id, as far as the reader may see names.

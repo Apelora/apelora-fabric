@@ -28,7 +28,7 @@ function Segmented<T extends string>({ legend, value, options, onChange }: { leg
       <legend className="mb-1 text-sm font-medium">{legend}</legend>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {options.map((o) => (
-          <label key={o.value} className="flex items-center gap-2 text-sm">
+          <label key={o.value} className="flex min-h-6 items-center gap-2 text-sm">
             <input type="radio" className="radio radio-xs" name={legend} checked={value === o.value} onChange={() => onChange(o.value)} />
             {o.label}
           </label>
@@ -222,14 +222,14 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
 
       <fieldset className="flex flex-col gap-2 rounded-box border border-base-300 p-3">
         <legend className="px-1 text-sm font-medium">Conditions (optional)</legend>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-6 items-center gap-2 text-sm">
           <input type="checkbox" className="checkbox checkbox-xs" checked={requireMfa} onChange={(e) => setRequireMfa(e.target.checked)} data-testid="assignment-mfa" />
           Only when the person signed in with multi-factor authentication
         </label>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span>Only in environments of kind:</span>
           {ENV_KINDS.map((k) => (
-            <label key={k} className="flex items-center gap-1.5">
+            <label key={k} className="flex min-h-6 items-center gap-1.5">
               <input type="checkbox" className="checkbox checkbox-xs" checked={envs.includes(k)} onChange={(e) => setEnvs(e.target.checked ? [...envs, k] : envs.filter((x) => x !== k))} data-testid={`assignment-env-${k}`} />
               {ENV_LABEL[k]}
             </label>
@@ -259,7 +259,7 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
 
       {error && <ErrorPanel message={error} testId="assignment-error" />}
       <div className="modal-action sticky bottom-0 mt-0 border-t border-base-300 bg-base-100 pt-3">
-        <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-sm btn-primary" disabled={!canSave} onClick={save} data-testid="assignment-save">{busy ? "Saving…" : "Save assignment"}</button>
       </div>
     </div>

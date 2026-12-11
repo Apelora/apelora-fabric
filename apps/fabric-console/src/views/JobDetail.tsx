@@ -58,7 +58,7 @@ export function JobDetailView({ id, onAuth }: { id: string; onAuth: (m: string) 
   return (
     <div className="flex flex-col gap-6" data-testid="job-detail">
       <nav aria-label="Breadcrumb" className="breadcrumbs py-0 text-sm">
-        <ul><li><a href="#/operations" className="pointer-coarse:min-h-11">Operations</a></li><li aria-current="page">Job</li></ul>
+        <ul><li><a href="#/operations" className="min-h-6 pointer-coarse:min-h-11">Operations</a></li><li aria-current="page">Job</li></ul>
       </nav>
       {detail.kind === "loading" && <p role="status" className="text-sm text-base-content/60">Loading…</p>}
       {detail.kind === "error" && (

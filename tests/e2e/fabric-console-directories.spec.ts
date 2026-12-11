@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { expectTargets } from "./helpers";
 import { NOW, base, error, stub, uid, type Call } from "./identity-fixtures";
 
 // Identity & Access → Sign-in → Directories against a fully stubbed control plane: nothing
@@ -57,6 +58,7 @@ test("adding refuses plain LDAP, checks a test sign-in without saving the passwo
   await page.goto("/#/identity/sign-in");
   await page.getByTestId("directory-add").click();
   const dialog = page.getByTestId("directory-dialog");
+  await expectTargets(dialog);
   await dialog.getByTestId("directory-name").fill("Staff directory");
   await dialog.getByTestId("directory-url").fill("ldap://ldap.example.org");
   await expect(dialog.getByTestId("directory-url-error")).toContainText("Plain LDAP sends passwords unencrypted");

@@ -295,13 +295,13 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             <NetworkRules plan={compileNetwork(current(), appName, lookupClass)} enforced={!step.plan.warnings.some((w) => w.includes("not enforced"))} published={published()} />
             {step.plan.warnings.map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{w}</p>)}
             {step.plan.items.some((i) => i.action === "remove") && (
-              <label className="flex items-center gap-2">
+              <label className="flex min-h-6 items-center gap-2">
                 <input type="checkbox" className="checkbox checkbox-sm" checked={removeMissing} onChange={(e) => setRemoveMissing(e.target.checked)} data-testid="deploy-remove-missing" />
                 <span>Also delete the instances no longer in the design</span>
               </label>
             )}
             {rebuilt(step.plan).length > 0 && (
-              <label className="flex items-start gap-2">
+              <label className="flex min-h-6 items-start gap-2">
                 <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={confirmDisruption} onChange={(e) => setConfirmDisruption(e.target.checked)} data-testid="deploy-confirm-disruption" />
                 <span>Stop {rebuilt(step.plan).join(", ")} while {rebuilt(step.plan).length === 1 ? "it is" : "they are"} rebuilt. {rebuilt(step.plan).length === 1 ? "Its" : "Their"} clients lose service meanwhile; data on volumes is kept.</span>
               </label>
@@ -348,7 +348,7 @@ function NetworkRules({ plan, enforced, published }: { plan: NetworkPlan; enforc
   if (!plan.intents.length) return null;
   return (
     <details className="rounded-box border border-base-300 px-3 py-2" data-testid="network-rules">
-      <summary className="cursor-pointer">Connections in this design ({plan.intents.length})</summary>
+      <summary className="min-h-6 cursor-pointer py-0.5">Connections in this design ({plan.intents.length})</summary>
       <p className="mt-2 text-xs text-base-content/60">
         Each consumer finds its provider in the environment variable shown ($APELORA_SERVICE_…).{" "}
         {enforced

@@ -90,7 +90,7 @@ function ProviderDialog({ open, editing, onAuth, onClose, onSaved }: { open: boo
           </div>
         </div>
         <details className="rounded-box border border-base-300 px-3 py-2 text-sm" data-testid="provider-advanced">
-          <summary className="cursor-pointer select-none">Claims and multi-factor rules</summary>
+          <summary className="min-h-6 cursor-pointer py-0.5 select-none">Claims and multi-factor rules</summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1">
               <label htmlFor={ids[4]}>Scopes</label>
@@ -118,13 +118,13 @@ function ProviderDialog({ open, editing, onAuth, onClose, onSaved }: { open: boo
             </div>
           </div>
         </details>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-h-6 items-center gap-2 text-sm">
           <input type="checkbox" className="checkbox checkbox-sm" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="provider-enabled" />
           Accept sign-ins from this provider
         </label>
         {save.error && <ErrorPanel message={save.error} testId="provider-save-error" />}
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-sm btn-primary" disabled={!ok} data-testid="provider-save">{save.busy ? "Saving…" : editing ? "Save changes" : "Add provider"}</button>
         </div>
       </form>

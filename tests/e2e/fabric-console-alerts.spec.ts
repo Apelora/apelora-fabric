@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
 
+import { expectTargets } from "./helpers";
+
 // Alerts against a stubbed control plane: what needs attention first, acknowledging and
 // silencing as the server allows, history, rules with their thresholds, webhook channels with
 // a test send, the Overview row, the phone layout and axe. The server decides every state.
@@ -232,6 +234,7 @@ test("alerts: the Overview counts what needs attention and links to it", async (
   });
   await page.goto("/#/overview");
   await expect(page.getByTestId("overview-alerts")).toContainText("1 alert needs attention · 1 critical");
+  await expectTargets(page.getByTestId("overview-alerts"), { links: true });
   await page.getByTestId("overview-alerts-link").click();
   await expect(page).toHaveURL(/#\/alerts$/);
   await expect(page.getByTestId("alert-row")).toHaveCount(1);

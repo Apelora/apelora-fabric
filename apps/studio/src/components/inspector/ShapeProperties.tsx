@@ -1,6 +1,7 @@
 import { LABEL_POSITIONS, SHAPE_KINDS, SHAPE_PALETTE, STROKE_STYLES, formatMemory, shapeContents, zoneTotals, type Shape } from "@apelora/assembly-model";
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import { IconCircle, IconNote, IconRounded, IconSquare, IconTrash, IconTriangle } from "../icons";
+import { moveChoice, tabStop } from "../chrome/roving";
 
 const KIND_LABEL: Record<Shape["kind"], string> = { rect: "Square", ellipse: "Circle", rounded: "Rounded", triangle: "Triangle", note: "Note" };
 const KIND_ICON = { rect: IconSquare, ellipse: IconCircle, rounded: IconRounded, triangle: IconTriangle, note: IconNote } as const;
@@ -11,9 +12,9 @@ const POS_LABEL: Record<Shape["labelPos"], string> = { "top-left": "Top left", t
 /** Palette of colour swatches plus a custom picker. `value` may be empty when no colour is chosen. */
 export function Swatches({ value, onPick, label, testId }: { value: string; onPick: (c: string) => void; label: string; testId: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-1.5" data-testid={testId}>
-      {SHAPE_PALETTE.map((p) => (
-        <button key={p.color} type="button" role="radio" aria-checked={value.toLowerCase() === p.color} aria-label={p.name} title={p.name} data-color={p.color}
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-1.5" data-testid={testId} onKeyDown={moveChoice}>
+      {SHAPE_PALETTE.map((p, i) => (
+        <button key={p.color} type="button" role="radio" aria-checked={value.toLowerCase() === p.color} tabIndex={tabStop(i, SHAPE_PALETTE.findIndex((x) => x.color === value.toLowerCase()))} aria-label={p.name} title={p.name} data-color={p.color}
           className={`size-6 rounded-full border-2 transition-transform hover:scale-110 ${value.toLowerCase() === p.color ? "border-base-content" : "border-base-100 ring-1 ring-base-300"}`} style={{ background: p.color }} onClick={() => onPick(p.color)} />
       ))}
       <label className="relative size-6 cursor-pointer overflow-hidden rounded-full border border-dashed border-base-content/40" title="Custom colour">
@@ -35,16 +36,16 @@ function Slider({ label, value, min, max, step, unit = "", onChange, testId }: {
 
 function Seg<T extends string>({ value, options, label, onPick, testId }: { value: T; options: readonly T[]; label: string; onPick: (v: T) => void; testId: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="join w-full" data-testid={testId}>
-      {options.map((o) => <button key={o} type="button" role="radio" aria-checked={value === o} data-value={o} className={`btn btn-xs join-item flex-1 capitalize ${value === o ? "btn-active" : ""}`} onClick={() => onPick(o)}>{(label === "Label position" ? POS_LABEL[o as Shape["labelPos"]] : o) as string}</button>)}
+    <div role="radiogroup" aria-label={label} className="join w-full" data-testid={testId} onKeyDown={moveChoice}>
+      {options.map((o, i) => <button key={o} type="button" role="radio" aria-checked={value === o} tabIndex={tabStop(i, options.indexOf(value))} data-value={o} className={`btn btn-xs join-item flex-1 capitalize ${value === o ? "btn-active" : ""}`} onClick={() => onPick(o)}>{(label === "Label position" ? POS_LABEL[o as Shape["labelPos"]] : o) as string}</button>)}
     </div>
   );
 }
 
 function Tabs({ tab, onTab }: { tab: string; onTab: (t: "style" | "label" | "layout") => void }) {
   return (
-    <div role="tablist" className="tabs tabs-border px-3" data-testid="props-tabs">
-      {(["style", "label", "layout"] as const).map((t) => <button key={t} role="tab" type="button" aria-selected={tab === t} data-testid={`props-tab-${t}`} className={`tab h-9 text-xs capitalize ${tab === t ? "tab-active" : ""}`} onClick={() => onTab(t)}>{t}</button>)}
+    <div role="tablist" aria-label="Properties" className="tabs tabs-border px-3" data-testid="props-tabs" onKeyDown={moveChoice}>
+      {(["style", "label", "layout"] as const).map((t, i, all) => <button key={t} role="tab" type="button" aria-selected={tab === t} tabIndex={tabStop(i, all.indexOf(tab as (typeof all)[number]))} data-testid={`props-tab-${t}`} className={`tab h-9 text-xs capitalize ${tab === t ? "tab-active" : ""}`} onClick={() => onTab(t)}>{t}</button>)}
     </div>
   );
 }
@@ -71,8 +72,8 @@ export function ShapeProperties({ id, tab }: { id: string; tab: "style" | "label
   if (sh.kind === "note" && tab === "style") {
     return (
       <div className="flex flex-col gap-4" data-testid="shape-style-tab">
-        <div role="radiogroup" aria-label="Note colour" className="flex flex-wrap gap-2" data-testid="note-colors">
-          {NOTE_COLORS.map((c) => <button key={c.color} type="button" role="radio" aria-checked={sh.fill.toLowerCase() === c.color} aria-label={c.name} title={c.name} data-color={c.color} className={`size-7 rounded border-2 ${sh.fill.toLowerCase() === c.color ? "border-base-content" : "border-base-300"}`} style={{ background: c.color }} onClick={() => set({ fill: c.color, stroke: c.stroke })} />)}
+        <div role="radiogroup" aria-label="Note colour" className="flex flex-wrap gap-2" data-testid="note-colors" onKeyDown={moveChoice}>
+          {NOTE_COLORS.map((c, i) => <button key={c.color} type="button" role="radio" aria-checked={sh.fill.toLowerCase() === c.color} tabIndex={tabStop(i, NOTE_COLORS.findIndex((x) => x.color === sh.fill.toLowerCase()))} aria-label={c.name} title={c.name} data-color={c.color} className={`size-7 rounded border-2 ${sh.fill.toLowerCase() === c.color ? "border-base-content" : "border-base-300"}`} style={{ background: c.color }} onClick={() => set({ fill: c.color, stroke: c.stroke })} />)}
         </div>
       </div>
     );
@@ -101,7 +102,7 @@ export function ShapeProperties({ id, tab }: { id: string; tab: "style" | "label
       <div className="flex flex-col gap-4" data-testid="shape-layout-tab">
         <div className="flex gap-2">{num("x", "X", -100000)}{num("y", "Y", -100000)}</div>
         <div className="flex gap-2">{num("width", "Width", 40)}{num("height", "Height", 30)}</div>
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" className="toggle toggle-sm" data-testid="shape-locked" checked={sh.locked} onChange={(e) => set({ locked: e.target.checked })} />Lock position and size</label>
+        <label className="flex min-h-6 items-center gap-2 text-xs"><input type="checkbox" className="toggle toggle-sm" data-testid="shape-locked" checked={sh.locked} onChange={(e) => set({ locked: e.target.checked })} />Lock position and size</label>
         {sh.kind !== "note" && <p className="text-xs text-base-content/60" data-testid="shape-contents">{inside} module{inside === 1 ? "" : "s"} inside. They move with the zone when you drag it.</p>}
         {sh.kind !== "note" && inside > 0 && <p className="rounded-box bg-base-200 px-3 py-2 text-xs" data-testid="zone-totals">Requests <b>{totals.cpu} vCPU</b> and <b>{formatMemory(totals.memoryMiB)}</b> across {totals.modules} module{totals.modules === 1 ? "" : "s"} and {totals.cables} internal cable{totals.cables === 1 ? "" : "s"}.</p>}
         <div className="flex gap-2">
@@ -118,9 +119,9 @@ export function ShapeProperties({ id, tab }: { id: string; tab: "style" | "label
   return (
     <div className="flex flex-col gap-4" data-testid="shape-style-tab">
       <div><span className="mb-1 block text-[11px] font-semibold">Shape</span>
-        <div role="radiogroup" aria-label="Shape" className="grid grid-cols-4 gap-1.5" data-testid="shape-kind">
-          {ZONE_KINDS.map((k) => { const I = KIND_ICON[k]; return (
-            <button key={k} type="button" role="radio" aria-checked={sh.kind === k} data-kind={k} className={`flex flex-col items-center gap-1 rounded-box border px-1 py-1.5 text-[10px] ${sh.kind === k ? "border-base-content bg-base-200" : "border-base-300 hover:bg-base-200"}`} onClick={() => set({ kind: k, ...(k === "rounded" && sh.radius === 0 ? { radius: 18 } : {}) })}><I size={18} />{KIND_LABEL[k]}</button>
+        <div role="radiogroup" aria-label="Shape" className="grid grid-cols-4 gap-1.5" data-testid="shape-kind" onKeyDown={moveChoice}>
+          {ZONE_KINDS.map((k, i) => { const I = KIND_ICON[k]; return (
+            <button key={k} type="button" role="radio" aria-checked={sh.kind === k} tabIndex={tabStop(i, ZONE_KINDS.findIndex((x) => x === sh.kind))} data-kind={k} className={`flex flex-col items-center gap-1 rounded-box border px-1 py-1.5 text-[10px] ${sh.kind === k ? "border-base-content bg-base-200" : "border-base-300 hover:bg-base-200"}`} onClick={() => set({ kind: k, ...(k === "rounded" && sh.radius === 0 ? { radius: 18 } : {}) })}><I size={18} />{KIND_LABEL[k]}</button>
           ); })}
         </div>
       </div>

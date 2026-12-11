@@ -117,7 +117,7 @@ export function MigrateDialog({ app, onClose }: { app: AppView; onClose: () => v
             <p className="text-xs text-base-content/60">All instances end up on {p.target}. Replicas of one module then share that server, so they no longer survive its failure separately.</p>
             {!p.possible && !p.items.some((i) => i.blocked.length) && <p className="text-sm" role="status" data-testid="migrate-nothing">Every instance already runs on {p.target}.</p>}
             {stops.length > 0 && p.possible && (
-              <label className="flex items-start gap-2 text-sm">
+              <label className="flex min-h-6 items-start gap-2 text-sm">
                 <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="migrate-agree" />
                 <span>{stops.join(", ")} will stop while {stops.length === 1 ? "it moves" : "they move"}: clients lose service meanwhile.</span>
               </label>

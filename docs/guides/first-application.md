@@ -82,8 +82,8 @@ You see *Published version 1.* The draft is now frozen as version 1. Later edits
 1. Look at the `hello-web` card on the list. Its status goes to **Running**, and its health counts the replicas.
 2. Choose **Open**, then the **Designer** tab.
 
-   You see the header say *Live · 2 running*. On the simulated cluster it says *Mock data*. `nginx-01` has a green dot.
-3. Hover the dot. It lists each replica, the server it runs on and its service address.
+   You see the header say *Live · 2 running*. On the simulated cluster it says *Mock data*. `nginx-01` has a green circle in its title bar.
+3. Hover the circle. It lists each replica, the server it runs on and its service address.
 
 The **Monitoring** tab lists both instances with their location and health.
 

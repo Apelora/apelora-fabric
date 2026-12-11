@@ -4,6 +4,7 @@ import { NODE, portCenterY, portTypesCompatible, type Category, type Port } from
 import { categoryColor } from "../../features/editor/categories";
 import { liveSummary, useLive } from "../../features/deploy/live";
 import { useStudio, useStudioApi } from "../../features/editor/context";
+import { StatusMark, liveMark } from "./StatusMark";
 import { TagStub } from "./TagStub";
 import { Jack, PlugHead } from "./Jack";
 
@@ -87,17 +88,14 @@ function ModuleNodeImpl({ id, data, selected }: NodeProps<ModuleFlowNode>) {
       <div className="apl-node-header flex items-center gap-1 px-2 text-[11px] font-medium leading-none" title={`${data.name} · ${data.className}`}>
         <span className="min-w-0 flex-1 truncate">{data.name}</span>
         {data.inner > 0 && <span className="apl-comp-badge" data-testid="component-badge" title={`Component of ${data.inner} modules`}>▣ {data.inner}</span>}
-        {data.status !== "ok" && <span className={`size-1.5 shrink-0 rounded-full ${data.status === "error" ? "bg-error" : "bg-warning"}`} aria-label={data.status} />}
-        {live !== undefined && (
-          <span
-            className={`apl-live status ${live.state === "Running" ? "status-success" : live.state === "absent" ? "status-neutral" : live.state === "Unhealthy" ? "status-error" : "status-warning"}`}
-            data-testid="live-status"
-            data-state={live.state}
-            role="img"
-            aria-label={live.label}
-            title={live.label}
+        {data.status !== "ok" && (
+          <StatusMark
+            {...(data.status === "error" ? { shape: "diamond", tone: "error", label: "Has errors" } as const : { shape: "triangle", tone: "warning", label: "Has warnings" } as const)}
+            testId="design-status"
+            state={data.status}
           />
         )}
+        {live !== undefined && <StatusMark {...liveMark(live.state)} label={live.label} testId="live-status" state={live.state} />}
       </div>
       <div className="relative flex items-center justify-center" style={{ height: data.height - NODE.header - 2 }}>
         {data.icon ? <img src={data.icon} alt="" className="apl-logo" width={NODE.logo} height={NODE.logo} style={{ width: NODE.logo, height: NODE.logo }} draggable={false} data-testid="node-logo" /> : <div className="rounded bg-base-300" style={{ width: NODE.logo, height: NODE.logo }} />}

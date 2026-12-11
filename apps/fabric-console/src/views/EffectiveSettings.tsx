@@ -72,7 +72,7 @@ export function EffectiveSettingsSection({ onAuth }: { onAuth: (m: string) => vo
                 <span>Find a setting</span>
                 <input id={`${id}-q`} type="search" className="input input-sm w-64 max-w-full" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="CONSOLE, OIDC, rate…" autoComplete="off" data-testid="settings-filter" />
               </label>
-              <label className="flex items-center gap-2 pb-1 text-sm">
+              <label className="flex min-h-6 items-center gap-2 pb-1 text-sm">
                 <input type="checkbox" className="checkbox checkbox-sm" checked={changedOnly} onChange={(e) => setChangedOnly(e.target.checked)} data-testid="settings-changed" />
                 Only those not at their default
               </label>
