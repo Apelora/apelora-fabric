@@ -1,8 +1,8 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import type { EnvKind, EnvironmentDto, OrganizationDto, ProjectDto, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, Slug, sentence } from "../../components/ui";
+import { Badge, ErrorPanel, FormDialog, MissingNote, Notice, Section, SectionHeader, Slug, sentence, useMissing } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { ENV_KINDS, ENV_LABEL, SLUG_HINT, fmtDate, holds, holdsPlatform, useRun, validSlug } from "../../lib/identity";
 
@@ -11,31 +11,41 @@ import { ENV_KINDS, ENV_LABEL, SLUG_HINT, fmtDate, holds, holdsPlatform, useRun,
 type NamedForm = { title: string; noun: string; testId: string; extra?: ReactNode; busyText: string };
 
 /** A name and an identifier, plus whatever `extra` adds; used for organizations, projects and environments. */
-function NameSlugDialog({ open, form, onClose, submit, canSubmit, error, busy, name, setName, slug, setSlug }: {
-  open: boolean; form: NamedForm; onClose: () => void; submit: () => void; canSubmit: boolean; error: string | null; busy: boolean;
+function NameSlugDialog({ open, form, onClose, submit, error, busy, name, setName, slug, setSlug }: {
+  open: boolean; form: NamedForm; onClose: () => void; submit: () => void; error: string | null; busy: boolean;
   name: string; setName: (v: string) => void; slug: string; setSlug: (v: string) => void;
 }) {
   const nameId = useId();
   const slugId = useId();
   const slugHint = useId();
   const slugBad = !!slug && !validSlug(slug);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const slugRef = useRef<HTMLInputElement>(null);
+  const missing = useMissing([!name.trim() && "Type a name.", !slug ? "Type an identifier." : slugBad && "Correct the identifier: the hint under it says what it may contain."]);
+  const close = () => { missing.reset(); onClose(); };
   return (
-    <FormDialog open={open} title={form.title} onClose={onClose} testId={form.testId}>
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (canSubmit) submit(); }}>
+    <FormDialog open={open} title={form.title} onClose={close} testId={form.testId}>
+      <form className="flex flex-col gap-3" onSubmit={(e) => {
+        e.preventDefault();
+        if (!missing.check()) { (name.trim() ? slugRef : nameRef).current?.focus(); return; }
+        missing.reset();
+        submit();
+      }}>
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={nameId}>Name</label>
-          <input id={nameId} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid={`${form.testId}-name`} />
+          <input ref={nameRef} id={nameId} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid={`${form.testId}-name`} />
         </div>
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={slugId}>Identifier</label>
-          <input id={slugId} className="input input-sm w-full font-mono" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} maxLength={40} autoComplete="off" spellCheck={false} aria-invalid={slugBad} aria-describedby={slugHint} data-testid={`${form.testId}-slug`} />
+          <input ref={slugRef} id={slugId} className="input input-sm w-full font-mono" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} maxLength={40} autoComplete="off" spellCheck={false} aria-invalid={slugBad} aria-describedby={slugHint} data-testid={`${form.testId}-slug`} />
           <span id={slugHint} className={`text-xs ${slugBad ? "text-error" : "text-base-content/60"}`}>{SLUG_HINT}. It cannot be changed later.</span>
         </div>
         {form.extra}
         {error && <ErrorPanel message={error} testId={`${form.testId}-error`} />}
+        <MissingNote items={missing.items} testId={`${form.testId}-missing`} />
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !canSubmit} data-testid={`${form.testId}-submit`}>{busy ? form.busyText : `Create ${form.noun}`}</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Cancel</button>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid={`${form.testId}-submit`}>{busy ? form.busyText : `Create ${form.noun}`}</button>
         </div>
       </form>
     </FormDialog>
@@ -48,7 +58,7 @@ function CreateOrganization({ open, onAuth, onClose, onCreated }: { open: boolea
   const { busy, error, setError, run } = useRun(onAuth);
   return (
     <NameSlugDialog open={open} form={{ title: "Create an organization", noun: "organization", testId: "org-dialog", busyText: "Creating…" }} onClose={() => { setError(null); onClose(); }} busy={busy} error={error}
-      name={name} setName={setName} slug={slug} setSlug={setSlug} canSubmit={!!name.trim() && validSlug(slug)}
+      name={name} setName={setName} slug={slug} setSlug={setSlug}
       submit={() => void run(async () => { const o = await client.request("create_organization", { body: { name: name.trim(), slug } }); setName(""); setSlug(""); onCreated(o); })} />
   );
 }
@@ -59,7 +69,7 @@ function CreateProject({ org, open, onAuth, onClose, onCreated }: { org: Organiz
   const { busy, error, setError, run } = useRun(onAuth);
   return (
     <NameSlugDialog open={open} form={{ title: `Create a project in ${org.name}`, noun: "project", testId: "project-dialog", busyText: "Creating…" }} onClose={() => { setError(null); onClose(); }} busy={busy} error={error}
-      name={name} setName={setName} slug={slug} setSlug={setSlug} canSubmit={!!name.trim() && validSlug(slug)}
+      name={name} setName={setName} slug={slug} setSlug={setSlug}
       submit={() => void run(async () => { const p = await client.request("create_project", { params: { org: org.id }, body: { name: name.trim(), slug } }); setName(""); setSlug(""); onCreated(p); })} />
   );
 }
@@ -94,7 +104,7 @@ function CreateEnvironment({ project, me, open, onAuth, onClose, onCreated }: { 
   );
   return (
     <NameSlugDialog open={open} form={{ title: `Create an environment in ${project.name}`, noun: "environment", testId: "env-dialog", busyText: "Creating…", extra }} onClose={() => { setError(null); onClose(); }} busy={busy} error={error}
-      name={name} setName={setName} slug={slug} setSlug={setSlug} canSubmit={!!name.trim() && validSlug(slug)}
+      name={name} setName={setName} slug={slug} setSlug={setSlug}
       submit={() => void run(async () => {
         const e = await client.request("create_environment", { params: { projectId: project.id }, body: { name: name.trim(), slug, kind, incusProject: platform && existing.trim() ? existing.trim() : null } });
         setName(""); setSlug(""); setExisting("");

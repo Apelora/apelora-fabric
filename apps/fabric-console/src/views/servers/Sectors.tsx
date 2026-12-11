@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { ApiRequestError, type SectorInfo, type SectorList, type SectorState, type WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, WarningText, sentence, type Tone } from "../../components/ui";
+import { Badge, ConfirmDialog, DocsLink, ErrorPanel, FormDialog, MissingNote, Notice, Section, SectionHeader, TableFrame, WarningText, sentence, useMissing, type Tone } from "../../components/ui";
 import { DOCS } from "../../lib/docs";
 import { client, messageOf, useLoad } from "../../lib/api";
 import { holdsPlatform } from "../../lib/identity";
@@ -23,7 +23,14 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const valid = NAME.test(form.name) && NAME.test(form.site) && /^https:\/\/[^/?#@\s]+\/?$/.test(form.url) && CREDENTIALS.test(form.credentials);
+  const urlOk = /^https:\/\/[^/?#@\s]+\/?$/.test(form.url);
+  const missing = useMissing([
+    !form.name ? "Type the sector's name." : !NAME.test(form.name) && "Correct the sector's name: the hint under it says how.",
+    !form.site ? "Type the site." : !NAME.test(form.site) && "Correct the site: the hint under it says how.",
+    !urlOk && (form.url === "https://" || !form.url ? "Type the Incus address." : "Correct the Incus address: https://host:port."),
+    !form.credentials ? "Type a credentials name." : !CREDENTIALS.test(form.credentials) && "Correct the credentials name: capital letters, digits and '_'.",
+  ]);
+  const close = () => { missing.reset(); onClose(); };
   // The settings that name the identity's files, once there is a name to put in them.
   const vars = CREDENTIALS.test(form.credentials) ? ["CLIENT_CERT", "CLIENT_KEY", "SERVER_CERT"].map((f) => `APELORA_SECTOR_${form.credentials}_${f}`) : [];
   const save = async () => {
@@ -32,7 +39,7 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
     try {
       await client.request("add_sector", { body: form });
       onAdded();
-      onClose();
+      close();
       setForm({ name: "", site: "", url: "https://", credentials: "" });
     } catch (e) {
       if (e instanceof ApiRequestError && e.unauthenticated) onAuth(e.message);
@@ -49,7 +56,7 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
     </label>
   );
   return (
-    <FormDialog open={open} title="Register a sector" onClose={onClose} testId="sector-dialog">
+    <FormDialog open={open} title="Register a sector" onClose={close} testId="sector-dialog">
       <p className="text-sm text-base-content/80">Another Incus cluster, in this site or another. Applications deploy into it once it admits their project.</p>
       {field("name", "Sector", "Lowercase letters, digits and '-', e.g. rack-b1")}
       {field("site", "Site", "The data centre it is in, e.g. site-b")}
@@ -65,9 +72,10 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
         )}
       </div>
       {error && <ErrorPanel message={error} testId="sector-error" />}
+      <MissingNote items={missing.items} testId="sector-missing" />
       <div className="modal-action mt-0">
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-sm btn-primary" disabled={busy || !valid} onClick={() => void save()} data-testid="sector-save">{busy ? "Registering…" : "Register"}</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Cancel</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => { if (missing.check()) void save(); }} data-testid="sector-save">{busy ? "Registering…" : "Register"}</button>
       </div>
     </FormDialog>
   );

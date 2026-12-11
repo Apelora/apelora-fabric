@@ -326,3 +326,14 @@ export function MissingNote({ items, testId }: { items: string[]; testId?: strin
   if (items.length === 0) return null;
   return <p role="alert" className="text-sm text-error" data-testid={testId}>{items.join(" ")}</p>;
 }
+
+/**
+ * Validate on submit: `check()` says whether anything is missing and, if so, shows the list (in a
+ * MissingNote) until it is complete; `reset()` hides it again, for a closed or sent form. Pass one
+ * sentence per problem, or a falsy value where there is none.
+ */
+export function useMissing(problems: (string | false | null | undefined)[]): { items: string[]; check: () => boolean; reset: () => void } {
+  const [tried, setTried] = useState(false);
+  const all = problems.filter((p): p is string => !!p);
+  return { items: tried ? all : [], check: () => { setTried(true); return all.length === 0; }, reset: () => setTried(false) };
+}

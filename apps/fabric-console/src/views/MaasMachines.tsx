@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ApiRequestError, type MaasMachineView, type MaasMachines, type WhoAmI } from "@apelora/api-client";
 
-import { DocsLink, ErrorPanel, FormDialog, Section, SectionHeader, TableFrame } from "../components/ui";
+import { DocsLink, ErrorPanel, FormDialog, MissingNote, Section, SectionHeader, TableFrame, useMissing } from "../components/ui";
 import { settingDoc } from "../lib/docs";
 import { client, messageOf, useLoad } from "../lib/api";
 import { holdsPlatform } from "../lib/identity";
@@ -65,6 +65,8 @@ export function MaasMachinesSection({ me, onAuth, onChanged }: { me: WhoAmI | nu
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const nameError = name && !NAME.test(name) ? "Use 1–63 letters, digits and hyphens, starting with a letter." : null;
+  const missing = useMissing([!name ? "Type the name it gets in the cluster." : !!nameError && "Correct the name: the hint under it says how."]);
+  const closeRegister = () => { missing.reset(); setTarget(null); };
 
   const open = (m: MaasMachineView) => { setTarget(m); setName(suggest(m.hostname)); setNote(""); setError(null); };
   const register = async () => {
@@ -130,7 +132,7 @@ export function MaasMachinesSection({ me, onAuth, onChanged }: { me: WhoAmI | nu
               )}
             </>
           )}
-          <FormDialog open={!!target} title={`Register ${target?.hostname ?? ""}`} onClose={() => setTarget(null)} testId="maas-register-dialog">
+          <FormDialog open={!!target} title={`Register ${target?.hostname ?? ""}`} onClose={closeRegister} testId="maas-register-dialog">
             <p className="text-sm text-base-content/80">Apelora remembers its MAAS id ({target?.systemId}). It joins the cluster after you approve it and run the enrolment command on it.</p>
             <label className="flex flex-col gap-1 text-sm">
               Name in the cluster
@@ -142,9 +144,10 @@ export function MaasMachinesSection({ me, onAuth, onChanged }: { me: WhoAmI | nu
               <input className="input input-sm w-full" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} autoComplete="off" />
             </label>
             {error && <ErrorPanel message={error} testId="maas-register-error" />}
+            <MissingNote items={missing.items} testId="maas-register-missing" />
             <div className="modal-action mt-0">
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTarget(null)}>Cancel</button>
-              <button type="button" className="btn btn-sm btn-primary" disabled={busy || !name || !!nameError} onClick={() => void register()} data-testid="maas-register-confirm">{busy ? "Registering…" : "Register machine"}</button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={closeRegister}>Cancel</button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => { if (missing.check()) { missing.reset(); void register(); } }} data-testid="maas-register-confirm">{busy ? "Registering…" : "Register machine"}</button>
             </div>
           </FormDialog>
           {act && <MaasAction machine={act.machine} kind={act.kind} canErase={canErase} onClose={() => setAct(null)} onDone={(text) => { setNotice(text); setAct(null); reload(); }} />}

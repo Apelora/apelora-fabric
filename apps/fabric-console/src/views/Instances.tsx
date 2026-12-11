@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ClusterResponse, Instance, InstanceList, Job, MovePreview, WhoAmI } from "@apelora/api-client";
 import { MODULE_CLASSES, logoUrl } from "@apelora/module-catalog";
 import { instanceRequestFor, type ModuleClass } from "@apelora/assembly-model";
 
 import { TerminalDialog, type TerminalTarget } from "../components/TerminalDialog";
-import { ConfirmDialog, ErrorPanel, FormDialog, Section, SectionHeader, TableFrame } from "../components/ui";
+import { ConfirmDialog, ErrorPanel, FormDialog, MissingNote, Section, SectionHeader, TableFrame, useMissing } from "../components/ui";
 import { client, followJob, idempotencyKey, messageOf, useLoad } from "../lib/api";
 import { holds } from "../lib/identity";
 import { instanceHref } from "../lib/routes";
@@ -47,6 +47,9 @@ function DeployDialog({ open, projects, onClose, onQueued }: { open: boolean; pr
 
   const chosen = setting || choices.options[0]?.value || "";
   const nameError = name && !NAME.test(name) ? "Use 1–63 letters, digits and hyphens, starting with a letter." : null;
+  const nameRef = useRef<HTMLInputElement>(null);
+  const missing = useMissing([!name ? "Type an instance name." : !!nameError && "Correct the instance name: the hint under it says how.", !project && "Choose a project."]);
+  const close = () => { missing.reset(); onClose(); };
 
   const submit = async () => {
     if (!cls) return;
@@ -59,7 +62,7 @@ function DeployDialog({ open, projects, onClose, onQueued }: { open: boolean; pr
       const res = await client.request("create_instance", { body: r.request, idempotencyKey: idempotencyKey() });
       onQueued(key(project, name), `Creating ${cls.displayName}`, res.jobId);
       setName("");
-      onClose();
+      close();
     } catch (e) {
       setError(messageOf(e));
     } finally {
@@ -68,8 +71,12 @@ function DeployDialog({ open, projects, onClose, onQueued }: { open: boolean; pr
   };
 
   return (
-    <FormDialog open={open} title="Deploy a module" onClose={onClose} testId="deploy-dialog">
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <FormDialog open={open} title="Deploy a module" onClose={close} testId="deploy-dialog">
+      <form className="flex flex-col gap-3" onSubmit={(e) => {
+        e.preventDefault();
+        if (!missing.check()) { if (!name || nameError) nameRef.current?.focus(); return; }
+        void submit();
+      }}>
         <p className="text-sm text-base-content/70">Lists modules whose images have been tested on a cluster.</p>
         <label className="flex flex-col gap-1 text-sm">
           <span>Module</span>
@@ -93,7 +100,7 @@ function DeployDialog({ open, projects, onClose, onQueued }: { open: boolean; pr
         )}
         <label className="flex flex-col gap-1 text-sm">
           <span>Instance name</span>
-          <input className="input input-sm w-full font-mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="web-01" autoComplete="off" spellCheck={false} aria-invalid={!!nameError} aria-describedby="deploy-name-hint" data-testid="deploy-name" />
+          <input ref={nameRef} className="input input-sm w-full font-mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="web-01" autoComplete="off" spellCheck={false} aria-invalid={!!nameError} aria-describedby="deploy-name-hint" data-testid="deploy-name" />
           <span id="deploy-name-hint" className={`text-xs ${nameError ? "text-error" : "text-base-content/60"}`}>{nameError ?? "Letters, digits and hyphens; must be unique in the project."}</span>
         </label>
         <label className="flex flex-col gap-1 text-sm">
@@ -107,9 +114,10 @@ function DeployDialog({ open, projects, onClose, onQueued }: { open: boolean; pr
           <span>Start it once created</span>
         </label>
         {error && <ErrorPanel message={error} testId="deploy-error" />}
+        <MissingNote items={missing.items} testId="deploy-missing" />
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !name || !!nameError || !project} data-testid="deploy-submit">
+          <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Cancel</button>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="deploy-submit">
             {busy ? "Queuing…" : "Deploy"}
           </button>
         </div>

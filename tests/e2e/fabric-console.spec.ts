@@ -367,9 +367,15 @@ test.describe("fabric console views", () => {
     await dialog.getByTestId("deploy-class").selectOption({ label: "NGINX" });
     await dialog.getByTestId("deploy-setting").selectOption("mainline");
     await expect(dialog.getByTestId("deploy-setting")).toContainText("mainline (1.31.8)");
+    // Deploy says what is missing instead of being disabled without a reason (Better Design review item 14).
+    await dialog.getByTestId("deploy-submit").click();
+    await expect(dialog.getByTestId("deploy-missing")).toHaveText("Type an instance name.");
+    await expect(dialog.getByTestId("deploy-name")).toBeFocused();
     await dialog.getByTestId("deploy-name").fill("2web");
     await expect(dialog).toContainText("starting with a letter");
-    await expect(dialog.getByTestId("deploy-submit")).toBeDisabled();
+    await dialog.getByTestId("deploy-submit").click();
+    await expect(dialog.getByTestId("deploy-missing")).toHaveText("Correct the instance name: the hint under it says how.");
+    expect(body).toBeNull();
     await dialog.getByTestId("deploy-name").fill("web-02");
     await dialog.getByTestId("deploy-submit").click();
     await expect(page.getByTestId("pending-deploy")).toContainText("apelora/web-02");

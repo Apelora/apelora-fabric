@@ -74,7 +74,9 @@ test("MAAS machines are listed in words and one is registered with its MAAS id",
   await expect(dialog).toContainText("abc123");
   await expect(page.getByTestId("maas-name")).toHaveValue("rack-a-1");
   await page.getByTestId("maas-name").fill("1bad");
-  await expect(page.getByTestId("maas-register-confirm")).toBeDisabled();
+  await page.getByTestId("maas-register-confirm").click();
+  await expect(page.getByTestId("maas-register-missing")).toHaveText("Correct the name: the hint under it says how.");
+  expect(registered).toBeNull();
   await page.getByTestId("maas-name").fill("rack-a-1");
   await page.getByTestId("maas-register-confirm").click();
   await expect(page.getByTestId("maas-notice")).toContainText("rack-a-1 is registered");

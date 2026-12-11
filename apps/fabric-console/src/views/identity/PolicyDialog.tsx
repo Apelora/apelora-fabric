@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 
 import type { EnvKind, PermissionDto, PolicyDto } from "@apelora/api-client";
 
-import { ErrorPanel, FormDialog } from "../../components/ui";
+import { ErrorPanel, FormDialog, MissingNote, useMissing } from "../../components/ui";
 import { client } from "../../lib/api";
 import { ENV_KINDS, ENV_LABEL, useRun } from "../../lib/identity";
 
@@ -36,6 +36,11 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
   const filterId = useId();
   const nameOk = name.trim().length >= 1 && name.trim().length <= 80;
   const paramsOk = kind === "mfa" ? envs.length > 0 || infra : actions.length > 0;
+  // Said when Save is pressed, not as soon as the dialog opens (Better Design review item 14).
+  const missing = useMissing([
+    !nameOk && "Type a name of up to 80 characters.",
+    !paramsOk && (kind === "mfa" ? "Choose at least one environment kind or infrastructure." : "Choose at least one action."),
+  ]);
   const q = filter.trim().toLowerCase();
   // Actions that always need approval are already covered; a policy adds those the API asks an
   // approval for wherever they are carried out (the API refuses others). One the policy already
@@ -45,7 +50,7 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
     body: { name: name.trim(), kind, enabled, parameters: kind === "mfa" ? { environments: envs, infrastructure: infra } : { actions } },
   })));
   return (
-    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (nameOk && paramsOk && !busy) submit(); }}>
+    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (missing.check() && !busy) submit(); }}>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={kindId}>Kind</label>
@@ -94,16 +99,16 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
           <span className="text-xs text-base-content/60">{actions.length} selected.</span>
         </div>
       )}
-      {!paramsOk && <p className="text-xs text-error" role="alert">{kind === "mfa" ? "Choose at least one environment kind or infrastructure." : "Choose at least one action."}</p>}
 
       <label className="flex min-h-6 items-center gap-2 text-sm">
         <input type="checkbox" className="checkbox checkbox-xs" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="policy-enabled" />
         Enabled
       </label>
       {error && <ErrorPanel message={error} testId="policy-error" />}
+      <MissingNote items={missing.items} testId="policy-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !nameOk || !paramsOk} data-testid="policy-submit">{busy ? "Saving…" : "Save policy"}</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="policy-submit">{busy ? "Saving…" : "Save policy"}</button>
       </div>
     </form>
   );

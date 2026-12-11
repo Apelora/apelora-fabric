@@ -268,18 +268,22 @@ test.describe("emergency access", () => {
     await page.getByTestId("emergency-open").click();
     const dialog = page.getByRole("dialog", { name: "Emergency access" });
     await expect(dialog.getByTestId("emergency-warning")).toContainText("audited and time-limited");
-    await expect(dialog.getByTestId("emergency-submit")).toBeDisabled();
+    await expect(dialog.getByTestId("emergency-missing")).toHaveCount(0);
+    await dialog.getByTestId("emergency-submit").click();
+    await expect(dialog.getByTestId("emergency-missing")).toHaveText("Choose the person. Choose a platform role. Give a reason of at least 10 characters. Tick that you understand it is recorded and ends by itself.");
     await dialog.getByTestId("emergency-lookup-input").fill("sam@example.org");
     await dialog.getByTestId("emergency-lookup-find").click();
     await dialog.getByRole("button", { name: "Choose: Sam Support" }).click();
     await dialog.getByTestId("emergency-role").selectOption({ label: "Fabric Administrator" });
     await dialog.getByTestId("emergency-reason").fill("too short");
-    await expect(dialog.getByTestId("emergency-submit")).toBeDisabled();
+    await expect(dialog.getByTestId("emergency-missing")).toHaveText("Give a reason of at least 10 characters. Tick that you understand it is recorded and ends by itself.");
     await dialog.getByTestId("emergency-reason").fill("Primary on-call is unreachable during the outage");
     await dialog.getByTestId("emergency-minutes").fill("3");
     await expect(dialog.getByText("Emergency access lasts 5 to 240 minutes.")).toBeVisible();
     await dialog.getByTestId("emergency-minutes").fill("45");
-    await expect(dialog.getByTestId("emergency-submit")).toBeDisabled();
+    await dialog.getByTestId("emergency-submit").click();
+    await expect(dialog.getByTestId("emergency-missing")).toHaveText("Tick that you understand it is recorded and ends by itself.");
+    expect(bodyOf(calls, "POST /api/v1/identity/emergency-access")).toEqual([]);
     await dialog.getByTestId("emergency-ack").check();
     await dialog.getByTestId("emergency-submit").click();
     await expect(page.getByTestId("users-notice")).toContainText("Emergency access granted to Sam Support as Fabric Administrator for 45 minutes");
@@ -479,10 +483,19 @@ test.describe("organizations", () => {
     await page.goto("/#/identity/organizations");
     await page.getByTestId("org-open").click();
     const dialog = page.getByRole("dialog", { name: "Create an organization" });
+    // The button is never disabled without a reason: pressed too early, it says what is missing,
+    // next to it, and sends nothing (Better Design review item 14).
+    await expect(dialog.getByTestId("org-dialog-missing")).toHaveCount(0);
+    await dialog.getByTestId("org-dialog-submit").click();
+    await expect(dialog.getByTestId("org-dialog-missing")).toHaveText("Type a name. Type an identifier.");
+    await expect(dialog.getByTestId("org-dialog-name")).toBeFocused();
     await dialog.getByTestId("org-dialog-name").fill("Initech");
     await dialog.getByTestId("org-dialog-slug").fill("1bad");
-    await expect(dialog.getByTestId("org-dialog-submit")).toBeDisabled();
+    await dialog.getByTestId("org-dialog-submit").click();
+    await expect(dialog.getByTestId("org-dialog-missing")).toHaveText("Correct the identifier: the hint under it says what it may contain.");
+    expect(bodyOf(calls, "POST /api/v1/identity/organizations")).toEqual([]);
     await dialog.getByTestId("org-dialog-slug").fill("initech");
+    await expect(dialog.getByTestId("org-dialog-missing")).toHaveCount(0);
     await dialog.getByTestId("org-dialog-submit").click();
     await expect(page.getByTestId("org-notice")).toContainText("Organization Initech created");
 
@@ -994,9 +1007,13 @@ test.describe("access policies and approvals", () => {
 
     await page.getByTestId("policy-open").click();
     const dialog = page.getByRole("dialog", { name: "Create an access policy" });
-    await expect(dialog.getByTestId("policy-submit")).toBeDisabled();
+    // Nothing is red when it opens; what is missing is said when Save is pressed (Better Design review item 14).
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
     await dialog.getByTestId("policy-name").fill("Staging needs MFA");
-    await expect(dialog.getByText("Choose at least one environment kind or infrastructure.")).toBeVisible();
+    await expect(dialog.getByText("Choose at least one environment kind or infrastructure.")).toHaveCount(0);
+    await dialog.getByTestId("policy-submit").click();
+    await expect(dialog.getByTestId("policy-missing")).toHaveText("Choose at least one environment kind or infrastructure.");
+    expect(bodyOf(calls, "PUT /api/v1/identity/policies")).toEqual([]);
     await expectTargets(dialog);
     await dialog.getByTestId("policy-env-staging").check();
     await dialog.getByTestId("policy-submit").click();

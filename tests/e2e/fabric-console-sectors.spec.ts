@@ -61,7 +61,9 @@ test.describe("sectors", () => {
 
     await page.getByTestId("sector-add").click();
     const dialog = page.getByTestId("sector-dialog");
-    await expect(dialog.getByTestId("sector-save")).toBeDisabled();
+    await dialog.getByTestId("sector-save").click();
+    await expect(dialog.getByTestId("sector-missing")).toHaveText("Type the sector's name. Type the site. Type the Incus address. Type a credentials name.");
+    expect(sent).toEqual([]);
     // No placeholder setting names: they appear once there is a name to put in them.
     await expect(dialog.getByTestId("sector-vars")).toHaveText("Type a credentials name to see the three settings that name the identity's files.");
     await dialog.getByTestId("sector-name").fill("rack-b1");

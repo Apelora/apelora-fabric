@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 
 import type { RoleDto } from "@apelora/api-client";
 
-import { ErrorPanel, FormDialog, Notice } from "../../components/ui";
+import { ErrorPanel, FormDialog, MissingNote, Notice, useMissing } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { personName, useRun } from "../../lib/identity";
 import { PersonLookup } from "./PersonLookup";
@@ -23,7 +23,13 @@ function EmergencyForm({ onAuth, onClose, onGranted }: { onAuth: (m: string) => 
   const reasonOk = reason.trim().length >= MIN_REASON;
   const minutesOk = Number.isInteger(minutes) && minutes >= 5 && minutes <= 240;
   const role = roles.kind === "ok" ? roles.data.find((r) => r.reference.type === "builtin" && r.reference.key === roleKey) : undefined;
-  const ready = !!person && !!role && reasonOk && minutesOk && understood && !busy;
+  const missing = useMissing([
+    !person && "Choose the person.",
+    !role && "Choose a platform role.",
+    !reasonOk && `Give a reason of at least ${MIN_REASON} characters.`,
+    !minutesOk && "Choose 5 to 240 minutes.",
+    !understood && "Tick that you understand it is recorded and ends by itself.",
+  ]);
   const submit = () => {
     if (!person || !role) return;
     void run(async () => {
@@ -74,9 +80,10 @@ function EmergencyForm({ onAuth, onClose, onGranted }: { onAuth: (m: string) => 
       </label>
 
       {error && <ErrorPanel message={error} testId="emergency-error" />}
+      <MissingNote items={missing.items} testId="emergency-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-sm btn-primary" disabled={!ready} onClick={submit} data-testid="emergency-submit">{busy ? "Granting…" : "Grant emergency access"}</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => { if (missing.check()) submit(); }} data-testid="emergency-submit">{busy ? "Granting…" : "Grant emergency access"}</button>
       </div>
     </div>
   );
