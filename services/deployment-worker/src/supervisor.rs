@@ -2845,19 +2845,23 @@ mod tests {
     async fn a_leader_that_stops_renewing_is_replaced_and_its_late_writes_are_refused(pool: Pool) {
         let provider = Provider::Mock(MockIncus::default());
         deploy(&pool, &provider).await;
+        // worker-a's 1 s lease runs out quickly; worker-b's 60 s lease cannot run out while the
+        // steps below run, which took over 4 s on a busy machine (a 1 s or 3 s lease for worker-b
+        // lapsed there, and worker-b lost the lead before its pass).
         let mut lease_a = LeaderLease::new(LEADER_LEASE, "worker-a", 1.0);
-        let mut lease_b = LeaderLease::new(LEADER_LEASE, "worker-b", 1.0);
+        let mut lease_b = LeaderLease::new(LEADER_LEASE, "worker-b", 60.0);
+        // Timed from before worker-a takes the lease, so time spent in these first calls counts.
+        let started = std::time::Instant::now();
         let stale = lease_a.tick(&pool).await.expect("worker-a leads");
         assert!(lease_b.tick(&pool).await.is_none());
 
         // worker-a stalls (stops renewing); worker-b takes over once the lease expired.
-        let started = std::time::Instant::now();
         let current = loop {
             if let Some(l) = lease_b.tick(&pool).await {
                 break l;
             }
             assert!(
-                started.elapsed() < Duration::from_secs(5),
+                started.elapsed() < Duration::from_secs(10),
                 "never taken over"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2883,7 +2887,8 @@ mod tests {
             "worker-a learns it lost the lease"
         );
 
-        // The new leader acts.
+        // The new leader renews before its pass, as a running worker does each tick, then acts.
+        let current = lease_b.tick(&pool).await.expect("worker-b still leads");
         let mut b = Supervisor::new(Duration::ZERO).with_health(HealthPolicy::immediate());
         assert_eq!(
             b.pass_if_leader(&pool, &provider, Some(current))

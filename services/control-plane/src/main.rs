@@ -318,6 +318,9 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         .with_web_certificate(web)
         .with_environment(std::env::vars());
     api::certificates::start(&state);
+    // The system's trusted authorities, read once in the background: on some systems this takes
+    // seconds, which the first directory sign-in would otherwise spend inside its deadline.
+    tokio::task::spawn_blocking(api::load_system_roots);
     // Identity providers saved in the Fabric Console (on top of the environment's).
     if let Err(e) = api::auth_config::reload(&state).await {
         tracing::warn!(error = %e.cause(), "saved sign-in settings could not be read; using the environment's");

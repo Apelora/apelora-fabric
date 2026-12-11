@@ -13,7 +13,7 @@ export default defineConfig({
     { name: "console-1440", testMatch: /fabric-console(-[a-z-]+)?\.spec\.ts/, use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, baseURL: "http://127.0.0.1:5174" } },
   ],
   webServer: [
-    { command: "npm run dev", url: "http://127.0.0.1:5173", reuseExistingServer: true, timeout: 60_000 },
-    { command: "npm run dev:console", url: "http://127.0.0.1:5174", reuseExistingServer: true, timeout: 60_000 },
+    { command: "npm run dev -w @apelora/studio -- --bypass-lock", url: "http://127.0.0.1:5173", reuseExistingServer: true, timeout: 60_000 },
+    { command: "npm run dev -w @apelora/fabric-console -- --bypass-lock", url: "http://127.0.0.1:5174", reuseExistingServer: true, timeout: 60_000 },
   ],
 });

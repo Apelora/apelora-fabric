@@ -2152,6 +2152,7 @@ pub use authz::TokenRole;
 mod instance_detail;
 mod jobs;
 mod ldap;
+pub use ldap::load_system_roots;
 mod machines;
 mod manage;
 pub mod metrics;

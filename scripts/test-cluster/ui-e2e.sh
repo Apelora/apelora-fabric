@@ -108,9 +108,16 @@ export APELORA_API_URL="http://$APELORA_API_ADDR"
 # `exec`, so the recorded PID is Vite's own and stopping it stops the server.
 for app in studio:"$STUDIO_PORT" fabric-console:"$CONSOLE_PORT"; do
   (cd "$repo" && exec node_modules/.bin/vite --config "apps/${app%%:*}/vite.config.ts" "apps/${app%%:*}" \
-    --host 127.0.0.1 --port "${app##*:}" --strictPort) > "$run/${app%%:*}.log" 2>&1 & pids+=($!)
+    --host 127.0.0.1 --port "${app##*:}" --strictPort --bypass-lock) > "$run/${app%%:*}.log" 2>&1 & pids+=($!)
 done
-for _ in $(seq 1 60); do curl -s -o /dev/null "http://127.0.0.1:$STUDIO_PORT/" && curl -s -o /dev/null "http://127.0.0.1:$CONSOLE_PORT/" && break; sleep 1; done
+# A loaded workstation can take minutes to start Vite; stop here with a clear message instead of
+# failing later with "connection refused" in the first browser step.
+screens_up=0
+for _ in $(seq 1 180); do
+  curl -s -o /dev/null "http://127.0.0.1:$STUDIO_PORT/" && curl -s -o /dev/null "http://127.0.0.1:$CONSOLE_PORT/" && { screens_up=1; break; }
+  sleep 1
+done
+[ "$screens_up" = 1 ] || fail "Studio or Fabric Console did not start within 180 s (see $run/studio.log and $run/fabric-console.log)"
 say "Studio http://127.0.0.1:$STUDIO_PORT · Fabric Console http://127.0.0.1:$CONSOLE_PORT · token in $run/token"
 
 export LAB_E2E=1 LAB_RUN_DIR="$run" LAB_TOKEN_FILE="$run/token" LAB_API_URL="$API" \

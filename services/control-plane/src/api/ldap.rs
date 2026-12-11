@@ -238,6 +238,12 @@ static SYSTEM_ROOTS: LazyLock<Vec<CertificateDer<'static>>> = LazyLock::new(|| {
     loaded.certs
 });
 
+/// Reads the system's trusted authorities now, on the calling thread, if not read before. Called
+/// at start on a blocking thread so that the first directory sign-in does not wait for them.
+pub fn load_system_roots() {
+    LazyLock::force(&SYSTEM_ROOTS);
+}
+
 /// The authorities a directory's certificate is checked against: the one pasted into its
 /// settings, which replaces everything else for that directory; otherwise the system's trusted
 /// authorities and the trust bundle (`APELORA_CA_BUNDLE`).
@@ -557,9 +563,16 @@ async fn connect(f: &DirectoryFields, deadline: Duration) -> Result<ldap3::Ldap,
         }
         other => return Err(Failure::Settings(format!("unknown scheme {other}"))),
     };
+    // Built on a blocking thread: the first use reads the system's trusted authorities, which
+    // can take seconds (the macOS keychain under load) and would otherwise hold a runtime thread
+    // past the caller's deadline.
+    let ca_pem = f.ca_pem.clone();
+    let config = tokio::task::spawn_blocking(move || tls_config(ca_pem.as_deref()))
+        .await
+        .map_err(|e| Failure::Settings(e.to_string()))??;
     let settings = LdapConnSettings::new()
         .set_conn_timeout(deadline)
-        .set_config(tls_config(f.ca_pem.as_deref())?)
+        .set_config(config)
         .set_starttls(start_tls);
     let (conn, mut ldap) = LdapConnAsync::from_url_with_settings(settings, &url)
         .await

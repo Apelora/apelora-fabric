@@ -130,6 +130,10 @@ async fn tls_problems_are_named_precisely() {
         ldap::reach(&wrong_host, Duration::from_secs(5)).await,
         Err(Failure::CertificateNameMismatch)
     );
+    // As at start: the system's authorities are read before the first check that uses them.
+    tokio::task::spawn_blocking(ldap::load_system_roots)
+        .await
+        .expect("system roots");
     let system_roots = fields(format!("ldaps://localhost:{port}"), None);
     assert_eq!(
         ldap::reach(&system_roots, Duration::from_secs(5)).await,
