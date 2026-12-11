@@ -196,10 +196,10 @@ export function SectorsTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
     }
   };
   return (
-    <Section title="Sectors" state={list} testId="sectors" onRetry={reload}>
+    <Section title="Sectors" hidden state={list} testId="sectors" onRetry={reload}>
       {(l) => (
         <>
-          <SectionHeader title="Sectors" count={l.items.length} source={l.source}>
+          <SectionHeader title="Sectors" count={l.items.length} source={l.source} hidden>
             {canManage && <button type="button" className="btn btn-sm btn-primary" onClick={() => setAdding(true)} data-testid="sector-add">Register a sector…</button>}
           </SectionHeader>
           <Notice tone="info" testId="sectors-note">{l.note}</Notice>

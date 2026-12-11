@@ -232,7 +232,8 @@ test("instance page: facts from Incus, restart through a job, logs by file and s
   await expect(page).toHaveURL(/#\/instances\/apelora\/web-01$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("web-01");
   await expect(page.getByTestId("instance-status")).toHaveText("Running");
-  await expect(page.getByTestId("source-note")).toHaveText("Mock data · not a real cluster");
+  await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
+  await expect(page.getByTestId("source-note")).toHaveCount(0);
   await expect(page.locator("#instance-overview + dl")).toContainText("mock-member-01");
   await expect(page.locator("#instance-resources + dl")).toContainText("256.0 MiB used · limit 2GiB");
   await expect(page.getByTestId("instance-start")).toHaveCount(0);

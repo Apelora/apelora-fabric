@@ -115,7 +115,7 @@ Use these to begin with, and for tools that need a platform-wide role. **Adminis
 - To make a **Fabric Administrator** token in the Console, ask for the approval first. Under **Identity & Access → Access policies → Approvals**, request `token.create_admin` on `token:fabric-admin`. Once another person approves it, choose **Fabric Administrator**, enter the approval's id in **Approval id** and choose **Create token**. Without an approval, the dialog shows the control plane's answer and creates nothing.
 - A token never carries more than its creator holds.
 - A `fabric-administrator` or `fabric-admin` token needs another person's approval first. A token cannot present one, so only a signed-in person (with an approval) or the server's command line can make it.
-- Legacy tokens are not subject to approvals or multi-factor rules. Once people sign in through a provider, turn them off: **Identity & Access → Sign-in → API tokens** ([signing in, section 8](signing-in.md#8-turning-api-tokens-off)).
+- Legacy tokens are not subject to approvals or multi-factor rules. Once people sign in through a provider, turn them off: **Identity & Access → Sign-in methods → API tokens** ([signing in, section 8](signing-in.md#8-turning-api-tokens-off)).
 
 ## Approvals: a second person for risky actions
 
@@ -178,7 +178,7 @@ Nobody can grant emergency access to themselves. Every request made under it is 
 | Remove a person from a group | **Groups → Members → Remove…** | On their next request |
 | Stop a person entirely | **Users → Disable…** | At once. Their tokens stop and they are signed out |
 | Stop a script | **Service identities → Disable…**, or **Revoke** the token | At once |
-| End one person's token | **Identity & Access → Sign-ins & tokens → Revoke** | At once |
+| End one person's token | **Identity & Access → User sign-ins & tokens → Revoke** | At once |
 | Stop a local account's password | **Users → Reset password…** | At once. You get a new setup link, valid for 24 hours |
 
 Revoking a role needs the power to give it. The last enabled platform super admin cannot be disabled, revoked or removed from their group.
@@ -205,7 +205,7 @@ A deployment that would go over a quota is refused when it is planned, before an
 | An approved request | Valid 30 minutes, used once |
 | Waiting requests per person | At most 20 |
 | Emergency access | 5 to 240 minutes |
-| Turning legacy tokens off | **Identity & Access → Sign-in**, or `APELORA_LEGACY_TOKENS=disabled` |
+| Turning legacy tokens off | **Identity & Access → Sign-in methods**, or `APELORA_LEGACY_TOKENS=disabled` |
 
 The API for all of this is under `/api/v1/identity/…` and `/api/v1/approvals`. Each operation is in the API reference.
 

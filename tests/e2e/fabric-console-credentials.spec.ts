@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { base, error, stub, uid, whoami, type Call, type Handler, type Result } from "./identity-fixtures";
 
-// Your tokens, Your sign-ins, Identity & Access → Sign-ins & tokens, and Administration →
+// Your tokens, Your sign-ins, Identity & Access → User sign-ins & tokens, and Administration →
 // Settings, Support bundle and Licences, against a stubbed control plane. The rules themselves
 // (live permissions, refusals, redaction, the bundle's contents) are proven by the control plane's
 // tests (services/control-plane/src/api/account_tests.rs). Evidence: MOCK VERIFIED.
@@ -173,7 +173,7 @@ test.describe("Your sign-ins", () => {
   });
 });
 
-test.describe("Identity & Access → Sign-ins & tokens", () => {
+test.describe("Identity & Access → User sign-ins & tokens", () => {
   test("administrators see and end everyone's sign-ins and tokens", async ({ page }) => {
     const calls = await rig(page, whoami(["user.manage", "token.manage", "user.view"]), {
       "GET /api/v1/identity/sign-ins": signIns([signIn(1, { person: "rita" }), signIn(2, { person: "sam", method: "directory" })], "identity-provider"),
@@ -182,8 +182,8 @@ test.describe("Identity & Access → Sign-ins & tokens", () => {
       [`DELETE /api/v1/identity/personal-tokens/${uid(801)}`]: {},
     });
     await page.goto("/");
-    await page.getByTestId("nav-identity").getByRole("link", { name: "Sign-ins & tokens" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Sign-ins & tokens" })).toBeVisible();
+    await page.getByTestId("nav-identity").getByRole("link", { name: "User sign-ins & tokens" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "User sign-ins & tokens" })).toBeVisible();
     await expect(page.getByTestId("people-sign-ins").getByTestId("sign-in-row")).toHaveCount(2);
     await page.getByRole("button", { name: /^Sign out sam,/ }).click();
     await page.locator("dialog[open]").getByTestId("confirm-action").click();
@@ -194,13 +194,18 @@ test.describe("Identity & Access → Sign-ins & tokens", () => {
     await page.locator("dialog[open]").getByTestId("confirm-action").click();
     await expect(page.getByTestId("people-tokens-notice")).toContainText("no longer works");
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([`/api/v1/identity/sign-ins/${uid(902)}`, `/api/v1/identity/personal-tokens/${uid(801)}`]);
+    // One Refresh for the page, reloading both lists.
+    await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(1);
+    const before = calls.filter((c) => c.method === "GET").length;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect.poll(() => calls.filter((c) => c.method === "GET").slice(before).map((c) => c.path).sort()).toEqual(["/api/v1/identity/personal-tokens", "/api/v1/identity/sign-ins"]);
   });
 
   test("is not offered without user.manage or token.manage", async ({ page }) => {
     await rig(page, whoami(["user.view", "audit.read"]));
     await page.goto("/");
     await expect(page.getByTestId("nav-identity")).toBeVisible();
-    await expect(page.getByTestId("nav-identity").getByRole("link", { name: "Sign-ins & tokens" })).toHaveCount(0);
+    await expect(page.getByTestId("nav-identity").getByRole("link", { name: "User sign-ins & tokens" })).toHaveCount(0);
   });
 });
 

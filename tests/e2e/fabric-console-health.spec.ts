@@ -99,7 +99,8 @@ test("degraded: reasons and next steps come from the server; warnings per server
 test("mock data says so", async ({ page }) => {
   await stub(page, { ...base(), "/api/v1/health/components": { json: healthy("mock") }, "/api/v1/health/servers": { json: servers("mock") } });
   await page.goto("/#/health");
-  await expect(page.getByTestId("source-note")).toHaveText("Mock data · not a real cluster");
+  // The header says Connected here, so the section says its own data is mock.
+  await expect(page.getByTestId("source-note")).toHaveText("Mock · not a real cluster");
   await expect(page.getByTestId("component-incus")).toHaveAttribute("data-state", "not-set-up");
   await expect(page.getByTestId("component-incus-reason")).toHaveText("Mock data: no Incus server is configured.");
   await expect(page.getByTestId("component-control-plane")).toContainText("mock inventory");

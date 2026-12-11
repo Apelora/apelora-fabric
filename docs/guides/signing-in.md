@@ -144,7 +144,7 @@ Your name at the top right of the Console opens a menu: **Your tokens**, **Your 
 
 ## 5. Setting up an identity provider
 
-For administrators. You need the permission `platform.security.manage` (the Platform Super Admin role, or a `fabric-admin` API token). Open **Identity & Access → Sign-in**. Changes apply at once, without a restart, and are recorded in the audit history.
+For administrators. You need the permission `platform.security.manage` (the Platform Super Admin role, or a `fabric-admin` API token). Open **Identity & Access → Sign-in methods**. Changes apply at once, without a restart, and are recorded in the audit history.
 
 <p align="center">
   <img src="../screenshots/24-console-sign-in-settings-1440x900.png" alt="Identity & Access, Sign-in: three providers. Example Corp answers; Contractors is not reachable (discovery failed: connection refused); Old directory is off and has no button. Below, the API tokens section with Turn off API tokens." width="900">
@@ -211,7 +211,7 @@ For installations without an identity provider (a lab, a small site), or as a se
 ### For administrators
 
 1. **Create the accounts first.** Identity & Access → Users → **Create local account…** (needs `user.manage`). Enter a username (2 to 64 lowercase letters, digits, dots, hyphens or underscores; nobody else may already have it), and optionally a display name and e-mail. The dialog shows the **setup link once**: copy it and send it over a channel you trust, then choose **I have sent it**. Apelora never shows it again and never learns the password. The account gets no role; give it one with **Assign role…**.
-2. **Turn local accounts on.** Identity & Access → Sign-in → **Local accounts → Turn on local accounts** (needs `platform.security.manage`). The section says how many accounts can sign in and how many still wait for setup. People can complete setup while the setting is off, so you can prepare accounts before turning it on.
+2. **Turn local accounts on.** Identity & Access → Sign-in methods → **Local accounts → Turn on local accounts** (needs `platform.security.manage`). The section says how many accounts can sign in and how many still wait for setup. People can complete setup while the setting is off, so you can prepare accounts before turning it on.
 3. **Reset a password.** Users → **Reset password…** on a local account (type the username to confirm). The password stops working, every session of that person ends, and you get a new setup link (24 hours). You cannot reset your own account; use **Change password**.
 4. **Disable a person** (Users → **Disable…**): their sessions end at once and the password is refused.
 
@@ -236,7 +236,7 @@ The Fabric Console and the Studio offer each enabled directory on the sign-in fo
 
 ### Adding a directory
 
-1. Identity & Access → Sign-in → **Directories → Add directory** (needs `platform.security.manage`; every change is audited as `identity.directory.saved` or `identity.directory.deleted`, and every **Test sign-in** as `identity.directory.checked` with the test username and whether it worked, never the password).
+1. Identity & Access → Sign-in methods → **Directories → Add directory** (needs `platform.security.manage`; every change is audited as `identity.directory.saved` or `identity.directory.deleted`, and every **Test sign-in** as `identity.directory.checked` with the test username and whether it worked, never the password).
 2. Fill in the fields:
 
    | Field | What to enter |
@@ -317,7 +317,7 @@ People signing in see *The username or password is incorrect.* for a refused bin
 
 ## 8. Turning API tokens off
 
-Once people sign in with a provider, a local account or a directory, turn API tokens off under Identity & Access → Sign-in → **API tokens → Turn off API tokens…**. Every API token stops working at once; automation uses a service identity instead ([access and tokens](access-and-tokens.md)). `APELORA_LEGACY_TOKENS=disabled` in the control plane's environment turns them off for good; the Console then shows the setting without a button.
+Once people sign in with a provider, a local account or a directory, turn API tokens off under Identity & Access → Sign-in methods → **API tokens → Turn off API tokens…**. Every API token stops working at once; automation uses a service identity instead ([access and tokens](access-and-tokens.md)). `APELORA_LEGACY_TOKENS=disabled` in the control plane's environment turns them off for good; the Console then shows the setting without a button.
 
 The server refuses a change that would lock everyone out, and changes nothing. Local accounts count as a way in when they are on and at least one account has a password and is not disabled:
 
@@ -357,7 +357,7 @@ npm run dev:console
 ```
 
 1. Open **http://127.0.0.1:5174** (not `localhost`: the provider only knows that address) and sign in with the token.
-2. Identity & Access → Sign-in → **Add identity provider**: issuer `http://127.0.0.1:5556/dex`, audience `apelora-console`, browser client ID `apelora-console`. **Check connection**, then **Add provider**.
+2. Identity & Access → Sign-in methods → **Add identity provider**: issuer `http://127.0.0.1:5556/dex`, audience `apelora-console`, browser client ID `apelora-console`. **Check connection**, then **Add provider**.
 3. In a new tab, open the Console, choose **Continue with …** and sign in as `dev@apelora.test` with password `apelora-dev-only`.
 4. Give that account a role from the first tab (section 5).
 

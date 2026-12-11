@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 
 import type { EnvKind, EnvironmentDto, OrganizationDto, ProjectDto, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, sentence } from "../../components/ui";
+import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, Slug, sentence } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { ENV_KINDS, ENV_LABEL, SLUG_HINT, fmtDate, holds, holdsPlatform, useRun, validSlug } from "../../lib/identity";
 
@@ -111,7 +111,7 @@ function Environment({ env }: { env: EnvironmentDto }) {
     <li className="flex flex-col gap-2 py-3" data-testid="environment">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium">{env.name}</span>
-        <span className="font-mono text-xs text-base-content/60">{env.slug}</span>
+        <Slug name={env.name} slug={env.slug} />
         <Badge tone="neutral">{ENV_LABEL[env.kind]}</Badge>
         <span className="text-sm">Incus project <span className="font-mono text-xs" data-testid="env-incus-project">{env.incusProject ?? "not set"}</span></span>
       </div>
@@ -185,7 +185,7 @@ function Projects({ org, me, onAuth }: { org: OrganizationDto; me: WhoAmI | null
             {list.length === 0 ? <p className="text-sm text-base-content/70" data-testid="projects-empty">No projects in this organization yet.</p> : (
               <ul className="divide-y divide-base-300 rounded-box border border-base-300">
                 {list.map((p) => (
-                  <Disclosure key={p.id} level="project" title={p.name} meta={<><span className="font-mono text-xs text-base-content/60">{p.slug}</span><span className="text-xs text-base-content/60">created {fmtDate(p.createdAt)}</span></>} open={open === p.id} onToggle={() => setOpen(open === p.id ? null : p.id)} controls={`env-${p.id}`}>
+                  <Disclosure key={p.id} level="project" title={p.name} meta={<><Slug name={p.name} slug={p.slug} /><span className="text-xs text-base-content/60">created {fmtDate(p.createdAt)}</span></>} open={open === p.id} onToggle={() => setOpen(open === p.id ? null : p.id)} controls={`env-${p.id}`}>
                     <Environments project={p} me={me} onAuth={onAuth} />
                   </Disclosure>
                 ))}
@@ -217,7 +217,7 @@ export function OrganizationsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (
             {list.length === 0 ? <p className="text-sm text-base-content/70" data-testid="orgs-empty">No organizations yet.</p> : (
               <ul className="divide-y divide-base-300 rounded-box border border-base-300">
                 {list.map((o) => (
-                  <Disclosure key={o.id} level="organization" title={o.name} meta={<><span className="font-mono text-xs text-base-content/60">{o.slug}</span>{o.disabled && <Badge tone="error">Disabled</Badge>}<span className="text-xs text-base-content/60">created {fmtDate(o.createdAt)}</span></>} open={open === o.id} onToggle={() => setOpen(open === o.id ? null : o.id)} controls={`projects-${o.id}`}>
+                  <Disclosure key={o.id} level="organization" title={o.name} meta={<><Slug name={o.name} slug={o.slug} />{o.disabled && <Badge tone="error">Disabled</Badge>}<span className="text-xs text-base-content/60">created {fmtDate(o.createdAt)}</span></>} open={open === o.id} onToggle={() => setOpen(open === o.id ? null : o.id)} controls={`projects-${o.id}`}>
                     <Projects org={o} me={me} onAuth={onAuth} />
                   </Disclosure>
                 ))}

@@ -10,7 +10,7 @@ export function IdentityAuditView({ me, onAuth }: { me: WhoAmI | null; onAuth: (
       onAuth={onAuth}
       variant={{
         path: "identity/audit",
-        title: "Audit history",
+        title: "Access history",
         intro: "Changes to access, and every refusal, newest first, in the scopes you may audit.",
         op: "identity_audit",
         testId: "identity-audit",

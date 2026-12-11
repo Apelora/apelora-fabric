@@ -139,7 +139,11 @@ test.describe("fabric console on a phone", () => {
           for (let p = el.parentElement; p && p !== main; p = p.parentElement) if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowX)) return false;
           return true;
         }).slice(0, 3).map((el) => `${el.tagName.toLowerCase()}[${el.getAttribute("data-testid") ?? el.className}]`);
-        return { page: document.documentElement.scrollWidth, main: main.scrollWidth - main.clientWidth, tables, levels, out };
+        // A tab's panel does not repeat the tab's name as a visible heading under it.
+        const tab = main.querySelector("nav a[aria-current=page], [role=tab][aria-selected=true]")?.textContent?.trim();
+        const repeats = [...main.querySelectorAll("h2")].filter((h) => h.checkVisibility({ visibilityProperty: true }) && h.getBoundingClientRect().width > 1)
+          .map((h) => h.textContent!.replace(/\s*\(\d+\)$/, "").trim()).filter((t) => !!tab && t === tab);
+        return { page: document.documentElement.scrollWidth, main: main.scrollWidth - main.clientWidth, tables, levels, out, repeats };
       });
       // Soft: one run names every page that does not fit.
       expect.soft(m.page, route).toBeLessThanOrEqual(390);
@@ -147,6 +151,7 @@ test.describe("fabric console on a phone", () => {
       wideTables += m.tables.filter((x) => x.wide).length;
       for (const t of m.tables.filter((x) => x.wide)) expect.soft(t, `${route}: a table wider than the screen scrolls in a focusable, named region`).toEqual({ wide: true, focusable: true, named: true, role: "region" });
       expect.soft(m.levels[0], route).toBe(1);
+      expect.soft(m.repeats, `${route}: headings that repeat the tab`).toEqual([]);
       m.levels.forEach((l, i) => { if (i > 0) expect.soft(l, `${route}: heading levels ${m.levels.join(",")}`).toBeLessThanOrEqual(m.levels[i - 1]! + 1); });
     }
     // The walk met tables wider than a phone (members, audit), so the region check above ran.

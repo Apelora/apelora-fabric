@@ -27,10 +27,10 @@ function PoliciesPanel({ me, catalogue, onAuth, policies, reload }: { me: WhoAmI
   };
   return (
     <>
-      <Section title="Policies" state={policies} testId="policies" onRetry={reload}>
+      <Section title="Policies" hidden state={policies} testId="policies" onRetry={reload}>
         {(list) => (
           <>
-            <SectionHeader title="Policies" count={list.length}>
+            <SectionHeader title="Policies" count={list.length} hidden>
               {canManage && <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing("new")} data-testid="policy-open">Create policy</button>}
             </SectionHeader>
             <p className="text-sm text-base-content/70">Rules that apply on top of roles: which actions need multi-factor sign-in, and which extra actions need another person&apos;s approval.{canManage ? "" : " You can read them; platform administrators change them."}</p>

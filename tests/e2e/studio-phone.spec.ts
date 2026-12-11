@@ -108,6 +108,26 @@ test.describe("studio headings", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Assembly library: /);
   });
 
+  test("an application's status and design are shown once on each of its pages", async ({ page }) => {
+    await offline(page);
+    for (const tab of ["overview", "deployments", "versions"]) {
+      await page.goto(`${APP}/${tab}`);
+      await expect(page.getByTestId("workspace-name")).toBeVisible();
+      await expect(page.getByTestId("runtime-status"), tab).toHaveCount(1);
+      await expect(page.getByTestId("design-status"), tab).toHaveCount(1);
+    }
+  });
+
+  test("the assembly library sits beside Applications, as in the applications' header", async ({ page }) => {
+    await offline(page);
+    await page.goto("/");
+    await page.waitForSelector("[data-testid=module-node]");
+    const nav = page.getByRole("navigation", { name: "Studio sections" });
+    await expect(nav.getByRole("link")).toHaveText(["Applications", "Assembly library"]);
+    await expect(nav.getByRole("link", { name: "Assembly library" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
+  });
+
   test("the properties window's sections are headings one level under its title", async ({ page }) => {
     await open(page);
     await openProps(page, "nginx-01");

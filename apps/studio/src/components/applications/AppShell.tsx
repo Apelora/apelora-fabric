@@ -26,7 +26,7 @@ function Toasts() {
 /** The frame around the Applications pages: product header, where the data lives, theme. */
 export function AppShell({ route, children, bare = false }: { route: Route; children: React.ReactNode; bare?: boolean }) {
   const [theme, setTheme] = useTheme();
-  const { backend, status, reason, who, detect } = useBackend();
+  const { backend, status, reason, who, provider, detect } = useBackend();
   const [connect, setConnect] = useState(false);
   useEffect(() => { if (status === "detecting") void detect(); }, [status, detect]);
   const link = (href: string, label: string, active: boolean) => (
@@ -50,6 +50,7 @@ export function AppShell({ route, children, bare = false }: { route: Route; chil
             <span className={`status ${status === "detecting" ? "status-neutral" : backend.kind === "api" ? "status-success" : "status-warning"}`} aria-hidden="true" />
             {status === "detecting" ? "Looking for the control plane…" : backend.kind === "api" ? `Control plane · ${who ?? ""}` : "This browser · not connected"}
           </button>
+          {backend.kind === "api" && provider === "mock" && <span className="badge badge-ghost badge-sm" title="The control plane shows mock data: nothing here runs on a real cluster." data-testid="mock-badge">Mock · not a real cluster</span>}
           <select className="select select-sm w-24" aria-label="Theme" value={theme} onChange={(e) => setTheme(e.target.value)}>{THEMES.map((t) => <option key={t} value={t}>{t}</option>)}</select>
         </div>
       </header>

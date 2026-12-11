@@ -168,15 +168,16 @@ export function SignInSettingsView({ onAuth }: { onAuth: (m: string) => void }) 
   });
 
   return (
-    <Section title="Sign-in" level={1} state={state} testId="sign-in-settings" onRetry={reload}>
+    <Section title="Sign-in methods" level={1} state={state} testId="sign-in-settings" onRetry={reload}>
       {(s) => (
         <>
-          <SectionHeader title="Sign-in" level={1} count={s.providers.length}>
+          <SectionHeader title="Sign-in methods" level={1} />
+          {action.error && <ErrorPanel message={action.error} testId="sign-in-settings-error" />}
+          <SectionHeader title="Identity providers" level={2} count={s.providers.length}>
             <button type="button" className="btn btn-sm btn-primary" onClick={() => setDialog({ editing: null })} data-testid="provider-add">Add identity provider</button>
           </SectionHeader>
-          {action.error && <ErrorPanel message={action.error} testId="sign-in-settings-error" />}
           {s.providers.length === 0 ? (
-            <p className="text-sm text-base-content/70" data-testid="no-providers">No identity provider yet. Add one so people sign in with their organisation's account.</p>
+            <p className="text-sm text-base-content/70" data-testid="no-providers">No identity provider yet. Add one so people sign in with their organization's account.</p>
           ) : (
             <TableFrame>
               <thead><tr><th>Provider</th><th className="max-sm:hidden">Issuer</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>

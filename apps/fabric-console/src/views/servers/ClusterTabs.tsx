@@ -22,10 +22,10 @@ export function SettingsTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
   const legacyAdmin = !!me && me.kind !== "user" && me.kind !== "service" && me.permissions.includes("manage-infrastructure");
   const canChange = holdsPlatform(me, "cluster.sensitive_change") || legacyAdmin;
   return (
-    <Section title="Cluster settings" state={settings} testId="cluster-settings" onRetry={reload}>
+    <Section title="Cluster settings" hidden state={settings} testId="cluster-settings" onRetry={reload}>
       {(s) => (
         <>
-          <SectionHeader title="Cluster settings" source={s.source} />
+          <SectionHeader title="Cluster settings" source={s.source} hidden />
           <p className="text-sm text-base-content/70">
             {canChange
               ? "Each change is reviewed first, needs another person's approval, and is audited."

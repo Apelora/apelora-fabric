@@ -52,7 +52,7 @@ test("the navigation is grouped and old addresses lead to their new place", { ta
   await page.goto("/#/membership");
   await expect(page).toHaveURL(/#\/servers\/machines$/);
   const nav = page.getByRole("navigation", { name: "Console" });
-  await expect(nav.getByRole("link")).toHaveText(["Overview", "Health", "Servers", "Applications", "Instances", "Operations", "Networks", "Storage", "Alerts", "Audit", "Administration"]);
+  await expect(nav.getByRole("link")).toHaveText(["Overview", "Health", "Servers", "Applications", "Instances", "Operations", "Networks", "Storage", "Alerts", "Audit log", "Administration"]);
   await expect(nav.getByRole("group", { name: "Workloads" }).getByRole("link")).toHaveText(["Applications", "Instances", "Operations"]);
   await expect(nav.getByRole("link", { name: "Servers" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Servers");
@@ -305,7 +305,8 @@ test("preflight lives under Servers and its old address still works", async ({ p
   await page.goto("/#/preflight");
   await expect(page).toHaveURL(/#\/servers\/preflight$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Servers");
-  await expect(page.getByRole("heading", { level: 2, name: "Preflight" })).toBeVisible();
+  // The tab names the panel; its heading is there for screen readers only.
+  await expect(page.getByRole("heading", { level: 2, name: "Preflight" })).toHaveClass(/sr-only/);
   await expect(page.getByTestId("preflight-check")).toHaveCount(1);
 });
 

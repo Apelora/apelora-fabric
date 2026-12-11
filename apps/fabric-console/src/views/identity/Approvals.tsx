@@ -96,10 +96,10 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
   };
 
   return (
-    <Section title="Approvals" state={list} testId="approvals" onRetry={reload}>
+    <Section title="Approvals" hidden state={list} testId="approvals" onRetry={reload}>
       {(items) => (
         <>
-          <SectionHeader title="Approvals" count={items.length}>
+          <SectionHeader title="Approvals" count={items.length} hidden>
             <button type="button" className="btn btn-sm btn-ghost" onClick={reload}>Refresh</button>
             {canRequest && <button type="button" className="btn btn-sm btn-primary" onClick={() => setRequesting(true)} data-testid="approval-open">Request approval</button>}
           </SectionHeader>

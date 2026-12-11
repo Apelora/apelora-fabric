@@ -42,15 +42,17 @@ test.describe("fabric console", () => {
     up = true;
     await page.getByRole("button", { name: "Check again" }).click();
     await expect(status).toContainText("Running · mock data");
-    await expect(page.getByTestId("mock-badge")).toHaveText("Mock data");
+    await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
     await expect(page.getByTestId("empty-state")).toContainText("APELORA_INCUS_URL");
     await expect(page.getByTestId("member-row")).toHaveCount(3);
-    for (const note of await page.getByTestId("source-note").all()) await expect(note).toHaveText("Mock data · not a real cluster");
+    // The header says it once for the page; the sections do not repeat it.
+    await expect(page.getByTestId("source-note")).toHaveCount(0);
     await page.getByRole("navigation", { name: "Console" }).getByRole("link", { name: "Instances" }).click();
     await expect(page).toHaveURL(/#\/instances$/);
     await expect(page.getByTestId("instance-row")).toHaveCount(2);
     await expect(page.getByTestId("instance-row").nth(1)).toContainText("Virtual machine");
-    await expect(page.getByTestId("source-note")).toHaveText("Mock data · not a real cluster");
+    await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
+    await expect(page.getByTestId("source-note")).toHaveCount(0);
   });
 
   test("Incus connected: real data is attributed to Incus, no mock badge or empty state", { tag: "@smoke" }, async ({ page }) => {
@@ -174,7 +176,7 @@ test.describe("fabric console", () => {
     ], apiTokens: true } }));
     await page.route("**/api/v1/whoami", (route) => route.fulfill({ status: 401, json: { error: { code: "unauthenticated", message: "sign in" } } }));
     await page.goto("/");
-    const group = page.getByRole("group", { name: "Sign in with your organisation" });
+    const group = page.getByRole("group", { name: "Sign in with your organization" });
     await expect(group.getByRole("button")).toHaveText(["Example Corp", "Partner accounts"]);
     await expect(page.getByRole("button", { name: "Sign in with Partner accounts" })).toBeVisible();
     const [a, b] = await Promise.all(["Example Corp", "Partner accounts"].map((n) => group.getByRole("button", { name: `Sign in with ${n}` }).boundingBox()));
@@ -295,6 +297,26 @@ test.describe("fabric console views", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).toEqual({ action: "stop" });
     expect(sent[0]!.key).toBeTruthy();
+  });
+
+  test("mock data is labelled once per page, in the header, and in a dialog that covers it", async ({ page }) => {
+    await stub(page, {
+      "GET /api/v1/health": () => ({ json: health("mock", false) }),
+      "GET /api/v1/whoami": () => ({ json: whoami("operator", OPERATOR) }),
+      "GET /api/v1/cluster": () => ({ json: cluster("mock", ["mock-member-01", "mock-member-02"]) }),
+      "GET /api/v1/instances": () => ({ json: { source: { provider: "mock", observedAt: now }, items: [inst("web-01", "apelora", "Running", true)] } }),
+    });
+    // Closed dialogs stay in the page, hidden: count what shows.
+    const label = page.getByText("Mock · not a real cluster", { exact: true }).filter({ visible: true });
+    for (const view of ["overview", "instances"]) {
+      await page.goto(`/#/${view}`);
+      await expect(page.locator("main")).toHaveAttribute("data-view", view);
+      await page.waitForLoadState("networkidle");
+      await expect(label, view).toHaveCount(1);
+      await expect(page.getByTestId("mock-badge"), view).toHaveText("Mock · not a real cluster");
+    }
+    await page.getByRole("button", { name: "Deploy module" }).click();
+    await expect(page.getByTestId("deploy-dialog").getByTestId("dialog-mock")).toHaveText("Mock · not a real cluster");
   });
 
   test("deleting needs the instance name typed before it can be confirmed", async ({ page }) => {

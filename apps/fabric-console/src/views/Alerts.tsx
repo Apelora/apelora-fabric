@@ -214,7 +214,8 @@ function Silences({ silences, canRespond, onAuth, onChanged }: { silences: Alert
   );
 }
 
-function History({ onAuth }: { onAuth: (m: string) => void }) {
+/** What resolved recently; `refresh` changes when the page's Refresh is chosen. */
+function History({ onAuth, refresh }: { onAuth: (m: string) => void; refresh: number }) {
   const [items, setItems] = useState<AlertItem[]>([]);
   const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -232,17 +233,14 @@ function History({ onAuth }: { onAuth: (m: string) => void }) {
       (e: unknown) => { if (!current) return; setError(e instanceof Error ? e.message : String(e)); setStatus("error"); },
     );
     return () => { current = false; };
-  }, [page, attempt]);
+  }, [page, attempt, refresh]);
   const older = () => {
     if (!next) return;
     void run(async () => { const r = await page(next); setItems((p) => [...p, ...r.items]); setNext(r.next ?? null); });
   };
   return (
     <section className="flex flex-col gap-2" aria-label="History" data-testid="alert-history">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Heading>Resolved in the last 90 days</Heading>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setAttempt((n) => n + 1)}>Refresh</button>
-      </div>
+      <Heading>Resolved in the last 90 days</Heading>
       {status === "loading" && <p role="status" className="text-sm text-base-content/60">Loading…</p>}
       {status === "error" && <ErrorPanel message={error ?? "Could not load the history."} onRetry={() => setAttempt((n) => n + 1)} />}
       {status === "ok" && (items.length === 0 ? <p className="text-sm text-base-content/70" data-testid="alert-history-empty">No alert has resolved yet.</p> : (
@@ -275,6 +273,8 @@ function AlertsPanel({ onAuth }: { onAuth: (m: string) => void }) {
   const [acking, setAcking] = useState<AlertItem | null>(null);
   const [silencing, setSilencing] = useState<AlertItem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // One Refresh for the page: the open alerts and the history.
+  const [refresh, setRefresh] = useState(0);
   const done = (msg: string) => { setAcking(null); setSilencing(null); setNotice(msg); reload(); };
   return (
     <div className="flex flex-col gap-6">
@@ -287,7 +287,7 @@ function AlertsPanel({ onAuth }: { onAuth: (m: string) => void }) {
             <div className="flex flex-col gap-6">
               <div className="flex flex-col gap-2">
                 <SectionHeader title="Needs attention" count={open.length}>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={reload}>Refresh</button>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => { reload(); setRefresh((n) => n + 1); }}>Refresh</button>
                 </SectionHeader>
                 {l.evaluator.stale
                   ? <Notice tone="warn" testId="alerts-stale" title="Alerts may be out of date">{l.evaluator.message}</Notice>
@@ -308,7 +308,7 @@ function AlertsPanel({ onAuth }: { onAuth: (m: string) => void }) {
           );
         }}
       </Section>
-      <History onAuth={onAuth} />
+      <History onAuth={onAuth} refresh={refresh} />
       {acking && <AcknowledgeDialog alert={acking} onClose={() => setAcking(null)} onDone={done} onAuth={onAuth} />}
       {silencing && <SilenceDialog alert={silencing} onClose={() => setSilencing(null)} onDone={done} onAuth={onAuth} />}
     </div>
@@ -549,7 +549,7 @@ function ChannelsPanel({ onAuth }: { onAuth: (m: string) => void }) {
 // ---- the view ---------------------------------------------------------------------------------
 
 const TABS = [
-  { id: "alerts", label: "Alerts" },
+  { id: "alerts", label: "Current" },
   { id: "rules", label: "Rules" },
   { id: "channels", label: "Channels" },
 ] as const;

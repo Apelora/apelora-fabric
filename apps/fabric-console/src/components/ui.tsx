@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { Source } from "@apelora/api-client";
 
@@ -37,13 +37,26 @@ export function StatusRow({ label, tone, value }: { label: string; tone: "ok" | 
   );
 }
 
-/** Says where the data came from: a real Incus cluster, or labelled mock data. */
+/** The one wording for data that does not come from a real cluster, in the header, notes and dialogs. */
+export const MOCK_LABEL = "Mock · not a real cluster";
+
+/** True while the control plane runs on mock data: the header then says so once for every page. */
+export const MockData = createContext(false);
+
+/** The mock label as a badge; dialogs show it because they cover the header's. */
+export function MockBadge({ testId }: { testId?: string }) {
+  return <span className="badge badge-sm badge-ghost shrink-0 whitespace-nowrap" data-testid={testId}>{MOCK_LABEL}</span>;
+}
+
+/** Where a section's data comes from. Mock data is labelled in the header; a section repeats it only if the header does not say so. */
 export function SourceNote({ source }: { source: Source }) {
+  const mockPage = useContext(MockData);
   const time = new Date(source.observedAt).toLocaleTimeString();
+  if (source.provider === "mock" && mockPage) return null;
   return source.provider === "mock" ? (
-    <span className="badge badge-sm badge-ghost" data-testid="source-note">Mock data · not a real cluster</span>
+    <MockBadge testId="source-note" />
   ) : (
-    <span className="text-xs text-base-content/60" data-testid="source-note">From Incus · observed {time}</span>
+    <span className="text-xs text-base-content/70" data-testid="source-note">From Incus · observed {time}</span>
   );
 }
 
@@ -85,23 +98,24 @@ export function ErrorPanel({ message, testId, onRetry }: { message: string; test
 }
 
 /** Heading for a section; a view with a single section uses it as the page title (`level` 1). */
-export function Heading({ level = 2, children }: { level?: 1 | 2; children: ReactNode }) {
-  return level === 1 ? <h1 className="text-lg font-semibold">{children}</h1> : <h2 className="font-semibold">{children}</h2>;
+export function Heading({ level = 2, hidden = false, children }: { level?: 1 | 2; hidden?: boolean; children: ReactNode }) {
+  const size = hidden ? "sr-only" : level === 1 ? "text-lg font-semibold" : "font-semibold";
+  return level === 1 ? <h1 className={size}>{children}</h1> : <h2 className={size}>{children}</h2>;
 }
 
 /** A titled block whose content appears once its data has loaded. */
-export function Section<T>({ title, level, state, testId, onRetry, children }: { title: string; level?: 1 | 2; state: Load<T>; testId: string; onRetry?: () => void; children: (data: T) => ReactNode }) {
+export function Section<T>({ title, level, hidden = false, state, testId, onRetry, children }: { title: string; level?: 1 | 2; hidden?: boolean; state: Load<T>; testId: string; onRetry?: () => void; children: (data: T) => ReactNode }) {
   return (
     <section className="flex flex-col gap-2" aria-label={title} data-testid={testId}>
       {state.kind === "loading" && (
         <>
-          <Heading level={level}>{title}</Heading>
+          <Heading level={level} hidden={hidden}>{title}</Heading>
           <p role="status" className="text-sm text-base-content/60" data-testid={`${testId}-loading`}>Loading…</p>
         </>
       )}
       {state.kind === "error" && (
         <>
-          <Heading level={level}>{title}</Heading>
+          <Heading level={level} hidden={hidden}>{title}</Heading>
           {needsDatabase(state) ? (
             <Notice title="Needs a database" testId={`${testId}-needs-database`}>
               This control plane runs without a database, for a quick look only. To use this page, start PostgreSQL and run the control plane with <code>DATABASE_URL</code> set (see the settings reference).
@@ -116,12 +130,16 @@ export function Section<T>({ title, level, state, testId, onRetry, children }: {
   );
 }
 
-export function SectionHeader({ title, level, count, source, children }: { title: string; level?: 1 | 2; count?: number; source?: Source; children?: ReactNode }) {
+/**
+ * A section's title row: its heading (with a count), where the data comes from, and its actions.
+ * Under a tab of the same name the title is `hidden`: kept for screen readers, not shown twice.
+ */
+export function SectionHeader({ title, level, count, source, hidden = false, children }: { title: string; level?: 1 | 2; count?: number; source?: Source; hidden?: boolean; children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Heading level={level}>
+    <div className={`flex flex-wrap items-center gap-3 ${hidden ? "justify-end" : "justify-between"}`}>
+      <Heading level={level} hidden={hidden}>
         {title}
-        {count !== undefined && <span className="font-normal text-base-content/60"> ({count})</span>}
+        {count !== undefined && <span className="font-normal text-base-content/70"> ({count})</span>}
       </Heading>
       <div className="flex flex-wrap items-center gap-3">
         {source && <SourceNote source={source} />}
@@ -129,6 +147,11 @@ export function SectionHeader({ title, level, count, source, children }: { title
       </div>
     </div>
   );
+}
+
+/** A record's id beside its name, only when it says more than the name does ("Default" and "default" are one). */
+export function Slug({ name, slug }: { name: string; slug: string }) {
+  return slug.toLowerCase() === name.toLowerCase() ? null : <span className="font-mono text-xs font-normal text-base-content/70">{slug}</span>;
 }
 
 /**
@@ -225,7 +248,7 @@ export function ConfirmDialog({ open, title, body, action, dismiss = "Cancel", t
   return (
     <dialog ref={ref} className="modal" aria-labelledby={`${inputId}-title`} onCancel={(e) => { e.preventDefault(); onCancel(); }}>
       {open && <div className="modal-box flex flex-col gap-3" data-testid="confirm-dialog">
-        <h3 id={`${inputId}-title`} className="font-semibold">{title}</h3>
+        <DialogTitle id={`${inputId}-title`} title={title} />
         <div className="text-sm text-base-content/80">{body}</div>
         {typeToConfirm && (
           <label htmlFor={inputId} className="flex flex-col gap-1 text-sm">
@@ -242,6 +265,17 @@ export function ConfirmDialog({ open, title, body, action, dismiss = "Cancel", t
   );
 }
 
+/** A dialog's title, with the mock label beside it while the data is mock: the dialog covers the header's. */
+function DialogTitle({ id, title }: { id: string; title: string }) {
+  const mock = useContext(MockData);
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+      <h3 id={id} className="font-semibold">{title}</h3>
+      {mock && <MockBadge testId="dialog-mock" />}
+    </div>
+  );
+}
+
 /** A modal form with its own title; closing it (Escape or Cancel) calls `onClose`. */
 export function FormDialog({ open, title, children, onClose, testId, wide }: { open: boolean; title: string; children: ReactNode; onClose: () => void; testId?: string; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -255,7 +289,7 @@ export function FormDialog({ open, title, children, onClose, testId, wide }: { o
   return (
     <dialog ref={ref} className="modal" aria-labelledby={titleId} onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <div className={`modal-box flex flex-col gap-4 ${wide ? "max-w-3xl" : ""}`} data-testid={testId}>
-        <h3 id={titleId} className="font-semibold">{title}</h3>
+        <DialogTitle id={titleId} title={title} />
         {children}
       </div>
     </dialog>

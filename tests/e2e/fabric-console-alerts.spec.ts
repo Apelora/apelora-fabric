@@ -136,6 +136,22 @@ test("alerts: a viewer sees everything and changes nothing; a stale evaluator is
   expect(await serious(page)).toEqual([]);
 });
 
+test("alerts: the page has one Refresh, which reloads the open alerts and the history; its first tab is not named like the page", async ({ page }) => {
+  const asked: string[] = [];
+  await stub(page, {
+    ...base(),
+    "GET /api/v1/alerts": () => { asked.push("alerts"); return { json: list([alert(1, "job-failures", "Jobs are failing", "network.sync", "warning")], { respond: RESPOND_NO, configure: CONFIGURE_NO }) }; },
+    "GET /api/v1/alerts/history": () => { asked.push("history"); return { json: { items: [] } }; },
+  });
+  await page.goto("/#/alerts");
+  await expect(page.getByTestId("alert-history-empty")).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveText(["Current", "Rules", "Channels"]);
+  await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(1);
+  asked.length = 0;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => [...asked].sort()).toEqual(["alerts", "history"]);
+});
+
 test("alerts: a rule's threshold is edited and the server's refusal is shown", async ({ page }) => {
   let saved: unknown = null;
   let wait = params(300, 60, "warning");

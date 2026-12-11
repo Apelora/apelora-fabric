@@ -75,7 +75,7 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
             {target.approvalRequired && (
               <fieldset className="flex flex-col gap-2 rounded-box border border-warning/50 bg-warning/10 p-3" data-testid="session-approval">
                 <legend className="px-1 text-xs font-medium">Another person must approve this first</legend>
-                <p className="text-xs">{target.app} runs in a production environment. Ask an administrator or owner of its project or organisation to approve the request, then open the session with the approval.</p>
+                <p className="text-xs">{target.app} runs in a production environment. Ask an administrator or owner of its project or organization to approve the request, then open the session with the approval.</p>
                 {!asked ? (
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                     <label className="form-control flex-1 text-xs">

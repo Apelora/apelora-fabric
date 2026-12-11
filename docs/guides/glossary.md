@@ -86,5 +86,5 @@ The words Apelora uses, in plain English, each with the page that explains it. F
 | **Emergency access** | A platform role given to a person for a few hours at most, with a reason, during an incident | [Emergency access](access-and-tokens.md#emergency-access) |
 | **Service identity** | A principal for automation, with its own token and roles | [Give a script access](access-and-tokens.md#give-a-script-access) |
 | **Personal token, API token** | A personal token acts as the person who made it. An API token carries one of four platform-wide roles | [Give a script access](access-and-tokens.md#give-a-script-access) |
-| **Audit trail** | The record of who did what, including refusals. It cannot be changed or deleted | [A tour of the Fabric Console](fabric-console.md#audit) |
+| **Audit trail** | The record of who did what, including refusals. It cannot be changed or deleted | [A tour of the Fabric Console](fabric-console.md#audit-log) |
 | **Quota** | A limit on the instances, CPUs, memory and disk an organisation, project or environment may use | [Quotas](access-and-tokens.md#quotas) |

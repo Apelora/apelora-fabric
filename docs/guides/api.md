@@ -577,7 +577,7 @@ Send a credential as `Authorization: Bearer <token>`. Apelora tells the kinds ap
 - Every token expires. Service and API tokens last 1 to 365 days, 90 unless you choose. A personal token lasts the 1 to 365 days you choose.
 - Each token is shown once, when it is made. Apelora keeps only a hash of it.
 - A token never carries more than its creator holds.
-- Legacy API tokens are platform-wide. They are not subject to approvals or multi-factor rules. An administrator can turn them off under **Identity & Access → Sign-in → API tokens**, or with `APELORA_LEGACY_TOKENS=disabled`.
+- Legacy API tokens are platform-wide. They are not subject to approvals or multi-factor rules. An administrator can turn them off under **Identity & Access → Sign-in methods → API tokens**, or with `APELORA_LEGACY_TOKENS=disabled`.
 
 Some things only a person can do, whatever the token's role:
 

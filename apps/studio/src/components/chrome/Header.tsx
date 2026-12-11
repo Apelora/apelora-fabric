@@ -76,7 +76,7 @@ export function Header({ theme, onTheme, saved, designer }: { theme: string; onT
         <span className="text-sm font-semibold">Apelora Studio</span>
         {live ? (
           <span className="badge badge-ghost badge-sm" title={`Showing the state of ${live.application} ${live.provider === "incus" ? "from the cluster" : "from mock data, not a real cluster"}.`} data-testid="mock-badge">
-            {live.provider === "incus" ? `Live · ${live.count} running` : live.provider === "mock" ? "Mock data" : "Connecting…"}
+            {live.provider === "incus" ? `Live · ${live.count} running` : live.provider === "mock" ? "Mock · not a real cluster" : "Connecting…"}
           </span>
         ) : (
           <span className="badge badge-ghost badge-sm" title="Nothing here is deployed to a real host." data-testid="mock-badge">Mock · Design only</span>
@@ -97,10 +97,15 @@ export function Header({ theme, onTheme, saved, designer }: { theme: string; onT
           <span className={`ml-2 ${designer.sync.kind === "error" || designer.sync.kind === "conflict" ? "text-error" : ""}`} data-testid="save-state" data-sync={designer.sync.kind} role="status" title={designer.sync.message ?? undefined}>{SYNC_TEXT[designer.sync.kind]}</span>
         </nav>
       ) : (
-        <nav className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-base-content/70" aria-label="Breadcrumb">
-          <a href={paths.applications()} onClick={onLinkClick} className="inline-flex min-h-6 items-center hover:underline" data-testid="library-exit">Applications</a><span>/</span><span>Assembly library</span><span>/</span><span className="max-w-40 truncate text-base-content" data-testid="breadcrumb-name">{name}</span>
-          <span className="ml-2" data-testid="save-state" role="status">{saved ? "All changes saved" : "Saving…"}</span>
-        </nav>
+        <div className="flex min-w-0 items-center gap-2 whitespace-nowrap text-xs">
+          {/* The library is beside Applications, not inside it: the same two links as the applications' header. */}
+          <nav className="flex items-center gap-1" aria-label="Studio sections">
+            <a href={paths.applications()} onClick={onLinkClick} className="inline-flex min-h-6 items-center rounded-md px-2 font-medium text-base-content/70 hover:bg-base-200" data-testid="library-exit">Applications</a>
+            <a href={paths.library()} onClick={onLinkClick} className="inline-flex min-h-6 items-center rounded-md bg-base-200 px-2 font-medium text-base-content" aria-current="page">Assembly library</a>
+          </nav>
+          <span className="max-w-40 truncate text-base-content" data-testid="breadcrumb-name">{name}</span>
+          <span className="text-base-content/70" data-testid="save-state" role="status">{saved ? "All changes saved" : "Saving…"}</span>
+        </div>
       )}
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <div className="join" role="group" aria-label="History">

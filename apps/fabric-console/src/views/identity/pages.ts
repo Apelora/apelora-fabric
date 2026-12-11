@@ -12,11 +12,11 @@ export const IDENTITY_PAGES = [
   { id: "identity/memberships", label: "Project memberships", any: ["user.view", "role.assign"] },
   { id: "identity/roles", label: "Roles & permissions", any: ["role.assign", "role.manage", "user.view"] },
   { id: "identity/services", label: "Service identities", any: ["service_identity.manage"] },
-  { id: "identity/sign-in", label: "Sign-in", any: ["platform.security.manage"] },
+  { id: "identity/sign-in", label: "Sign-in methods", any: ["platform.security.manage"] },
   // Everyone's sign-ins and personal tokens (views/identity/Credentials.tsx).
-  { id: "identity/credentials", label: "Sign-ins & tokens", any: ["user.manage", "token.manage"] },
+  { id: "identity/credentials", label: "User sign-ins & tokens", any: ["user.manage", "token.manage"] },
   { id: "identity/policies", label: "Access policies", any: ["access_policy.manage", "audit.read", "approval.request", "approval.grant"] },
-  { id: "identity/audit", label: "Audit history", any: ["audit.read"] },
+  { id: "identity/audit", label: "Access history", any: ["audit.read"] },
   // Who is inside which instance right now, and ending it (`#/sessions`; views/Sessions.tsx).
   { id: "sessions", label: "Sessions", any: ["instance.console", "instance.desktop", "application.operate"] },
 ] as const;

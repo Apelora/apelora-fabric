@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { ActiveSignIn, ActiveSignInList, WhoAmI } from "@apelora/api-client";
 
 import { Badge, ConfirmDialog, ErrorPanel, Heading, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
-import { client, useLoad } from "../../lib/api";
+import { client, useLoad, useRefresh } from "../../lib/api";
 import { fmtTime, useRun } from "../../lib/identity";
 import { credentialOf } from "./pages";
 
@@ -117,9 +117,10 @@ export function YourSignInsView({ me, onAuth }: { me: WhoAmI; onAuth: (m: string
   );
 }
 
-/** Everyone's sign-ins (Identity & Access → Sign-ins & tokens; `user.manage`). */
-export function PeopleSignInsSection({ onAuth }: { onAuth: (m: string) => void }) {
+/** Everyone's sign-ins (Identity & Access → User sign-ins & tokens; `user.manage`). */
+export function PeopleSignInsSection({ onAuth, refresh }: { onAuth: (m: string) => void; refresh: number }) {
   const [list, reload] = useLoad<ActiveSignInList>(() => client.get("sign_ins"), onAuth);
+  useRefresh(refresh, reload);
   const [ending, setEnding] = useState<ActiveSignIn | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { busy, error, run } = useRun(onAuth);
@@ -136,9 +137,7 @@ export function PeopleSignInsSection({ onAuth }: { onAuth: (m: string) => void }
     <Section title="Signed in now" state={list} testId="people-sign-ins" onRetry={reload}>
       {(l) => (
         <>
-          <SectionHeader title="Signed in now" count={l.items.length}>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={reload}>Refresh</button>
-          </SectionHeader>
+          <SectionHeader title="Signed in now" count={l.items.length} />
           <p className="text-sm text-base-content/70">Identity provider sign-ins are not listed: the provider ends those.</p>
           {notice && <Notice tone="ok" testId="people-sign-ins-notice">{notice}</Notice>}
           {error && <ErrorPanel message={error} testId="people-sign-ins-error" />}

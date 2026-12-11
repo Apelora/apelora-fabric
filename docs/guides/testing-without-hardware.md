@@ -50,7 +50,7 @@ Everything runs: the database, the control plane, a deployment worker, the Fabri
    npm run dev
    ```
 
-6. **Sign in to the Console.** Open `http://127.0.0.1:5174`. If the page asks for a username and password, choose **Use an API token instead**. Paste the token and choose **Sign in**. You should see the **Overview**, with the badge **Mock data** next to the product name.
+6. **Sign in to the Console.** Open `http://127.0.0.1:5174`. If the page asks for a username and password, choose **Use an API token instead**. Paste the token and choose **Sign in**. You should see the **Overview**, with the badge **Mock · not a real cluster** next to the product name.
 
 7. **Open the Studio.** Open `http://127.0.0.1:5173` and connect it to the control plane with the same token. A deployment you start there is carried out by the worker, and its instances appear on the simulated cluster. Every page that shows simulated data says "Mock".
 

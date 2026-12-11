@@ -243,7 +243,7 @@ export function SignInPage({ reason, health, onToken }: { reason: SignInReason; 
 
         {providers.length > 1 && (
           <div className="flex flex-col items-center gap-2" role="group" aria-labelledby="sign-in-with">
-            <p id="sign-in-with" className="text-sm font-medium">Sign in with your organisation</p>
+            <p id="sign-in-with" className="text-sm font-medium">Sign in with your organization</p>
             <div className="flex flex-wrap justify-center gap-2">
               {providers.map((p, i) => (
                 <button

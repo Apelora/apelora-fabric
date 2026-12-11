@@ -12,13 +12,15 @@ const MIN_CHARS = 3;
  * Finds one person by their exact user name or e-mail address. Someone who has never signed in
  * does not exist yet, so an empty answer says that instead of guessing.
  */
-export function PersonLookup({ onAuth, label = "Find a person", actionLabel, onPick, testId = "person-lookup", hint }: {
+export function PersonLookup({ onAuth, label = "Find a person", actionLabel, onPick, testId = "person-lookup", hint, explainNew = true }: {
   onAuth: (m: string) => void;
   label?: string;
   actionLabel: string;
   onPick: (user: UserDto) => void;
   testId?: string;
   hint?: string;
+  /** Adds that people appear after their first sign-in; off where the page already says so. */
+  explainNew?: boolean;
 }) {
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ query: string; people: UserDto[] } | null>(null);
@@ -53,7 +55,7 @@ export function PersonLookup({ onAuth, label = "Find a person", actionLabel, onP
         />
         <button type="button" className="btn btn-sm btn-outline" disabled={!ready || busy} onClick={find} data-testid={`${testId}-find`}>{busy ? "Searching…" : "Find"}</button>
       </div>
-      <p id={hintId} className="text-xs text-base-content/60">{hint ?? `Type at least ${MIN_CHARS} characters of the exact user name or e-mail address. People appear here after their first sign-in.`}</p>
+      <p id={hintId} className="text-xs text-base-content/70">{hint ?? `Type at least ${MIN_CHARS} characters of the exact user name or e-mail address.${explainNew ? " People appear here after their first sign-in." : ""}`}</p>
       {error && <Notice tone="error" testId={`${testId}-error`}>{error}</Notice>}
       {found && found.people.length === 0 && (
         <Notice tone="info" testId={`${testId}-none`}>No one has signed in with the user name or e-mail “{found.query}”. Ask them to sign in once, then look again.</Notice>

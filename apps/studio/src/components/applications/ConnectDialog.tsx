@@ -95,7 +95,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
             <p className="text-sm text-base-content/80">Without a control plane, applications are kept in this browser and cannot be started or stopped.</p>
             {!options && <div className="skeleton h-8 w-48" data-testid="connect-loading" />}
             {providers.length > 0 && (
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Sign in with your organisation">
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Sign in with your organization">
                 {providers.map((p, i) => (
                   <button
                     key={p.issuer} type="button" data-testid="connect-oidc"

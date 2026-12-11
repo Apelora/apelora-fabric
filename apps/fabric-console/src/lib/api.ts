@@ -45,6 +45,16 @@ export function useLoad<T>(fetcher: () => Promise<T>, onAuth: (message: string) 
   return [state, reload];
 }
 
+/** Reloads a section when the page's Refresh changes `tick` (one Refresh per page, not one per section). */
+export function useRefresh(tick: number, reload: () => void) {
+  const seen = useRef(tick);
+  useEffect(() => {
+    if (tick === seen.current) return;
+    seen.current = tick;
+    reload();
+  }, [tick, reload]);
+}
+
 /** Follows a job until it is final (see `followJob` in the API client). */
 export const followJob = (id: string, onUpdate: (job: Job) => void) => followJobWith(client, id, onUpdate);
 

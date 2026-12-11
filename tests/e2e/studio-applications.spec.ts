@@ -275,7 +275,7 @@ function actionsFor(status: Status, busy: boolean, denied = false) {
   }
 }
 
-interface Sim { apps: Record<string, { status: Status; denied?: boolean; versions: number; error?: string; needsConfirm?: boolean }>; ops: Record<string, { name: string; kind: string; polls: number; fail?: boolean; error?: string }>; posted: unknown[]; previews?: string[]; staleAll?: boolean; listFails?: boolean }
+interface Sim { apps: Record<string, { status: Status; denied?: boolean; versions: number; error?: string; needsConfirm?: boolean }>; ops: Record<string, { name: string; kind: string; polls: number; fail?: boolean; error?: string }>; posted: unknown[]; previews?: string[]; staleAll?: boolean; listFails?: boolean; provider?: "mock" }
 
 function appInfo(sim: Sim, name: string) {
   const a = sim.apps[name]!;
@@ -298,7 +298,7 @@ async function installApi(page: Page, sim: Sim) {
     const p = url.pathname.replace("/api/v1", "");
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
     const err = (status: number, code: string, message: string) => json({ error: { code, message } }, status);
-    if (p === "/health") return json({ status: "ok", service: "control-plane", apiVersion: "v1", provider: "incus", auth: "tokens", incus: { connected: true }, checkedAt: "2026-10-20T00:00:00Z" });
+    if (p === "/health") return json({ status: "ok", service: "control-plane", apiVersion: "v1", provider: sim.provider ?? "incus", auth: "tokens", incus: { connected: sim.provider !== "mock" }, checkedAt: "2026-10-20T00:00:00Z" });
     if (p === "/whoami") return json({ name: "alex", role: "operator", permissions: ["read-inventory", "design-applications", "deploy"], deployProjects: ["shop-prod"], capabilities: [], platformPermissions: [] });
     if (p === "/cluster/members") return json({ clustered: true, items: ["node-a", "node-b", "node-c"].map((n) => ({ name: n, status: n === "node-c" ? "Offline" : "Online", architecture: "x86_64", roles: [], groups: [], failureDomain: "default", database: true, message: "", url: "" })), quorum: {}, source: { provider: "incus", observedAt: T }, versions: {} });
     if (p === "/applications" && req.method() === "GET") return sim.listFails ? err(500, "internal", "database unavailable") : json({ items: Object.keys(sim.apps).map((n) => appInfo(sim, n)), observedAt: T, stale: !!sim.staleAll });
@@ -348,6 +348,24 @@ function opDto(id: string, o: { kind: string; polls: number; fail?: boolean; err
 const act = (page: Page, app: string, kind: string) => page.locator(`[data-testid=app-card][data-app=${app}]`).getByTestId(`action-${kind}`);
 
 test.describe("applications on the control plane (stubbed API)", () => {
+  test("a control plane on mock data is labelled once in the header, with the Console's words", async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], provider: "mock", apps: { "web-run": { status: "running", versions: 1 } } };
+    await installApi(page, sim);
+    await page.goto("/studio/applications");
+    await expect(page.getByTestId("source-chip")).toHaveAttribute("data-source", "api");
+    await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
+    await page.goto("/studio/applications/web-run/overview");
+    await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
+  });
+
+  test("a control plane on Incus has no mock label", async ({ page }) => {
+    await installApi(page, { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } });
+    await page.goto("/studio/applications");
+    await expect(page.getByTestId("source-chip")).toHaveAttribute("data-source", "api");
+    await expect(page.getByTestId("app-card")).toHaveCount(1);
+    await expect(page.getByTestId("mock-badge")).toHaveCount(0);
+  });
+
   test("which buttons are available follows the application's state", async ({ page }) => {
     const sim: Sim = { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 }, "web-stop": { status: "stopped", versions: 1 }, "web-deg": { status: "degraded", versions: 1 }, "web-new": { status: "not-deployed", versions: 0 }, "web-ro": { status: "stopped", versions: 1, denied: true } } };
     await installApi(page, sim);

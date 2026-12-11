@@ -14,7 +14,7 @@ Each section below is one entry of the menu on the left, in the order the Consol
   - The server still decides every request. The menu only hides what would be refused.
 - **The badge next to the name** says where the data comes from:
   - **Connected**: a real Incus cluster;
-  - **Mock data**: the control plane runs with simulated data;
+  - **Mock · not a real cluster**: the control plane runs with simulated data;
   - **Not connected**.
 - **Your name and role** are at the top right. The menu under them holds **Your tokens**, **Your sign-ins**, **Change password** (local accounts only) and **Sign out**.
 - **Addresses can be shared.** Each page has its own address, such as `#/servers/upgrades` or `#/audit?…`. A link opens the same view for a colleague who may see it.
@@ -268,7 +268,7 @@ Who sees it: people who may see the cluster (`cluster.view`), or people who may 
 
 ## Alerts
 
-- **Needs attention**: open alerts, most severe first.
+- **Current**: under **Needs attention**, open alerts, most severe first. **Refresh** reloads them and the history.
   - **Acknowledge** tells others you are on it. Notifications continue.
   - **Silence…** pauses notifications for one alert, or for every alert of the rule, for a time.
   - **Silences in force** lists them, with **End silence**.
@@ -291,15 +291,15 @@ A group of pages. Each is offered when you hold one of the permissions it uses.
 | **Project memberships** | Who holds which role on which project |
 | **Roles & permissions** | Predefined and custom roles |
 | **Service identities** | Identities for automation, with tokens shown once |
-| **Sign-in** | Identity providers, local accounts on or off, directories, API tokens on or off |
-| **Sign-ins & tokens** | Everyone's sign-ins and personal tokens |
+| **Sign-in methods** | Identity providers, local accounts on or off, directories, API tokens on or off |
+| **User sign-ins & tokens** | Everyone's sign-ins and personal tokens |
 | **Access policies** | Multi-factor and approval rules, and the **Approvals** waiting |
-| **Audit history** | Identity events from the audit trail |
+| **Access history** | Changes to access and refusals, from the audit trail |
 | **Sessions** | Terminal sessions open now, with **End session** |
 
 Tasks such as giving someone a role, approving a request or revoking a token: [access, roles and tokens](access-and-tokens.md). Sign-in setup: [signing in](signing-in.md). Quotas: [tenancy and quotas](../runbooks/tenancy-quotas.md). Removing someone's access: [revoke access](../runbooks/access-revocation.md).
 
-## Audit
+## Audit log
 
 Who did what, on what, and the outcome, newest first. Refusals are included. Who sees it: people who may read the audit trail (`audit.read`).
 
@@ -349,7 +349,7 @@ From the menu under your name:
 |---|---|---|
 | The sign-in page again, or *That token was not accepted* | The token expired or was revoked, or the session ended | Sign in again ([signing in](signing-in.md)) |
 | A page you expected is missing from the menu | Your role does not include its permission | Ask an administrator ([access, roles and tokens](access-and-tokens.md)) |
-| **Mock data** in the header | The control plane runs with simulated data | Set `APELORA_INCUS_URL` and the certificate paths ([install Apelora](installing-apelora.md)) |
+| **Mock · not a real cluster** in the header | The control plane runs with simulated data | Set `APELORA_INCUS_URL` and the certificate paths ([install Apelora](installing-apelora.md)) |
 | A page says it cannot reach the control plane | The control plane is down, or the proxy does not pass `/api/` | [The control plane or the worker is down](../runbooks/api-outage.md) |
 | Jobs stay waiting on Operations | No worker is running | [The control plane or the worker is down](../runbooks/api-outage.md) |
 | A certificate marked expiring | It expires within the warning period | [Rotate Apelora's Incus certificates](../runbooks/certificates.md) |

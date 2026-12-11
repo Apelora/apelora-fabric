@@ -41,7 +41,7 @@ Pick what fits. You will often do several.
 
 ## 2. Keep the evidence
 
-1. **Export the audit trail for the period of concern.** Open **Audit**, set the filters, and choose **Export** (**CSV** or **JSON lines**). The API equivalent is `GET /api/v1/audit/export`. The export is itself audited as `audit.exported`. Store the file outside the control plane's host.
+1. **Export the audit trail for the period of concern.** Open **Audit log**, set the filters, and choose **Export** (**CSV** or **JSON lines**). The API equivalent is `GET /api/v1/audit/export`. The export is itself audited as `audit.exported`. Store the file outside the control plane's host.
 2. **Download a support bundle.** Open **Administration → Support bundle** and choose **Download support bundle**. Secrets are removed from it, and the download is audited.
 3. **Write down the request id of anything suspicious.** One request id links the audit row, the log lines, the job and the Incus operation. See [Troubleshooting with logs and the audit trail](troubleshooting.md).
 4. **Delete nothing to "clean up".** Apelora refuses `TRUNCATE` on the audit table. Treat the logs on the servers with the same care.

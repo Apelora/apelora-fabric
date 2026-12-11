@@ -6,7 +6,7 @@ import type {
 } from "@apelora/api-client";
 import { ApiRequestError } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, sentence, type Tone } from "../../components/ui";
+import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, Slug, sentence, type Tone } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { ENV_LABEL, describeError, useRun } from "../../lib/identity";
 import { Meter } from "../Health";
@@ -186,7 +186,7 @@ function savedMessage(target: Target, r: QuotaChange): { tone: Tone; text: strin
   const failed = r.environments.filter((e) => e.result === "failed");
   const skipped = r.environments.filter((e) => e.result === "skipped");
   const applied = r.environments.filter((e) => e.result === "applied" || e.result === "unchanged");
-  const parts = [r.quota ? `Quota of ${target.name} saved.` : `Quota of ${target.name} removed.`];
+  const parts = [r.quota ? `Quota of ${target.kind} ${target.name} saved.` : `Quota of ${target.kind} ${target.name} removed.`];
   if (applied.length) parts.push(`Incus limits set on ${applied.length} ${applied.length === 1 ? "environment" : "environments"}.`);
   if (skipped.length) parts.push(`Not set in Incus for ${skipped.map((e) => e.environment).join(", ")}: ${skipped[0]?.detail ?? ""}.`);
   if (failed.length) parts.push(`Incus refused ${failed.map((e) => `${e.environment} (${e.detail})`).join(", ")}. Apelora still enforces the quota.`);
@@ -243,7 +243,7 @@ function Project({ project, onQuota, envActions }: { project: TenancyProject; on
   return (
     <li className="flex flex-col gap-3 py-4" data-testid="tenancy-project">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">{project.name} <span className="font-mono text-xs font-normal text-base-content/60">{project.slug}</span></h3>
+        <h3 className="font-semibold">{project.name} <Slug name={project.name} slug={project.slug} /></h3>
         {project.canSetQuota && <button type="button" className="btn btn-xs btn-outline whitespace-nowrap" onClick={() => onQuota({ kind: "project", id: project.id, name: project.name })} aria-label={`Set quota of project ${project.name}`} data-testid="project-quota">Set quota…</button>}
       </div>
       <QuotaUse quota={project.quota} usage={project.usage} hidden="Use unknown: an environment could not be read." testId="project-quota-use" />
@@ -258,7 +258,7 @@ function Organization({ org, onQuota, envActions }: { org: TenancyOrganization; 
   return (
     <li className="flex flex-col gap-3 rounded-box border border-base-300 px-4 py-4" data-testid="tenancy-organization">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">{org.name} <span className="font-mono text-xs font-normal text-base-content/60">{org.slug}</span></h2>
+        <h2 className="font-semibold">{org.name} <Slug name={org.name} slug={org.slug} /></h2>
         {org.canSetQuota && <button type="button" className="btn btn-xs btn-outline whitespace-nowrap" onClick={() => onQuota({ kind: "organization", id: org.id, name: org.name })} aria-label={`Set quota of organization ${org.name}`} data-testid="org-quota">Set quota…</button>}
       </div>
       <QuotaUse quota={org.quota} usage={org.usage} hidden="Use hidden: you see only part of this organization." testId="org-quota-use" />
@@ -309,7 +309,7 @@ export function TenancyView({ onAuth }: { onAuth: (m: string) => void }) {
           </div>
         )}
       </Section>
-      <FormDialog open={!!target} title={target ? `Quota of ${target.name}` : "Quota"} onClose={() => setTarget(null)} testId="quota-dialog">
+      <FormDialog open={!!target} title={target ? `Quota of ${target.kind} ${target.name}` : "Quota"} onClose={() => setTarget(null)} testId="quota-dialog">
         {target && <QuotaForm key={`${target.kind}:${target.id}`} target={target} onAuth={onAuth} onClose={() => setTarget(null)} onSaved={(r) => { setNotice(savedMessage(target, r)); setTarget(null); reload(); }} />}
       </FormDialog>
     </>

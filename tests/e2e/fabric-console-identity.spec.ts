@@ -22,7 +22,7 @@ test.describe("navigation", () => {
     await stub(page, { ...base(whoami(["audit.read", "user.view", "organization.view"], { platform: [] })), "GET /api/v1/cluster": cluster });
     await page.goto("/");
     const group = page.getByRole("navigation", { name: "Console" }).getByRole("group", { name: "Identity & Access" });
-    await expect(group.getByRole("link")).toHaveText(["Users", "Groups", "Organizations", "Tenancy & quotas", "Project memberships", "Roles & permissions", "Access policies", "Audit history"]);
+    await expect(group.getByRole("link")).toHaveText(["Users", "Groups", "Organizations", "Tenancy & quotas", "Project memberships", "Roles & permissions", "Access policies", "Access history"]);
     await expect(group.getByRole("link", { name: "Service identities" })).toHaveCount(0);
   });
 
@@ -40,7 +40,7 @@ test.describe("navigation", () => {
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "Console" });
     await expect(nav.getByRole("link", { name: "Servers", exact: true })).toBeVisible();
-    await expect(nav.getByRole("link", { name: "Audit", exact: true })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Audit log", exact: true })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Service identities" })).toBeVisible();
     await nav.getByRole("link", { name: "Users" }).click();
     await expect(page).toHaveURL(/#\/identity\/users$/);
@@ -119,6 +119,8 @@ test.describe("users", () => {
     });
     await page.goto("/#/identity/users");
     const lookup = page.getByTestId("users-lookup");
+    // The page says once when people appear; the search's hint does not repeat it.
+    await expect(page.getByText(/after their first sign-in/)).toHaveCount(1);
     await lookup.getByTestId("users-lookup-input").fill("sa");
     await expect(lookup.getByTestId("users-lookup-find")).toBeDisabled();
     await lookup.getByTestId("users-lookup-input").fill("nobody@example.org");
@@ -834,6 +836,9 @@ test.describe("sign-in settings", () => {
   test("lists providers in words; the environment's is read-only", async ({ page }) => {
     await stub(page, { ...base(), "GET /api/v1/identity/sign-in": settings([ENV, { ...MAIN, reachable: false, error: "the provider's keys could not be read" }]) });
     await page.goto("/#/identity/sign-in");
+    // The page is about every way to sign in; the count belongs to the providers, not the page.
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign-in methods");
+    await expect(page.getByRole("heading", { level: 2, name: /^Identity providers/ })).toHaveText("Identity providers (2)");
     const rows = page.getByTestId("provider-row");
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText("set by environment variables");
@@ -849,7 +854,7 @@ test.describe("sign-in settings", () => {
     await stub(page, { ...base(whoami(["user.view"])), "GET /api/v1/cluster": cluster });
     await page.goto("/#/identity/sign-in");
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Sign-in" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Sign-in methods" })).toHaveCount(0);
   });
 
   test("adding a provider checks the connection, validates the issuer and sends the cleaned-up fields", async ({ page }) => {

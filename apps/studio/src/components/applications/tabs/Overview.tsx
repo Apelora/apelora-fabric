@@ -7,7 +7,7 @@ import { OperationList } from "./Deployments";
 function Card({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }) {
   return (
     <section className="flex flex-col gap-2 rounded-box border border-base-300 bg-base-100 p-4" data-testid={testId}>
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-base-content/60">{title}</h2>
+      <h2 className="text-sm font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -21,16 +21,16 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
       <div className="grid gap-3 md:grid-cols-3">
         <Card title="Status" testId="card-status">
           <div className="flex items-center gap-2"><RuntimeBadge app={a} /><span className="text-sm" data-testid="overview-health">{healthLine(a)}</span></div>
-          <p className="text-xs text-base-content/60">{d.source === "none" ? "This browser cannot observe a cluster, so the runtime state is unknown." : `Observed ${timeAgo(d.observedAt)}${d.source === "mock" ? " from mock data, not a real cluster" : " from the cluster"}.`}</p>
+          <p className="text-xs text-base-content/70">{d.source === "none" ? "This browser cannot observe a cluster, so the runtime state is unknown." : `Observed ${timeAgo(d.observedAt)}${d.source === "mock" ? " from mock data, not a real cluster" : " from the cluster"}.`}</p>
           {d.stale && d.source !== "none" && <p role="status" className="flex w-fit items-start gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-content" data-testid="overview-stale"><span className="mt-0.5 shrink-0"><IconAlert size={12} /></span>Could not refresh; this is not shown as healthy.</p>}
           {d.deployedVersion != null && <p className="text-xs">Deployed from version {d.deployedVersion}</p>}
         </Card>
         <Card title="Design" testId="card-design">
           <div className="flex items-center gap-2"><DesignBadge app={a} /></div>
           <dl className="grid grid-cols-2 gap-1 text-xs">
-            <dt className="text-base-content/60">Draft</dt><dd>{a.design.draftVersion != null ? `version ${a.design.draftVersion}` : "none"}</dd>
-            <dt className="text-base-content/60">Published</dt><dd>{a.design.publishedVersion != null ? `version ${a.design.publishedVersion}` : "nothing yet"}</dd>
-            <dt className="text-base-content/60">Problems</dt><dd>{a.design.validationErrors}</dd>
+            <dt className="text-base-content/70">Draft</dt><dd>{a.design.draftVersion != null ? `version ${a.design.draftVersion}` : "none"}</dd>
+            <dt className="text-base-content/70">Published</dt><dd>{a.design.publishedVersion != null ? `version ${a.design.publishedVersion}` : "nothing yet"}</dd>
+            <dt className="text-base-content/70">Problems</dt><dd>{a.design.validationErrors}</dd>
           </dl>
           <div className="mt-auto flex gap-2">
             <a href={paths.application(a.name, "designer")} onClick={onLinkClick} className="btn btn-xs btn-primary" data-testid="overview-open-designer">Open designer</a>
@@ -39,10 +39,10 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
         </Card>
         <Card title="Where it runs" testId="card-where">
           <dl className="grid grid-cols-2 gap-1 text-xs">
-            <dt className="text-base-content/60">Organisation</dt><dd>{a.project.organizationSlug}</dd>
-            <dt className="text-base-content/60">Project</dt><dd>{a.project.name}</dd>
-            <dt className="text-base-content/60">Environment</dt><dd>{a.environment ? `${a.environment.name} (${a.environment.kind})` : "—"}</dd>
-            <dt className="text-base-content/60">Cluster project</dt><dd>{a.environment?.incusProject ?? "—"}</dd>
+            <dt className="text-base-content/70">Organization</dt><dd>{a.project.organizationSlug}</dd>
+            <dt className="text-base-content/70">Project</dt><dd>{a.project.name}</dd>
+            <dt className="text-base-content/70">Environment</dt><dd>{a.environment ? `${a.environment.name} (${a.environment.kind})` : "—"}</dd>
+            <dt className="text-base-content/70">Cluster project</dt><dd>{a.environment?.incusProject ?? "—"}</dd>
           </dl>
         </Card>
       </div>

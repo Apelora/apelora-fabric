@@ -64,7 +64,8 @@ test("shows each environment's Incus project, its state, limit use and restricti
   await page.goto("/#/identity/tenancy");
   await expect(page.getByTestId("tenancy-loading")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Tenancy & quotas" })).toBeVisible();
-  await expect(page.getByTestId("source-note")).toHaveText("Mock data · not a real cluster");
+  await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
+  await expect(page.getByTestId("source-note")).toHaveCount(0);
   const org = page.getByTestId("tenancy-organization").first();
   await expect(org.getByTestId("org-quota-use-instances")).toContainText("3 of 10 instances");
   await expect(org.getByTestId("org-quota-use-memory")).toContainText("6 GiB of 64 GiB memory");
@@ -88,6 +89,16 @@ test("shows each environment's Incus project, its state, limit use and restricti
   expect(await serious(page)).toEqual([]);
 });
 
+test("a name and an id that say the same thing are shown once", async ({ page }) => {
+  await stub(page, { ...base(), "GET /api/v1/identity/tenancy": { json: overview() } });
+  await page.goto("/#/identity/tenancy");
+  const orgs = page.getByTestId("tenancy-organization");
+  await expect(orgs).toHaveCount(2);
+  await expect(orgs.nth(0).getByRole("heading", { level: 2 })).toHaveText("Acme Corp acme");
+  await expect(orgs.nth(1).getByRole("heading", { level: 2 })).toHaveText("Globex");
+  await expect(page.getByTestId("tenancy-project").first().getByRole("heading", { level: 3 })).toHaveText("Shop");
+});
+
 test("setting a quota sends whole numbers, empty for no limit, and reports what Incus did", async ({ page }) => {
   let tenancy = overview();
   const calls = await stub(page, {
@@ -104,7 +115,7 @@ test("setting a quota sends whole numbers, empty for no limit, and reports what 
   });
   await page.goto("/#/identity/tenancy");
   await page.getByRole("button", { name: "Set quota of organization Acme Corp" }).click();
-  const dialog = page.getByRole("dialog", { name: "Quota of Acme Corp" });
+  const dialog = page.getByRole("dialog", { name: "Quota of organization Acme Corp" });
   await expect(dialog.getByTestId("quota-instances")).toHaveValue("10");
   await expect(dialog.getByTestId("quota-instances")).toBeFocused();
   await expect(dialog.getByTestId("quota-in-use")).toContainText("In use now: 3 instances, 6 CPUs, 6 GiB memory, 30 GiB disk.");
@@ -117,7 +128,7 @@ test("setting a quota sends whole numbers, empty for no limit, and reports what 
   await expect(dialog).toBeHidden();
   expect(bodyOf(calls, `PUT /api/v1/identity/quotas/organization/${ACME.id}`)).toEqual([{ instances: 12, cpu: 16, memoryGib: 64, diskGib: null }]);
   const notice = page.getByTestId("tenancy-notice");
-  await expect(notice).toContainText("Quota of Acme Corp saved. Incus limits set on 1 environment.");
+  await expect(notice).toContainText("Quota of organization Acme Corp saved. Incus limits set on 1 environment.");
   await expect(notice).toContainText("Incus refused Development");
   await expect(notice).toContainText("Apelora still enforces the quota.");
 });
@@ -131,7 +142,7 @@ test("the server's refusal stays in the dialog, and the bound above is shown", a
   });
   await page.goto("/#/identity/tenancy");
   await page.getByRole("button", { name: "Set quota of project Shop" }).click();
-  const dialog = page.getByRole("dialog", { name: "Quota of Shop" });
+  const dialog = page.getByRole("dialog", { name: "Quota of project Shop" });
   await expect(dialog).toContainText("Limit above: 16");
   await expect(dialog).toContainText("Limit above: 10");
   await dialog.getByTestId("quota-cpu").fill("32");

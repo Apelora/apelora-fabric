@@ -67,7 +67,7 @@ test.describe("keyboard: radio groups and tabs", () => {
 
   test("the module designer's icons and tabs, and the application icon picker, take arrow keys", async ({ page }) => {
     await open(page);
-    await expectTargets(page.getByRole("navigation", { name: "Breadcrumb" }), { links: true });
+    await expectTargets(page.getByRole("navigation", { name: "Studio sections" }), { links: true });
     await page.getByTestId("new-module").click();
     const designer = page.getByTestId("designer");
     await expectTargets(designer);

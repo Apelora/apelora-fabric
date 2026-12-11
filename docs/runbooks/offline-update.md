@@ -161,7 +161,7 @@ While the control plane is down, deployments are refused, not lost: the Studio s
    You should see the same line twice, for example `0.1.0-alpha.13`. The Fabric Console shows it under **Administration → System**, on the **Apelora control plane** row. A bundle built before this check existed reports `0.0.0` (or `0.0.0-dev`); then the `BUILD-INFO` line is the record of the version.
 2. **Preflight passes as before,** including the image-mirror checks (**Servers → Preflight**). **Administration → Image mirrors** shows every mirror answering.
 3. **A small deployment, or a Restart of a test application, completes.** **Operations** shows the job done.
-4. **The audit log shows normal activity** (**Audit**).
+4. **The audit log shows normal activity** (**Audit log**).
 
 If every check passes, the update is done. If one fails, roll back.
 

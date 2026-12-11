@@ -23,7 +23,7 @@ For a stolen credential or a misused account, follow [a security incident](secur
 
 ## Afterwards
 
-1. **Open the audit log.** In the Fabric Console, open **Audit**.
+1. **Open the audit log.** In the Fabric Console, open **Audit log**.
 2. **Filter by the revoked person or token.** Read every action since the time you became concerned.
 3. **If you find actions you did not expect,** follow [a security incident](security-incident.md).
 

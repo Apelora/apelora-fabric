@@ -117,7 +117,8 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
           <h1 className="truncate text-xl font-semibold" data-testid="workspace-name">{a.name}</h1>
           <p className="truncate text-xs text-base-content/60">{a.description || "No description"}</p>
         </div>
-        <div className="flex items-center gap-2"><DesignBadge app={a} /><RuntimeBadge app={a} /></div>
+        {/* The Overview shows both in its cards, with what they mean; the other pages show them here. */}
+        {tab !== "overview" && <div className="flex items-center gap-2"><DesignBadge app={a} /><RuntimeBadge app={a} /></div>}
         <ApplicationActions app={a} size="sm" />
       </header>
       {a.archived && <div role="status" className="rounded-box border border-warning/50 bg-warning/10 px-3 py-2 text-xs" data-testid="archived-banner">This application is archived. Restore it in Settings to use it again.</div>}

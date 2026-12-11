@@ -14,6 +14,8 @@ interface BackendState {
   /** Why this browser's own storage is used instead of a control plane (shown to the person). */
   reason: string | null;
   who: string | null;
+  /** Where the control plane's inventory comes from (`mock` or `incus`), once signed in; null when unknown. */
+  provider: string | null;
   detect: () => Promise<void>;
   /** Signs in with an API or OIDC access token (kept only for this browser tab) and switches to the control plane. */
   connect: (token: string) => Promise<void>;
@@ -39,6 +41,7 @@ export const useBackend = create<BackendState>((set, get) => ({
   backend: local,
   reason: null,
   who: null,
+  provider: null,
   detect: async () => {
     if (new URL(window.location.href).searchParams.has("state")) {
       try {
@@ -62,7 +65,9 @@ export const useBackend = create<BackendState>((set, get) => ({
     const token = readToken();
     try {
       const me = await client.get("whoami");
-      set({ status: "ready", backend: api, who: me.name, reason: null });
+      // The pages say "Mock · …" while the control plane shows mock data; an older one that does not answer leaves it unknown.
+      const provider = await client.get("health").then((h) => h.provider, () => null);
+      set({ status: "ready", backend: api, who: me.name, reason: null, provider });
     } catch (e) {
       const unauth = e instanceof Error && "status" in e && (e as { status: number }).status === 401;
       if (unauth) writeToken(null);

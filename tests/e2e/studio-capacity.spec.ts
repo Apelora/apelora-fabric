@@ -163,7 +163,7 @@ test("mock data is labelled; a refused permission is explained", async ({ page }
   await open(page);
   await chip(page).click();
   await expect(chip(page)).toHaveText("Mock · Capacity: fits on one server");
-  await expect(panel(page)).toContainText("Mock data");
+  await expect(panel(page)).toContainText("Mock · not a real cluster");
   await chip(page).click();
   refuse = true;
   await chip(page).click();

@@ -61,7 +61,7 @@ export function UsersView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: strin
 
             {canAssign && (
               <div className="rounded-box border border-base-300 p-4">
-                <PersonLookup onAuth={onAuth} label="Find a person to give a role" actionLabel="Assign a role…" testId="users-lookup" onPick={assignTo} />
+                <PersonLookup onAuth={onAuth} label="Find a person to give a role" actionLabel="Assign a role…" testId="users-lookup" onPick={assignTo} explainNew={false} />
               </div>
             )}
 

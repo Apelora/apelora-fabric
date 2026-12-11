@@ -13,7 +13,7 @@ Two records answer different questions:
 | Record | Where | It answers |
 |---|---|---|
 | The logs | Standard output of each service | **Why** something happened |
-| The audit trail | Fabric Console → **Audit**, or `GET /api/v1/audit` | **Who** asked for it, and what was decided. It is append-only. |
+| The audit trail | Fabric Console → **Audit log**, or `GET /api/v1/audit` | **Who** asked for it, and what was decided. It is append-only. |
 
 ## Choose what is logged
 
@@ -49,7 +49,7 @@ Every API response carries an `x-request-id` header. The same id is on every log
    ```
 
 3. **Search the control plane's log for it.** For text logs, `grep "request_id=$ID"`. For JSON logs, `jq --arg id "$ID" 'select(.span.request_id==$id)'`. You should see the lines from the `request` span, with the method and the path.
-4. **Find the audit event.** In **Audit**, look for the event whose detail has `requestId` equal to the id. For a request that queued work, the event is `<kind>.requested`, `application.deploy.requested` or `application.<action>.requested`. For a single job, its detail also has `jobId`.
+4. **Find the audit event.** In **Audit log**, look for the event whose detail has `requestId` equal to the id. For a request that queued work, the event is `<kind>.requested`, `application.deploy.requested` or `application.<action>.requested`. For a single job, its detail also has `jobId`.
 5. **Find the job.** In the Fabric Console, open **Operations**. The request id is shown under the change, with a copy button. Through the API, `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` return `requestId`. An application start, stop or restart queues a coordinating `application.operation` job, and every instance job it queues carries the same request id.
 6. **Search the worker's log for the job.** Worker lines carry a `job` span with the job id and the request id, so the same `grep` or `jq` command finds them.
 7. **Find the Incus operation.** On the job, `incusOperations` lists every Incus operation it started, oldest first. `incusOperation` is the one the current attempt is still waiting on. On a cluster member, run `incus operation show <operation id>` to see what Incus did.

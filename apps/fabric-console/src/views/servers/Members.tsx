@@ -201,7 +201,7 @@ export function MembersTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
 
   return (
     <div className="flex flex-col gap-6">
-      <Section title="Members" state={report} testId="server-members" onRetry={reload}>
+      <Section title="Members" hidden state={report} testId="server-members" onRetry={reload}>
         {(r) => (
           <div className="flex flex-col gap-6">
             <QuorumPanel q={r.quorum} />
@@ -217,7 +217,7 @@ export function MembersTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
             )}
             <FailedServers report={recovery} anyOffline={r.items.some((m) => m.status === "Offline")} canConfirm={actions.confirmFenced} onChanged={() => { reloadRecovery(); reload(); }} />
             <div className="flex flex-col gap-2">
-              <SectionHeader title="Members" count={r.items.length} source={r.source} />
+              <SectionHeader title="Members" count={r.items.length} source={r.source} hidden />
               {(actions.evacuate || actions.remove) && r.items.length > 0 && (
                 <p className="text-sm text-base-content/70">Before maintenance, evacuate a member: its instances move to other members until you restore it.</p>
               )}

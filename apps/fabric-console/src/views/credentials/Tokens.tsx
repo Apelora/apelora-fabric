@@ -5,7 +5,7 @@ import type { PersonalToken, PersonalTokenList, WhoAmI } from "@apelora/api-clie
 
 import { SecretOnceDialog, type OneTimeSecret } from "../../components/SecretOnce";
 import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Heading, Notice, Section, SectionHeader, TableFrame, type Tone } from "../../components/ui";
-import { client, useLoad } from "../../lib/api";
+import { client, useLoad, useRefresh } from "../../lib/api";
 import { fmtDate, fmtTime, useRun } from "../../lib/identity";
 import { credentialOf } from "./pages";
 
@@ -245,9 +245,10 @@ export function YourTokensView({ me, onAuth }: { me: WhoAmI; onAuth: (m: string)
   );
 }
 
-/** Everyone's personal tokens (Identity & Access → Sign-ins & tokens; `token.manage`). */
-export function PeopleTokensSection({ onAuth }: { onAuth: (m: string) => void }) {
+/** Everyone's personal tokens (Identity & Access → User sign-ins & tokens; `token.manage`). */
+export function PeopleTokensSection({ onAuth, refresh }: { onAuth: (m: string) => void; refresh: number }) {
   const [list, reload] = useLoad<PersonalTokenList>(() => client.get("personal_tokens"), onAuth);
+  useRefresh(refresh, reload);
   const [revoking, setRevoking] = useState<PersonalToken | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { busy, error, run } = useRun(onAuth);
@@ -264,9 +265,7 @@ export function PeopleTokensSection({ onAuth }: { onAuth: (m: string) => void })
     <Section title="Personal tokens" state={list} testId="people-tokens" onRetry={reload}>
       {(l) => (
         <>
-          <SectionHeader title="Personal tokens" count={l.items.filter(LIVE).length}>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={reload}>Refresh</button>
-          </SectionHeader>
+          <SectionHeader title="Personal tokens" count={l.items.filter(LIVE).length} />
           <p className="text-sm text-base-content/70">Each acts as its person. Revoke one that may have leaked.</p>
           {notice && <Notice tone="ok" testId="people-tokens-notice">{notice}</Notice>}
           {error && <ErrorPanel message={error} testId="people-tokens-error" />}
