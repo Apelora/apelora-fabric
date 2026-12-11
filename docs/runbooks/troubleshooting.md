@@ -175,7 +175,7 @@ Only one worker supervises: the one holding the `replica-supervisor` leader leas
 2. **If you run several workers,** give each a distinct `APELORA_WORKER_ID`, so the holder names the process.
 3. **Read the lines in the table below.**
 
-A holder that stops renewing is replaced 15 s after its last renewal. A worker that stops cleanly gives the lease up by letting it expire. So expect up to 15 s plus one supervision interval before a new leader acts.
+A holder that stops renewing is replaced 15 s after its last renewal. A worker that stops cleanly (`systemctl stop`, SIGTERM or Ctrl-C) gives its leader leases up at once (`INFO leader: lease given up for the shutdown`), and another worker takes each role over at its next renewal, within 5 s. So expect up to 5 s after a clean stop, or 15 s after a crash, plus one supervision interval before a new leader acts.
 
 | What you see | Why | What to do |
 |---|---|---|

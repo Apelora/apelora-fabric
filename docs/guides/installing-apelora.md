@@ -498,7 +498,7 @@ The two screens are static files. NGINX serves them over HTTPS, each on its own 
    /etc/apelora/tls/<CONSOLE_HOST>.key    root:root 0600
    ```
 
-   With your **organisation's own certificate authority**: the `.crt` file holds the server certificate followed by the intermediate certificates (not the root), and people's browsers must trust your root, as they do for your other internal sites. Apelora itself does not need it. Managing these certificates inside Apelora is [proposed, not built](../design/certificates-and-names.md). For a trial only, a self-signed certificate (browsers will warn), in the same shell as step 2:
+   With your **organisation's own certificate authority**: the `.crt` file holds the server certificate followed by the intermediate certificates (not the root), and people's browsers must trust your root, as they do for your other internal sites. Apelora itself does not need it. NGINX reads these files; Apelora does not manage or renew them. [Certificates and names](certificates-and-names.md) covers renewing them, and making Apelora trust your authority for its own connections. For a trial only, a self-signed certificate (browsers will warn), in the same shell as step 2:
 
    ```sh
    for h in "$STUDIO_HOST" "$CONSOLE_HOST"; do

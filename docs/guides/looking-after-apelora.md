@@ -9,8 +9,8 @@ This page is the overview and the order of work. Each part links to the runbook 
 | What | Where it lives | How to protect it |
 |---|---|---|
 | Apelora's records: designs, versions, applications, jobs, people, roles, tokens (as hashes), the audit trail | PostgreSQL | A daily backup and a weekly restore drill (below) |
-| The control plane's and worker's settings | `/etc/apelora/apelora.env` on their host, and `/etc/apelora/control-plane.env` for the control plane only | Keep a copy without the secret values in your configuration management |
-| Secrets: the database password, the Incus client certificates and keys, the pinned Incus certificate, the API's TLS key | Your secret store | Never in a backup. Check during each drill that you can still fetch them |
+| The control plane's and worker's settings | `/etc/apelora/apelora.env` on their host, `/etc/apelora/control-plane.env` for the control plane only, and `/etc/apelora/migrate.env` for `apelora-control-plane migrate` (the database owner's connection) | Keep a copy without the secret values in your configuration management |
+| Secrets: the two database passwords (the services' role and the owner's), the Incus client certificates and keys, the pinned Incus certificate, the API's TLS key | Your secret store | Never in a backup. Check during each drill that you can still fetch them |
 | Your applications' data | Volumes in Incus storage pools | Volume snapshots and backups ([volumes](../runbooks/volumes.md)) |
 | Incus's own state: members, instances, pools | Incus | Incus keeps it on its members |
 
@@ -44,17 +44,18 @@ Changes made after the backup are lost: new deployments, role changes and audit 
 
 ## Upgrade Apelora
 
-A new release replaces the control plane, the worker and the two screens. The database is upgraded when the new control plane starts. That step cannot be undone, so the backup is your way back.
+A new release replaces the control plane, the worker and the two screens. `apelora-control-plane migrate` then upgrades the database's tables, before the services start. That step cannot be undone, so the backup is your way back. All commands run as root on the Apelora host (Debian 13).
 
 1. **Get the release and check it.** Download the archives and checksums for your architecture, as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). Every file must report `OK`. Or download the release's upgrade bundle for your architecture and its signature (`apelora-bundle-<tag>-<arch>.tar.gz` and `.sig`), as in [upgrading Apelora, with the upgrade bundle](installing-apelora.md#with-the-upgrade-bundle). A release's bundle is signed by a maintainer after it is published; until its `.sig` is there, use the archives. Without internet access, carry the archives or the bundle and its signature in ([offline update](../runbooks/offline-update.md)).
 2. **Read the release notes.** They say whether a setting changed.
 3. **Back up the database.** Run the backup by hand and keep the file name.
-4. **Stop the worker, then the control plane.** The worker goes first, so it takes no new job. A job it is running gets 20 seconds to finish; otherwise it goes back to the queue and runs when the worker is started again. Running applications are not affected. A request made now is refused, not lost.
+4. **Stop the worker, then the control plane.** The worker goes first, so it takes no new job. A job it is running gets 20 seconds to finish; otherwise it goes back to the queue and runs when the worker is started again. The control plane then ends open terminal sessions and gives requests in progress up to 20 seconds. Running applications are not affected. A request made now is refused, not lost.
 5. **Install the new files.** Replace the two programs and the screens' files, keeping the same owner and permissions. Keep your settings and certificates as they are. Compare the units and web server files with the release's install files ([upgrading Apelora by hand](installing-apelora.md#by-hand-from-the-release-archives), step 5). From a signed bundle, `scripts/ops/upgrade.sh` checks the signature, stages the files and keeps the previous copies for a rollback; with the release archives, replace the files by hand.
-6. **Start the control plane, then the worker.** The control plane upgrades the database before it serves. If that fails, it does not start, and its log says why.
-7. **Check.** The Console's **Administration → System** shows the new version: the release without its `v`, for example `0.1.0-alpha.13` (releases up to `v0.1.0-alpha.12` show `0.0.0`). **Servers → Preflight** passes as before. A restart of a test application completes in **Operations**.
+6. **Upgrade the tables.** Run the new `apelora-control-plane migrate` with the owner's connection from `/etc/apelora/migrate.env` ([upgrading Apelora by hand](installing-apelora.md#by-hand-from-the-release-archives), step 6). It prints `Applied <n> migration(s) …` or `The database schema is current …`. If it stops with an error, do not start the services: roll back (below). Releases up to `v0.1.0-alpha.13` have no `migrate` and upgrade the tables when they start, so skip this step for them.
+7. **Start the control plane, then the worker.** A service that finds the tables older than it needs does not start, and its log says to run `migrate`.
+8. **Check.** The Console's **Administration → System** shows the new version: the release without its `v`, for example `0.1.0-alpha.14` (releases up to `v0.1.0-alpha.12` show `0.0.0`). **Servers → Preflight** passes as before. A restart of a test application completes in **Operations**.
 
-If the check fails, roll back: stop both services, restore the database from step 3, put the previous programs back, and start them again. Restore the database first. An older control plane refuses a database that a newer one has upgraded.
+If the check fails, roll back: stop both services, restore the database from step 3, put the previous programs back, and start them again. Restore the database first. An older control plane refuses a database that a newer one has upgraded. If the previous release is `v0.1.0-alpha.13` or earlier, it changes the tables itself when it starts: put the owner's `DATABASE_URL` line from `migrate.env` into `apelora.env` before you start it ([upgrading Apelora](installing-apelora.md#upgrading-apelora)).
 
 ## Upgrade Incus
 
@@ -97,7 +98,7 @@ The **Upgrade assistant** on **Servers → Upgrades** remembers where you are. I
 | **Administration → Apelora's database backups** shows no backup | `APELORA_DB_BACKUP_DIR` is not set, or the timer is not running | Set it and restart the control plane. Check `systemctl list-timers` |
 | The backup script stops with a message about the directory | The backup storage is not mounted, or the path is inside a source checkout | Mount the storage. Use an absolute path outside the checkout |
 | The restore drill failed | The backup cannot be restored, or a decryption key is missing | Read the drill's result file. Fix it before you need the backup |
-| The control plane does not start after an upgrade | A database upgrade step failed | Read its log. Roll back as above if you cannot fix it |
+| `migrate` stops with an error, or a service does not start after an upgrade | A database upgrade step failed, or `migrate` was not run for the new release | Read the error or the service's log. Run `migrate` if the log asks for it. Roll back as above if you cannot fix it ([install Apelora, if something goes wrong](installing-apelora.md#if-something-goes-wrong)) |
 | *Wait before upgrading* on **Servers → Upgrades** | A server does not answer, or the cluster has no majority to spare | Bring the server back first ([a server fails](../runbooks/member-failure.md)) |
 | A server does not come back Online after the package upgrade | Incus did not start with the new release | Leave it evacuated and read its Incus log ([rolling upgrade](../runbooks/incus-rolling-upgrade.md#if-something-goes-wrong)) |
 | Two database servers are down at once | The cluster lost its majority | [The cluster loses quorum](../runbooks/quorum-loss.md) |

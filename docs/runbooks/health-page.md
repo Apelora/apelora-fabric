@@ -34,7 +34,7 @@ Use the Health page when you want to know what is wrong and where to look first.
 | Row | Down or degraded because | First checks |
 |---|---|---|
 | Control plane | Sign-in is off (development mode) | Start the control plane with `DATABASE_URL` set. |
-| Database | It cannot be reached; it is slow (a trivial query takes over 500 ms); or its schema is behind this build | Check `DATABASE_URL` and that PostgreSQL runs. Restart the control plane: it applies migrations at start. |
+| Database | It cannot be reached; it is slow (a trivial query takes over 500 ms); or its schema is behind or ahead of this build | Check `DATABASE_URL` and that PostgreSQL runs. Schema behind: run `apelora-control-plane migrate` as the database owner ([install Apelora, step 6.1](../guides/installing-apelora.md#6-create-the-tables-and-start-the-services)), then restart the control plane. Schema ahead: a newer release uses the database; upgrade this control plane to it. |
 | Deployment workers | No heartbeat within 45 s; or a worker was lost in the last 10 minutes | Start `apelora-deployment-worker` with the same `DATABASE_URL`. Read its log ([troubleshooting](troubleshooting.md)). |
 | Job queue | Jobs wait and no worker runs; the oldest job waited over 2 minutes; a job's worker lease expired (stalled); or jobs failed in the last hour | Open **Operations** for the jobs and their last error. |
 | Incus | It cannot be reached; or a server is not Online | See [the control plane or the worker is down](api-outage.md) and [a server fails](member-failure.md). Use **Servers → Members** to evacuate and restore. |

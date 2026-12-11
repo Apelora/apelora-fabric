@@ -34,7 +34,7 @@ curl -s http://127.0.0.1:9471/readyz; echo         # the worker
 
 While it is down, nothing new can be deployed.
 
-1. **Restart the control plane.** For example: `sudo systemctl restart apelora-control-plane`.
+1. **Restart the control plane.** On the Apelora host: `sudo systemctl restart apelora-control-plane`. A restart ends open terminal sessions, and requests in progress get up to 20 seconds to finish (see Details).
 2. **Check its settings if it does not start.** It needs the database address (`DATABASE_URL`) and its Incus settings. Its log says what is missing (see [troubleshooting](troubleshooting.md)).
 3. **Check.** The Fabric Console loads, and **Health** shows the control plane.
 
@@ -42,7 +42,7 @@ While it is down, nothing new can be deployed.
 
 While it is down, deployments are accepted and queued, but nothing carries them out. The replica supervisor, the part of the worker that replaces lost replicas, does not run either.
 
-1. **Restart the worker.** For example: `sudo systemctl restart apelora-deployment-worker`.
+1. **Restart the worker.** On the host that runs it: `sudo systemctl restart apelora-deployment-worker`.
 2. **Check.** **Health** shows **Deployment workers** as healthy. **Workloads → Operations** shows the queued jobs starting: the worker picks them up by itself.
 
 A job that a stopped worker was running is safe. See Details.
@@ -57,11 +57,18 @@ While it is down, both services fail every request that needs the database. Incu
 
 ## Details
 
-**What happens to a job when its worker stops.** Each running job has a lease, renewed by its worker. When the lease is not renewed for 30 seconds, another worker takes the job over. The new worker carries a higher generation number, so the old one can no longer write. It waits for any Incus operation the earlier attempt started, so nothing is created twice.
+**What happens to a job when its worker stops.**
+
+- *A clean stop* (`systemctl stop` or `restart`, SIGTERM, Ctrl-C; releases after `v0.1.0-alpha.13`): the worker takes no new job and gives the running job 20 seconds to finish. If it does not finish, the worker hands it back to the queue without counting an attempt, and another worker, or this one after its restart, takes it at once. The worker also gives up its leader roles (supervisor, alerts, outbox, retention), so another worker takes them over within 5 seconds. It exits within the unit's 30-second stop timeout.
+- *A crash or a lost host:* each running job has a lease, renewed by its worker. When the lease is not renewed for 30 seconds, another worker takes the job over. A lost worker counts as a failed attempt. A job whose workers stop without a result on every attempt fails ([troubleshooting](troubleshooting.md#a-job-fails-or-keeps-being-retried)) instead of being taken over for ever.
+- In both cases the new worker carries a higher generation number, so the old one can no longer write. It waits for any Incus operation the earlier attempt started, so nothing is created twice.
+
+**What happens when the control plane stops cleanly** (releases after `v0.1.0-alpha.13`). Readiness (`/api/v1/ready`) answers 503 at once, so a load balancer stops sending requests. It takes no new connection, ends open terminal and remote-desktop sessions with the reason `server-stopping` (recorded in the audit trail), refuses new ones with "the control plane is stopping; open the session again in a moment", gives requests in progress up to 20 seconds, and exits within the unit's 30-second stop timeout.
 
 **A request sent twice.** A deployment request sent twice queues its jobs once.
 
 ## Before you rely on it
 
 - A worker stopped in the middle of a job has been tried on a test cluster: another worker finished the job without creating anything twice.
+- The clean stop of the worker and of the control plane has been tried with the programs on a workstation, against a real PostgreSQL. It has not yet been tried under systemd on the test cluster.
 - A longer outage under load has not been tried.

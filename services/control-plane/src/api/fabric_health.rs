@@ -349,14 +349,14 @@ async fn database(
             Some(format!(
                 "The database schema is at migration {v}; this control plane needs {expected}"
             )),
-            Some("Restart the control plane: it applies its migrations when it starts".into()),
+            Some("Run apelora-control-plane migrate as the database owner, then restart the control plane".into()),
         ),
         None => (
             HealthCondition::Down,
             Some(format!(
                 "No migrations are recorded; this control plane needs {expected}"
             )),
-            Some("Restart the control plane: it applies its migrations when it starts".into()),
+            Some("Run apelora-control-plane migrate as the database owner, then restart the control plane".into()),
         ),
         Some(v) if v > expected => (
             HealthCondition::Degraded,
