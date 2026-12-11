@@ -99,6 +99,29 @@ say "members: $(echo "$members" | tr '\n' ' ')"
 [ "$(echo "$members" | grep -c ONLINE)" -ge 3 ] || fail "three online members are needed"
 pass "$(echo "$members" | grep -c ONLINE) members online (three needed)"
 
+# --- What an interrupted earlier run left (a killed session never reaches the cleanup) -----
+# The names below belong to this demonstration only, so they are removed, after saying what.
+left_instances=$(incus_ list --project apelora -c n --format csv | grep "^$APP-" | tr '\n' ' ' || true)
+left_network=$(incus_ network list --project apelora -c n --format csv | grep -x "$APP" || true)
+left_evacuated=$(echo "$members" | grep -i ',EVACUATED' | cut -d, -f1 | tr '\n' ' ' || true)
+if [ -n "$left_instances$left_network$left_evacuated" ]; then
+  say "an earlier run left: instances ${left_instances:-none}, network ${left_network:-none}, evacuated ${left_evacuated:-none}; removing them"
+  docker exec -i apelora-dev-db psql -U apelora -d apelora -q -c "DELETE FROM api_tokens WHERE name = '$APP';" >/dev/null
+  for m in $left_evacuated; do incus_ cluster restore "$m" --force; done
+  for i in $left_instances; do incus_ delete --force "$i" --project apelora; done
+  if [ -n "$left_network" ]; then
+    for lb in $(incus_ network load-balancer list "$APP" --project apelora -c l --format csv); do incus_ network load-balancer delete "$APP" "$lb" --project apelora; done
+    incus_ network delete "$APP" --project apelora
+  fi
+  for acl in $(incus_ network acl list --project apelora -c n --format csv | grep "^$APP-" || true); do incus_ network acl delete "$acl" --project apelora; done
+  docker exec -i apelora-dev-db psql -U apelora -d apelora -q <<SQL >/dev/null
+DELETE FROM jobs WHERE application_id IN (SELECT id FROM applications WHERE name = '$APP');
+DELETE FROM instance_drains WHERE project = 'apelora' AND instance LIKE '$APP-%';
+DELETE FROM applications WHERE name = '$APP';
+SQL
+  [ -z "$(incus_ list --project apelora -c n --format csv | grep "^$APP-" || true)" ] && pass "the earlier run's leftovers are removed" || fail "leftovers of an earlier run could not be removed"
+fi
+
 # --- Control plane and worker, with a short-lived administrator token ------------------
 (cd "$repo" && cargo build -q -p apelora-control-plane -p apelora-deployment-worker)
 umask 077
