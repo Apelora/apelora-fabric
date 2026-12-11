@@ -11,7 +11,7 @@ export function ApplicationCard({ app }: { app: AppView }) {
       <div className="flex items-start gap-2.5">
         <AppIcon icon={app.icon} size={36} />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-sm font-semibold" data-testid="app-name"><a href={paths.application(app.name)} onClick={onLinkClick} className="hover:underline">{app.name}</a></h3>
+          <h2 className="truncate text-sm font-semibold" data-testid="app-name"><a href={paths.application(app.name)} onClick={onLinkClick} className="hover:underline">{app.name}</a></h2>
           <p className="line-clamp-2 min-h-8 text-xs text-base-content/70" data-testid="app-description">{app.description || <span className="text-base-content/70">No description</span>}</p>
         </div>
         <RuntimeBadge app={app} />

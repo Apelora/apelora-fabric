@@ -4,6 +4,7 @@ import { ApiRequestError, completeOidcSignIn, type ClusterResponse, type Health,
 
 import { Section, SectionHeader, StatusRow, TableFrame } from "./components/ui";
 import { client, messageOf, readToken, useLoad, writeToken, type Load } from "./lib/api";
+import { useMedia } from "./lib/media";
 import { AdministrationView } from "./views/Administration";
 import { AlertsAtAGlance, AlertsView } from "./views/Alerts";
 import { ApplicationsView } from "./views/Applications";
@@ -83,6 +84,12 @@ const routeFromHash = (): Route => {
   return { view: (VIEWS.find((v) => v.id === id)?.id ?? "overview") as ViewId, tab, hash };
 };
 
+/** The navigation's element ids: the drawer's toggle and the `nav` the Menu button controls. */
+const NAV_ID = "console-nav";
+const NAV_TOGGLE = "console-nav-toggle";
+/** From `md` the navigation is a sidebar; below it, a drawer behind the Menu button. */
+const SIDEBAR = "(min-width: 48rem)";
+
 type NavView = { id: ViewId; label: string; group?: string };
 const IDENTITY_GROUP = "Identity & Access";
 /** Consecutive views of one group share a heading; Identity & Access comes before Audit and Administration. */
@@ -157,6 +164,50 @@ export function App() {
   const [attempt, setAttempt] = useState(0);
   // What the cluster request said (signed in): the running Incus version or the reason it is unreachable.
   const [clusterLoad, setClusterLoad] = useState<Load<ClusterResponse> | null>(null);
+  // Phones: the navigation drawer. While it is open the rest of the page is inert.
+  const sidebar = useMedia(SIDEBAR);
+  const [navOpen, setNavOpen] = useState(false);
+  const drawer = navOpen && !sidebar;
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  // Where focus goes once the drawer has closed: the Menu button, or the page that was chosen.
+  const focusAfter = useRef<"menu" | "main" | null>(null);
+  const closeNav = useCallback((to: "menu" | "main") => { focusAfter.current = to; setNavOpen(false); }, []);
+  useEffect(() => { if (sidebar) setNavOpen(false); }, [sidebar]);
+  useEffect(() => {
+    if (drawer) return;
+    const to = focusAfter.current;
+    focusAfter.current = null;
+    if (to) (to === "main" ? mainRef.current : menuButton.current)?.focus();
+  }, [drawer]);
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!drawer || !nav) return;
+    // Focus starts on the page being shown. The drawer fades in through `visibility`, and a hidden
+    // link cannot take focus: try again on the next frames until it does.
+    const target = nav.querySelector<HTMLElement>("[aria-current=page]") ?? nav.querySelector<HTMLElement>("a[href]");
+    let frames = 30;
+    let raf = 0;
+    const focus = () => {
+      target?.focus();
+      if (target && document.activeElement !== target && frames-- > 0) raf = requestAnimationFrame(focus);
+    };
+    focus();
+    // Escape closes; Tab and Shift+Tab go round the drawer's own controls.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); closeNav("menu"); return; }
+      if (e.key !== "Tab") return;
+      const items = [...nav.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inside = nav.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !inside)) { e.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { cancelAnimationFrame(raf); document.removeEventListener("keydown", onKey); };
+  }, [drawer, closeNav]);
 
   useEffect(() => {
     const onHash = () => { setRoute(routeFromHash()); setSetupToken(setupTokenFromHash(window.location.hash)); };
@@ -265,101 +316,128 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-base-100 text-base-content">
-      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-base-300 px-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <img src="/logo.svg" alt="" className="size-6" />
-          <span className="whitespace-nowrap text-sm font-semibold">Apelora Fabric Console</span>
-          <span className="badge badge-sm badge-ghost" data-testid="mock-badge" title="Shows whether the data below comes from a real Incus cluster.">{badge}</span>
-        </div>
-        {me && <UserMenu me={me} onAuth={onAuth} onSignOut={() => void signOut()} />}
+      <header inert={drawer} className="flex min-h-12 shrink-0 items-center gap-3 border-b border-base-300 px-4">
+        {ready && (
+          <button
+            ref={menuButton} type="button" className="btn btn-ghost btn-sm gap-2 px-2 md:hidden"
+            aria-expanded={drawer} aria-controls={NAV_ID} onClick={() => setNavOpen(true)} data-testid="menu-button"
+          >
+            <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
+            Menu
+          </button>
+        )}
+        <img src="/logo.svg" alt="" className="size-6 shrink-0" />
+        {/* On phones the drawer carries the product name; the header keeps it for screen readers. */}
+        <span className="whitespace-nowrap text-sm font-semibold max-sm:sr-only">Apelora Fabric Console</span>
+        <span className="badge badge-sm badge-ghost shrink-0" data-testid="mock-badge" title="Shows whether the data below comes from a real Incus cluster.">{badge}</span>
+        {me && <div className="ml-auto flex min-w-0 justify-end"><UserMenu me={me} onAuth={onAuth} onSignOut={() => void signOut()} /></div>}
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        {ready && (
-          // Phones: one wrapping row of links (group names for screen readers only); from `md` a sidebar
-          // with the groups' links indented under their headings.
-          <nav aria-label="Console" className="flex shrink-0 flex-wrap items-center border-b border-base-300 px-2 py-1 md:block md:w-56 md:overflow-y-auto md:border-r md:border-b-0 md:px-0 md:py-2">
-            {navSections(views, identityViews).map((section, i) => {
-              const list = (
-                <ul className={`menu menu-horizontal menu-sm flex-wrap p-0 md:w-full md:menu-vertical md:flex-nowrap md:gap-0.5 md:px-2 max-md:contents ${section.group ? "md:pl-4" : ""}`}>
-                  {section.items.map((v) => (
-                    <li key={v.id}>
-                      <a href={`#/${v.id}`} aria-current={current === v.id ? "page" : undefined} className={current === v.id ? "menu-active" : undefined}>{v.label}</a>
-                    </li>
-                  ))}
-                </ul>
-              );
-              if (!section.group) return <div key={`top-${i}`} className="contents md:block">{list}</div>;
-              const id = `nav-${section.group.toLowerCase().replace(/[^a-z]+/g, "-")}`;
-              return (
-                <div key={id} role="group" aria-labelledby={id} data-testid={section.group === IDENTITY_GROUP ? "nav-identity" : id} className="max-md:contents md:block md:pt-2">
-                  <p id={id} className="pr-1 pl-3 text-xs font-semibold uppercase tracking-wide text-base-content/70 max-md:sr-only md:px-4 md:pt-1 md:pb-1">{section.group}</p>
-                  {list}
+      {/* daisyUI drawer: from `md` it stays open as the sidebar (`md:drawer-open`); below that the Menu button opens it. */}
+      <div className="drawer min-h-0 flex-1 grid-rows-[minmax(0,1fr)] md:drawer-open">
+        <input
+          id={NAV_TOGGLE} type="checkbox" className="drawer-toggle" tabIndex={-1} aria-hidden="true"
+          checked={drawer} onChange={(e) => (e.target.checked ? setNavOpen(true) : closeNav("menu"))}
+        />
+        <div className="drawer-content flex min-h-0 flex-col" inert={drawer}>
+          <main ref={mainRef} tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none" data-view={current}>
+            <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
+              {(!ready || !SINGLE_SECTION.has(current)) && <h1 className="text-lg font-semibold">{labelOf(current)}</h1>}
+
+              {current === "overview" && (
+                <section aria-label="Service status" aria-live="polite" className="divide-y divide-base-300 rounded-box border border-base-300" data-testid="status">
+                  <StatusRow label="Control plane" {...controlPlane} />
+                  <StatusRow label="Incus cluster" {...incus} />
+                  {up && <StatusRow label="Authentication" tone={up.auth === "tokens" ? "ok" : "off"} value={up.auth === "tokens" ? "Sign-in required" : "Disabled (development only)"} />}
+                </section>
+              )}
+
+
+              {current === "overview" && !incusConnected && (
+                <section className="flex flex-col items-start gap-3 rounded-box border border-dashed border-base-300 p-6" data-testid="empty-state">
+                  <h2 className="font-semibold">No cluster connected yet</h2>
+                  {api.kind === "down" ? (
+                    <p className="text-sm text-base-content/70">
+                      Start the control plane with <code className="rounded bg-base-200 px-1 py-0.5 text-xs">cargo run -p apelora-control-plane</code>, then check again.
+                    </p>
+                  ) : up?.provider === "incus" ? (
+                    <p className="text-sm text-base-content/70">The control plane is configured for Incus but cannot reach it{incusError ? `: ${incusError}` : "."}</p>
+                  ) : (
+                    <p className="text-sm text-base-content/70">
+                      The tables show mock data. Set <code className="rounded bg-base-200 px-1 py-0.5 text-xs">APELORA_INCUS_URL</code> and the certificate paths for the control plane to read a real cluster.
+                    </p>
+                  )}
+                  <button type="button" className={`btn btn-sm ${authNeeded ? "btn-outline" : "btn-primary"}`} onClick={check} disabled={api.kind === "checking"}>
+                    Check again
+                  </button>
+                </section>
+              )}
+
+              {ready && (
+                <div key={`${current}-${attempt}`} className="flex flex-col gap-6">
+                  {current === "overview" && me?.permissions.includes("read-inventory") && <AlertsAtAGlance onAuth={onAuth} />}
+                  {current === "overview" && <Members onAuth={onAuth} onLoad={setClusterLoad} />}
+                  {current === "health" && <HealthView onAuth={onAuth} />}
+                  {current === "applications" && <ApplicationsView me={me} onAuth={onAuth} />}
+                  {current === "instances" && (() => {
+                    const r = instanceRoute(route.hash);
+                    return r ? <InstanceDetailView key={route.hash} project={r.project} name={r.name} me={me} onAuth={onAuth} /> : <InstancesView me={me} onAuth={onAuth} />;
+                  })()}
+                  {current === "servers" && <ServersView tab={route.tab} me={me} onAuth={onAuth} />}
+                  {current === "networks" && <NetworksView me={me} onAuth={onAuth} />}
+                  {current === "storage" && <StorageView me={me} onAuth={onAuth} />}
+                  {current === "audit" && <AuditView onAuth={onAuth} />}
+                  {current === "alerts" && <AlertsView onAuth={onAuth} />}
+                  {current === "operations" && (() => {
+                    const id = jobRoute(route.hash);
+                    return id ? <JobDetailView key={id} id={id} onAuth={onAuth} /> : <OperationsView onAuth={onAuth} />;
+                  })()}
+                  {current === "administration" && <AdministrationView me={me} onAuth={onAuth} />}
+                  {me && isIdentityPage(current) && <IdentityPage id={current} me={me} onAuth={onAuth} />}
+                  {me && isAccountPage(current) && <AccountPage id={current} me={me} onAuth={onAuth} />}
                 </div>
-              );
-            })}
-          </nav>
-        )}
+              )}
+            </div>
+          </main>
+        </div>
 
-        <main className="min-w-0 flex-1 overflow-auto">
-          <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
-            {(!ready || !SINGLE_SECTION.has(current)) && <h1 className="text-lg font-semibold">{labelOf(current)}</h1>}
-
-            {current === "overview" && (
-              <section aria-label="Service status" aria-live="polite" className="divide-y divide-base-300 rounded-box border border-base-300" data-testid="status">
-                <StatusRow label="Control plane" {...controlPlane} />
-                <StatusRow label="Incus cluster" {...incus} />
-                {up && <StatusRow label="Authentication" tone={up.auth === "tokens" ? "ok" : "off"} value={up.auth === "tokens" ? "Sign-in required" : "Disabled (development only)"} />}
-              </section>
-            )}
-
-
-            {current === "overview" && !incusConnected && (
-              <section className="flex flex-col items-start gap-3 rounded-box border border-dashed border-base-300 p-6" data-testid="empty-state">
-                <h2 className="font-semibold">No cluster connected yet</h2>
-                {api.kind === "down" ? (
-                  <p className="text-sm text-base-content/70">
-                    Start the control plane with <code className="rounded bg-base-200 px-1 py-0.5 text-xs">cargo run -p apelora-control-plane</code>, then check again.
-                  </p>
-                ) : up?.provider === "incus" ? (
-                  <p className="text-sm text-base-content/70">The control plane is configured for Incus but cannot reach it{incusError ? `: ${incusError}` : "."}</p>
-                ) : (
-                  <p className="text-sm text-base-content/70">
-                    The tables show mock data. Set <code className="rounded bg-base-200 px-1 py-0.5 text-xs">APELORA_INCUS_URL</code> and the certificate paths for the control plane to read a real cluster.
-                  </p>
-                )}
-                <button type="button" className={`btn btn-sm ${authNeeded ? "btn-outline" : "btn-primary"}`} onClick={check} disabled={api.kind === "checking"}>
-                  Check again
-                </button>
-              </section>
-            )}
-
-            {ready && (
-              <div key={`${current}-${attempt}`} className="flex flex-col gap-6">
-                {current === "overview" && me?.permissions.includes("read-inventory") && <AlertsAtAGlance onAuth={onAuth} />}
-                {current === "overview" && <Members onAuth={onAuth} onLoad={setClusterLoad} />}
-                {current === "health" && <HealthView onAuth={onAuth} />}
-                {current === "applications" && <ApplicationsView me={me} onAuth={onAuth} />}
-                {current === "instances" && (() => {
-                  const r = instanceRoute(route.hash);
-                  return r ? <InstanceDetailView key={route.hash} project={r.project} name={r.name} me={me} onAuth={onAuth} /> : <InstancesView me={me} onAuth={onAuth} />;
-                })()}
-                {current === "servers" && <ServersView tab={route.tab} me={me} onAuth={onAuth} />}
-                {current === "networks" && <NetworksView me={me} onAuth={onAuth} />}
-                {current === "storage" && <StorageView me={me} onAuth={onAuth} />}
-                {current === "audit" && <AuditView onAuth={onAuth} />}
-                {current === "alerts" && <AlertsView onAuth={onAuth} />}
-                {current === "operations" && (() => {
-                  const id = jobRoute(route.hash);
-                  return id ? <JobDetailView key={id} id={id} onAuth={onAuth} /> : <OperationsView onAuth={onAuth} />;
-                })()}
-                {current === "administration" && <AdministrationView me={me} onAuth={onAuth} />}
-                {me && isIdentityPage(current) && <IdentityPage id={current} me={me} onAuth={onAuth} />}
-                {me && isAccountPage(current) && <AccountPage id={current} me={me} onAuth={onAuth} />}
+        {ready && (
+          <div className="drawer-side h-full">
+            <label htmlFor={NAV_TOGGLE} aria-hidden="true" className="drawer-overlay" />
+            <nav
+              id={NAV_ID} ref={navRef} aria-label="Console" data-testid="console-nav"
+              className="flex min-h-full w-64 flex-col gap-4 border-r border-base-300 bg-base-100 px-2 py-4 md:w-56 md:py-2"
+            >
+              <div className="flex items-center justify-between gap-2 md:hidden">
+                <span className="px-2 text-sm font-semibold">Apelora Fabric Console</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => closeNav("menu")}>Close<span className="sr-only"> menu</span></button>
               </div>
-            )}
+              {navSections(views, identityViews).map((section, i) => {
+                // Group names and links start at the same x: 8 px of `nav` padding plus 8 px each.
+                const list = (
+                  <ul className="menu menu-sm w-full p-0">
+                    {section.items.map((v) => (
+                      <li key={v.id}>
+                        <a
+                          href={`#/${v.id}`} aria-current={current === v.id ? "page" : undefined} className={`px-2 ${current === v.id ? "menu-active" : ""}`}
+                          onClick={() => { if (drawer) closeNav("main"); }}
+                        >{v.label}</a>
+                      </li>
+                    ))}
+                  </ul>
+                );
+                if (!section.group) return <div key={`top-${i}`}>{list}</div>;
+                const id = `nav-${section.group.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+                return (
+                  <div key={id} role="group" aria-labelledby={id} data-testid={section.group === IDENTITY_GROUP ? "nav-identity" : id} className="flex flex-col gap-1">
+                    <p id={id} className="px-2 text-xs font-semibold text-base-content/70">{section.group}</p>
+                    {list}
+                  </div>
+                );
+              })}
+            </nav>
           </div>
-        </main>
+        )}
       </div>
     </div>
   );

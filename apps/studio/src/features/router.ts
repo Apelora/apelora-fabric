@@ -8,6 +8,7 @@ export type Route =
 
 export const APP_TABS = ["overview", "designer", "deployments", "monitoring", "versions", "settings"] as const;
 export type AppTab = (typeof APP_TABS)[number];
+export const APP_TAB_LABEL: Record<AppTab, string> = { overview: "Overview", designer: "Designer", deployments: "Deployments", monitoring: "Monitoring", versions: "Versions", settings: "Settings" };
 
 const BASE = "/studio/applications";
 

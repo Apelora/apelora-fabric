@@ -69,6 +69,8 @@ export function Header({ theme, onTheme, saved, designer }: { theme: string; onT
 
   return (
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-base-300 bg-base-100 px-3 py-1" data-testid="header">
+      {/* The page's title for screen readers and the heading outline; the breadcrumb shows the same visibly. */}
+      <h1 className="sr-only">{designer ? `Designer of ${designer.binding.name}` : `Assembly library: ${name}`}</h1>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap">
         <img src="/logo.svg" alt="" className="size-6 rounded" />
         <span className="text-sm font-semibold">Apelora Studio</span>

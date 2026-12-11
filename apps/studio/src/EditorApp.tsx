@@ -27,6 +27,7 @@ import { Tour } from "./components/chrome/Tour";
 import { decodeShare, SHARE_PREFIX } from "./features/share/link";
 import { useCustomCatalog } from "./features/catalog/customCatalog";
 import { addSnapshot } from "./features/snapshots/snapshots";
+import { NarrowScreenNote } from "./components/chrome/NarrowScreenNote";
 
 function Shortcuts() {
   const api = useStudioApi();
@@ -134,6 +135,7 @@ export function EditorApp({ initial, binding }: { initial?: ApplicationAssembly;
         <Shortcuts />
         {binding && <DraftConflictDialog sync={sync} />}
         <div className="flex h-full flex-col bg-base-100 text-base-content">
+          <NarrowScreenNote app={binding?.name} />
           <Header theme={theme} onTheme={setTheme} saved={binding ? sync.saved : saved} designer={binding ? { binding, sync } : undefined} />
           <div className="flex min-h-0 flex-1">
             <ModuleCatalog />

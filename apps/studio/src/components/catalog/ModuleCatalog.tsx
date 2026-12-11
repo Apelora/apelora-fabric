@@ -163,7 +163,7 @@ export function ModuleCatalog() {
   };
 
   return (
-    <aside className="flex w-44 shrink-0 flex-col border-r border-base-300 bg-base-100 lg:w-48" aria-label="Module catalog" data-testid="catalog">
+    <aside className="flex w-44 shrink-0 flex-col border-r border-base-300 bg-base-100 max-md:hidden lg:w-48" aria-label="Module catalog" data-testid="catalog">
       <div className="p-2">
         <label className="input input-sm flex w-full items-center gap-1.5">
           <IconSearch size={14} />

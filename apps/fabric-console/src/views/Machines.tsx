@@ -1,18 +1,15 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
 import type { Admission, Machine, MachineApproved, MachineList, MachineState } from "@apelora/api-client";
 
 import { ConfirmDialog, ErrorPanel, FormDialog, Section, SectionHeader, TableFrame, sentence } from "../components/ui";
 import { client, messageOf, useLoad } from "../lib/api";
+import { useMedia } from "../lib/media";
 
 const NAME = /^[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
 /** True from the `sm` breakpoint up; row actions sit in their own column there. */
-const WIDE = "(min-width: 640px)";
-export const useWide = () => useSyncExternalStore(
-  (change) => { const q = window.matchMedia(WIDE); q.addEventListener("change", change); return () => q.removeEventListener("change", change); },
-  () => window.matchMedia(WIDE).matches,
-);
+export const useWide = () => useMedia("(min-width: 640px)");
 
 /** Each enrolment state in words, with its status colour. */
 const STATES: Record<MachineState, { label: string; dot: string }> = {

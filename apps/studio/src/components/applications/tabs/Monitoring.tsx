@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useBackend } from "../../../features/applications/backend";
 import { KIND_ACTION, KIND_LABEL, useSessions } from "../../../features/sessions/sessions";
 import type { AppDetailView, AuditItem } from "../../../features/applications/model";
-import { timeAgo } from "../common";
+import { ScrollTable, timeAgo } from "../common";
 
 export function Monitoring({ detail }: { detail: AppDetailView }) {
   const backend = useBackend((s) => s.backend);
@@ -30,7 +30,7 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
         {rows.length === 0 ? (
           <p className="rounded-box border border-dashed border-base-300 px-4 py-6 text-center text-xs text-base-content/60" data-testid="no-replicas">No instances are known for this application.</p>
         ) : (
-          <div className="overflow-x-auto rounded-box border border-base-300">
+          <ScrollTable label="Replicas">
             <table className="table table-sm" data-testid="replica-table">
               <thead><tr><th>Module</th><th>Instance</th><th>Status</th><th>Location</th><th>Health</th>{backend.kind === "api" && <th>Access</th>}</tr></thead>
               <tbody>{rows.map((r) => (
@@ -61,7 +61,7 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
                 </tr>
               ))}</tbody>
             </table>
-          </div>
+          </ScrollTable>
         )}
       </section>
       <section className="flex flex-col gap-2">

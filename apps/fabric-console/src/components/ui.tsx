@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { Source } from "@apelora/api-client";
 
@@ -123,7 +123,7 @@ export function SectionHeader({ title, level, count, source, children }: { title
         {title}
         {count !== undefined && <span className="font-normal text-base-content/60"> ({count})</span>}
       </Heading>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         {source && <SourceNote source={source} />}
         {children}
       </div>
@@ -131,9 +131,49 @@ export function SectionHeader({ title, level, count, source, children }: { title
   );
 }
 
-/** `fixed` gives columns the widths set on their headers, so several tables one above the other line up. */
-export function TableFrame({ children, fixed }: { children: ReactNode; fixed?: boolean }) {
-  return <div className="overflow-x-auto rounded-box border border-base-300"><table className={`table table-sm ${fixed ? "table-fixed" : ""}`}>{children}</table></div>;
+/**
+ * Whether a box's content is wider than the box (so it scrolls sideways), kept current as either
+ * changes size.
+ */
+export function useOverflowX(ref: RefObject<HTMLElement | null>) {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const check = () => setWide(box.scrollWidth > box.clientWidth + 1);
+    check();
+    const watch = new ResizeObserver(check);
+    watch.observe(box);
+    if (box.firstElementChild) watch.observe(box.firstElementChild);
+    return () => watch.disconnect();
+  }, [ref]);
+  return wide;
+}
+
+/**
+ * A table in a bordered box. When the table is wider than the box (phones), the box scrolls
+ * sideways on its own and becomes a named region in the tab order, so it can be scrolled with
+ * the keyboard and screen readers say what it holds. The name is `label`, or else the name of the
+ * section around it. `fixed` gives columns the widths set on their headers, so several tables one
+ * above the other line up.
+ */
+export function TableFrame({ children, fixed, label }: { children: ReactNode; fixed?: boolean; label?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const wide = useOverflowX(ref);
+  const [name, setName] = useState(label);
+  useEffect(() => {
+    if (!wide || label) return;
+    const section = ref.current?.closest("section");
+    setName(section?.getAttribute("aria-label") ?? section?.querySelector("h1, h2, h3")?.textContent ?? "Table");
+  }, [wide, label]);
+  return (
+    <div
+      ref={ref} className="overflow-x-auto rounded-box border border-base-300"
+      {...(wide ? { role: "region", tabIndex: 0, "aria-label": `${label ?? name ?? "Table"} (scrolls sideways)` } : {})}
+    >
+      <table className={`table table-sm ${fixed ? "table-fixed" : ""}`}>{children}</table>
+    </div>
+  );
 }
 
 /**

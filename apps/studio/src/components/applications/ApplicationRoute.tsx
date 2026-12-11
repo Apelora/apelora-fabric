@@ -9,21 +9,20 @@ import { assemblyFromDocument } from "../../features/applications/document";
 import { useAppDetail } from "../../features/applications/hooks";
 import { useLifecycle } from "../../features/applications/lifecycle";
 import type { AppDetailView, AppBackend } from "../../features/applications/model";
-import { APP_TABS, onLinkClick, paths, type AppTab } from "../../features/router";
+import { APP_TABS, APP_TAB_LABEL, onLinkClick, paths, type AppTab } from "../../features/router";
 import { EditorApp } from "../../EditorApp";
 import { AppShell } from "./AppShell";
 import { DeployVersionDialog } from "./DeployVersionDialog";
 import { ApplicationActions } from "./ApplicationActions";
 import { PublishDialog } from "./PublishDialog";
 import { SessionHost } from "../sessions/SessionHost";
-import { AppIcon, DesignBadge, Empty, ErrorState, RuntimeBadge, Skeleton } from "./common";
+import { AppIcon, DesignBadge, Empty, ErrorState, PageShell, RuntimeBadge, Skeleton } from "./common";
 import { Deployments } from "./tabs/Deployments";
 import { Monitoring } from "./tabs/Monitoring";
 import { Overview } from "./tabs/Overview";
 import { Settings } from "./tabs/Settings";
 import { Versions } from "./tabs/Versions";
 
-const TAB_LABEL: Record<AppTab, string> = { overview: "Overview", designer: "Designer", deployments: "Deployments", monitoring: "Monitoring", versions: "Versions", settings: "Settings" };
 
 type DraftLoad = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; assembly: ApplicationAssembly; version: number };
 
@@ -93,13 +92,13 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
   const [deploy, setDeploy] = useState<{ version?: number } | null>(null);
   useEffect(() => { if (bump) reload(); }, [bump]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (detail.kind === "loading") return <main className="mx-auto max-w-6xl p-6"><Skeleton rows={3} /></main>;
+  if (detail.kind === "loading") return <PageShell><Skeleton rows={3} /></PageShell>;
   if (detail.kind === "error") {
     const missing = /does not exist|not found|404/i.test(detail.message);
     return (
-      <main className="mx-auto flex max-w-6xl flex-col gap-3 p-6">
+      <PageShell>
         {missing ? <Empty title="Application not found" action={<a href={paths.applications()} onClick={onLinkClick} className="btn btn-sm btn-primary">Back to applications</a>}>There is no application called “{name}”, or you do not have access to it.</Empty> : <ErrorState message={detail.message} onRetry={reload} />}
-      </main>
+      </PageShell>
     );
   }
   const d = detail.data;
@@ -110,7 +109,7 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
   if (tab === "designer") return <div className="h-screen" data-testid="designer-tab"><DesignerTab detail={d} onChanged={reload} /></div>;
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-5" data-testid="application-workspace" data-app={a.name}>
+    <PageShell data-testid="application-workspace" data-app={a.name}>
       <nav className="text-xs text-base-content/70" aria-label="Breadcrumb"><a href={paths.applications()} onClick={onLinkClick} className="inline-flex min-h-6 items-center hover:underline">Applications</a> / <span className="text-base-content">{a.name}</span></nav>
       <header className="flex flex-wrap items-center gap-3">
         <AppIcon icon={a.icon} size={44} />
@@ -125,7 +124,7 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
       {/* Each section has its own address, so these are links in a navigation, not a tab widget. */}
       <nav className="tabs tabs-border border-b border-base-300" aria-label="Application sections">
         {APP_TABS.map((t) => (
-          <a key={t} href={paths.application(a.name, t)} onClick={onLinkClick} className={`tab ${t === tab ? "tab-active text-base-content" : "text-base-content/80"}`} aria-current={t === tab ? "page" : undefined} data-testid={`tab-${t}`}>{TAB_LABEL[t]}</a>
+          <a key={t} href={paths.application(a.name, t)} onClick={onLinkClick} className={`tab ${t === tab ? "tab-active text-base-content" : "text-base-content/80"}`} aria-current={t === tab ? "page" : undefined} data-testid={`tab-${t}`}>{APP_TAB_LABEL[t]}</a>
         ))}
       </nav>
       {tab === "overview" && <Overview detail={d} onPublish={() => setPublishing(true)} />}
@@ -135,7 +134,7 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
       {tab === "settings" && <Settings app={a} onChanged={reload} />}
       {publishing && <PublishDialog name={a.name} onClose={() => setPublishing(false)} onDone={reload} />}
       {deploy && <DeployVersionDialog app={a} versions={d.versions} initial={deploy.version} onClose={() => setDeploy(null)} onDone={reload} />}
-    </main>
+    </PageShell>
   );
 }
 

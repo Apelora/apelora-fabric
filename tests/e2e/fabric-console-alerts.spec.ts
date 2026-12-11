@@ -265,4 +265,19 @@ test.describe("phone", () => {
     expect(box!.height).toBeGreaterThanOrEqual(44);
     expect(await serious(page)).toEqual([]);
   });
+
+  test("rules: the rule's name keeps a readable width, with its condition under it", async ({ page }) => {
+    await stub(page, { ...base(), "GET /api/v1/alerts/rules": { json: rules() } });
+    await page.goto("/#/alerts");
+    await page.getByRole("tab", { name: "Rules" }).click();
+    const row = page.getByTestId("rule-row").first();
+    await expect(row).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    // The name was squeezed to about 50 px and wrapped over four lines.
+    const name = (await row.locator("td").first().boundingBox())!;
+    expect(name.width).toBeGreaterThanOrEqual(160);
+    await expect(row.locator("td").first()).toContainText("300 seconds");
+    const edit = (await row.getByTestId("rule-edit").boundingBox())!;
+    expect(edit.x + edit.width).toBeLessThanOrEqual(390);
+  });
 });

@@ -22,7 +22,7 @@ export function Tour() {
   return (
     <aside className="fixed bottom-4 right-4 z-40 w-72 rounded-box border border-base-300 bg-base-100 p-3 text-xs shadow-sm" role="region" aria-label="Quick tour" data-testid="tour">
       <div className="mb-1 flex items-center justify-between"><span className="text-[10px] uppercase tracking-wide text-base-content/70">Quick tour · {step + 1} of {STEPS.length}</span><button type="button" className="btn btn-ghost btn-xs" data-testid="tour-skip" onClick={done}>Skip</button></div>
-      <h4 className="text-sm font-semibold">{s.title}</h4>
+      <h2 className="text-sm font-semibold">{s.title}</h2>
       <p className="mt-1 text-base-content/70">{s.body}</p>
       <div className="mt-2 flex justify-end gap-2">
         {step > 0 && <button type="button" className="btn btn-xs" onClick={() => setStep(step - 1)}>Back</button>}

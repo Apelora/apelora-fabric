@@ -1,5 +1,5 @@
 import type { AppDetailView } from "../../../features/applications/model";
-import { timeAgo } from "../common";
+import { ScrollTable, timeAgo } from "../common";
 
 export function Versions({ detail, onPublish, onDeploy, canDeploy, deployReason }: { detail: AppDetailView; onPublish: () => void; onDeploy: (v: number) => void; canDeploy: boolean; deployReason: string | null }) {
   const a = detail.application;
@@ -15,7 +15,7 @@ export function Versions({ detail, onPublish, onDeploy, canDeploy, deployReason 
       {detail.versions.length === 0 ? (
         <p className="rounded-box border border-dashed border-base-300 px-4 py-8 text-center text-xs text-base-content/60" data-testid="no-versions">No version has been published yet.</p>
       ) : (
-        <div className="overflow-x-auto rounded-box border border-base-300">
+        <ScrollTable label="Versions">
           <table className="table table-sm" data-testid="version-table">
             <thead><tr><th>Version</th><th>Label</th><th>From draft</th><th>Published</th><th>By</th><th className="text-right">Deploy</th></tr></thead>
             <tbody>{detail.versions.map((v) => (
@@ -26,7 +26,7 @@ export function Versions({ detail, onPublish, onDeploy, canDeploy, deployReason 
               </tr>
             ))}</tbody>
           </table>
-        </div>
+        </ScrollTable>
       )}
       {deployReason && <p className="text-xs text-base-content/60">{deployReason}</p>}
     </div>

@@ -763,11 +763,16 @@ test.describe("fabric console on a phone", () => {
     await page.goto("/#/instances");
     await expect(page.getByTestId("instance-row")).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    // The views are in the drawer behind Menu.
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
     for (const link of await page.getByRole("navigation", { name: "Console" }).getByRole("link").all()) {
+      await expect(link).toBeVisible();
       const box = (await link.boundingBox())!;
       expect(box.x + box.width, await link.innerText()).toBeLessThanOrEqual(390);
       expect(box.height).toBeGreaterThanOrEqual(44);
     }
+    await page.keyboard.press("Escape");
     for (const name of ["Deploy module", "Stop web-01", "Delete web-01"]) {
       const box = (await page.getByRole("button", { name }).boundingBox())!;
       expect(box.height, name).toBeGreaterThanOrEqual(44);

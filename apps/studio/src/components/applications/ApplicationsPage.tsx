@@ -13,7 +13,7 @@ import { IconCards, IconList, IconPlus, IconSearch, IconUpload } from "../icons"
 import { ApplicationCard } from "./ApplicationCard";
 import { ApplicationRow } from "./ApplicationRow";
 import { NewApplicationDialog } from "./NewApplicationDialog";
-import { Empty, ErrorState, Skeleton } from "./common";
+import { Empty, ErrorState, PageShell, ScrollTable, Skeleton } from "./common";
 
 const STATUSES = Object.keys(RUNTIME_LABEL) as DeploymentStatus[];
 
@@ -87,7 +87,7 @@ export function ApplicationsPage() {
   const filtering = !!(query || project || environment || status || design);
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6" data-testid="applications-page">
+    <PageShell data-testid="applications-page">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Applications</h1>
@@ -155,12 +155,12 @@ export function ApplicationsPage() {
       {list.kind === "ready" && shown.length > 0 && (prefs.view === "cards" ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="cards-view">{shown.map((a) => <ApplicationCard key={a.name} app={a} />)}</div>
       ) : (
-        <div className="overflow-x-auto rounded-box border border-base-300" data-testid="list-view">
+        <ScrollTable label="Applications" testId="list-view">
           <table className="table table-sm">
             <thead><tr><th>Application</th><th>Status</th><th>Design</th><th>Project</th><th>Health</th><th>Last activity</th><th className="text-right">Actions</th></tr></thead>
             <tbody>{shown.map((a) => <ApplicationRow key={a.name} app={a} />)}</tbody>
           </table>
-        </div>
+        </ScrollTable>
       ))}
 
       {list.kind === "ready" && filtered.length > prefs.pageSize && (
@@ -178,6 +178,6 @@ export function ApplicationsPage() {
       )}
       {creating && <NewApplicationDialog onClose={() => setCreating(false)} />}
       {imported && <NewApplicationDialog imported={imported} onClose={() => setImported(null)} />}
-    </main>
+    </PageShell>
   );
 }

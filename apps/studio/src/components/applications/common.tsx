@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+
 import { RUNTIME_LABEL, DESIGN_LABEL, type AppView, type DeploymentStatus, type DesignStatus } from "../../features/applications/model";
 import { iconFor } from "../../features/applications/icons";
 
@@ -64,10 +66,43 @@ export function timeAgo(iso: string | null | undefined, now = Date.now()): strin
   return new Date(t).toLocaleDateString();
 }
 
+/**
+ * The page frame every Applications page shares: one width, one inset, one gap between sections.
+ * Extra props (test ids, data attributes) go on the `main` element.
+ */
+export function PageShell({ children, ...rest }: ComponentProps<"main">) {
+  return <main {...rest} className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6">{children}</main>;
+}
+
+/**
+ * A table in a bordered box. When the table is wider than the box (phones), the box scrolls
+ * sideways on its own and becomes a named region in the tab order, so it can be scrolled with the
+ * keyboard and screen readers say what it holds.
+ */
+export function ScrollTable({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const check = () => setWide(box.scrollWidth > box.clientWidth + 1);
+    check();
+    const watch = new ResizeObserver(check);
+    watch.observe(box);
+    if (box.firstElementChild) watch.observe(box.firstElementChild);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="overflow-x-auto rounded-box border border-base-300" data-testid={testId} {...(wide ? { role: "region", tabIndex: 0, "aria-label": `${label} (scrolls sideways)` } : {})}>
+      {children}
+    </div>
+  );
+}
+
 export function Empty({ title, children, action }: { title: string; children?: React.ReactNode; action?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-2 rounded-box border border-dashed border-base-300 px-6 py-12 text-center" data-testid="empty-state">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <h2 className="text-sm font-semibold">{title}</h2>
       {children && <p className="max-w-md text-xs text-base-content/70">{children}</p>}
       {action}
     </div>

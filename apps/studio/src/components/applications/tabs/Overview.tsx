@@ -1,6 +1,6 @@
 import { healthLine, type AppDetailView } from "../../../features/applications/model";
 import { onLinkClick, paths } from "../../../features/router";
-import { DesignBadge, RuntimeBadge, timeAgo } from "../common";
+import { DesignBadge, RuntimeBadge, ScrollTable, timeAgo } from "../common";
 import { IconAlert } from "../../icons";
 import { OperationList } from "./Deployments";
 
@@ -51,14 +51,14 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
         {detail.modules.length === 0 ? (
           <p className="rounded-box border border-dashed border-base-300 px-4 py-6 text-center text-xs text-base-content/60" data-testid="overview-no-modules">{d.status === "not-deployed" ? "Nothing is deployed. Publish a version and deploy it to see its modules here." : "No module instances are known."}</p>
         ) : (
-          <div className="overflow-x-auto rounded-box border border-base-300">
+          <ScrollTable label="Modules">
             <table className="table table-sm" data-testid="overview-modules">
               <thead><tr><th>Module</th><th>Availability</th><th>Replicas</th><th>Healthy</th></tr></thead>
               <tbody>{detail.modules.map((x) => (
                 <tr key={x.module}><td className="font-medium">{x.module}</td><td>{x.availability}</td><td>{x.replicas}</td><td>{x.instances.filter((i) => !i.unhealthy && i.status.toLowerCase() === "running").length}/{x.instances.length}</td></tr>
               ))}</tbody>
             </table>
-          </div>
+          </ScrollTable>
         )}
       </section>
       <section className="flex flex-col gap-2" aria-label="Recent operations">

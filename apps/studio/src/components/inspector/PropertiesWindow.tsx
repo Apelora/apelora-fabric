@@ -27,7 +27,7 @@ function targetRect(t: PropsTarget): DOMRect | null {
 function Section({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <section>
-      <div className="mb-1.5 flex items-center justify-between"><h4 className="text-[11px] font-semibold uppercase tracking-wide text-base-content/60">{title}</h4>{right}</div>
+      <div className="mb-1.5 flex items-center justify-between"><h3 className="text-xs font-semibold text-base-content/70">{title}</h3>{right}</div>
       {children}
     </section>
   );

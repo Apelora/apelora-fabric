@@ -384,7 +384,7 @@ function RulesPanel({ onAuth }: { onAuth: (m: string) => void }) {
           <p className="text-sm text-base-content/70">Built-in checks on Apelora's own data. Muted values are defaults.</p>
           {notice && <Notice tone="ok" testId="rules-notice">{notice}</Notice>}
           <TableFrame>
-            <thead><tr><th>Rule</th><th>Fires when</th><th className="max-md:hidden">Waits</th><th className="max-sm:hidden">Severity</th><th>State</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th>Rule</th><th className="max-sm:hidden">Fires when</th><th className="max-md:hidden">Waits</th><th className="max-sm:hidden">Severity</th><th>State</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {l.items.map((r) => {
                 const src = SOURCE[r.sourceState] ?? SOURCE.unknown!;
@@ -394,8 +394,10 @@ function RulesPanel({ onAuth }: { onAuth: (m: string) => void }) {
                     <td className="align-top">
                       <span className="font-medium">{r.title}</span>
                       <span className="block text-xs text-base-content/70">{r.source}{r.firing > 0 ? ` · ${r.firing} firing` : ""}</span>
+                      {/* Phones: the condition sits under the name, so the name keeps a readable width. */}
+                      <span className="mt-1 block text-xs sm:hidden">{condition(r, r.params.threshold)}</span>
                     </td>
-                    <td className={`align-top ${r.params.threshold !== r.defaults.threshold ? "" : "text-base-content/60"}`} data-testid="rule-condition">{condition(r, r.params.threshold)}</td>
+                    <td className={`align-top max-sm:hidden ${r.params.threshold !== r.defaults.threshold ? "" : "text-base-content/60"}`} data-testid="rule-condition">{condition(r, r.params.threshold)}</td>
                     <td className={`whitespace-nowrap align-top max-md:hidden ${r.params.forSecs !== r.defaults.forSecs ? "" : "text-base-content/60"}`}>{duration(r.params.forSecs)}</td>
                     <td className="align-top max-sm:hidden"><SeverityBadge severity={r.params.severity} /></td>
                     <td className="align-top"><Badge tone={r.params.enabled ? src.tone : "neutral"} testId="rule-state">{r.params.enabled ? src.label : "Off"}</Badge></td>
