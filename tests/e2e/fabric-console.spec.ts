@@ -863,7 +863,7 @@ test.describe("fabric console operations and administration", () => {
   });
 
   test("an administrator creates a token shown once, sees running versus pinned Incus, and revokes", async ({ page }) => {
-    let items = [{ id: "t1", name: "admin", role: "fabric-admin", createdAt: now, expiresAt: null, revokedAt: null, lastUsedAt: now }];
+    let items = [{ id: "t1", name: "admin", role: "fabric-admin", legacy: true, createdAt: now, expiresAt: null, revokedAt: null, lastUsedAt: now }];
     let body: unknown = null;
     let revoked = "";
     await stub(page, {
@@ -876,7 +876,7 @@ test.describe("fabric console operations and administration", () => {
       "GET /api/v1/tokens": () => ({ json: { items } }),
       "POST /api/v1/tokens": (req) => {
         body = req.postDataJSON();
-        const info = { id: "t2", name: "ci", role: "auditor", createdAt: now, expiresAt: "2027-01-18T00:00:00Z", revokedAt: null, lastUsedAt: null };
+        const info = { id: "t2", name: "ci", role: "auditor", legacy: false, createdAt: now, expiresAt: "2027-01-18T00:00:00Z", revokedAt: null, lastUsedAt: null };
         items = [...items, info];
         return { status: 201, json: { token: "apl_" + "b".repeat(64), info } };
       },
@@ -890,7 +890,7 @@ test.describe("fabric console operations and administration", () => {
     await expect(page.getByTestId("certificate-row").first()).toContainText("12 days left · renew it soon");
     await page.getByTestId("token-open").click();
     await page.getByTestId("token-name").fill("ci");
-    await page.getByTestId("token-role").selectOption("auditor");
+    await page.getByTestId("token-dialog").getByRole("radio", { name: /^Auditor/ }).check();
     await page.getByTestId("token-days").fill("30");
     await page.getByTestId("token-submit").click();
     expect(body).toEqual({ name: "ci", role: "auditor", expiresInDays: 30 });

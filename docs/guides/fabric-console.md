@@ -320,7 +320,7 @@ Investigating an incident: [a security incident](../runbooks/security-incident.m
 
 | Section | What it is for | Who sees it |
 |---|---|---|
-| **API tokens** | **Create token** (name, role, **Expires after (days)**). The token is shown once (**Copy token**). **Revoke** locks out anything using it at once | People who may manage tokens (`token.manage`) |
+| **API tokens** | **Create token** (name, one of the four built-in roles, **Expires after (days)**; a **Fabric Administrator** token also needs an **Approval id**). The token is shown once (**Copy token**). Tokens that hold an older role are marked **Legacy**. **Revoke** locks out anything using it at once | People who may manage tokens (`token.manage`) |
 | **System** | The control plane's version and API version, the Incus release running, the release Apelora is pinned to, and the release it was last tested with | Everyone signed in |
 | **Apelora's database backups** | The newest backup and its age, the last verified restore and the latest drill. It reads the records the backup scripts write (`APELORA_DB_BACKUP_DIR`) and runs nothing | People who may see the cluster (`cluster.view`) |
 | **Incus projects** | The Incus projects, and whether each is restricted | People who may see the cluster (`cluster.view`) |
