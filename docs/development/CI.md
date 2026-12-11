@@ -58,8 +58,8 @@ What happens next depends on the newest tag:
 - **An alpha (now).** Breaking changes are allowed, and each must be listed in [current-state](../architecture/current-state.md) under **API changes in the next release that clients must make**. That list becomes the release notes' list ([releasing](RELEASING.md#release-notes)). An unlisted change fails the job and names the operation.
 - **A beta, rc or final version.** `/api/v1` is frozen, and any breaking change fails the job, with one exception. The change may ship when all of these hold:
   - the newest release marks the operation, parameter or property `deprecated: true` in its document;
-  - the first release that marked it so, counting back without a gap, is six months older than the commit being checked;
-  - that release is two minor versions behind the newest release;
+  - the first release that marked it so, counting back without a gap, is at least six months older than the commit being checked;
+  - that release is at least two minor versions behind the newest release;
   - the change is listed in current-state.
 
   With utoipa, Rust's `#[deprecated]` on the handler, the field or the parameter writes that mark. A renamed path therefore stays in the document, marked deprecated, until the window has passed. The middleware that answers the old remote-session paths does not put them in the document, so it does not meet this rule. This part is tested with throwaway repositories in `check-compat.test.mjs`. It has not yet run on a real beta.
