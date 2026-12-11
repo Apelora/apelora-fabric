@@ -141,6 +141,61 @@ async fn capacity_sums_only_servers_that_accept_modules() {
 }
 
 #[tokio::test]
+async fn capacity_sums_each_architecture_and_names_the_one_apelora_connects_to() {
+    // mock-member-01 (the server that answers) x86_64, -02 aarch64, -03 x86_64 and held.
+    let mock = MockIncus::with_architectures(&["x86_64", "aarch64"]).expect("mock");
+    mock.members.lock().expect("lock")[2].scheduler = "manual".into();
+    let state = dev(&mock).with_volume_pool(Some("mock-local".into()));
+    let (status, c) = get(&state, "/api/v1/capacity").await;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    assert_eq!(c["connectedArchitecture"], "x86_64");
+    let a = c["architectures"].as_array().expect("architectures");
+    assert_eq!(a.len(), 2, "{c}");
+    assert_eq!(a[0]["architecture"], "x86_64");
+    assert_eq!(
+        a[0]["servers"], 2,
+        "the held server is of this architecture"
+    );
+    assert_eq!(a[0]["totals"]["serversAccepting"], 1);
+    assert_eq!(a[0]["totals"]["memoryFreeBytes"], 23 * GIB);
+    assert_eq!(a[0]["totals"]["cpuThreads"], 8);
+    assert_eq!(a[0]["totals"]["volumePoolFreeBytes"], 380 * GIB);
+    assert_eq!(a[1]["architecture"], "aarch64");
+    assert_eq!(a[1]["servers"], 1);
+    assert_eq!(a[1]["totals"]["serversAccepting"], 1);
+    // The totals still add both architectures.
+    let free = |t: &Value| t["memoryFreeBytes"].as_u64().expect("bytes");
+    assert_eq!(
+        free(&c["totals"]),
+        free(&a[0]["totals"]) + free(&a[1]["totals"])
+    );
+    assert_eq!(c["totals"]["serversAccepting"], 2);
+
+    // Connected to the aarch64 member instead.
+    let mut arm = MockIncus::with_architectures(&["x86_64", "aarch64"]).expect("mock");
+    arm.server.server_name = Some("mock-member-02".into());
+    let (_, c) = get(&dev(&arm), "/api/v1/capacity").await;
+    assert_eq!(c["connectedArchitecture"], "aarch64");
+
+    // A server that does not say which member it is, or names one that is not listed: unknown,
+    // never the first member's.
+    for name in [None, Some("not-a-member")] {
+        let mut m = MockIncus::with_architectures(&["x86_64", "aarch64"]).expect("mock");
+        m.server.server_name = name.map(str::to_owned);
+        let (_, c) = get(&dev(&m), "/api/v1/capacity").await;
+        assert_eq!(c["connectedArchitecture"], Value::Null, "{name:?}");
+    }
+
+    // A standalone server is the one Apelora connects to.
+    let mut one = MockIncus::default();
+    one.server.clustered = false;
+    one.server.server_name = None;
+    let (_, c) = get(&dev(&one), "/api/v1/capacity").await;
+    assert_eq!(c["connectedArchitecture"], "x86_64");
+    assert_eq!(c["architectures"][0]["servers"], 1);
+}
+
+#[tokio::test]
 async fn a_shared_volume_pool_is_counted_once() {
     let mut mock = MockIncus::default();
     mock.pools[0].driver = "lvmcluster".into();

@@ -457,7 +457,7 @@ Expected: one line per role, with the project as its scope.
 api /api/v1/applications | jq '.items[] | {name, status: .deployment.status, version: .design.publishedVersion}'
 api /api/v1/jobs -G --data-urlencode status=failed --data-urlencode limit=20 | jq '.items[] | {id, kind, lastError}'
 api /api/v1/health/components | jq '{overall, incus: .incus.state, workers: .workers.state, jobQueue: .jobQueue.state}'
-api /api/v1/capacity | jq '{totals, servers: [.servers[] | {label, acceptsModules, cpuThreads}]}'
+api /api/v1/capacity | jq '{totals, connectedArchitecture, architectures: [.architectures[] | {architecture, servers, free: .totals.memoryFreeBytes}], servers: [.servers[] | {label, architecture, acceptsModules, cpuThreads}]}'
 api /api/v1/alerts | jq '{counts, firing: [.alerts[] | {rule, severity, summary}]}'
 ```
 

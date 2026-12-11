@@ -56,6 +56,8 @@ Everything runs: the database, the control plane, a deployment worker, the Fabri
 
 To stop, press **Ctrl+C** in each window, then run `docker compose -f infra/dev/compose.yaml down`. Your applications and tokens are kept. Add `-v` to that command to delete them too.
 
+To try a cluster that mixes architectures, start the control plane in step 2 with `APELORA_MOCK_ARCHITECTURES=x86_64,aarch64` in front of the command. The second simulated server is then `aarch64`, and the others stay `x86_64`. The first is the server Apelora connects to. The Studio's capacity panel then shows both architectures.
+
 This level checks the screens, the permissions and the deployment logic. It tells you nothing about how Incus, storage or the network behave.
 
 ## Level 2: real Incus in virtual machines on a Mac

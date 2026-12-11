@@ -67,7 +67,7 @@ export function CapacityChip() {
       cpuThreads: s.cpuThreads ?? null,
       memoryFreeBytes: s.memory ? s.memory.totalBytes - s.memory.usedBytes : null,
       volumeFreeBytes: s.volumePool ? s.volumePool.totalBytes - s.volumePool.usedBytes : null,
-    })), { volumePool: !!r.volumePool, volumePoolShared: r.volumePoolShared });
+    })), { volumePool: !!r.volumePool, volumePoolShared: r.volumePoolShared, connectedArchitecture: r.connectedArchitecture });
   }, [load, demand]);
 
   useEffect(() => {
@@ -128,7 +128,7 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
   return (
     <div className="flex flex-col gap-3" data-testid="capacity-details">
       <div>
-        <p className="font-medium" data-testid="capacity-verdict">{fit.verdict === "nothing-to-run" ? "Nothing in this design can be deployed yet." : `The design ${VERDICT[fit.verdict]}.`}</p>
+        <p className="font-medium" data-testid="capacity-verdict">{fit.verdict === "nothing-to-run" ? "Nothing in this design can be deployed yet." : fit.verdict === "unknown" ? "Whether the design fits is not known." : `The design ${VERDICT[fit.verdict]}.`}</p>
         {[...fit.reasons, ...fit.notes].map((x) => <p key={x} className="text-base-content/70">{x}</p>)}
       </div>
       <table className="table table-xs">
@@ -139,6 +139,24 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
           ))}
         </tbody>
       </table>
+      {mixed && (
+        <div>
+          <h3 className="text-xs font-semibold text-base-content/70">Free by architecture</h3>
+          <ul className="mt-1 flex flex-col gap-0.5" data-testid="capacity-architectures">
+            {report.architectures.map((a) => (
+              <li key={a.architecture} className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 truncate">{a.architecture}</span>
+                <span className="shrink-0 text-right tabular-nums text-base-content/70">{formatBytes(a.totals.memoryFreeBytes)}, {a.totals.cpuThreads} threads</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-base-content/60" data-testid="capacity-connected">
+            {report.connectedArchitecture
+              ? `The server Apelora connects to runs ${report.connectedArchitecture}, so OCI modules run only on ${report.connectedArchitecture} servers.`
+              : "Which architecture the server Apelora connects to runs is not known; OCI modules run only on that one."}
+          </p>
+        </div>
+      )}
       <div>
         <h3 className="text-xs font-semibold text-base-content/70">Servers ({t.serversAccepting} of {report.servers.length} take new modules)</h3>
         <ul className="mt-1 flex flex-col gap-0.5" data-testid="capacity-servers">

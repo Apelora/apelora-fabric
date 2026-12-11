@@ -1287,6 +1287,18 @@ Runs the deployment worker inside the control plane, on the same simulated clust
 - **If it is wrong:** Without the build feature, without `DATABASE_URL`, or with `APELORA_INCUS_URL`: the control plane refuses to start.
 - **Related:** `DATABASE_URL`, `APELORA_INCUS_URL`, `APELORA_WORKER_ID`
 
+### `APELORA_MOCK_ARCHITECTURES`
+
+Gives the simulated cluster's three servers these architectures, in order, to try a cluster that mixes them. The first server is the one Apelora connects to, so OCI modules run on its architecture.
+
+- **Read by:** control plane and worker
+- **Required:** No
+- **Default:** None: every simulated server is `x86_64`
+- **Allowed values:** One to three architecture names as Incus writes them, separated by commas. Servers not listed stay `x86_64`. Ignored when `APELORA_INCUS_URL` is set.
+- **Example:** `x86_64,aarch64`
+- **If it is wrong:** A name Incus does not use (for example `arm64`), or more than three: the service refuses to start and says why.
+- **Related:** `APELORA_INCUS_URL`, `APELORA_MOCK_WORKER`
+
 ### `APELORA_BMC_ALLOW_LAB`
 
 Allows `lima` entries in the BMC map: a provider that force-stops a VM of the disposable test cluster.

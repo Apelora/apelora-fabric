@@ -7,7 +7,8 @@ import type { DeployableModule } from "./runtime";
  * one instance cannot have more vCPUs than a server has threads; more vCPUs in total than
  * threads only means CPU time is shared. Root disks are not counted (image sizes are unknown
  * before deployment). An instance counts only the servers of an architecture it runs on
- * (`runsOn`), as the control plane places it.
+ * (`runsOn`), as the control plane places it, and an OCI module only those of the architecture
+ * of the server Apelora connects to (Incus offers an OCI image for that architecture only).
  */
 
 const MIB = 1024 * 1024;
@@ -20,6 +21,8 @@ export interface DemandInstance {
   name: string;
   /** Architectures it runs on, as Incus names them; empty runs on any. */
   architectures: string[];
+  /** Its image comes from a container registry (OCI). */
+  oci: boolean;
   cpu: number;
   memoryMiB: number;
   /** All of the instance's volumes. */
@@ -39,7 +42,7 @@ export function capacityDemand(deployable: readonly DeployableModule[]): Capacit
   for (const m of deployable) {
     const volumeMiB = m.volumes.reduce((s, v) => s + v.sizeMiB, 0);
     for (let r = 1; r <= Math.max(1, m.replicas); r++) {
-      instances.push({ module: m.module, moduleName: m.name, name: m.replicas > 1 ? `${m.name} #${r}` : m.name, architectures: [...m.spec.architectures], cpu: m.resources.cpu, memoryMiB: m.resources.memoryMiB, volumeMiB });
+      instances.push({ module: m.module, moduleName: m.name, name: m.replicas > 1 ? `${m.name} #${r}` : m.name, architectures: [...m.spec.architectures], oci: m.spec.source.protocol === "oci", cpu: m.resources.cpu, memoryMiB: m.resources.memoryMiB, volumeMiB });
     }
   }
   return {
@@ -114,11 +117,54 @@ function architectureNeeds(instances: readonly DemandInstance[]) {
   });
 }
 
+export interface FitOptions {
+  /** A volume pool is configured. */
+  volumePool: boolean;
+  /**
+   * The volume pool is one pool every server uses, so its free space is one budget (each server
+   * reports the same figure) rather than one per server.
+   */
+  volumePoolShared?: boolean;
+  /**
+   * The architecture of the server Apelora connects to (`connectedArchitecture` of the capacity
+   * report); `null` or absent when not known. On a cluster of one architecture it is that one.
+   */
+  connectedArchitecture?: string | null;
+}
+
 /**
- * `volumePoolShared`: the volume pool is one pool every server uses, so its free space is one
- * budget (each server reports the same figure) rather than one per server.
+ * Incus offers an OCI image only for the architecture of the server that receives the request
+ * (lessons learned, 2026-12-10), so an OCI module runs only on servers of the architecture of the
+ * server Apelora connects to, if it is built for that one. When that architecture is not known
+ * and the cluster mixes architectures, a design with OCI modules that would otherwise fit is
+ * `unknown`, never "fits".
  */
-export function capacityFit(demand: CapacityDemand, servers: readonly FitServer[], opts: { volumePool: boolean; volumePoolShared?: boolean }): CapacityFit {
+export function capacityFit(demand: CapacityDemand, servers: readonly FitServer[], opts: FitOptions): CapacityFit {
+  const oci = demand.instances.filter((i) => i.oci);
+  if (oci.length === 0) return fitOn(demand, servers, opts);
+  const kinds = new Set(servers.map((s) => s.architecture));
+  // On a cluster of one architecture, the server Apelora connects to runs it.
+  const connected = opts.connectedArchitecture ?? (kinds.size === 1 ? [...kinds][0]! : null);
+  if (connected === null) {
+    const ociNames = [...new Set(oci.map((i) => i.moduleName))];
+    const uncertain = `It is not known which architecture the server Apelora connects to runs, and OCI modules run only on that one: whether ${names(ociNames)} ${ociNames.length === 1 ? "fits" : "fit"} is uncertain.`;
+    // Counting every server of their architectures is the most room they could have: if the
+    // design does not fit even so, it does not fit.
+    const f = fitOn(demand, servers, opts);
+    if (f.verdict === "does-not-fit" || f.verdict === "unknown") return { ...f, notes: [...f.notes, uncertain] };
+    return { verdict: "unknown", reasons: [uncertain], notes: f.notes };
+  }
+  const wrong = [...new Set(oci.filter((i) => !runsOn(i.architectures, connected)).map((i) => i.moduleName))];
+  if (wrong.length > 0) {
+    return { verdict: "does-not-fit", reasons: [`${names(wrong)} ${wrong.length === 1 ? "is" : "are"} not built for ${connected}, the architecture of the server Apelora connects to, and OCI modules run only on that one.`], notes: [] };
+  }
+  const f = fitOn({ ...demand, instances: demand.instances.map((i) => (i.oci ? { ...i, architectures: [connected] } : i)) }, servers, opts);
+  if (kinds.size > 1) f.notes.push(`OCI modules run only on ${connected}, the architecture of the server Apelora connects to.`);
+  return f;
+}
+
+/** The fit with each instance counting the servers of the architectures it lists. */
+function fitOn(demand: CapacityDemand, servers: readonly FitServer[], opts: FitOptions): CapacityFit {
   if (demand.instances.length === 0) return { verdict: "nothing-to-run", reasons: [], notes: [] };
   const accepting = servers.filter((s) => s.acceptsModules);
   if (accepting.length === 0) return { verdict: "does-not-fit", reasons: ["No server accepts new modules right now."], notes: [] };

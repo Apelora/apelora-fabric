@@ -642,8 +642,22 @@ export type Capabilities = {
   powers: boolean;
 };
 
+/** Free capacity of the servers of one architecture. */
+export type CapacityArchitecture = {
+  /** As Incus names it (`x86_64`, `aarch64`, …). */
+  architecture: string;
+  /** Servers of this architecture, whether they take new modules or not. */
+  servers: number;
+  /** Sums over those of them that accept new modules. */
+  totals: CapacityTotals;
+};
+
 /** Free capacity of the cluster for the Studio: per server and in total. */
 export type CapacityReport = {
+  /** The same sums per architecture, in the order the servers first list them. A module runs only on servers of an architecture it is built for. */
+  architectures: CapacityArchitecture[];
+  /** The architecture of the server Apelora connects to (`APELORA_INCUS_URL`). Incus offers an OCI image only for the architecture of the server that receives the request, so OCI modules run only on servers of this one. `null` when it is not known (the server did not say which member it is, or that member is not listed). */
+  connectedArchitecture: string | null;
   /** Server names are shown (the caller holds `cluster.view`); otherwise servers are numbered. */
   named: boolean;
   /** One entry per server. */
@@ -4207,6 +4221,8 @@ export type ServerInfo = {
   clustered: boolean;
   /** `None` when unknown (e.g. the mock provider). */
   kernelVersion: string | null;
+  /** The name of the server that answered (`environment.server_name`): in a cluster, the member Apelora's requests reach. `None` when unknown. */
+  serverName: string | null;
   /** `None` when unknown (e.g. the mock provider). */
   serverVersion: string | null;
 };

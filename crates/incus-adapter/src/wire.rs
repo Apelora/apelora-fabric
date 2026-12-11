@@ -38,6 +38,7 @@ pub(crate) struct ServerEnvironment {
     pub server_version: String,
     pub kernel_version: String,
     pub architectures: Vec<String>,
+    pub server_name: String,
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -90,7 +90,8 @@ test("connected: a module built for one architecture counts only servers of it, 
   const x86 = (label: string) => ({ label, acceptsModules: true, reason: null, architecture: "x86_64", cpuThreads: 8, load: 0.1, memory: { usedBytes: 1 * GIB, totalBytes: 32 * GIB }, volumePool: { usedBytes: 0, totalBytes: 100 * GIB } });
   const totals = { serversAccepting: 2, cpuThreads: 16, memoryFreeBytes: 62 * GIB, memoryTotalBytes: 64 * GIB, volumePoolFreeBytes: 200 * GIB };
   let servers = [x86("Server 1"), x86("Server 2")];
-  await stub(page, { "/api/v1/health": { json: health }, "/api/v1/whoami": { json: designer }, "/api/v1/capacity": () => ({ json: capacity({ servers, totals }) }) });
+  // Apelora connects to an x86_64 server: the design's NGINX (OCI) runs only there.
+  await stub(page, { "/api/v1/health": { json: health }, "/api/v1/whoami": { json: designer }, "/api/v1/capacity": () => ({ json: capacity({ servers, totals, connectedArchitecture: "x86_64" }) }) });
   await page.goto("/");
   await page.waitForSelector("[data-testid=module-node]");
   await (await catalogTile(page, "custom-arm-tool")).click();
@@ -102,13 +103,53 @@ test("connected: a module built for one architecture counts only servers of it, 
   // One architecture in the cluster: the list does not repeat it.
   await expect(p.getByTestId("capacity-servers").locator("li")).toHaveText([/^Server 1\s*31 GiB free, 8 threads$/, /^Server 2\s*31 GiB free, 8 threads$/]);
 
-  // With one aarch64 server, the design fits there (NGINX declares both) and the panel says only that server counts for the module.
+  // With one aarch64 server, the arm tool goes there and NGINX (OCI) to the x86_64 one, and the panel says only that server counts for the module.
   servers = [x86("Server 1"), { ...x86("Server 2"), architecture: "aarch64" }];
   await chip(page).click();
   await chip(page).click();
-  await expect(chip(page)).toHaveText("Capacity: fits on one server");
+  await expect(chip(page)).toHaveText("Capacity: fits across servers");
   await expect(p).toContainText("Only 1 of 2 servers runs aarch64, which custom-arm-tool-01 needs.");
   await expect(p.getByTestId("capacity-servers").locator("li")).toHaveText([/Server 1\s*31 GiB free, 8 threads, x86_64/, /Server 2\s*31 GiB free, 8 threads, aarch64/]);
+});
+
+test("connected: an OCI module counts only servers of the architecture Apelora connects to, and is uncertain when that is not known", async ({ page }) => {
+  await signedIn(page);
+  const srv = (label: string, architecture: string, freeGiB: number) => ({ label, acceptsModules: true, reason: null, architecture, cpuThreads: 8, load: 0.1, memory: { usedBytes: (32 - freeGiB) * GIB, totalBytes: 32 * GIB }, volumePool: null });
+  const sums = (freeGiB: number, n = 1) => ({ serversAccepting: n, cpuThreads: 8 * n, memoryFreeBytes: freeGiB * GIB, memoryTotalBytes: 32 * n * GIB, volumePoolFreeBytes: null });
+  let x86Free = 31;
+  let connectedArchitecture: string | null = "x86_64";
+  const report = () => capacity({
+    volumePool: null,
+    servers: [srv("Server 1", "x86_64", x86Free), srv("Server 2", "aarch64", 31)],
+    totals: sums(x86Free + 31, 2),
+    architectures: [{ architecture: "x86_64", servers: 1, totals: sums(x86Free) }, { architecture: "aarch64", servers: 1, totals: sums(31) }],
+    connectedArchitecture,
+  });
+  await stub(page, { "/api/v1/health": { json: health }, "/api/v1/whoami": { json: designer }, "/api/v1/capacity": () => ({ json: report() }) });
+  await open(page);
+  const p = panel(page);
+  const reopen = async () => { await chip(page).click(); await chip(page).click(); };
+  await chip(page).click();
+  await expect(chip(page)).toHaveText("Capacity: fits on one server");
+  await expect(p).toContainText("OCI modules run only on x86_64, the architecture of the server Apelora connects to.");
+  await expect(p).toContainText(/Only 1 of 2 servers runs x86_64, which .+ needs?\./);
+  await expect(p.getByTestId("capacity-architectures").locator("li")).toHaveText([/^x86_64\s*31 GiB, 8 threads$/, /^aarch64\s*31 GiB, 8 threads$/]);
+  await expect(p.getByTestId("capacity-connected")).toHaveText("The server Apelora connects to runs x86_64, so OCI modules run only on x86_64 servers.");
+
+  // Almost nothing free on the x86_64 server: it does not fit, though the aarch64 one has room.
+  x86Free = 0.1;
+  await reopen();
+  await expect(chip(page)).toHaveText("Capacity: does not fit");
+  await expect(p).toContainText(/Not enough free memory on x86_64 servers: .+ needs? .+, 102 MiB is free\./);
+
+  // Not known which architecture Apelora connects to: uncertain, not "fits".
+  x86Free = 31;
+  connectedArchitecture = null;
+  await reopen();
+  await expect(chip(page)).toHaveText("Capacity: unknown");
+  await expect(p.getByTestId("capacity-verdict")).toHaveText("Whether the design fits is not known.");
+  await expect(p).toContainText(/It is not known which architecture the server Apelora connects to runs, and OCI modules run only on that one: whether .+ fits? is uncertain\./);
+  await expect(p.getByTestId("capacity-connected")).toHaveText("Which architecture the server Apelora connects to runs is not known; OCI modules run only on that one.");
 });
 
 test("mock data is labelled; a refused permission is explained", async ({ page }) => {

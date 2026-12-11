@@ -12,6 +12,42 @@ fn no_url_means_mock() {
     );
 }
 
+#[tokio::test]
+async fn the_mock_can_mix_architectures_and_refuses_what_incus_does_not_name() {
+    let env = |v: &'static str| move |k: &str| (k == MOCK_ARCHITECTURES).then(|| v.to_owned());
+    let p = provider_from_env(env("x86_64, aarch64")).expect("provider");
+    let members = p.cluster_members().await.expect("members");
+    let arch: Vec<&str> = members.iter().map(|m| m.architecture.as_str()).collect();
+    assert_eq!(
+        arch,
+        ["x86_64", "aarch64", "x86_64"],
+        "the rest stay x86_64"
+    );
+    let info = p.server_info().await.expect("server");
+    assert_eq!(info.server_name.as_deref(), Some("mock-member-01"));
+    assert_eq!(info.architectures, ["x86_64"]);
+    // Seeded instances run on their member's architecture (mock-vm-01 is on the second).
+    let vm = p.instances().await.expect("instances");
+    let vm = vm.iter().find(|i| i.name == "mock-vm-01").expect("seeded");
+    assert_eq!(vm.architecture, "aarch64");
+    // The first one is the server Apelora's requests reach.
+    let arm = provider_from_env(env("aarch64,x86_64")).expect("provider");
+    assert_eq!(
+        arm.server_info().await.expect("server").architectures,
+        ["aarch64"]
+    );
+    for bad in ["arm64", "x86_64,x86_64,x86_64,aarch64"] {
+        let Err(e) = provider_from_env(env(bad)) else {
+            panic!("{bad} accepted");
+        };
+        assert!(e.starts_with("APELORA_MOCK_ARCHITECTURES: "), "{e}");
+    }
+    // Unset or empty: the default mock, every server x86_64.
+    let p = provider_from_env(env(" ")).expect("provider");
+    let members = p.cluster_members().await.expect("members");
+    assert!(members.iter().all(|m| m.architecture == "x86_64"));
+}
+
 #[test]
 fn admin_identity_is_optional_but_complete() {
     let mock = Provider::Mock(MockIncus::default());

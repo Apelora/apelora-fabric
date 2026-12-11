@@ -2596,6 +2596,7 @@ impl IncusClient {
             kernel_version: Some(s.environment.kernel_version).filter(|v| !v.is_empty()),
             api_extensions: s.api_extensions,
             architectures: s.environment.architectures,
+            server_name: Some(s.environment.server_name).filter(|n| !n.is_empty()),
             clustered: s.environment.server_clustered,
             auth: s.auth,
         })

@@ -2641,6 +2641,49 @@ fn mock_log_name(i: &MockInstance) -> &'static str {
 }
 
 impl MockIncus {
+    /// The default mock cluster with its members' architectures set in order, the rest staying
+    /// `x86_64`, to show a cluster that mixes architectures (`APELORA_MOCK_ARCHITECTURES`).
+    /// The member Apelora's requests reach, `mock-member-01`, takes the first; the seeded
+    /// instances take their member's. Refuses an architecture Incus does not name and more
+    /// architectures than there are members.
+    pub fn with_architectures(architectures: &[&str]) -> Result<Self, String> {
+        let m = Self::default();
+        let mut members = m.members.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if architectures.is_empty() || architectures.len() > members.len() {
+            return Err(format!(
+                "give 1 to {} architectures, one per mock server",
+                members.len()
+            ));
+        }
+        if let Some(bad) = architectures
+            .iter()
+            .find(|a| !apelora_domain::ARCHITECTURES.contains(a))
+        {
+            return Err(format!("{bad:?} is not an architecture Incus names"));
+        }
+        for (member, a) in members.iter_mut().zip(architectures) {
+            member.architecture = (*a).to_owned();
+        }
+        for i in m
+            .instances
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter_mut()
+        {
+            if let Some(member) = members.iter().find(|x| x.name == i.instance.location) {
+                i.instance.architecture.clone_from(&member.architecture);
+            }
+        }
+        *m.members.lock().unwrap_or_else(|e| e.into_inner()) = members;
+        Ok(Self {
+            server: ServerInfo {
+                architectures: vec![architectures[0].to_owned()],
+                ..m.server.clone()
+            },
+            ..m
+        })
+    }
+
     /// The mock cluster of the registered sector `name`: made on first use with three members
     /// named after the sector (`<name>-member-01` …) and no instances, then the same one for every
     /// later call on this mock or any clone of it.
@@ -2650,7 +2693,8 @@ impl MockIncus {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(name.to_owned())
             .or_insert_with(|| {
-                let m = MockIncus::default();
+                let mut m = MockIncus::default();
+                m.server.server_name = Some(format!("{name}-member-01"));
                 for (n, member) in m
                     .members
                     .lock()
@@ -3198,6 +3242,7 @@ impl Default for MockIncus {
                 kernel_version: None,
                 api_extensions: Vec::new(),
                 architectures: vec!["x86_64".into()],
+                server_name: Some("mock-member-01".into()),
                 clustered: true,
                 auth: "mock".into(),
             },

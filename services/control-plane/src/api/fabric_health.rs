@@ -892,6 +892,9 @@ pub struct HealthServers {
 pub(super) struct Reading {
     pub(super) member: ClusterMember,
     pub(super) resources: Result<HealthServerResources, String>,
+    /// The server that answered Apelora's request (`environment.server_name` of `GET /1.0`;
+    /// a standalone server always): Apelora connects to it.
+    pub(super) answered: bool,
 }
 
 /// The servers (members, or the standalone server) with their resources, read concurrently,
@@ -952,7 +955,13 @@ pub(super) async fn read_servers(state: &AppState) -> Result<(bool, Vec<Reading>
                 if let Err(e) = &resources {
                     tracing::debug!(member = %member.name, error = %e, "health: resources not readable");
                 }
-                Reading { member, resources }
+                let answered =
+                    !info.clustered || info.server_name.as_deref() == Some(member.name.as_str());
+                Reading {
+                    member,
+                    resources,
+                    answered,
+                }
             })
             .collect(),
     ))
@@ -973,35 +982,39 @@ pub(super) async fn servers(
     })?;
     let items = readings
         .into_iter()
-        .map(|Reading { member, resources }| {
-            let (st, warnings) =
-                cap::server_state(&member.status, resources.as_ref().map_err(String::as_str));
-            let on_it = instances
-                .iter()
-                .filter(|i| !clustered || i.location == member.name)
-                .map(|i| HealthServerInstance {
-                    name: i.name.clone(),
-                    project: i.project.clone(),
-                    kind: i.kind,
-                    status: i.status.clone(),
-                    managed: i.managed,
-                })
-                .collect();
-            HealthServer {
-                held: member.scheduler == apelora_domain::enrolment::HELD,
-                state: st,
-                name: member.name,
-                status: member.status,
-                message: member.message,
-                roles: member.roles,
-                architecture: member.architecture,
-                failure_domain: member.failure_domain,
-                resources_error: resources.as_ref().err().cloned(),
-                resources: resources.ok(),
-                instances: on_it,
-                warnings,
-            }
-        })
+        .map(
+            |Reading {
+                 member, resources, ..
+             }| {
+                let (st, warnings) =
+                    cap::server_state(&member.status, resources.as_ref().map_err(String::as_str));
+                let on_it = instances
+                    .iter()
+                    .filter(|i| !clustered || i.location == member.name)
+                    .map(|i| HealthServerInstance {
+                        name: i.name.clone(),
+                        project: i.project.clone(),
+                        kind: i.kind,
+                        status: i.status.clone(),
+                        managed: i.managed,
+                    })
+                    .collect();
+                HealthServer {
+                    held: member.scheduler == apelora_domain::enrolment::HELD,
+                    state: st,
+                    name: member.name,
+                    status: member.status,
+                    message: member.message,
+                    roles: member.roles,
+                    architecture: member.architecture,
+                    failure_domain: member.failure_domain,
+                    resources_error: resources.as_ref().err().cloned(),
+                    resources: resources.ok(),
+                    instances: on_it,
+                    warnings,
+                }
+            },
+        )
         .collect();
     Ok(Json(HealthServers {
         source: source(state.provider.mode()),
@@ -1051,6 +1064,18 @@ pub struct CapacityTotals {
     pub volume_pool_free_bytes: Option<u64>,
 }
 
+/// Free capacity of the servers of one architecture.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CapacityArchitecture {
+    /// As Incus names it (`x86_64`, `aarch64`, …).
+    pub architecture: String,
+    /// Servers of this architecture, whether they take new modules or not.
+    pub servers: usize,
+    /// Sums over those of them that accept new modules.
+    pub totals: CapacityTotals,
+}
+
 /// Free capacity of the cluster for the Studio: per server and in total.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1068,6 +1093,43 @@ pub struct CapacityReport {
     pub servers: Vec<CapacityServer>,
     /// Sums over the servers that accept new modules.
     pub totals: CapacityTotals,
+    /// The same sums per architecture, in the order the servers first list them. A module
+    /// runs only on servers of an architecture it is built for.
+    pub architectures: Vec<CapacityArchitecture>,
+    /// The architecture of the server Apelora connects to (`APELORA_INCUS_URL`). Incus offers
+    /// an OCI image only for the architecture of the server that receives the request, so OCI
+    /// modules run only on servers of this one. `null` when it is not known (the server did not
+    /// say which member it is, or that member is not listed).
+    #[schema(required = true)]
+    pub connected_architecture: Option<String>,
+}
+
+/// Sums over the servers in `servers` that accept new modules. A shared volume pool is one
+/// budget: its free space counts once, as the largest any of them sees.
+fn sum(servers: &[&CapacityServer], pool: Option<&str>, shared: bool) -> CapacityTotals {
+    let mut t = CapacityTotals {
+        servers_accepting: 0,
+        cpu_threads: 0,
+        memory_free_bytes: 0,
+        memory_total_bytes: 0,
+        volume_pool_free_bytes: pool.map(|_| 0),
+    };
+    for s in servers.iter().filter(|s| s.accepts_modules) {
+        t.servers_accepting += 1;
+        t.cpu_threads += s.cpu_threads.unwrap_or_default();
+        if let Some(m) = s.memory {
+            t.memory_free_bytes += m.free_bytes();
+            t.memory_total_bytes += m.total_bytes;
+        }
+        if let (Some(free), Some(v)) = (t.volume_pool_free_bytes.as_mut(), s.volume_pool) {
+            *free = if shared {
+                (*free).max(v.free_bytes())
+            } else {
+                *free + v.free_bytes()
+            };
+        }
+    }
+    t
 }
 
 fn pool_usage(pools: &[HealthPoolUsage], name: Option<&str>) -> Option<HealthUsage> {
@@ -1110,63 +1172,66 @@ pub(super) async fn capacity(
         },
         None => false,
     };
-    let mut shared_free: Option<u64> = None;
-    let mut totals = CapacityTotals {
-        servers_accepting: 0,
-        cpu_threads: 0,
-        memory_free_bytes: 0,
-        memory_total_bytes: 0,
-        volume_pool_free_bytes: pool.map(|_| 0),
-    };
-    let servers = readings
+    let connected_architecture = readings
+        .iter()
+        .find(|r| r.answered)
+        .map(|r| r.member.architecture.clone())
+        .filter(|a| !a.is_empty());
+    let servers: Vec<CapacityServer> = readings
         .into_iter()
         .enumerate()
-        .map(|(i, Reading { member, resources })| {
-            let reason = match (&resources, member.status.as_str()) {
-                (_, "Online") if member.scheduler == apelora_domain::enrolment::HELD => {
-                    Some("Held out of automatic placement".to_owned())
-                }
-                (Err(_), "Online") => Some("Its resources could not be read".to_owned()),
-                (_, "Online") => None,
-                (_, other) => Some(format!("It is {other}")),
-            };
-            let r = resources.ok();
-            let volume_pool = r.as_ref().and_then(|r| pool_usage(&r.pools, pool));
-            if reason.is_none()
-                && let Some(r) = &r
-            {
-                totals.servers_accepting += 1;
-                totals.cpu_threads += r.cpu_threads.unwrap_or_default();
-                if let Some(m) = r.memory {
-                    totals.memory_free_bytes += m.free_bytes();
-                    totals.memory_total_bytes += m.total_bytes;
-                }
-                if let (Some(t), Some(v)) = (totals.volume_pool_free_bytes.as_mut(), volume_pool) {
-                    if shared {
-                        shared_free = Some(shared_free.unwrap_or(0).max(v.free_bytes()));
-                    } else {
-                        *t += v.free_bytes();
-                    }
-                }
-            }
-            CapacityServer {
-                label: if named {
-                    member.name.clone()
-                } else {
-                    format!("Server {}", i + 1)
+        .map(
+            |(
+                i,
+                Reading {
+                    member, resources, ..
                 },
-                accepts_modules: reason.is_none(),
-                reason,
-                architecture: member.architecture,
-                cpu_threads: r.as_ref().and_then(|r| r.cpu_threads),
-                load: r.as_ref().and_then(|r| r.load_averages.first().copied()),
-                memory: r.as_ref().and_then(|r| r.memory),
-                volume_pool,
-            }
-        })
+            )| {
+                let reason = match (&resources, member.status.as_str()) {
+                    (_, "Online") if member.scheduler == apelora_domain::enrolment::HELD => {
+                        Some("Held out of automatic placement".to_owned())
+                    }
+                    (Err(_), "Online") => Some("Its resources could not be read".to_owned()),
+                    (_, "Online") => None,
+                    (_, other) => Some(format!("It is {other}")),
+                };
+                let r = resources.ok();
+                let volume_pool = r.as_ref().and_then(|r| pool_usage(&r.pools, pool));
+                CapacityServer {
+                    label: if named {
+                        member.name.clone()
+                    } else {
+                        format!("Server {}", i + 1)
+                    },
+                    accepts_modules: reason.is_none(),
+                    reason,
+                    architecture: member.architecture,
+                    cpu_threads: r.as_ref().and_then(|r| r.cpu_threads),
+                    load: r.as_ref().and_then(|r| r.load_averages.first().copied()),
+                    memory: r.as_ref().and_then(|r| r.memory),
+                    volume_pool,
+                }
+            },
+        )
         .collect();
-    if shared {
-        totals.volume_pool_free_bytes = pool.map(|_| shared_free.unwrap_or(0));
+    let totals = sum(&servers.iter().collect::<Vec<_>>(), pool, shared);
+    let mut architectures: Vec<CapacityArchitecture> = Vec::new();
+    for a in &servers {
+        if architectures
+            .iter()
+            .any(|x| x.architecture == a.architecture)
+        {
+            continue;
+        }
+        let of: Vec<&CapacityServer> = servers
+            .iter()
+            .filter(|s| s.architecture == a.architecture)
+            .collect();
+        architectures.push(CapacityArchitecture {
+            architecture: a.architecture.clone(),
+            servers: of.len(),
+            totals: sum(&of, pool, shared),
+        });
     }
     Ok(Json(CapacityReport {
         source: source(state.provider.mode()),
@@ -1175,5 +1240,7 @@ pub(super) async fn capacity(
         volume_pool_shared: shared,
         servers,
         totals,
+        architectures,
+        connected_architecture,
     }))
 }

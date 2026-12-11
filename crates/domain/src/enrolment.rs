@@ -454,6 +454,7 @@ mod tests {
             kernel_version: Some(kernel.into()),
             api_extensions: vec![],
             architectures: vec!["aarch64".into()],
+            server_name: None,
             clustered: true,
             auth: "trusted".into(),
         }

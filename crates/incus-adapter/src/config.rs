@@ -20,6 +20,9 @@ pub const TRUST: &str = "APELORA_INCUS_TRUST";
 /// Optional, control plane only: an unrestricted identity for cluster administration.
 pub const ADMIN_CLIENT_CERT: &str = "APELORA_INCUS_ADMIN_CLIENT_CERT";
 pub const ADMIN_CLIENT_KEY: &str = "APELORA_INCUS_ADMIN_CLIENT_KEY";
+/// Development only, with the mock provider: the mock servers' architectures, in order
+/// (`x86_64,x86_64,aarch64`), to show a cluster that mixes them.
+pub const MOCK_ARCHITECTURES: &str = "APELORA_MOCK_ARCHITECTURES";
 
 /// No `APELORA_INCUS_URL`: labelled mock data. URL set: all three certificate paths are
 /// required and must be readable, otherwise startup fails with a clear message.
@@ -45,7 +48,15 @@ pub fn image_mirrors_from_env(
 
 pub fn provider_from_env(get: impl Fn(&str) -> Option<String>) -> Result<Provider, String> {
     let Some(url) = get(URL).filter(|u| !u.trim().is_empty()) else {
-        return Ok(Provider::Mock(MockIncus::default()));
+        return match get(MOCK_ARCHITECTURES).filter(|v| !v.trim().is_empty()) {
+            None => Ok(Provider::Mock(MockIncus::default())),
+            Some(v) => {
+                let list: Vec<&str> = v.split(',').map(str::trim).collect();
+                MockIncus::with_architectures(&list)
+                    .map(Provider::Mock)
+                    .map_err(|e| format!("{MOCK_ARCHITECTURES}: {e}"))
+            }
+        };
     };
     connect(&get, url, CLIENT_CERT, CLIENT_KEY)
 }

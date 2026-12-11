@@ -294,6 +294,11 @@ pub struct ServerInfo {
     /// Architectures this server can run (`environment.architectures`); empty when unknown.
     #[serde(default)]
     pub architectures: Vec<String>,
+    /// The name of the server that answered (`environment.server_name`): in a cluster, the
+    /// member Apelora's requests reach. `None` when unknown.
+    #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(required = true))]
+    pub server_name: Option<String>,
     /// True when the server is part of a cluster.
     pub clustered: bool,
     /// How Apelora is authenticated, as Incus reports it: `trusted` when its certificate is

@@ -1392,6 +1392,18 @@ pub const SETTINGS: &[Setting] = &[
         ..BASE
     },
     Setting {
+        name: "APELORA_MOCK_ARCHITECTURES",
+        group: Development,
+        reads: Both,
+        what: "Gives the simulated cluster's three servers these architectures, in order, to try a cluster that mixes them. The first server is the one Apelora connects to, so OCI modules run on its architecture.",
+        unset: "None: every simulated server is `x86_64`",
+        values: "One to three architecture names as Incus writes them, separated by commas. Servers not listed stay `x86_64`. Ignored when `APELORA_INCUS_URL` is set.",
+        example: "`x86_64,aarch64`",
+        wrong: "A name Incus does not use (for example `arm64`), or more than three: the service refuses to start and says why.",
+        related: &["APELORA_INCUS_URL", "APELORA_MOCK_WORKER"],
+        ..BASE
+    },
+    Setting {
         name: "APELORA_BMC_ALLOW_LAB",
         group: Development,
         reads: Worker,

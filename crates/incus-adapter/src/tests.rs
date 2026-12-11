@@ -74,6 +74,9 @@ async fn reads_server_info_and_extensions() {
     assert_eq!(info.kernel_version.as_deref(), Some("6.12.0"));
     assert!(info.clustered);
     assert_eq!(info.auth, "trusted");
+    // The member that answered: Apelora's requests reach it (OCI images are offered for its
+    // architecture only).
+    assert_eq!(info.server_name.as_deref(), Some("node-1"));
     assert_eq!(p.require_extension("clustering").await, Ok(()));
     assert_eq!(
         p.require_extension("no_such_extension").await,

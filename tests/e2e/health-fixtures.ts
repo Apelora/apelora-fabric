@@ -69,5 +69,7 @@ export const capacity = (over: Partial<CapacityReport> = {}): CapacityReport => 
     { label: "Server 3", acceptsModules: false, reason: "It is Offline", architecture: "aarch64", cpuThreads: null, load: null, memory: null, volumePool: null },
   ],
   totals: { serversAccepting: 2, cpuThreads: 8, memoryFreeBytes: 13 * GIB, memoryTotalBytes: 16 * GIB, volumePoolFreeBytes: 34 * GIB },
+  architectures: [{ architecture: "aarch64", servers: 3, totals: { serversAccepting: 2, cpuThreads: 8, memoryFreeBytes: 13 * GIB, memoryTotalBytes: 16 * GIB, volumePoolFreeBytes: 34 * GIB } }],
+  connectedArchitecture: "aarch64",
   ...over,
 });
