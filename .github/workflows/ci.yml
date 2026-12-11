@@ -162,7 +162,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked --workspace
       - name: Backup and restore drill of Apelora's own database (scripts/ops)
-        # The control plane's `token list` applies the migrations to the service database; the
+        # `apelora-control-plane migrate` applies the migrations to the service database (command
+        # line tools never change the schema, ADR 0023); the
         # test only reads it, writes backups to a temporary directory and drills into scratch
         # databases. The client tools run from the same image as the service.
         env:
@@ -171,7 +172,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq age
-          cargo run -q --locked -p apelora-control-plane -- token list >/dev/null
+          cargo run -q --locked -p apelora-control-plane -- migrate >/dev/null
           bash scripts/enrol/test-enrol-member.sh
           bash scripts/ops/test-db-backup.sh
           bash scripts/ops/test-db-archive.sh

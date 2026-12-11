@@ -87,8 +87,8 @@ echo "starting two throwaway PostgreSQL servers"
 start_pg "$source_name" "$source_port"
 start_pg "$target_name" "$target_port"
 
-echo "applying migrations on the source (control plane token list)"
-DATABASE_URL=$source_url cargo run -q --locked --manifest-path "$root/Cargo.toml" -p apelora-control-plane -- token list \
+echo "applying migrations on the source (apelora-control-plane migrate, as the owner; ADR 0023)"
+DATABASE_URL=$source_url cargo run -q --locked --manifest-path "$root/Cargo.toml" -p apelora-control-plane -- migrate \
   >"$work/migrate.log" 2>&1 || { tail -n 20 "$work/migrate.log" | grep -v 'postgres://'; die "migrations did not apply"; }
 
 export DATABASE_URL=$source_url
