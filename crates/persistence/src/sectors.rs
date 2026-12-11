@@ -59,7 +59,7 @@ pub async fn add(
     .await
     .map_err(|e| match &e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
-            StoreError::Conflict(format!("sector {} is already registered", r.name))
+            StoreError::Exists(format!("sector {} is already registered", r.name))
         }
         _ => StoreError::Database(e),
     })

@@ -45,7 +45,7 @@ async fn sectors_are_registered_read_counted_as_sites_and_forgotten(pool: Pool) 
         ),
         (
             json!({ "name": home.sector, "site": "site-b", "url": "https://b.example:8443", "credentials": "SITE_B" }),
-            "sector_exists",
+            "already_exists",
         ),
     ] {
         let (st, b) = l
@@ -89,7 +89,7 @@ async fn sectors_are_registered_read_counted_as_sites_and_forgotten(pool: Pool) 
         .await;
     assert_eq!(
         (st, code(&b)),
-        (StatusCode::CONFLICT, Some("sector_exists")),
+        (StatusCode::CONFLICT, Some("already_exists")),
         "{b}"
     );
 

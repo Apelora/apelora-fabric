@@ -54,10 +54,11 @@ async fn members_show_roles_quorum_and_versions() {
         "{r}"
     );
     assert_eq!(r["clustered"], true);
-    assert_eq!(r["members"][0]["name"], "mock-member-01");
-    assert_eq!(r["members"][0]["databaseRole"], "voter");
-    assert_eq!(r["members"][0]["leader"], true);
-    assert_eq!(r["members"][1]["leader"], false);
+    assert!(r.get("members").is_none(), "the list is `items`: {r}");
+    assert_eq!(r["items"][0]["name"], "mock-member-01");
+    assert_eq!(r["items"][0]["databaseRole"], "voter");
+    assert_eq!(r["items"][0]["leader"], true);
+    assert_eq!(r["items"][1]["leader"], false);
     assert_eq!(r["quorum"]["state"], "healthy");
     assert_eq!(r["quorum"]["leader"], "mock-member-01");
     assert_eq!(
@@ -69,7 +70,7 @@ async fn members_show_roles_quorum_and_versions() {
         (&json!(3), &json!(2), &json!(1))
     );
     // The mock does not know its release: never shown as matching the pin.
-    assert_eq!(r["members"][0]["incusVersion"], Value::Null);
+    assert_eq!(r["items"][0]["incusVersion"], Value::Null);
     assert_eq!(r["versions"]["state"], "unknown");
     assert_eq!(r["versions"]["ready"], false);
 
@@ -80,7 +81,7 @@ async fn members_show_roles_quorum_and_versions() {
             .insert(m.into(), "7.0.1".into());
     }
     let (_, r) = get(&state, "/api/v1/cluster/members").await;
-    assert_eq!(r["members"][2]["incusVersion"], "7.0.1");
+    assert_eq!(r["items"][2]["incusVersion"], "7.0.1");
     assert_eq!(
         r["versions"]["pinned"],
         admin::pinned_incus().trim_start_matches('v')

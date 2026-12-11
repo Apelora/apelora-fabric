@@ -290,14 +290,14 @@ pub(super) const POLICY_APPROVALS: &[(&str, &[(&str, &str)])] = &[
         "instance.console",
         &[(
             "POST",
-            "/api/v1/applications/{name}/instances/{instance}/sessions",
+            "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
         )],
     ),
     (
         "instance.desktop",
         &[(
             "POST",
-            "/api/v1/applications/{name}/instances/{instance}/sessions",
+            "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
         )],
     ),
 ];
@@ -315,13 +315,13 @@ pub(super) const POLICY_APPROVAL_EXEMPT: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "DELETE",
-        "/api/v1/sessions/{id}",
+        "/api/v1/remote-sessions/{id}",
         "instance.console",
         "ends a session; opens none",
     ),
     (
         "DELETE",
-        "/api/v1/sessions/{id}",
+        "/api/v1/remote-sessions/{id}",
         "instance.desktop",
         "ends a session; opens none",
     ),
@@ -382,13 +382,13 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "POST",
-        "/api/v1/applications/{name}/instances/{instance}/sessions",
+        "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
         &["instance.console", "instance.desktop"],
     ),
     // The handlers show a person their own sessions, and those of applications they operate.
     (
         "GET",
-        "/api/v1/sessions",
+        "/api/v1/remote-sessions",
         &[
             "instance.console",
             "instance.desktop",
@@ -397,7 +397,7 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "DELETE",
-        "/api/v1/sessions/{id}",
+        "/api/v1/remote-sessions/{id}",
         &[
             "instance.console",
             "instance.desktop",

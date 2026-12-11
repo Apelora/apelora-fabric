@@ -19,7 +19,7 @@ sequenceDiagram
   participant I as Incus
   participant G as Windows guest
   P->>C: Remote desktop… (instance.desktop, and an approval in production)
-  C->>A: POST …/sessions {kind: rdp}
+  C->>A: POST …/remote-sessions {kind: rdp}
   A-->>C: single-use ticket (about a minute)
   C-->>P: command and ticket to copy
   P->>T: run the command, paste the ticket

@@ -2810,7 +2810,7 @@ pub(super) async fn request_approval(
         // A person's waiting requests are capped, so requests cannot bury other people's.
         if db::count_open_approvals(pool, &p.actor_ref()).await? >= MAX_OPEN_REQUESTS {
             return Err(ApiError::new(
-                StatusCode::TOO_MANY_REQUESTS,
+                StatusCode::CONFLICT,
                 "too_many_open_requests",
                 "you already have many requests waiting; cancel or wait for some",
             ));

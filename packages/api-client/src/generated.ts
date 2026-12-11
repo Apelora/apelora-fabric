@@ -879,8 +879,8 @@ export type ClusterMemberDetail = {
 export type ClusterMembersReport = {
   /** True when the Incus server is part of a cluster. */
   clustered: boolean;
-  /** Empty on a standalone server. */
-  members: ClusterMemberDetail[];
+  /** The members, one entry each; empty on a standalone server. */
+  items: ClusterMemberDetail[];
   /** Recent BMC power-offs, newest first. Empty when none have been recorded. */
   powerOffs?: PowerOff[];
   /** The cluster database's majority now. */
@@ -1069,8 +1069,8 @@ export type CreateToken = {
   expiresInDays?: number | null;
   /** Who or what uses it, e.g. "ci" or a person's name. */
   name: string;
-  /** `fabric-admin` (platform administration), `operator` (deploy and operate), `studio-designer` (design only) or `auditor` (read only). */
-  role: Role;
+  /** The token's role, by the built-in role key or by its older name. */
+  role: TokenRoleName;
 };
 
 /** Whether Apelora's own database is being backed up and a restore has been proven, from the records the backup and restore-drill scripts leave. Apelora never runs the scripts or reads a backup. */
@@ -4751,6 +4751,9 @@ export type TokenList = {
   items: TokenInfo[];
 };
 
+/** The role of a new API token. The built-in role keys name the four legacy roles: `fabric-administrator` (older name `fabric-admin`: everything, tokens and membership included), `application-operator` (`operator`: design, deploy and operate), `application-designer` (`studio-designer`: design only) and `auditor` (read only, with the audit log). The token keeps the reach of its legacy role, and its record answers the older name. Legacy API tokens are being retired in favour of service identities, which take any role at any scope. */
+export type TokenRoleName = "fabric-administrator" | "application-operator" | "application-designer" | "auditor" | "fabric-admin" | "operator" | "studio-designer";
+
 /** Changes to an application's description or icon. Omitted fields are left as they are. */
 export type UpdateApplication = {
   /** A new description, at most 200 characters. */
@@ -4979,7 +4982,7 @@ export const operations = {
   application_draft: { method: "GET", path: "/api/v1/applications/{name}/draft", params: ["name"], public: false },
   save_application_draft: { method: "PUT", path: "/api/v1/applications/{name}/draft", params: ["name"], public: false },
   application_events: { method: "GET", path: "/api/v1/applications/{name}/events", params: ["name"], public: false },
-  open_remote_session: { method: "POST", path: "/api/v1/applications/{name}/instances/{instance}/sessions", params: ["name","instance"], public: false },
+  open_remote_session: { method: "POST", path: "/api/v1/applications/{name}/instances/{instance}/remote-sessions", params: ["name","instance"], public: false },
   preview_application_migration: { method: "GET", path: "/api/v1/applications/{name}/migration", params: ["name"], public: false },
   application_operations: { method: "GET", path: "/api/v1/applications/{name}/operations", params: ["name"], public: false },
   operate_application: { method: "POST", path: "/api/v1/applications/{name}/operations", params: ["name"], public: false },
@@ -5129,12 +5132,12 @@ export const operations = {
   maas_release: { method: "POST", path: "/api/v1/provisioners/maas/machines/{systemId}/release", params: ["systemId"], public: false },
   maas_test: { method: "POST", path: "/api/v1/provisioners/maas/machines/{systemId}/test", params: ["systemId"], public: false },
   readiness: { method: "GET", path: "/api/v1/ready", params: [], public: true },
+  remote_sessions: { method: "GET", path: "/api/v1/remote-sessions", params: [], public: false },
+  end_remote_session: { method: "DELETE", path: "/api/v1/remote-sessions/{id}", params: ["id"], public: false },
   sectors: { method: "GET", path: "/api/v1/sectors", params: [], public: false },
   add_sector: { method: "POST", path: "/api/v1/sectors", params: [], public: false },
   change_sector: { method: "PATCH", path: "/api/v1/sectors/{name}", params: ["name"], public: false },
   remove_sector: { method: "DELETE", path: "/api/v1/sectors/{name}", params: ["name"], public: false },
-  remote_sessions: { method: "GET", path: "/api/v1/sessions", params: [], public: false },
-  end_remote_session: { method: "DELETE", path: "/api/v1/sessions/{id}", params: ["id"], public: false },
   effective_settings: { method: "GET", path: "/api/v1/settings", params: [], public: false },
   sign_in_options: { method: "GET", path: "/api/v1/sign-in", params: [], public: true },
   sign_in_with_password: { method: "POST", path: "/api/v1/sign-in/password", params: [], public: true },
@@ -5498,6 +5501,10 @@ export type Responses = {
   maas_test: MaasAccepted;
   /** Public readiness for load balancers and service managers: 200 while the database answers a trivial query within 2 s (asked at most every 2 s, whatever the request rate) and the process is not stopping; otherwise 503 `not_ready` with a short reason. Incus is not part of it, and the database's error is logged, never answered. `GET /api/v1/health` stays the answer for people (and a liveness check: it answers while the process runs). */
   readiness: HealthReady;
+  /** Open sessions the caller started, and those on applications they may operate. */
+  remote_sessions: SessionList;
+  /** Ends a session now. Allowed for the person who has it and for whoever may operate its application. Anything else answers 404. */
+  end_remote_session: null;
   /** The sectors this control plane knows and whether each answers. Needs `cluster.view`. */
   sectors: SectorList;
   /** Registers another Incus cluster as a sector. Stores its name, site, address and the name of its credentials; the identity's files stay on the control plane. Needs `cluster.manage`. */
@@ -5506,10 +5513,6 @@ export type Responses = {
   change_sector: SectorInfo;
   /** Forgets a registered sector. Nothing changes in its Incus. Refused while an application lives in it. Needs `cluster.manage`. */
   remove_sector: null;
-  /** Open sessions the caller started, and those on applications they may operate. */
-  remote_sessions: SessionList;
-  /** Ends a session now. Allowed for the person who has it and for whoever may operate its application. Anything else answers 404. */
-  end_remote_session: null;
   /** The settings this control plane runs with: every setting the control plane and the worker read, the value when it may be shown (never a secret, a key or a certificate path), whether it is the default and where it came from; sign-in settings saved in the Console; the workers seen recently. Needs `cluster.view` on the platform. */
   effective_settings: EffectiveSettings;
   /** Public. How people can sign in to this control plane. */
@@ -5532,7 +5535,7 @@ export type Responses = {
   system: SystemInfo;
   /** API tokens, active and revoked (never the tokens themselves). Needs `manage-tokens`. */
   tokens: TokenList;
-  /** Creates an API token, shown only in this response. Needs `manage-tokens` and every permission the token's role carries (a token never does more than its creator). A `fabric-admin` token also needs another person's approval of `token.create_admin` on `token:fabric-admin`, sent as `Apelora-Approval`; an API token cannot present one, so it cannot create `fabric-admin` tokens. */
+  /** Creates an API token, shown only in this response. Needs `manage-tokens` and every permission the token's role carries (a token never does more than its creator). The role is named by its built-in role key (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`) or by its older name. A `fabric-administrator` token also needs another person's approval of `token.create_admin` on `token:fabric-admin`, sent as `Apelora-Approval`; an API token cannot present one, so it cannot create such tokens. Legacy API tokens are being retired in favour of service identities (`POST /api/v1/identity/service-identities`). */
   create_token: TokenCreated;
   /** Revokes an API token; it stops working at once. Needs `manage-tokens`. */
   revoke_token: null;
@@ -5716,12 +5719,12 @@ export type Bodies = {
   maas_release: MaasRelease;
   maas_test: MaasTest;
   readiness: never;
+  remote_sessions: never;
+  end_remote_session: never;
   sectors: never;
   add_sector: NewSector;
   change_sector: SectorChange;
   remove_sector: never;
-  remote_sessions: never;
-  end_remote_session: never;
   effective_settings: never;
   sign_in_options: never;
   sign_in_with_password: PasswordSignInRequest;

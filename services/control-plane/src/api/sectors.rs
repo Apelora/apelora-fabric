@@ -459,26 +459,19 @@ pub(super) async fn add(
     if r.name == place.sector {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
-            "sector_exists",
+            "already_exists",
             format!("{} is the sector this control plane runs against", r.name),
         ));
     }
     let super::Auth::Tokens(pool) = &state.auth else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "no_database",
+            "database_not_configured",
             "registering a sector needs the database",
         ));
     };
     let mut tx = begin(pool).await?;
-    let row = apelora_persistence::sectors::add(&mut tx, &r, &p.actor_ref())
-        .await
-        .map_err(|e| match e {
-            apelora_persistence::StoreError::Conflict(m) => {
-                ApiError::new(StatusCode::CONFLICT, "sector_exists", m)
-            }
-            other => other.into(),
-        })?;
+    let row = apelora_persistence::sectors::add(&mut tx, &r, &p.actor_ref()).await?;
     audit_scoped(
         &mut tx,
         &p,
@@ -543,7 +536,7 @@ pub(super) async fn change(
     let super::Auth::Tokens(pool) = &state.auth else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "no_database",
+            "database_not_configured",
             "sectors are kept in the database",
         ));
     };
@@ -606,7 +599,7 @@ pub(super) async fn remove(
     let super::Auth::Tokens(pool) = &state.auth else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "no_database",
+            "database_not_configured",
             "sectors are kept in the database",
         ));
     };

@@ -19,10 +19,10 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::extract::Path;
+use apelora_persistence::Pool;
 use apelora_persistence::identity as idb;
 use apelora_persistence::local_accounts::{self as db, LocalLogin};
 use apelora_persistence::user_sessions;
-use apelora_persistence::{Pool, StoreError};
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -990,11 +990,7 @@ pub(super) async fn create_local_account(
         email.as_deref(),
         &p.actor_ref(),
     )
-    .await
-    .map_err(|e| match e {
-        StoreError::Conflict(m) => ApiError::new(StatusCode::CONFLICT, "username_taken", m),
-        other => other.into(),
-    })?;
+    .await?;
     audit_as(
         &mut tx,
         &p,

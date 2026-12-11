@@ -796,6 +796,32 @@ async fn deployments_need_a_database() {
     );
 }
 
+/// Sectors answer a missing database with the same code as every other operation (issue #49).
+#[tokio::test]
+async fn sectors_need_a_database_and_say_so_like_every_other_operation() {
+    let state = AppState::new(
+        Provider::Mock(MockIncus::default()),
+        Auth::DisabledForDevelopment,
+    );
+    let (s, b) = send(
+        state,
+        "POST",
+        "/api/v1/sectors",
+        "x",
+        Some(json!({ "name": "rack-b9", "site": "site-z", "url": "https://b.example:8443", "credentials": "SITE_Z" })),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some("database_not_configured")
+        ),
+        "{b}"
+    );
+}
+
 #[tokio::test]
 async fn preflight_reports_checks_without_claiming_unmeasured_ones() {
     let (status, body, _) = call(
@@ -3604,4 +3630,59 @@ async fn sign_in_options_are_public_and_name_the_identity_provider_only_when_set
     assert_eq!(body["providers"][0]["clientId"], "apelora-console");
     assert_eq!(body["providers"][0]["label"], "Example Corp");
     assert_eq!(body["apiTokens"], false);
+}
+
+/// The remote sessions moved to `/api/v1/remote-sessions` (issue #49); the old paths are answered
+/// as the new ones for one pre-release, marked `Deprecation: true`. Nothing else is rewritten.
+#[test]
+fn renamed_session_paths_map_to_their_new_names_and_nothing_else_does() {
+    assert_eq!(
+        renamed("/api/v1/sessions").as_deref(),
+        Some("/api/v1/remote-sessions")
+    );
+    assert_eq!(
+        renamed("/api/v1/sessions/0b9e").as_deref(),
+        Some("/api/v1/remote-sessions/0b9e")
+    );
+    assert_eq!(
+        renamed("/api/v1/sessions/connect").as_deref(),
+        Some("/api/v1/remote-sessions/connect")
+    );
+    assert_eq!(
+        renamed("/api/v1/applications/shop/instances/shop-web-01/sessions").as_deref(),
+        Some("/api/v1/applications/shop/instances/shop-web-01/remote-sessions")
+    );
+    for other in [
+        "/api/v1/sessionsx",
+        "/api/v1/remote-sessions",
+        "/api/v1/me/sign-ins",
+        "/api/v1/identity/sign-ins",
+        "/api/v1/applications/shop/sessions",
+        "/api/v1/applications/shop/instances/web/sessions/x",
+    ] {
+        assert_eq!(renamed(other), None, "{other}");
+    }
+}
+
+#[tokio::test]
+async fn an_old_session_path_is_answered_as_the_new_one_and_says_it_is_deprecated() {
+    let answer = |path: &'static str| async move {
+        let res = router(dev(Provider::Mock(MockIncus::default())))
+            .oneshot(Request::get(path).body(Body::empty()).expect("request"))
+            .await
+            .expect("response");
+        let deprecated = res.headers().get("deprecation").cloned();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        (status, bytes, deprecated)
+    };
+    let (new_status, new_body, new_mark) = answer("/api/v1/remote-sessions").await;
+    let (old_status, old_body, old_mark) = answer("/api/v1/sessions").await;
+    assert_ne!(new_status, StatusCode::NOT_FOUND);
+    assert_eq!((old_status, old_body), (new_status, new_body));
+    assert_eq!(new_mark, None);
+    assert_eq!(
+        old_mark.as_ref().and_then(|v| v.to_str().ok()),
+        Some("true")
+    );
 }

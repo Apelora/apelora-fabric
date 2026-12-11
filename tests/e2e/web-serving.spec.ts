@@ -161,9 +161,9 @@ test.describe("built applications under the serving policy", () => {
       ...base(whoami(["cluster.view", "application.view", "instance.console"], { platform: [] })),
       "GET /api/v1/instances": { json: { source: { provider: "mock", observedAt: T }, items: [{ name: instance, project: "apelora", kind: "container", status: "Running", location: "node-1", architecture: "x86_64", description: "", managed: true, owner: { application: "shop", module: "web-01" } }] } },
       "GET /api/v1/applications/shop/access": { json: { observed: true, provider: "mock", idleSecs: 900, maxSecs: 3600, items: [{ instance, module: "web-01", guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: true, approvalRequired: false }] }] } },
-      [`POST /api/v1/applications/shop/instances/${instance}/sessions`]: { status: 201, json: { id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance, idleSecs: 900, maxSecs: 3600, provider: "mock" } },
+      [`POST /api/v1/applications/shop/instances/${instance}/remote-sessions`]: { status: 201, json: { id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance, idleSecs: 900, maxSecs: 3600, provider: "mock" } },
     });
-    await page.routeWebSocket(/\/api\/v1\/sessions\/connect/, (ws) => {
+    await page.routeWebSocket(/\/api\/v1\/remote-sessions\/connect/, (ws) => {
       ws.send(Buffer.from("\x1b[1;32mMOCK\x1b[0m session for shop\r\n$ "));
       ws.onMessage((m) => { if (typeof m !== "string") ws.send(Buffer.from(m)); });
     });
@@ -203,7 +203,7 @@ test.describe("built applications under the serving policy", () => {
     await page.keyboard.press("Escape");
     // The terminal websocket goes to the same origin, as in production.
     const opened = await page.evaluate(async () => {
-      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/v1/sessions/connect`, ["apelora.session.v1", "ticket.probe"]);
+      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/v1/remote-sessions/connect`, ["apelora.session.v1", "ticket.probe"]);
       return await new Promise<string>((done) => { ws.onopen = () => done("open"); ws.onerror = () => done("error"); setTimeout(() => done("timeout"), 3000); });
     });
     expect(["open", "error"]).toContain(opened); // refused by the static server, but not by the policy
@@ -237,12 +237,12 @@ test.describe("built applications under the serving policy", () => {
       if (p === "/applications/shop") return json({ application: app, modules: [{ module: "web-01", availability: "stateless", replicas: 1, instances: [{ instance, location: "node-1", status: "Running", unhealthy: false }] }], operations: [], versions: [] });
       if (p === "/applications/shop/events") return json({ items: [] });
       if (p === "/applications/shop/access") return json({ observed: true, provider: "incus", idleSecs: 900, maxSecs: 3600, items: [{ instance, module: "web-01", guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: true, approvalRequired: false }] }] });
-      if (p === `/applications/shop/instances/${instance}/sessions` && req.method() === "POST") {
-        return json({ id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance, idleSecs: 900, maxSecs: 3600, provider: "mock" }, 201);
+      if (p === `/applications/shop/instances/${instance}/remote-sessions` && req.method() === "POST") {
+        return json({ id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance, idleSecs: 900, maxSecs: 3600, provider: "mock" }, 201);
       }
       return json({ error: { code: "not_found", message: `unstubbed ${req.method()} ${p}` } }, 404);
     });
-    await page.routeWebSocket(/\/api\/v1\/sessions\/connect/, (ws) => {
+    await page.routeWebSocket(/\/api\/v1\/remote-sessions\/connect/, (ws) => {
       ws.send(Buffer.from("\x1b[1;32mMOCK\x1b[0m session for shop\r\n$ "));
       ws.onMessage((m) => { if (typeof m !== "string") ws.send(Buffer.from(m)); });
     });

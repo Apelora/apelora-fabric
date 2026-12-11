@@ -80,11 +80,40 @@ pub struct TokenList {
 pub struct CreateToken {
     /// Who or what uses it, e.g. "ci" or a person's name.
     pub name: String,
-    /// `fabric-admin` (platform administration), `operator` (deploy and operate), `studio-designer`
-    /// (design only) or `auditor` (read only).
-    pub role: Role,
+    /// The token's role, by the built-in role key or by its older name.
+    pub role: TokenRoleName,
     /// 1–365 days; 90 when omitted.
     pub expires_in_days: Option<i64>,
+}
+
+/// The role of a new API token. The built-in role keys name the four legacy roles:
+/// `fabric-administrator` (older name `fabric-admin`: everything, tokens and membership included),
+/// `application-operator` (`operator`: design, deploy and operate), `application-designer`
+/// (`studio-designer`: design only) and `auditor` (read only, with the audit log). The token keeps
+/// the reach of its legacy role, and its record answers the older name. Legacy API tokens are
+/// being retired in favour of service identities, which take any role at any scope.
+#[derive(Deserialize, ToSchema, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum TokenRoleName {
+    FabricAdministrator,
+    ApplicationOperator,
+    ApplicationDesigner,
+    Auditor,
+    FabricAdmin,
+    Operator,
+    StudioDesigner,
+}
+
+impl TokenRoleName {
+    /// The legacy role the token gets.
+    pub fn role(self) -> Role {
+        match self {
+            Self::FabricAdministrator | Self::FabricAdmin => Role::FabricAdmin,
+            Self::ApplicationOperator | Self::Operator => Role::Operator,
+            Self::ApplicationDesigner | Self::StudioDesigner => Role::StudioDesigner,
+            Self::Auditor => Role::Auditor,
+        }
+    }
 }
 
 /// The new token. Store it now: it is never shown again.
@@ -177,9 +206,12 @@ pub(super) async fn list(
 }
 
 /// Creates an API token, shown only in this response. Needs `manage-tokens` and every permission
-/// the token's role carries (a token never does more than its creator). A `fabric-admin` token
-/// also needs another person's approval of `token.create_admin` on `token:fabric-admin`, sent as
-/// `Apelora-Approval`; an API token cannot present one, so it cannot create `fabric-admin` tokens.
+/// the token's role carries (a token never does more than its creator). The role is named by its
+/// built-in role key (`fabric-administrator`, `application-operator`, `application-designer`,
+/// `auditor`) or by its older name. A `fabric-administrator` token also needs another person's
+/// approval of `token.create_admin` on `token:fabric-admin`, sent as `Apelora-Approval`; an API
+/// token cannot present one, so it cannot create such tokens. Legacy API tokens are being retired
+/// in favour of service identities (`POST /api/v1/identity/service-identities`).
 #[utoipa::path(post, path = "/api/v1/tokens", tag = "administration", operation_id = "create_token",
     request_body = CreateToken,
     params(("Apelora-Approval" = Option<Uuid>, Header, description = "For a fabric-admin token: the approval another person granted for token.create_admin on token:fabric-admin")),
@@ -194,17 +226,18 @@ pub(super) async fn create(
 ) -> Result<Response, ApiError> {
     require(&p, Permission::ManageTokens)?;
     let Json(req) = body.map_err(|e| bad_request(e.body_text()))?;
+    let role = req.role.role();
     let name = req.name.trim();
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
         return Err(bad_request("the name must be 1–64 characters"));
     }
     let days = token_lifetime_days(req.expires_in_days).map_err(bad_request)?;
     let pool = store(&state)?;
-    let missing = super::authz::beyond_caller(&p, req.role);
+    let missing = super::authz::beyond_caller(&p, role);
     if !missing.is_empty() {
         let message = format!(
             "a {} token could do what you may not: {}",
-            req.role.as_str(),
+            role.as_str(),
             missing.join(", ")
         );
         super::authz::audit_alone(
@@ -214,7 +247,7 @@ pub(super) async fn create(
             name,
             "denied",
             None,
-            &json!({ "role": req.role.as_str(), "code": "token_exceeds_caller", "missing": missing }),
+            &json!({ "role": role.as_str(), "code": "token_exceeds_caller", "missing": missing }),
         )
         .await?;
         return Err(ApiError::new(
@@ -223,7 +256,7 @@ pub(super) async fn create(
             message,
         ));
     }
-    let approval = if req.role == Role::FabricAdmin {
+    let approval = if role == Role::FabricAdmin {
         if p.caller.is_none() {
             super::authz::audit_alone(
                 pool,
@@ -232,7 +265,7 @@ pub(super) async fn create(
                 name,
                 "denied",
                 None,
-                &json!({ "role": req.role.as_str(), "code": "approval_unavailable" }),
+                &json!({ "role": role.as_str(), "code": "approval_unavailable" }),
             )
             .await?;
             return Err(ApiError::new(
@@ -248,7 +281,7 @@ pub(super) async fn create(
     let expires = time::OffsetDateTime::now_utc() + time::Duration::days(days);
     let mut tx = super::authz::begin(pool).await?;
     let (secret, rec) =
-        apelora_persistence::create_token(&mut *tx, name, req.role.as_str(), Some(expires)).await?;
+        apelora_persistence::create_token(&mut *tx, name, role.as_str(), Some(expires)).await?;
     super::authz::audit_as(
         &mut tx,
         &p,

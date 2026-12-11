@@ -157,7 +157,7 @@ test("console evacuate dialog screenshot 1440x900", async ({ page }) => {
 test("console restore dialog screenshot 1440x900", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const report = members();
-  report.members[1] = member("node-2", { status: "Evacuated", message: "Evacuated" });
+  report.items[1] = member("node-2", { status: "Evacuated", message: "Evacuated" });
   await stub(page, serverRoutes(report));
   await page.goto(`${CONSOLE}/#/servers/members`);
   await page.getByRole("button", { name: "Restore node-2" }).click();
@@ -170,7 +170,7 @@ test("console restore dialog screenshot 1440x900", async ({ page }) => {
 test("console remove member dialog screenshot 1440x900", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const report = members();
-  report.members = [
+  report.items = [
     member("node-1", { roles: ["database-leader", "database"], leader: true }),
     member("node-2"),
     member("node-4", { status: "Evacuated", message: "Evacuated" }),
@@ -257,7 +257,7 @@ test("studio applications list screenshots 1440x900", async ({ page }) => {
   await stub(page, { ...common,
     "GET /api/v1/whoami": { json: { name: "alex", role: "operator", permissions: ["read-inventory", "design-applications", "deploy"], deployProjects: ["shop-prod"], capabilities: [], platformPermissions: [] } },
     "GET /api/v1/applications": { json: { items: [app("shop", "running", running), app("blog", "stopped", stopped)], observedAt: NOW, stale: false } },
-    "GET /api/v1/cluster/members": { json: { clustered: true, members: ["node-1", "node-2", "node-3"].map((n) => ({ name: n, status: "Online", architecture: "x86_64", roles: [], groups: [], failureDomain: "default", database: true, message: "", url: "" })), quorum: {}, source: src, versions: {} } },
+    "GET /api/v1/cluster/members": { json: { clustered: true, items: ["node-1", "node-2", "node-3"].map((n) => ({ name: n, status: "Online", architecture: "x86_64", roles: [], groups: [], failureDomain: "default", database: true, message: "", url: "" })), quorum: {}, source: src, versions: {} } },
     "GET /api/v1/applications/shop/migration": (req) => {
       const target = new URL(req.url()).searchParams.get("target") ?? "";
       const item = (instance: string, module: string, from: string, stops: boolean) => ({ module, instance, from, alreadyThere: from === target, live: false, stops, copyMib: 0, blocked: [], notes: stops && from !== target ? [`it stops for the move (a container cannot move while running) and starts again on ${target}`] : [] });
@@ -289,7 +289,7 @@ test("studio migrate dialog screenshot 1440x900", async ({ page }) => {
   };
   await stub(page, { ...common,
     "GET /api/v1/applications": { json: { items: [shop], observedAt: NOW, stale: false } },
-    "GET /api/v1/cluster/members": { json: { clustered: true, members: ["node-1", "node-2", "node-3"].map((n) => ({ name: n, status: "Online", architecture: "x86_64", roles: [], groups: [], failureDomain: "default", database: true, message: "", url: "" })), quorum: {}, source: src, versions: {} } },
+    "GET /api/v1/cluster/members": { json: { clustered: true, items: ["node-1", "node-2", "node-3"].map((n) => ({ name: n, status: "Online", architecture: "x86_64", roles: [], groups: [], failureDomain: "default", database: true, message: "", url: "" })), quorum: {}, source: src, versions: {} } },
     "GET /api/v1/applications/shop/migration": (req) => {
       const target = new URL(req.url()).searchParams.get("target") ?? "";
       const item = (instance: string, module: string, from: string) => ({ module, instance, from, alreadyThere: from === target, live: false, stops: true, copyMib: 0, blocked: [], notes: from !== target ? [`it stops for the move (a container cannot move while running) and starts again on ${target}`] : [] });

@@ -485,7 +485,7 @@ pub async fn delete_channel(db: impl PgExecutor<'_>, id: Uuid) -> Result<bool> {
 fn name_taken(e: sqlx::Error) -> StoreError {
     match &e {
         sqlx::Error::Database(d) if d.code().as_deref() == Some("23505") => {
-            StoreError::Conflict("a channel with this name exists already".into())
+            StoreError::Exists("a channel with this name exists already".into())
         }
         _ => e.into(),
     }

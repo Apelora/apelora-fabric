@@ -27,7 +27,7 @@ Pick what fits. You will often do several.
 | What is suspect | Do this | Takes effect |
 |---|---|---|
 | A person's account | **Identity & Access → Users → Disable…**, then **Disable account**. Their Apelora sessions are revoked with it. | Next request. A running terminal ends within 30 s (`access-revoked`). |
-| A person's open terminal | **Identity & Access → Sessions → End session**, or `DELETE /api/v1/sessions/{id}` | At once |
+| A person's open terminal | **Identity & Access → Sessions → End session**, or `DELETE /api/v1/remote-sessions/{id}` | At once |
 | Someone's role | **Identity & Access → Project memberships → Revoke…** on the assignment, or remove them from the group that grants the role | Next request. A running terminal ends within 30 s. |
 | An API token | **Administration → API tokens → Revoke**, or `DELETE /api/v1/tokens/{id}` | Next request |
 | A personal token (`apt_…`) | The person revokes it on **Your tokens**. An administrator revokes it under **Identity & Access → Sign-ins & tokens**. A personal token is checked against its person's roles on every request, so disabling the person also stops it. | Next request |

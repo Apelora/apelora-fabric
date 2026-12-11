@@ -47,7 +47,7 @@ fn all(f: &AccessFilter) -> bool {
 fn db_conflict(e: sqlx::Error, what: &str) -> StoreError {
     match &e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
-            StoreError::Conflict(format!("{what} already exists"))
+            StoreError::Exists(format!("{what} already exists"))
         }
         sqlx::Error::Database(d)
             if d.is_foreign_key_violation() || d.code().as_deref() == Some("23001") =>
@@ -419,7 +419,7 @@ pub async fn ensure_application_in_tx(
         .fetch_one(&mut *conn)
         .await?;
     if row.get::<Uuid, _>("project_id") != project_id {
-        return Err(StoreError::Conflict(format!(
+        return Err(StoreError::Exists(format!(
             "an application named {name} already exists"
         )));
     }

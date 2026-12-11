@@ -29,7 +29,7 @@ export function MigrateDialog({ app, onClose }: { app: AppView; onClose: () => v
   useEffect(() => {
     let live = true;
     client.request("cluster_members", {}).then(
-      (r) => { if (live) setMembers({ kind: "ready", data: r.members }); },
+      (r) => { if (live) setMembers({ kind: "ready", data: r.items }); },
       (e: unknown) => { if (live) setMembers({ kind: "error", message: messageOf(e) }); },
     );
     return () => { live = false; };

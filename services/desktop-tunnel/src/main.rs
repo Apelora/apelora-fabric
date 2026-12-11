@@ -35,7 +35,7 @@ const CHUNK: usize = 16 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 const USAGE: &str =
-    "usage: apelora-desktop-tunnel --url wss://<apelora host>/api/v1/sessions/connect \
+    "usage: apelora-desktop-tunnel --url wss://<apelora host>/api/v1/remote-sessions/connect \
 [--origin https://<console host>] [--listen 127.0.0.1:<port>] [--ca <PEM file>]
 
 The Fabric Console shows the exact command for a session. The ticket is read from standard input.";
@@ -416,7 +416,7 @@ mod tests {
     fn only_secure_addresses_and_a_loopback_listener_are_accepted() {
         let a = args(&[
             "--url",
-            "wss://apelora.example.test/api/v1/sessions/connect",
+            "wss://apelora.example.test/api/v1/remote-sessions/connect",
             "--origin",
             "https://console.example.test/",
         ])
@@ -424,7 +424,10 @@ mod tests {
         assert_eq!(a.listen, DEFAULT_LISTEN.parse().unwrap());
         assert_eq!(a.origin.as_deref(), Some("https://console.example.test"));
         for bad in [
-            vec!["--url", "ws://apelora.example.test/api/v1/sessions/connect"],
+            vec![
+                "--url",
+                "ws://apelora.example.test/api/v1/remote-sessions/connect",
+            ],
             vec!["--url", "https://apelora.example.test/"],
             vec!["--url", "wss://apelora.example.test/connect?ticket=abc"],
             vec![
@@ -442,7 +445,7 @@ mod tests {
             // A user name before the host must not pass the loopback test for another host.
             vec![
                 "--url",
-                "ws://127.0.0.1:80@apelora.example.test/api/v1/sessions/connect",
+                "ws://127.0.0.1:80@apelora.example.test/api/v1/remote-sessions/connect",
             ],
             vec!["--url", "ws://[::1]:80@apelora.example.test/c"],
             vec!["--url", "wss://user:pw@apelora.example.test/c"],
@@ -454,7 +457,13 @@ mod tests {
         ] {
             assert!(args(&bad).is_err(), "{bad:?}");
         }
-        assert!(args(&["--url", "ws://127.0.0.1:8080/api/v1/sessions/connect"]).is_ok());
+        assert!(
+            args(&[
+                "--url",
+                "ws://127.0.0.1:8080/api/v1/remote-sessions/connect"
+            ])
+            .is_ok()
+        );
         assert!(args(&["--url", "ws://[::1]:8080/c", "--listen", "[::1]:3390"]).is_ok());
     }
 
@@ -544,7 +553,7 @@ mod tests {
         let apelora = fake_apelora(TICKET).await;
         let a = args(&[
             "--url",
-            &format!("ws://{apelora}/api/v1/sessions/connect"),
+            &format!("ws://{apelora}/api/v1/remote-sessions/connect"),
             "--origin",
             "https://console.example.test",
             "--listen",
@@ -581,7 +590,7 @@ mod tests {
             fake_apelora("0000000000000000000000000000000000000000000000000000000000000000").await;
         let a = args(&[
             "--url",
-            &format!("ws://{apelora}/api/v1/sessions/connect"),
+            &format!("ws://{apelora}/api/v1/remote-sessions/connect"),
             "--origin",
             "https://console.example.test",
             "--listen",

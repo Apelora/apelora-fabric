@@ -110,7 +110,7 @@ test("a failed check and a refused save are explained inside the dialog", async 
     ...base(),
     "GET /api/v1/identity/sign-in": settings([]),
     "POST /api/v1/identity/sign-in/directories/check": { json: { ok: false, problem: "certificate-name-mismatch", message: "the directory's certificate does not name the host in the URL: use the host name the certificate was issued for", entry: null }, delayMs: 300 },
-    "POST /api/v1/identity/sign-in/directories": error(409, "directory_exists", "another directory has this name or address"),
+    "POST /api/v1/identity/sign-in/directories": error(409, "already_exists", "another directory has this name or address"),
   });
   await page.goto("/#/identity/sign-in");
   await page.getByTestId("directory-add").click();

@@ -73,12 +73,12 @@ const EXEMPT: &[(&str, &str, &str)] = &[
     // before it takes effect. They need a live websocket rig, so sessions_tests exercises them.
     (
         "POST",
-        "/api/v1/applications/{name}/instances/{instance}/sessions",
+        "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
         "issues a single-use ticket held in memory, discarded when its audit row (session.request) cannot be written; sessions_tests::a_ticket_opens_the_labelled_mock_shell_once_and_the_session_is_audited_without_content",
     ),
     (
         "DELETE",
-        "/api/v1/sessions/{id}",
+        "/api/v1/remote-sessions/{id}",
         "ends a session held in memory after its audit row (session.terminate) is written; sessions_tests::sessions_end_when_idle_when_too_long_when_terminated_and_when_access_is_revoked",
     ),
 ];

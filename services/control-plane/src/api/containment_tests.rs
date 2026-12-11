@@ -95,13 +95,14 @@ async fn a_token_never_carries_more_than_its_creator_holds(pool: Pool) {
         )
         .await;
     assert_eq!(s, StatusCode::CREATED, "{b}");
-    // An operator token could deploy; the clerk cannot: refused, with what is missing.
+    // An operator token could deploy; the clerk cannot: refused, with what is missing. The
+    // built-in role key names the legacy role (issue #49).
     let (s, b) = l
         .req(
             "POST",
             "/api/v1/tokens",
             &t,
-            Some(json!({ "name": "ci", "role": "operator" })),
+            Some(json!({ "name": "ci", "role": "application-operator" })),
         )
         .await;
     assert_eq!(
@@ -185,7 +186,8 @@ async fn a_fabric_admin_token_needs_another_persons_approval(pool: Pool) {
         .await;
     assert_eq!(s, StatusCode::CREATED);
     let approver = l.token("sub-fa", "fa");
-    let body = json!({ "name": "break-glass", "role": "fabric-admin", "expiresInDays": 7 });
+    // Named by the built-in role key; the record answers the legacy name (issue #49).
+    let body = json!({ "name": "break-glass", "role": "fabric-administrator", "expiresInDays": 7 });
 
     let (s, b) = with_approval(&l, &w.admin, "/api/v1/tokens", None, body.clone()).await;
     assert_eq!(

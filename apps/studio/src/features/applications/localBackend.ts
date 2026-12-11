@@ -120,7 +120,7 @@ export function createLocalBackend(): AppBackend {
     },
     async create(input: NewApplicationInput): Promise<AppView> {
       const s = load();
-      if (s.apps.some((a) => a.name === input.name)) throw new AppError(`An application named ${input.name} already exists.`, "conflict");
+      if (s.apps.some((a) => a.name === input.name)) throw new AppError(`An application named ${input.name} already exists.`, "already_exists");
       const t = now();
       const document = input.document ?? JSON.parse(serializeAssembly({ apiVersion: "fabric.apelora/v1alpha1", kind: "ApplicationAssembly", metadata: { name: input.name, uid: `assembly-${randomUid()}` }, spec: { modules: [], connections: [] }, editor: { layoutVersion: 1, density: "compact", nodes: [] } })) as unknown;
       const app: LocalApp = { name: input.name, description: input.description, icon: input.icon, createdAt: t, updatedAt: t, archived: false, draft: { version: 1, document, updatedAt: t }, versions: [] };

@@ -756,14 +756,14 @@ async fn creating_accounts_is_checked_validated_and_unique(pool: Pool) {
     let (status, e, _) = post(admin.clone(), json!({ "username": "HENRY" })).await;
     assert_eq!(
         (status, code(&e)),
-        (StatusCode::CONFLICT, Some("username_taken"))
+        (StatusCode::CONFLICT, Some("already_exists"))
     );
     // Nobody else may already go by that name either (an identity-provider user here).
     l.user("sub-ivy", "ivy").await;
     let (status, e, _) = post(admin.clone(), json!({ "username": "ivy" })).await;
     assert_eq!(
         (status, code(&e)),
-        (StatusCode::CONFLICT, Some("username_taken"))
+        (StatusCode::CONFLICT, Some("already_exists"))
     );
     for bad in ["a", "two words", "x@example.org", &"y".repeat(65)] {
         let (status, _, _) = post(admin.clone(), json!({ "username": bad })).await;

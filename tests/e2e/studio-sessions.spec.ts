@@ -69,13 +69,13 @@ async function install(page: Page, rig: Rig) {
         return { instance: i, module: MODULE, guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: a.allowed, reason: a.allowed ? undefined : (a.reason ?? "you do not have instance.console on this application"), approvalRequired: !!a.approvalRequired }] };
       }) });
     }
-    const open = /^\/applications\/shop\/instances\/([^/]+)\/sessions$/.exec(p);
+    const open = /^\/applications\/shop\/instances\/([^/]+)\/remote-sessions$/.exec(p);
     if (open && req.method() === "POST") {
       const approval = req.headers()["apelora-approval"] ?? null;
       rig.posted.push({ path: p, body: req.postDataJSON(), approval });
       const a = rig.access[open[1]!] ?? { allowed: true };
       if (a.approvalRequired && !approval) return err(409, "approval_required", "instance.console needs another person's approval");
-      return json({ id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance: open[1], idleSecs: 900, maxSecs: 3600, provider: "mock" }, 201);
+      return json({ id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance: open[1], idleSecs: 900, maxSecs: 3600, provider: "mock" }, 201);
     }
     if (p === "/approvals" && req.method() === "POST") {
       rig.approvals.push(req.postDataJSON());
@@ -83,7 +83,7 @@ async function install(page: Page, rig: Rig) {
     }
     return err(404, "not_found", `unstubbed ${req.method()} ${p}`);
   });
-  await page.routeWebSocket(/\/api\/v1\/sessions\/connect/, (ws) => {
+  await page.routeWebSocket(/\/api\/v1\/remote-sessions\/connect/, (ws) => {
     rig.sockets.push({ url: ws.url() });
     if (rig.onSocket) return rig.onSocket(ws);
     ws.send(Buffer.from("MOCK session for shop\r\n$ "));
@@ -183,7 +183,7 @@ test.describe("sessions on the Monitoring page", () => {
     await page.goto("/studio/applications/shop/monitoring");
     await page.getByTestId("replica-row").first().getByTestId("open-terminal").click();
     await page.getByTestId("approval-id").fill("00000000-0000-4000-8000-000000000000");
-    await page.route("**/api/v1/applications/shop/instances/*/sessions", (route) => route.fulfill({ status: 409, json: { error: { code: "approval_invalid", message: "the request is not approved" } } }));
+    await page.route("**/api/v1/applications/shop/instances/*/remote-sessions", (route) => route.fulfill({ status: 409, json: { error: { code: "approval_invalid", message: "the request is not approved" } } }));
     await page.getByTestId("session-open").click();
     await expect(page.getByTestId("session-error")).toContainText("the request is not approved");
     await expect(page.getByTestId("session-prepare")).toBeVisible();

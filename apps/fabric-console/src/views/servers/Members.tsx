@@ -215,17 +215,17 @@ export function MembersTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
                 {r.sites.warning && <p className="text-sm text-base-content/70" data-testid="sites-warning">{r.sites.warning}</p>}
               </section>
             )}
-            <FailedServers report={recovery} anyOffline={r.members.some((m) => m.status === "Offline")} canConfirm={actions.confirmFenced} onChanged={() => { reloadRecovery(); reload(); }} />
+            <FailedServers report={recovery} anyOffline={r.items.some((m) => m.status === "Offline")} canConfirm={actions.confirmFenced} onChanged={() => { reloadRecovery(); reload(); }} />
             <div className="flex flex-col gap-2">
-              <SectionHeader title="Members" count={r.members.length} source={r.source} />
-              {(actions.evacuate || actions.remove) && r.members.length > 0 && (
+              <SectionHeader title="Members" count={r.items.length} source={r.source} />
+              {(actions.evacuate || actions.remove) && r.items.length > 0 && (
                 <p className="text-sm text-base-content/70">Before maintenance, evacuate a member: its instances move to other members until you restore it.</p>
               )}
               {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="servers-notice"><span className="status status-info mt-1.5 shrink-0" aria-hidden="true" />{notice}</p>}
               {error && <ErrorPanel message={error} testId="servers-error" />}
-              {r.members.length === 0
+              {r.items.length === 0
                 ? <p className="text-sm text-base-content/70">{r.clustered ? "The cluster reports no members." : "This Incus server is not clustered."}</p>
-                : <MemberTable members={r.members} capacity={capacity} actions={actions} onEvacuate={setToEvacuate} onRestore={setToRestore} onRemove={setToRemove} />}
+                : <MemberTable members={r.items} capacity={capacity} actions={actions} onEvacuate={setToEvacuate} onRestore={setToRestore} onRemove={setToRemove} />}
               {(r.powerOffs ?? []).length > 0 && (
                 <div className="flex flex-col gap-2" data-testid="power-offs">
                   <h3 className="text-sm font-semibold">Power-offs</h3>
@@ -255,7 +255,7 @@ export function MembersTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
                   </ul>
                 </div>
               )}
-              {capacity.kind === "error" && r.members.length > 0 && <p className="text-xs text-base-content/60 max-lg:hidden" data-testid="capacity-unavailable">Capacity not shown: {capacity.message}</p>}
+              {capacity.kind === "error" && r.items.length > 0 && <p className="text-xs text-base-content/60 max-lg:hidden" data-testid="capacity-unavailable">Capacity not shown: {capacity.message}</p>}
             </div>
           </div>
         )}

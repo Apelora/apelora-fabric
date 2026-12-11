@@ -297,7 +297,7 @@ async function installApi(page: Page, sim: Sim) {
     const err = (status: number, code: string, message: string) => json({ error: { code, message } }, status);
     if (p === "/health") return json({ status: "ok", service: "control-plane", apiVersion: "v1", provider: "incus", auth: "tokens", incus: { connected: true }, checkedAt: "2026-10-20T00:00:00Z" });
     if (p === "/whoami") return json({ name: "alex", role: "operator", permissions: ["read-inventory", "design-applications", "deploy"], deployProjects: ["shop-prod"], capabilities: [], platformPermissions: [] });
-    if (p === "/cluster/members") return json({ clustered: true, members: ["node-a", "node-b", "node-c"].map((n) => ({ name: n, status: n === "node-c" ? "Offline" : "Online", architecture: "x86_64", roles: [], groups: [], failureDomain: "default", database: true, message: "", url: "" })), quorum: {}, source: { provider: "incus", observedAt: T }, versions: {} });
+    if (p === "/cluster/members") return json({ clustered: true, items: ["node-a", "node-b", "node-c"].map((n) => ({ name: n, status: n === "node-c" ? "Offline" : "Online", architecture: "x86_64", roles: [], groups: [], failureDomain: "default", database: true, message: "", url: "" })), quorum: {}, source: { provider: "incus", observedAt: T }, versions: {} });
     if (p === "/applications" && req.method() === "GET") return sim.listFails ? err(500, "internal", "database unavailable") : json({ items: Object.keys(sim.apps).map((n) => appInfo(sim, n)), observedAt: T, stale: !!sim.staleAll });
     const m = /^\/applications\/([^/]+)(?:\/(.*))?$/.exec(p);
     if (!m) return err(404, "not_found", `unstubbed ${req.method()} ${p}`);

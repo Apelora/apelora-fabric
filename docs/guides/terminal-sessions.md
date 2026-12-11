@@ -83,7 +83,7 @@ In the Studio, the right-click menu lists the remote desktop with the hint *Open
 | Access is checked again every | 30 s | fixed |
 | An approval is valid for | 30 min, once, for one instance | fixed |
 
-**API.** A session starts with a single-use ticket from `POST /api/v1/applications/{name}/instances/{instance}/sessions`, then a websocket to `/api/v1/sessions/connect`. The Studio and the Console use the same two requests.
+**API.** A session starts with a single-use ticket from `POST /api/v1/applications/{name}/instances/{instance}/remote-sessions`, then a websocket to `/api/v1/remote-sessions/connect`. The Studio and the Console use the same two requests.
 
 **Browser origins.** The websocket accepts a page only from the control plane's own host name, or from an origin listed in `APELORA_ALLOWED_ORIGINS`. There is no wildcard.
 

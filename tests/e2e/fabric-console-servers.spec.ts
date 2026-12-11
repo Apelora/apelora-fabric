@@ -113,7 +113,7 @@ test("members: a second site is named and the deployment is not started", async 
 
 test("members: one voter down puts the majority at risk, with the server's reason and next step", async ({ page }) => {
   const report = members({ quorum: atRiskQuorum });
-  report.members[2] = member("node-3", { status: "Offline", message: "No heartbeat for 40s", upForDatabase: false, incusVersion: null, versionError: "no answer within 5 s" });
+  report.items[2] = member("node-3", { status: "Offline", message: "No heartbeat for 40s", upForDatabase: false, incusVersion: null, versionError: "no answer within 5 s" });
   await stub(page, { ...base(), "/api/v1/cluster/members": { json: report } });
   await page.goto("/#/servers/members");
   await expect(page.getByTestId("quorum-state")).toHaveText("One loss from stopping");
@@ -132,7 +132,7 @@ test("members: loading, then an error with its retry; a standalone server says s
     ...base(),
     "/api/v1/cluster/members": () => (fail
       ? { status: 502, json: { error: { code: "incus_unreachable", message: "cannot reach the Incus server: connection refused" } }, delay: 400 }
-      : { json: members({ clustered: false, members: [], quorum: { ...atRiskQuorum, state: "not-clustered", voters: 0, votersUp: 0, needed: 0, standbys: 0, standbysUp: 0, canLose: 0, leader: null, summary: "A single Incus server: there is no cluster database majority to keep.", nextStep: null, warnings: [] } }) }),
+      : { json: members({ clustered: false, items: [], quorum: { ...atRiskQuorum, state: "not-clustered", voters: 0, votersUp: 0, needed: 0, standbys: 0, standbysUp: 0, canLose: 0, leader: null, summary: "A single Incus server: there is no cluster database majority to keep.", nextStep: null, warnings: [] } }) }),
     "/api/v1/cluster/groups": { json: { source: { provider: "incus", observedAt: NOW }, items: [] } },
   });
   await page.goto("/#/servers/members");
@@ -245,7 +245,7 @@ test("power-offs, the replica spread and the upgrade assistant", async ({ page }
 test("a failed server: fencing state, what restarts where, and confirming it is off", async ({ page }) => {
   let fenced = false;
   let confirmed: unknown = null;
-  const offline = members({ members: [member("node-1", { leader: true }), member("node-2"), member("node-3", { status: "Offline", message: "No heartbeat for 2m10s" })], quorum: atRiskQuorum });
+  const offline = members({ items: [member("node-1", { leader: true }), member("node-2"), member("node-3", { status: "Offline", message: "No heartbeat for 2m10s" })], quorum: atRiskQuorum });
   await page.route("**/api/**", async (route: Route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -293,7 +293,7 @@ test("a failed server: fencing state, what restarts where, and confirming it is 
 });
 
 test("a viewer sees failed servers without the confirm action", async ({ page }) => {
-  const offline = members({ members: [member("node-1", { leader: true }), member("node-3", { status: "Offline" })] });
+  const offline = members({ items: [member("node-1", { leader: true }), member("node-3", { status: "Offline" })] });
   await stub(page, { ...base(viewer), "/api/v1/cluster/members": { json: offline }, "/api/v1/cluster/recovery": { json: recovery(false) } });
   await page.goto("/#/servers/members");
   await expect(page.getByTestId("failed-server")).toHaveCount(1);
@@ -336,7 +336,7 @@ test.describe("phone", () => {
   });
 
   test("a failed server's panel fits a phone", async ({ page }) => {
-    const offline = members({ members: [member("node-1", { leader: true }), member("node-3", { status: "Offline" })] });
+    const offline = members({ items: [member("node-1", { leader: true }), member("node-3", { status: "Offline" })] });
     await stub(page, { ...base(), "/api/v1/cluster/members": { json: offline }, "/api/v1/cluster/recovery": { json: recovery(false) } });
     await page.goto("/#/servers/members");
     await expect(page.getByTestId("recovery-item")).toHaveCount(2);

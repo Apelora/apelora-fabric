@@ -67,7 +67,7 @@ async fn duplicate_application_names_conflict_and_unknown_apps_are_not_found(poo
     create_application(&pool, "shop").await.expect("app");
     assert!(matches!(
         create_application(&pool, "shop").await,
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Exists(_))
     ));
     assert!(matches!(
         add_revision(&pool, Uuid::new_v4(), &json!({}), "t").await,

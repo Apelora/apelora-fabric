@@ -61,8 +61,8 @@ pub struct ClusterMembersReport {
     pub source: Source,
     /// True when the Incus server is part of a cluster.
     pub clustered: bool,
-    /// Empty on a standalone server.
-    pub members: Vec<ClusterMemberDetail>,
+    /// The members, one entry each; empty on a standalone server.
+    pub items: Vec<ClusterMemberDetail>,
     /// The cluster database's majority now.
     pub quorum: ClusterQuorum,
     /// Version skew against the pinned Incus release, and whether an upgrade could start.
@@ -213,7 +213,7 @@ pub(super) async fn members(
     Ok(Json(ClusterMembersReport {
         source: source(state.provider.mode()),
         clustered: info.clustered,
-        members: details,
+        items: details,
         quorum,
         versions,
         sites: site_report(&state, info.clustered, members.len()).await?,

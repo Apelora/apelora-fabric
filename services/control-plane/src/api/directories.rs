@@ -463,7 +463,7 @@ async fn save(
             {
                 ApiError::new(
                     StatusCode::CONFLICT,
-                    "directory_exists",
+                    "already_exists",
                     "another directory has this name or address",
                 )
             }

@@ -9,7 +9,7 @@
 //!   for a signed-in *person* (service identities and legacy tokens never hold it). An instance
 //!   the caller cannot see, or that is not Apelora's, answers 404. Production needs another
 //!   person's approval, spent when the ticket is issued.
-//! - **Short-lived single-use tickets.** `POST …/sessions` issues a ticket (60 s, bound to the
+//! - **Short-lived single-use tickets.** `POST …/remote-sessions` issues a ticket (60 s, bound to the
 //!   person, instance and browser origin). The websocket upgrade presents it in the
 //!   `Sec-WebSocket-Protocol` header, never in a URL, and checks `Origin`.
 //! - **Bounded.** Idle and absolute time limits, a cap on concurrent sessions per person, a
@@ -56,11 +56,20 @@ type Res<T> = Result<T, ApiError>;
 /// The websocket sub-protocol of a session; the ticket rides along as `ticket.<value>`.
 pub const PROTOCOL: &str = "apelora.session.v1";
 /// Where the browser opens the websocket after getting a ticket.
-pub const CONNECT_PATH: &str = "/api/v1/sessions/connect";
+pub const CONNECT_PATH: &str = "/api/v1/remote-sessions/connect";
 
 const MAX_INBOUND: usize = 16 * 1024;
 const MAX_INBOUND_BYTES_PER_SEC: usize = 256 * 1024;
 const TICKETS_PER_MINUTE: usize = 10;
+
+/// Why a ticket was not issued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// More than [`TICKETS_PER_MINUTE`] in the last minute: a request rate, lifted by waiting.
+    Rate { retry_after_secs: u64 },
+    /// The person already holds as many sessions and tickets as allowed.
+    Cap,
+}
 const RECHECK_FAILURES_TOLERATED: u32 = 3;
 /// A peer that takes longer than this to accept a message has stopped reading.
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -260,7 +269,7 @@ impl Sessions {
     }
 
     /// Stores a ticket unless the person is over a limit. Returns why not, if so.
-    fn issue(&self, hash: [u8; 32], t: Ticket, cfg: &ConsoleSettings) -> Result<(), &'static str> {
+    fn issue(&self, hash: [u8; 32], t: Ticket, cfg: &ConsoleSettings) -> Result<(), Refusal> {
         self.issue_at(hash, t, cfg, Instant::now())
     }
 
@@ -271,7 +280,7 @@ impl Sessions {
         t: Ticket,
         cfg: &ConsoleSettings,
         now: Instant,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), Refusal> {
         let mut g = self.lock();
         g.tickets.retain(|_, t| t.expires > now);
         g.issued.retain(|_, q| {
@@ -286,12 +295,18 @@ impl Sessions {
             recent.pop_front();
         }
         if recent.len() >= TICKETS_PER_MINUTE {
-            return Err("rate");
+            // The oldest ticket leaves the window once more than 60 s have passed.
+            let oldest = recent
+                .front()
+                .map_or(0, |at| now.duration_since(*at).as_secs());
+            return Err(Refusal::Rate {
+                retry_after_secs: 61u64.saturating_sub(oldest).max(1),
+            });
         }
         let open = g.running.values().filter(|r| r.actor == t.actor).count()
             + g.tickets.values().filter(|x| x.actor == t.actor).count();
         if open >= cfg.max_per_user {
-            return Err("cap");
+            return Err(Refusal::Cap);
         }
         g.issued.entry(t.actor.clone()).or_default().push_back(now);
         g.tickets.insert(hash, t);
@@ -714,7 +729,7 @@ pub(super) async fn access(
     }))
 }
 
-// ---- POST /applications/{name}/instances/{instance}/sessions ----------------------------------
+// ---- POST /applications/{name}/instances/{instance}/remote-sessions ----------------------------------
 
 fn origin_of(headers: &HeaderMap) -> Option<String> {
     headers
@@ -727,7 +742,7 @@ fn origin_of(headers: &HeaderMap) -> Option<String> {
 /// single-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell) or
 /// `instance.desktop` (RDP) on the application; in production also an approval
 /// (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`.
-#[utoipa::path(post, path = "/api/v1/applications/{name}/instances/{instance}/sessions", tag = "sessions", operation_id = "open_remote_session",
+#[utoipa::path(post, path = "/api/v1/applications/{name}/instances/{instance}/remote-sessions", tag = "sessions", operation_id = "open_remote_session",
     params(("name" = String, Path, description = "Application name"), ("instance" = String, Path, description = "Instance name")),
     request_body = NewSession,
     responses((status = 201, body = SessionTicket), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody),
@@ -827,17 +842,26 @@ pub(super) async fn open(
         expires: Instant::now() + state.console.ticket_ttl,
     };
     if let Err(why) = state.sessions.issue(hash, ticket, &state.console) {
-        deny(why).await;
-        let msg = if why == "rate" {
-            "too many session requests; wait a minute"
-        } else {
-            "you already have the most sessions allowed; close one first"
-        };
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too_many_sessions",
-            msg,
-        ));
+        // A request rate is `429 rate_limited` with `Retry-After`; the number of sessions a person
+        // holds is not lifted by waiting, so it is a conflict.
+        return Err(match why {
+            Refusal::Rate { retry_after_secs } => {
+                deny("rate").await;
+                ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limited",
+                    format!("too many session requests; try again in {retry_after_secs} s"),
+                )
+                .with_retry_after(retry_after_secs)
+            }
+            Refusal::Cap => {
+                deny("cap").await;
+                conflict(
+                    "too_many_sessions",
+                    "you already have the most sessions allowed; close one first",
+                )
+            }
+        });
     }
     let approval = match guard_on(&state, &p, &headers, req.kind.permission(), &target, &res).await
     {
@@ -882,10 +906,10 @@ pub(super) async fn open(
     ))
 }
 
-// ---- GET /sessions, DELETE /sessions/{id} -----------------------------------------------------
+// ---- GET /remote-sessions, DELETE /remote-sessions/{id} ------------------------------------------------
 
 /// Open sessions the caller started, and those on applications they may operate.
-#[utoipa::path(get, path = "/api/v1/sessions", tag = "sessions", operation_id = "remote_sessions",
+#[utoipa::path(get, path = "/api/v1/remote-sessions", tag = "sessions", operation_id = "remote_sessions",
     responses((status = 200, body = SessionList), (status = 401, body = ErrorBody)))]
 pub(super) async fn list(
     State(state): State<AppState>,
@@ -916,7 +940,7 @@ pub(super) async fn list(
 
 /// Ends a session now. Allowed for the person who has it and for whoever may operate its
 /// application. Anything else answers 404.
-#[utoipa::path(delete, path = "/api/v1/sessions/{id}", tag = "sessions", operation_id = "end_remote_session",
+#[utoipa::path(delete, path = "/api/v1/remote-sessions/{id}", tag = "sessions", operation_id = "end_remote_session",
     params(("id" = Uuid, Path, description = "Session id")),
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub(super) async fn terminate(
@@ -956,7 +980,7 @@ pub(super) async fn terminate(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---- GET /sessions/connect (websocket) --------------------------------------------------------
+// ---- GET /remote-sessions/connect (websocket) -------------------------------------------------
 
 /// The client's address: the connection's peer, or the address a trusted proxy
 /// (`APELORA_TRUSTED_PROXIES`) forwarded for, as the rate limits see it
@@ -1582,7 +1606,7 @@ mod tests {
         let second = |at: Duration| store.issue_at([2; 32], ticket(t0 + at + ttl), &cfg, t0 + at);
         assert_eq!(
             second(ttl - Duration::from_secs(1)),
-            Err("cap"),
+            Err(Refusal::Cap),
             "still valid, still counted"
         );
         assert_eq!(
@@ -1630,10 +1654,18 @@ mod tests {
             );
         }
         let eleventh = |at: Duration| store.issue_at([200; 32], make(99), &cfg, t0 + at);
-        assert_eq!(eleventh(Duration::from_secs(59)), Err("rate"));
+        // Refused as a request rate, with how long until the oldest ticket leaves the minute.
+        assert_eq!(
+            eleventh(Duration::from_secs(59)),
+            Err(Refusal::Rate {
+                retry_after_secs: 2
+            })
+        );
         assert_eq!(
             eleventh(Duration::from_secs(60)),
-            Err("rate"),
+            Err(Refusal::Rate {
+                retry_after_secs: 1
+            }),
             "still inside the minute"
         );
         assert_eq!(
@@ -1677,7 +1709,7 @@ mod tests {
         assert!(store.issue(digest("b"), make("user:1"), &cfg).is_ok());
         assert_eq!(
             store.issue(digest("c"), make("user:1"), &cfg),
-            Err("cap"),
+            Err(Refusal::Cap),
             "a third open ticket is over the cap"
         );
         assert!(store.issue(digest("d"), make("user:2"), &cfg).is_ok());
@@ -1687,7 +1719,7 @@ mod tests {
         // A session that is starting still counts against the person's limit.
         assert_eq!(
             store.issue(digest("e"), make("user:1"), &cfg),
-            Err("cap"),
+            Err(Refusal::Cap),
             "one running plus one waiting is the limit"
         );
         let mut late = make("user:3");

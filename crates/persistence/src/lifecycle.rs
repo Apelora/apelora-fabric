@@ -52,7 +52,7 @@ pub async fn create_application_full(
         .execute(db)
         .await
         .map_err(|e| match &e {
-            sqlx::Error::Database(d) if d.is_unique_violation() => StoreError::Conflict(format!("an application named {name} already exists")),
+            sqlx::Error::Database(d) if d.is_unique_violation() => StoreError::Exists(format!("an application named {name} already exists")),
             _ => StoreError::Database(e),
         })?;
     Ok(crate::Application {

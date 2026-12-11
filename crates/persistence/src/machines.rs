@@ -49,7 +49,7 @@ pub async fn register_machine(
     .bind(provider_ref)
     .fetch_optional(db)
     .await?
-    .ok_or_else(|| StoreError::Conflict(format!("machine {name} is already registered")))
+    .ok_or_else(|| StoreError::Exists(format!("machine {name} is already registered")))
 }
 
 pub async fn machines(pool: &Pool) -> Result<Vec<MachineRecord>> {

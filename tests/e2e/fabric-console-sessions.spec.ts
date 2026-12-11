@@ -27,7 +27,7 @@ const access = (k: KindState, observed = true) => ({
   observed, provider: "mock", idleSecs: 900, maxSecs: 3600,
   items: observed ? [{ instance: "shop-web-01", module: "web-01", guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: k.allowed, reason: k.allowed ? undefined : k.reason, approvalRequired: !!k.approvalRequired }] }] : [],
 });
-const TICKET = { id: uid(900), ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance: "shop-web-01", idleSecs: 900, maxSecs: 3600, provider: "mock" };
+const TICKET = { id: uid(900), ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance: "shop-web-01", idleSecs: 900, maxSecs: 3600, provider: "mock" };
 
 /** A shell-like websocket: echoes what is typed, runs a line on Enter, `exit` ends it. */
 function shell(sockets: { url: string; protocols: string }[]) {
@@ -50,16 +50,16 @@ async function rig(page: Page, me: unknown, extra: Record<string, Handler | Resu
   await page.addInitScript(() => sessionStorage.setItem("apelora.apiToken", "eyJhbGciOiJFUzI1NiJ9.e30.stub"));
   const sockets: { url: string; protocols: string }[] = [];
   const headers: Record<string, string>[] = [];
-  await page.routeWebSocket(/\/api\/v1\/sessions\/connect/, shell(sockets));
+  await page.routeWebSocket(/\/api\/v1\/remote-sessions\/connect/, shell(sockets));
   const calls = await stub(page, {
     ...base(me),
     "GET /api/v1/instances": { json: INSTANCES },
     "GET /api/v1/cluster": { json: { source: { provider: "mock", observedAt: T }, server: { clustered: true, serverVersion: null }, members: [] } },
     "GET /api/v1/applications/shop/access": { json: access({ allowed: true }) },
-    "POST /api/v1/applications/shop/instances/shop-web-01/sessions": { status: 201, json: TICKET },
+    "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions": { status: 201, json: TICKET },
     ...extra,
   });
-  page.on("request", (r) => { if (r.url().includes("/instances/shop-web-01/sessions")) headers.push(r.headers()); });
+  page.on("request", (r) => { if (r.url().includes("/instances/shop-web-01/remote-sessions")) headers.push(r.headers()); });
   return { calls, sockets, headers };
 }
 
@@ -125,7 +125,7 @@ test.describe("terminal from the Console", () => {
     const dialog = page.getByTestId("session-dialog");
     await expect(dialog.getByTestId("session-unavailable")).toContainText("The instance is stopped; start the application first.");
     await expect(dialog.getByTestId("session-open")).toHaveCount(0);
-    expect(count(r.calls, "POST /api/v1/applications/shop/instances/shop-web-01/sessions")).toBe(0);
+    expect(count(r.calls, "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions")).toBe(0);
   });
 
   test("when Incus cannot be read, the dialog says the state is unknown", async ({ page }) => {
@@ -140,7 +140,7 @@ test.describe("terminal from the Console", () => {
 
   test("a refused ticket shows the server's reason and stays on the first step", async ({ page }) => {
     const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }), {
-      "POST /api/v1/applications/shop/instances/shop-web-01/sessions": error(429, "too_many_sessions", "you already have the most sessions allowed; close one first"),
+      "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions": error(409, "too_many_sessions", "you already have the most sessions allowed; close one first"),
     });
     await page.goto("/#/instances");
     await page.getByTestId("terminal-open").click();
@@ -214,7 +214,7 @@ test.describe("terminal from the Console", () => {
     };
     const r = await rig(page, whoami(["cluster.view", "instance.desktop", "application.view"], { platform: [] }), {
       "GET /api/v1/applications/shop/access": { json: windows },
-      "POST /api/v1/applications/shop/instances/shop-web-01/sessions": () => ({ status: 201, json: { ...TICKET, kind: "rdp", ticket: "a1".repeat(32), expiresAt: new Date(Date.now() + 5_000).toISOString() } }),
+      "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions": () => ({ status: 201, json: { ...TICKET, kind: "rdp", ticket: "a1".repeat(32), expiresAt: new Date(Date.now() + 5_000).toISOString() } }),
     });
     await page.goto("/#/instances");
     // instance.desktop alone is enough to be offered the session button.
@@ -233,7 +233,7 @@ test.describe("terminal from the Console", () => {
     await expect(handover).toBeVisible();
     const origin = new URL(page.url()).origin;
     const host = new URL(page.url()).host;
-    await expect(dialog.getByTestId("desktop-command")).toHaveText(`apelora-desktop-tunnel --url ws://${host}/api/v1/sessions/connect --origin ${origin}`);
+    await expect(dialog.getByTestId("desktop-command")).toHaveText(`apelora-desktop-tunnel --url ws://${host}/api/v1/remote-sessions/connect --origin ${origin}`);
     await expect(dialog.getByTestId("desktop-ticket")).toHaveText("a1".repeat(32));
     await expect(handover).toContainText("the address the tunnel prints");
     expect(r.calls.find((c) => c.method === "POST")!.body).toEqual({ kind: "rdp", cols: 100, rows: 30 });
@@ -285,8 +285,8 @@ test.describe("sessions page", () => {
   test("lists open sessions with who, where, when and time left, and ends one after confirming", async ({ page }) => {
     let ended = false;
     const r = await rig(page, OPERATOR, {
-      "GET /api/v1/sessions": () => items(ended ? [SESSION(2, { mine: true, person: "alex", instance: "shop-db-01" })] : [SESSION(1), SESSION(2, { mine: true, person: "alex", instance: "shop-db-01", idleEndsAt: new Date(Date.now() + 90 * 60_000).toISOString() })]),
-      [`DELETE /api/v1/sessions/${uid(701)}`]: () => { ended = true; return { status: 204 }; },
+      "GET /api/v1/remote-sessions": () => items(ended ? [SESSION(2, { mine: true, person: "alex", instance: "shop-db-01" })] : [SESSION(1), SESSION(2, { mine: true, person: "alex", instance: "shop-db-01", idleEndsAt: new Date(Date.now() + 90 * 60_000).toISOString() })]),
+      [`DELETE /api/v1/remote-sessions/${uid(701)}`]: () => { ended = true; return { status: 204 }; },
       "GET /api/v1/identity/audit": (c) => {
         expect(c.query.get("action")).toBe("session.");
         return items([
@@ -319,18 +319,18 @@ test.describe("sessions page", () => {
     const confirm = page.locator("dialog[open]").getByTestId("confirm-dialog");
     await expect(confirm).toContainText("End sam's session on shop-web-01?");
     await confirm.getByRole("button", { name: "Cancel" }).click();
-    expect(count(r.calls, `DELETE /api/v1/sessions/${uid(701)}`)).toBe(0);
+    expect(count(r.calls, `DELETE /api/v1/remote-sessions/${uid(701)}`)).toBe(0);
     await rows.nth(0).getByTestId("session-terminate").click();
     await page.locator("dialog[open]").getByTestId("confirm-action").click();
     await expect(page.getByTestId("sessions-notice")).toContainText("sam's session on shop-web-01 was ended");
     await expect(rows).toHaveCount(1);
-    expect(count(r.calls, `DELETE /api/v1/sessions/${uid(701)}`)).toBe(1);
+    expect(count(r.calls, `DELETE /api/v1/remote-sessions/${uid(701)}`)).toBe(1);
   });
 
   test("a refusal to end a session shows the server's reason", async ({ page }) => {
     await rig(page, OPERATOR, {
-      "GET /api/v1/sessions": items([SESSION(1)]),
-      [`DELETE /api/v1/sessions/${uid(701)}`]: error(404, "not_found", "not found: session"),
+      "GET /api/v1/remote-sessions": items([SESSION(1)]),
+      [`DELETE /api/v1/remote-sessions/${uid(701)}`]: error(404, "not_found", "not found: session"),
     });
     await page.goto("/#/sessions");
     await page.getByTestId("session-terminate").click();
@@ -342,7 +342,7 @@ test.describe("sessions page", () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const page = await ctx.newPage();
     await rig(page, OPERATOR, {
-      "GET /api/v1/sessions": items([SESSION(1), SESSION(2, { mine: true, person: "alex" })]),
+      "GET /api/v1/remote-sessions": items([SESSION(1), SESSION(2, { mine: true, person: "alex" })]),
       "GET /api/v1/identity/audit": items([auditItem(3, "session.close", "success", { target: "instance:shop/shop-web-01", detail: { reason: "idle", seconds: 905 } })]),
     });
     await page.goto("/#/sessions");

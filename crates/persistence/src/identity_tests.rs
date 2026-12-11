@@ -82,7 +82,7 @@ async fn tenancy_rows_are_unique_validated_and_protected(pool: PgPool) {
     let t = tenants(&pool).await;
     assert!(matches!(
         create_organization(&pool, "acme", "Again").await,
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Exists(_))
     ));
     assert!(
         create_organization(&pool, "Bad Slug", "x").await.is_err(),
@@ -90,7 +90,7 @@ async fn tenancy_rows_are_unique_validated_and_protected(pool: PgPool) {
     );
     assert!(matches!(
         create_project(&pool, t.acme.id, "prod", "Again").await,
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Exists(_))
     ));
     create_project(&pool, t.other.id, "prod", "Same slug, other organisation")
         .await
@@ -117,7 +117,7 @@ async fn tenancy_rows_are_unique_validated_and_protected(pool: PgPool) {
                 Some("acme-prod-live")
             )
             .await,
-            Err(StoreError::Conflict(_))
+            Err(StoreError::Exists(_))
         ),
         "an Incus project belongs to one environment"
     );
@@ -240,7 +240,7 @@ async fn an_application_name_cannot_be_taken_over_from_another_project(pool: PgP
         .expect("repeat in the same project is fine");
     assert!(matches!(
         ensure_application_in(&pool, "shop", t.other_proj.id, None).await,
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Exists(_))
     ));
 }
 
@@ -344,7 +344,7 @@ async fn group_grants_reach_members_by_membership_and_by_token_group_name(pool: 
     .expect("group");
     assert!(matches!(
         create_group(&pool, Some(t.acme.id), "Operators", None, "").await,
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Exists(_))
     ));
     assert!(
         matches!(
@@ -359,7 +359,7 @@ async fn group_grants_reach_members_by_membership_and_by_token_group_name(pool: 
                 ""
             )
             .await,
-            Err(StoreError::Conflict(_))
+            Err(StoreError::Exists(_))
         ),
         "a source's group maps to one group"
     );
@@ -537,7 +537,7 @@ async fn custom_roles_in_use_cannot_be_deleted(pool: PgPool) {
         .expect("role");
     assert!(matches!(
         create_custom_role(&pool, "Read only", "", &perms, "test").await,
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Exists(_))
     ));
     let me = PrincipalRef::User {
         id: uuid::Uuid::new_v4(),

@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { approvalTarget, endedBecause, permissionOf, remaining, shortDuration, socketProtocols, socketUrl } from "./protocol";
 
 describe("session protocol", () => {
-  const ticket = { connectPath: "/api/v1/sessions/connect", protocol: "apelora.session.v1", ticket: "abc123" };
+  const ticket = { connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", ticket: "abc123" };
 
   it("connects to the page's own origin and never puts the ticket in the address", () => {
-    expect(socketUrl(ticket, { protocol: "https:", host: "console.example.internal" })).toBe("wss://console.example.internal/api/v1/sessions/connect");
-    expect(socketUrl(ticket, { protocol: "http:", host: "127.0.0.1:5174" })).toBe("ws://127.0.0.1:5174/api/v1/sessions/connect");
+    expect(socketUrl(ticket, { protocol: "https:", host: "console.example.internal" })).toBe("wss://console.example.internal/api/v1/remote-sessions/connect");
+    expect(socketUrl(ticket, { protocol: "http:", host: "127.0.0.1:5174" })).toBe("ws://127.0.0.1:5174/api/v1/remote-sessions/connect");
     expect(socketUrl(ticket, { protocol: "http:", host: "x" })).not.toContain("abc123");
     expect(socketProtocols(ticket)).toEqual(["apelora.session.v1", "ticket.abc123"]);
   });

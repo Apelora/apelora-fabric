@@ -157,7 +157,7 @@ async fn a_personal_token_never_opens_sessions_or_makes_credentials(pool: Pool) 
     for (method, path, body) in [
         (
             "POST",
-            "/api/v1/applications/shop/instances/shop-web-01/sessions".to_owned(),
+            "/api/v1/applications/shop/instances/shop-web-01/remote-sessions".to_owned(),
             json!({ "kind": "terminal" }),
         ),
         (

@@ -83,7 +83,7 @@ impl std::fmt::Debug for SetupLink {
 fn conflict(e: sqlx::Error) -> StoreError {
     match &e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
-            StoreError::Conflict("a local account with that username already exists".into())
+            StoreError::Exists("a local account with that username already exists".into())
         }
         _ => StoreError::Database(e),
     }
@@ -126,7 +126,7 @@ pub async fn create_local_account_in(
             .fetch_one(&mut *tx)
             .await?;
     if taken {
-        return Err(StoreError::Conflict(
+        return Err(StoreError::Exists(
             "someone already has that username".into(),
         ));
     }

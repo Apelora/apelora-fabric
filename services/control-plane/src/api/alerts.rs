@@ -1050,15 +1050,6 @@ fn channel_detail(c: &db::ChannelRow) -> Value {
     json!({ "id": c.id, "host": host_of(&c.url), "secretRef": c.secret_ref, "enabled": c.enabled, "minSeverity": c.min_severity })
 }
 
-fn conflict_or(e: apelora_persistence::StoreError) -> ApiError {
-    match e {
-        apelora_persistence::StoreError::Conflict(m) => {
-            ApiError::new(StatusCode::CONFLICT, "name_taken", m)
-        }
-        other => other.into(),
-    }
-}
-
 /// Adds a webhook channel. HTTPS only; the signing secret is named, never sent. Needs
 /// `alert.configure`; audited as `alert.channel.create` (host only, not the URL).
 #[utoipa::path(post, path = "/api/v1/alerts/channels", tag = "alerts", operation_id = "create_alert_channel",
@@ -1076,7 +1067,7 @@ pub(super) async fn create_channel(
     let mut tx = super::authz::begin(pool).await?;
     let row = match db::create_channel(&mut *tx, &input(&c), &p.actor_ref()).await {
         Ok(r) => r,
-        Err(e) => return Err(conflict_or(e)),
+        Err(e) => return Err(e.into()),
     };
     audit_as(
         &mut tx,
@@ -1111,7 +1102,7 @@ pub(super) async fn update_channel(
         Err(apelora_persistence::StoreError::NotFound(_)) => {
             return Err(not_found(&format!("channel {id}")));
         }
-        Err(e) => return Err(conflict_or(e)),
+        Err(e) => return Err(e.into()),
     };
     audit_as(
         &mut tx,

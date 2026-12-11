@@ -28,6 +28,8 @@ apelora-tls = { version = "0.0.0", path = "../../crates/tls" }
 argon2 = "0.6.0"
 futures-util = { version = "0.3.32", default-features = false, features = ["std"] }
 axum = { version = "0.8.9", features = ["ws"] }
+# Already under axum; its `Layer` puts the renamed-path rewrite in front of the router.
+tower = { version = "0.5.3", default-features = false }
 getrandom = "0.4.3"
 jiff = "1.1.0"
 # Directory sign-in over LDAP with TLS (ADR 0007). MIT OR Apache-2.0. Only its rustls backend

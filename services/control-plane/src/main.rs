@@ -723,14 +723,13 @@ async fn token_command(
     match args.first().map(String::as_str) {
         Some("create") => {
             let name = flag("--name").ok_or("--name is required")?;
-            let role = flag("--role").ok_or("--role is required (fabric-admin, operator, studio-designer, auditor)")?;
-            if Role::parse(&role).is_none() {
-                return Err(format!("unknown role {role}").into());
-            }
+            let given = flag("--role").ok_or("--role is required (fabric-administrator, application-operator, application-designer or auditor; the older names fabric-admin, operator and studio-designer still work)")?;
+            // Stored under the legacy name, whichever name was given.
+            let role = Role::parse(&given).ok_or_else(|| format!("unknown role {given}"))?.as_str();
             let days = cli_token_days(flag("--expires-in-days").or_else(|| flag("--expires-days")).as_deref())?;
             let expires = time::OffsetDateTime::now_utc() + time::Duration::days(days);
             let mut tx = apelora_persistence::begin(pool).await?;
-            let (secret, rec) = apelora_persistence::create_token(&mut *tx, &name, &role, Some(expires)).await?;
+            let (secret, rec) = apelora_persistence::create_token(&mut *tx, &name, role, Some(expires)).await?;
             apelora_persistence::audit(&mut *tx, "cli", "token.create", &rec.name, &json!({ "id": rec.id, "role": rec.role, "expiresInDays": days, "osUser": os_user(|k| std::env::var(k).ok()) })).await?;
             apelora_persistence::commit(tx).await?;
             // The command exists to hand the new token to the person at the terminal, once. It is

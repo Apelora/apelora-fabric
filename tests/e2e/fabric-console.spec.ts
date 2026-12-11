@@ -440,7 +440,7 @@ test.describe("fabric console views", () => {
       "GET /api/v1/whoami": () => ({ json: whoami("fabric-admin", ADMIN) }),
       "GET /api/v1/cluster/join-tokens": () => ({ json: { source: { provider: "incus", observedAt: now }, items: [] } }),
       "GET /api/v1/machines": () => ({ json: { source: { provider: "incus", observedAt: now }, items: [] } }),
-      "GET /api/v1/cluster/members": () => ({ json: serverMembers({ members: [serverMember("node-1"), ...(gone ? [] : [serverMember("node-4", { status: "Evacuated" })])] }) }),
+      "GET /api/v1/cluster/members": () => ({ json: serverMembers({ items: [serverMember("node-1"), ...(gone ? [] : [serverMember("node-4", { status: "Evacuated" })])] }) }),
       "GET /api/v1/cluster/members/node-4/removal": () => ({ json: { source: { provider: "incus", observedAt: now }, plan: {
         member: "node-4", status: "Evacuated", instances: blocked.length ? ["apelora/shop-db-01"] : [], volumes: [], blocked,
         warnings: ["to use the server again, reinstall it and enrol it as a new machine"] } } }),
@@ -482,7 +482,7 @@ test.describe("fabric console views", () => {
       "GET /api/v1/whoami": () => ({ json: whoami("fabric-admin", ADMIN) }),
       "GET /api/v1/cluster/join-tokens": () => ({ json: { source: { provider: "incus", observedAt: now }, items: [] } }),
       "GET /api/v1/machines": () => ({ json: { source: { provider: "incus", observedAt: now }, items: [] } }),
-      "GET /api/v1/cluster/members": () => ({ json: serverMembers({ members: [serverMember("node-1"), serverMember("node-2", { status })] }) }),
+      "GET /api/v1/cluster/members": () => ({ json: serverMembers({ items: [serverMember("node-1"), serverMember("node-2", { status })] }) }),
       "GET /api/v1/cluster/members/node-2/evacuation": () => ({ json: plan(blocked) }),
       "POST /api/v1/cluster/members/node-2/evacuate": (req) => { sent.push({ path: "evacuate", body: req.postDataJSON() }); status = "Evacuated"; return { status: 202, json: { member: "node-2", operation: "op-1", drain: "Took 2 replicas of 1 application out of their service addresses first; they serve again once moved." } }; },
       "POST /api/v1/cluster/members/node-2/restore": (req) => { sent.push({ path: "restore", body: req.postDataJSON() }); status = "Online"; return { status: 202, json: { member: "node-2", operation: "op-2", drain: "No application replica moves, so none was taken out of a service address." } }; },

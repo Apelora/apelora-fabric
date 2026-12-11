@@ -72,6 +72,11 @@ pub enum StoreError {
     NotFound(String),
     #[error("conflict: {0}")]
     Conflict(String),
+    /// Something with that name or identifier exists already (a unique name was taken). The API
+    /// answers `409 already_exists`; [`StoreError::Conflict`] is kept for everything else, such
+    /// as a record that is still in use.
+    #[error("{0}")]
+    Exists(String),
     /// The schema is not the one this build needs, or the role may not use it (`schema`).
     #[error("{0}")]
     Schema(String),
@@ -98,6 +103,7 @@ impl StoreError {
             StoreError::Migration(_)
             | StoreError::NotFound(_)
             | StoreError::Conflict(_)
+            | StoreError::Exists(_)
             | StoreError::Schema(_) => false,
         }
     }
@@ -172,7 +178,7 @@ pub async fn create_application(pool: &PgPool, name: &str) -> Result<Application
     .await
     .map_err(|e| match &e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
-            StoreError::Conflict(format!("application {name} already exists"))
+            StoreError::Exists(format!("application {name} already exists"))
         }
         _ => StoreError::Database(e),
     })?;

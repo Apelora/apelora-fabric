@@ -527,6 +527,7 @@ A policy may name only actions that every route carrying them out asks an approv
 | `403 project_not_allowed` | The Incus project is not on the allow-list | Add it to `APELORA_DEPLOY_PROJECTS` on the control plane |
 | `403 sector_not_admitted` | The sector named in the request does not admit the project | An infrastructure administrator adds the project to the sector (`PATCH /api/v1/sectors/{name}`) |
 | `409 sector_not_ready` | The sector's Incus does not show the project to Apelora's certificate as a restricted project | The sector's administrator creates the project there and gives the certificate access ([the deploy identity](../runbooks/deploy-identity.md)) |
+| `409 already_exists` | Something with that name exists already | Choose another name, or change the one that exists |
 | `409 draft_conflict` | Someone saved the draft since your `baseVersion` | Read the draft again, and save with `currentVersion` |
 | `409 plan_conflict` | An instance of that name exists and Apelora did not create it | Rename the module or remove that instance. Nothing was deployed |
 | `409 operation_in_progress` | Another operation or a rolling update is running | Wait for it ([following the work](#following-the-work-jobs-and-operations)), then repeat |
@@ -553,7 +554,13 @@ When you report a problem, include the `x-request-id` of the failing answer. It 
   - the repository keeps a copy in `packages/api-client/openapi.json`.
 - `GET /api/v1/health` is public and reports `apiVersion` (`v1`). `GET /api/v1/system` also reports the control plane's own version; it is for callers who may read the inventory.
 
-Apelora is a pre-release. `/api/v1` has changed between pre-releases, for example in paging and confirmations. Check your scripts against the OpenAPI document of the version you run, and read the release notes before you upgrade.
+Apelora is a pre-release. `/api/v1` has changed between pre-releases, for example in paging, confirmations and the names of some paths and error codes. Check your scripts against the OpenAPI document of the version you run, and read the release notes before you upgrade.
+
+How long things stay stable ([ADR 0024](../adr/0024-enterprise-roadmap-decisions.md)):
+
+- **Until the first beta**, `/api/v1` may still change in ways that break a client. Every such change is listed in the release notes, with what a client must change.
+- **From the first beta**, `/api/v1` is frozen. A field or operation that is deprecated keeps working for at least two minor releases or six months, whichever is longer.
+- A renamed path keeps working under its old name for a while, and its answers carry the header `Deprecation: true`. Move to the new path when you see it.
 
 ### Tokens
 
@@ -563,7 +570,7 @@ Send a credential as `Authorization: Bearer <token>`. Apelora tells the kinds ap
 |---|---|---|
 | `aps_` | A **service identity's** token, for automation. It holds only the roles assigned to the identity | Console: **Identity & Access → Service identities**, kind *automation*; or `POST /api/v1/identity/service-identities` |
 | `apt_` | A **personal token**. It acts as the person who made it, with what they hold when it is used | Console user menu → **Your tokens**; or `POST /api/v1/me/tokens` |
-| `apl_` | A legacy **API token** with one of four roles (`fabric-admin`, `operator`, `studio-designer`, `auditor`) | Console: **Administration → API tokens**; `POST /api/v1/tokens`; or on the server, `apelora-control-plane token create --name <name> --role <role>` |
+| `apl_` | A legacy **API token** with one of four roles. Name it by its built-in role key (`fabric-administrator`, `application-operator`, `application-designer`, `auditor`) or by its older name (`fabric-admin`, `operator`, `studio-designer`). Legacy tokens are being retired: use a service identity for new automation | Console: **Administration → API tokens**; `POST /api/v1/tokens`; or on the server, `apelora-control-plane token create --name <name> --role <role>` |
 | `apu_` | A session after a password sign-in | `POST /api/v1/sign-in/password` |
 | (none) | An access token from your identity provider | Your provider |
 
@@ -589,9 +596,11 @@ The OpenAPI document states these at the top. They hold for every operation.
 | Lists | Answer `{"items": [...]}`, newest first unless the operation says otherwise |
 | Paging | A list that pages also answers `next` while older entries remain. Pass it back as `after` for the next page. The last page has no `next`. The jobs list, the audit log (and its identity view) and the alert history page this way |
 | Status codes | Something created at once answers `201` with what was created. Something queued answers `202` with how to follow it: a job id, or an application operation. A change or removal with nothing to return answers `204` |
+| Removing | `DELETE` removes a record at once. `POST …/<verb>` acts on a record that stays, such as `…/archive` and `…/cancel`, or queues work, such as `POST …/cluster/members/{member}/remove` |
 | Typing a name again | A deletion that asks for the name takes it as the `confirm` query parameter: `DELETE …/volumes/{volume}?confirm=<volume>`. Actions sent with `POST` that ask for it take `confirm` in the JSON body: evacuating, restoring or removing a server, restoring a snapshot or a backup, moving an instance. A name that does not match answers `400 confirmation_mismatch` |
 | Dry runs | Change nothing, and have noun paths: `…/evacuation`, `…/removal`, `…/migration`, `…/restoration`, `…/admission`. The plan of a deployment is `POST /api/v1/applications/{name}/plan` |
 | Errors | A status and a body `{"error": {"code": …, "message": …}}`. `code` is stable and meant for programs. `message` is for people and may change. Each code belongs to exactly one status. Each operation in the OpenAPI document lists the codes it can return |
+| Conflicts | A name that is taken answers `409 already_exists`. A record that is still in use answers `409 conflict`. A limit on how many things you hold (tokens, sessions, waiting approval requests) answers `409` with its own code: waiting does not lift it. `429` means only that you sent requests too fast |
 | Request ids | Every answer carries an `x-request-id` header. Send your own and it is used instead: up to 64 characters of letters, digits, `.`, `_` and `-`. The id is on every log line of the request, in the audit events it records, and on the jobs it queues (`requestId`) |
 | Rate limits | Requests without a token are limited per client address. Refused credentials are limited per address. Changes (`POST`, `PUT`, `PATCH`, `DELETE`) are limited per signed-in caller. Over a limit you get `429 rate_limited` with a `Retry-After` header in seconds: wait that long, then retry. The limits are settings (`APELORA_RATE_LIMIT_*`, [settings reference](../architecture/SETTINGS.md)) |
 

@@ -608,7 +608,7 @@ async fn save(
     {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
-            "provider_exists",
+            "already_exists",
             "this issuer is already set up by environment variables",
         ));
     }
@@ -630,7 +630,7 @@ async fn save(
             {
                 ApiError::new(
                     StatusCode::CONFLICT,
-                    "provider_exists",
+                    "already_exists",
                     "another provider has this name or issuer",
                 )
             }

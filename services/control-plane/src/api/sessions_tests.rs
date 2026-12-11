@@ -130,7 +130,7 @@ impl Rig {
         call(
             self.l.state.clone(),
             "POST",
-            &format!("/api/v1/applications/shop/instances/{instance}/sessions"),
+            &format!("/api/v1/applications/shop/instances/{instance}/remote-sessions"),
             token,
             Some(json!({ "kind": "terminal", "cols": 100, "rows": 30 })),
             headers,
@@ -703,7 +703,7 @@ async fn tickets_are_single_use_bound_to_their_page_and_never_taken_from_the_url
     let (s, t) = call(
         state,
         "POST",
-        &format!("/api/v1/applications/shop/instances/{DB}/sessions"),
+        &format!("/api/v1/applications/shop/instances/{DB}/remote-sessions"),
         &r.bob,
         Some(json!({ "kind": "terminal" })),
         &[("apelora-approval", &approval)],
@@ -728,7 +728,7 @@ async fn a_browser_ticket_only_works_from_the_page_it_was_issued_to(pool: Pool) 
     let (s, t) = call(
         r.l.state.clone(),
         "POST",
-        &format!("/api/v1/applications/shop/instances/{WEB}/sessions"),
+        &format!("/api/v1/applications/shop/instances/{WEB}/remote-sessions"),
         &r.bob,
         Some(json!({ "kind": "terminal" })),
         &[("apelora-approval", &approval), ("origin", &origin)],
@@ -764,7 +764,7 @@ async fn the_console_origin_is_configured_explicitly_and_a_third_origin_is_refus
             let (s, t) = call(
                 state,
                 "POST",
-                &format!("/api/v1/applications/shop/instances/{WEB}/sessions"),
+                &format!("/api/v1/applications/shop/instances/{WEB}/remote-sessions"),
                 &bob,
                 Some(json!({ "kind": "terminal" })),
                 &[("apelora-approval", &approval), ("origin", origin)],
@@ -823,7 +823,7 @@ async fn the_sessions_list_shows_the_last_input_and_whose_session_it_is(pool: Po
     let list = |token: String| {
         let state = r.l.state.clone();
         async move {
-            let (s, v) = call(state, "GET", "/api/v1/sessions", &token, None, &[]).await;
+            let (s, v) = call(state, "GET", "/api/v1/remote-sessions", &token, None, &[]).await;
             assert_eq!(s, StatusCode::OK, "{v}");
             v["items"][0].clone()
         }
@@ -925,15 +925,39 @@ async fn sessions_end_when_idle_when_too_long_when_terminated_and_when_access_is
         .unwrap();
     read_until(&mut ws, "$ ").await;
     let state = r.l.state.clone();
-    let (_, mine) = call(state.clone(), "GET", "/api/v1/sessions", &r.bob, None, &[]).await;
+    let (_, mine) = call(
+        state.clone(),
+        "GET",
+        "/api/v1/remote-sessions",
+        &r.bob,
+        None,
+        &[],
+    )
+    .await;
     let id = mine["items"][0]["id"]
         .as_str()
         .expect("my session")
         .to_owned();
     assert_eq!(mine["items"][0]["person"], json!("bob"));
-    let (s, _) = call(state.clone(), "GET", "/api/v1/sessions", &r.dave, None, &[]).await;
+    let (s, _) = call(
+        state.clone(),
+        "GET",
+        "/api/v1/remote-sessions",
+        &r.dave,
+        None,
+        &[],
+    )
+    .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "a viewer has no use for the list");
-    let (_, ops) = call(state.clone(), "GET", "/api/v1/sessions", &r.erin, None, &[]).await;
+    let (_, ops) = call(
+        state.clone(),
+        "GET",
+        "/api/v1/remote-sessions",
+        &r.erin,
+        None,
+        &[],
+    )
+    .await;
     assert_eq!(
         ops["items"].as_array().unwrap().len(),
         1,
@@ -942,7 +966,7 @@ async fn sessions_end_when_idle_when_too_long_when_terminated_and_when_access_is
     let (s, _) = call(
         state.clone(),
         "DELETE",
-        &format!("/api/v1/sessions/{id}"),
+        &format!("/api/v1/remote-sessions/{id}"),
         &r.dave,
         None,
         &[],
@@ -952,7 +976,7 @@ async fn sessions_end_when_idle_when_too_long_when_terminated_and_when_access_is
     let (s, _) = call(
         state.clone(),
         "DELETE",
-        &format!("/api/v1/sessions/{id}"),
+        &format!("/api/v1/remote-sessions/{id}"),
         &r.erin,
         None,
         &[],
@@ -1061,7 +1085,7 @@ async fn a_person_cannot_hold_more_sessions_than_allowed_and_the_feature_can_be_
     });
     let a1 = r.approval(&r.bob, WEB).await;
     let a2 = r.approval(&r.bob, DB).await;
-    let path = |i: &str| format!("/api/v1/applications/shop/instances/{i}/sessions");
+    let path = |i: &str| format!("/api/v1/applications/shop/instances/{i}/remote-sessions");
     let (s, _) = call(
         capped.clone(),
         "POST",
@@ -1083,7 +1107,7 @@ async fn a_person_cannot_hold_more_sessions_than_allowed_and_the_feature_can_be_
     .await;
     assert_eq!(
         (s, code(&b)),
-        (StatusCode::TOO_MANY_REQUESTS, Some("too_many_sessions")),
+        (StatusCode::CONFLICT, Some("too_many_sessions")),
         "{b}"
     );
 
@@ -1129,7 +1153,7 @@ async fn a_person_cannot_hold_more_sessions_than_allowed_and_the_feature_can_be_
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn the_kind_must_suit_the_module_and_the_size_must_be_sane(pool: Pool) {
     let r = rig(pool).await;
-    let path = format!("/api/v1/applications/shop/instances/{WEB}/sessions");
+    let path = format!("/api/v1/applications/shop/instances/{WEB}/remote-sessions");
     for body in [
         json!({ "kind": "powershell" }),
         json!({ "kind": "rdp" }),
@@ -1163,7 +1187,7 @@ async fn a_refusal_by_a_limit_does_not_burn_the_approval(pool: Pool) {
         max_per_user: 1,
         ..ConsoleSettings::default()
     });
-    let path = |i: &str| format!("/api/v1/applications/shop/instances/{i}/sessions");
+    let path = |i: &str| format!("/api/v1/applications/shop/instances/{i}/remote-sessions");
     let first = r.approval(&r.bob, WEB).await;
     let second = r.approval(&r.bob, DB).await;
     let (s, _) = call(
@@ -1187,7 +1211,7 @@ async fn a_refusal_by_a_limit_does_not_burn_the_approval(pool: Pool) {
     .await;
     assert_eq!(
         (s, code(&b)),
-        (StatusCode::TOO_MANY_REQUESTS, Some("too_many_sessions")),
+        (StatusCode::CONFLICT, Some("too_many_sessions")),
         "{b}"
     );
     let state: String = sqlx::query_scalar("SELECT state FROM approvals WHERE id = $1")
@@ -1201,6 +1225,31 @@ async fn a_refusal_by_a_limit_does_not_burn_the_approval(pool: Pool) {
         .open_with(&r.bob, DB, &[("apelora-approval", &second)])
         .await;
     assert_eq!(s, StatusCode::CREATED, "default limit allows three");
+}
+
+/// A limit on how many requests a person has waiting is not a request rate: waiting does not lift
+/// it, so it answers 409 without `Retry-After` (issue #49).
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_person_with_twenty_waiting_requests_is_refused_with_a_conflict(pool: Pool) {
+    let r = rig(pool).await;
+    let ask = || {
+        r.l.req(
+            "POST",
+            "/api/v1/approvals",
+            &r.bob,
+            Some(json!({ "action": "instance.console", "target": format!("instance:shop/{WEB}"), "reason": "investigating a slow query" })),
+        )
+    };
+    for n in 0..20 {
+        let (s, b) = ask().await;
+        assert_eq!(s, StatusCode::CREATED, "request {n}: {b}");
+    }
+    let (s, b) = ask().await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::CONFLICT, Some("too_many_open_requests")),
+        "{b}"
+    );
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
@@ -1380,7 +1429,7 @@ async fn windows_modules_offer_powershell_only_when_turned_on_and_never_a_deskto
     assert!(win[0].1, "{win:?}");
     assert!(!win[1].1, "{win:?}");
     // A Windows module has no Linux terminal, and a Linux one has no PowerShell.
-    let path = |i: &str| format!("/api/v1/applications/shop/instances/{i}/sessions");
+    let path = |i: &str| format!("/api/v1/applications/shop/instances/{i}/remote-sessions");
     let (st, b) = call(
         on.clone(),
         "POST",
@@ -1440,7 +1489,7 @@ async fn a_remote_desktop_relays_bytes_unchanged_once_the_gateway_is_on_and_appr
         rdp_gateway: true,
         ..ConsoleSettings::default()
     });
-    let path = "/api/v1/applications/shop/instances/shop-win-01/sessions";
+    let path = "/api/v1/applications/shop/instances/shop-win-01/remote-sessions";
     // Production: someone else approves `instance.desktop` on exactly this instance first.
     let (st, b) = call(
         on.clone(),
@@ -1780,7 +1829,7 @@ async fn only_the_owner_or_an_operator_can_end_a_session(pool: Pool) {
     let (_, mine) = call(
         r.l.state.clone(),
         "GET",
-        "/api/v1/sessions",
+        "/api/v1/remote-sessions",
         &r.bob,
         None,
         &[],
@@ -1791,7 +1840,7 @@ async fn only_the_owner_or_an_operator_can_end_a_session(pool: Pool) {
     let (s, _) = call(
         r.l.state.clone(),
         "DELETE",
-        &format!("/api/v1/sessions/{id}"),
+        &format!("/api/v1/remote-sessions/{id}"),
         &gary,
         None,
         &[],
@@ -1801,7 +1850,7 @@ async fn only_the_owner_or_an_operator_can_end_a_session(pool: Pool) {
     let (_, theirs) = call(
         r.l.state.clone(),
         "GET",
-        "/api/v1/sessions",
+        "/api/v1/remote-sessions",
         &gary,
         None,
         &[],
@@ -1816,7 +1865,7 @@ async fn only_the_owner_or_an_operator_can_end_a_session(pool: Pool) {
     let (s, _) = call(
         r.l.state.clone(),
         "DELETE",
-        &format!("/api/v1/sessions/{id}"),
+        &format!("/api/v1/remote-sessions/{id}"),
         &r.bob,
         None,
         &[],

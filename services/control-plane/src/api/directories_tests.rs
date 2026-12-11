@@ -257,7 +257,7 @@ async fn directories_are_configured_checked_offered_and_audited(pool: Pool) {
     .await;
     assert_eq!(
         (status, code(&e)),
-        (StatusCode::CONFLICT, Some("directory_exists"))
+        (StatusCode::CONFLICT, Some("already_exists"))
     );
 
     let (_, s) = req("GET", "/api/v1/identity/sign-in".into(), None).await;

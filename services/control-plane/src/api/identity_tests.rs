@@ -1346,6 +1346,20 @@ async fn custom_roles_use_explicit_permissions_and_cannot_exceed_their_creator(p
     let w = world(&l).await;
     let (s, role) = l.req("POST", "/api/v1/identity/roles", &w.admin, Some(json!({ "name": "Release manager", "description": "Deploys and reads", "permissions": ["application.view", "application.deploy"] }))).await;
     assert_eq!(s, StatusCode::CREATED, "{role}");
+    // A name that is taken is `already_exists`; `conflict` is kept for something still in use.
+    let (s, b) = l
+        .req(
+            "POST",
+            "/api/v1/identity/roles",
+            &w.admin,
+            Some(json!({ "name": "Release manager", "permissions": ["application.view"] })),
+        )
+        .await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::CONFLICT, Some("already_exists")),
+        "{b}"
+    );
     assert_eq!(
         role["scopes"],
         json!(["platform", "organization", "project", "application"])

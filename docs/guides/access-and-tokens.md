@@ -106,6 +106,8 @@ You must be signed in to create or replace a personal token. A personal token ca
 
 Use these to begin with, and for tools that need a platform-wide role. **Administration → API tokens → Create token** asks for a **Name**, a **Role** and **Expires after (days)** (1 to 365).
 
+- Legacy tokens are being retired. For new automation, use a service identity (above): it takes any role at any scope.
+- Through the API or the command line, name the role by its built-in role key: `fabric-administrator`, `application-operator`, `application-designer` or `auditor`. The older names `fabric-admin`, `operator` and `studio-designer` still work. The token keeps what its legacy role allows, and its record shows the older name.
 - A token never carries more than its creator holds.
 - A `fabric-admin` token needs another person's approval first. A token cannot present one, so only a signed-in person (with an approval) or the server's command line can make it.
 - Legacy tokens are not subject to approvals or multi-factor rules. Once people sign in through a provider, turn them off: **Identity & Access → Sign-in → API tokens** ([signing in, section 8](signing-in.md#8-turning-api-tokens-off)).
@@ -214,7 +216,8 @@ The API for all of this is under `/api/v1/identity/…` and `/api/v1/approvals`.
 | `409 approval_required` | The action needs another person's approval | Request approval, then retry with it |
 | `409 approval_invalid` | The approval was used, expired, or is for another action or target | Request a new one |
 | `403 approval_needs_a_person` | Approvals were decided with a token | Sign in as a person to approve |
-| `429 too_many_open_requests` | You have 20 requests waiting | Cancel some, or wait for them to be decided |
+| `409 too_many_open_requests` | You have 20 requests waiting | Cancel some, or wait for them to be decided |
+| `409 already_exists` | A group, role, service identity, organisation or project with that name exists | Choose another name, or change the one that exists |
 | `403 mfa_required` | A policy needs multi-factor sign-in for this | Sign out, and sign in again with multi-factor |
 | `403 people_only` | Only a person may do this, not a token | Sign in, or use a personal token where allowed |
 | `409 quota_exceeded` when planning a deployment | The deployment would exceed a quota | Raise the quota, or make the design smaller |

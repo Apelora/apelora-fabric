@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Apelora control plane API",
-    "description": "Inventory, audit and identity for an Apelora fabric. Inventory responses name their source (mock or Incus) and when they were observed.\n\nConventions: a list answers `items`; a paged list also answers `next` while older entries remain, which the next request passes as `after`. Something created at once answers 201 with it, something queued answers 202 with how to follow it (a job or an operation), and a change or removal with nothing to return answers 204. A removal that needs a name typed again takes it as the `confirm` query parameter. A check that changes nothing has a noun path (`…/evacuation`, `…/migration`, `…/restoration`). `Idempotency-Key` makes a request that queues work safe to repeat; other requests ignore it. An error answers `error.code` and `error.message`; each code has one status.",
+    "description": "Inventory, audit and identity for an Apelora fabric. Inventory responses name their source (mock or Incus) and when they were observed.\n\nConventions: a list answers `items`; a paged list also answers `next` while older entries remain, which the next request passes as `after`. Something created at once answers 201 with it, something queued answers 202 with how to follow it (a job or an operation), and a change or removal with nothing to return answers 204. `DELETE` removes a record at once; `POST …/<verb>` acts on a record that stays (`…/archive`, `…/cancel`) or queues work (`…/members/{member}/remove`). A removal that needs a name typed again takes it as the `confirm` query parameter. A check that changes nothing has a noun path (`…/evacuation`, `…/migration`, `…/restoration`). `Idempotency-Key` makes a request that queues work safe to repeat; other requests ignore it. An error answers `error.code` and `error.message`; each code has one status. A name that is taken answers 409 `already_exists`, and a record still in use 409 `conflict`. A limit on how many things a caller holds answers 409; 429 means only a request rate (`rate_limited`, with `Retry-After`).",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
@@ -225,7 +225,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `name_taken`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -356,7 +356,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `name_taken`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1439,7 +1439,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`, `draft_conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `conflict`, `draft_conflict`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2032,7 +2032,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `confirmation_required`, `conflict`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `confirmation_required`, `conflict`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2440,7 +2440,7 @@
         }
       }
     },
-    "/api/v1/applications/{name}/instances/{instance}/sessions": {
+    "/api/v1/applications/{name}/instances/{instance}/remote-sessions": {
       "post": {
         "tags": [
           "sessions"
@@ -2529,7 +2529,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `instance_state_unknown`, `session_unavailable`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `instance_state_unknown`, `session_unavailable`, `too_many_sessions`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2539,7 +2539,7 @@
             }
           },
           "429": {
-            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`, `too_many_sessions`.",
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5883,8 +5883,18 @@
               }
             }
           },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `too_many_open_requests`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
-            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`, `too_many_open_requests`.",
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -9014,7 +9024,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`, `user_disabled`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `conflict`, `user_disabled`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9520,7 +9530,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`, `self_grant`, `user_disabled`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `conflict`, `self_grant`, `user_disabled`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9837,7 +9847,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `conflict`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9968,7 +9978,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10424,7 +10434,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `username_taken`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `approval_invalid`, `approval_required`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10731,7 +10741,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10862,7 +10872,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `conflict`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11790,7 +11800,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`, `incus_project_exists`, `reserved_name`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `conflict`, `incus_project_exists`, `reserved_name`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12224,7 +12234,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12524,7 +12534,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13225,7 +13235,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `conflict`, `directory_exists`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `approval_invalid`, `approval_required`, `conflict`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13455,7 +13465,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `conflict`, `directory_exists`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `approval_invalid`, `approval_required`, `conflict`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13794,7 +13804,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `conflict`, `provider_exists`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `approval_invalid`, `approval_required`, `conflict`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13925,7 +13935,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `conflict`, `provider_exists`, `would_lock_out`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `approval_invalid`, `approval_required`, `conflict`, `would_lock_out`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16954,7 +16964,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19535,6 +19545,189 @@
         ]
       }
     },
+    "/api/v1/remote-sessions": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Open sessions the caller started, and those on applications they may operate.",
+        "operationId": "remote_sessions",
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/remote-sessions/{id}": {
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Ends a session now. Allowed for the person who has it and for whoever may operate its\napplication. Anything else answers 404.",
+        "operationId": "end_remote_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sectors": {
       "get": {
         "tags": [
@@ -19671,7 +19864,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `sector_exists`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19709,7 +19902,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `no_database`, `store_unavailable`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19831,7 +20024,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `no_database`, `store_unavailable`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19940,189 +20133,6 @@
           },
           "500": {
             "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `invalid_place`, `store_error`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `no_database`, `store_unavailable`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/sessions": {
-      "get": {
-        "tags": [
-          "sessions"
-        ],
-        "summary": "Open sessions the caller started, and those on applications they may operate.",
-        "operationId": "remote_sessions",
-        "responses": {
-          "200": {
-            "description": "Done; the response holds the result.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionList"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                },
-                "description": "Seconds to wait before trying again."
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `store_unavailable`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/sessions/{id}": {
-      "delete": {
-        "tags": [
-          "sessions"
-        ],
-        "summary": "Ends a session now. Allowed for the person who has it and for whoever may operate its\napplication. Anything else answers 404.",
-        "operationId": "end_remote_session",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Session id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Done; nothing is returned."
-          },
-          "400": {
-            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                },
-                "description": "Seconds to wait before trying again."
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21005,7 +21015,7 @@
         "tags": [
           "administration"
         ],
-        "summary": "Creates an API token, shown only in this response. Needs `manage-tokens` and every permission\nthe token's role carries (a token never does more than its creator). A `fabric-admin` token\nalso needs another person's approval of `token.create_admin` on `token:fabric-admin`, sent as\n`Apelora-Approval`; an API token cannot present one, so it cannot create `fabric-admin` tokens.",
+        "summary": "Creates an API token, shown only in this response. Needs `manage-tokens` and every permission\nthe token's role carries (a token never does more than its creator). The role is named by its\nbuilt-in role key (`fabric-administrator`, `application-operator`, `application-designer`,\n`auditor`) or by its older name. A `fabric-administrator` token also needs another person's\napproval of `token.create_admin` on `token:fabric-admin`, sent as `Apelora-Approval`; an API\ntoken cannot present one, so it cannot create such tokens. Legacy API tokens are being retired\nin favour of service identities (`POST /api/v1/identity/service-identities`).",
         "operationId": "create_token",
         "parameters": [
           {
@@ -23835,7 +23845,7 @@
         "required": [
           "source",
           "clustered",
-          "members",
+          "items",
           "quorum",
           "versions",
           "sites"
@@ -23845,12 +23855,12 @@
             "type": "boolean",
             "description": "True when the Incus server is part of a cluster."
           },
-          "members": {
+          "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ClusterMemberDetail"
             },
-            "description": "Empty on a standalone server."
+            "description": "The members, one entry each; empty on a standalone server."
           },
           "powerOffs": {
             "type": "array",
@@ -24384,8 +24394,8 @@
             "description": "Who or what uses it, e.g. \"ci\" or a person's name."
           },
           "role": {
-            "$ref": "#/components/schemas/Role",
-            "description": "`fabric-admin` (platform administration), `operator` (deploy and operate), `studio-designer`\n(design only) or `auditor` (read only)."
+            "$ref": "#/components/schemas/TokenRoleName",
+            "description": "The token's role, by the built-in role key or by its older name."
           }
         }
       },
@@ -34869,6 +34879,19 @@
             "description": "One entry per token."
           }
         }
+      },
+      "TokenRoleName": {
+        "type": "string",
+        "description": "The role of a new API token. The built-in role keys name the four legacy roles:\n`fabric-administrator` (older name `fabric-admin`: everything, tokens and membership included),\n`application-operator` (`operator`: design, deploy and operate), `application-designer`\n(`studio-designer`: design only) and `auditor` (read only, with the audit log). The token keeps\nthe reach of its legacy role, and its record answers the older name. Legacy API tokens are\nbeing retired in favour of service identities, which take any role at any scope.",
+        "enum": [
+          "fabric-administrator",
+          "application-operator",
+          "application-designer",
+          "auditor",
+          "fabric-admin",
+          "operator",
+          "studio-designer"
+        ]
       },
       "UpdateApplication": {
         "type": "object",

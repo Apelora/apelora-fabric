@@ -63,9 +63,9 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request", "invalid_sector"]),
             ("403", &["forbidden", "mfa_required"]),
-            ("409", &["sector_exists"]),
+            ("409", &["already_exists"]),
             ("500", &["internal", "invalid_place"]),
-            ("503", &["no_database"]),
+            ("503", &["database_not_configured"]),
         ],
     ),
     (
@@ -374,7 +374,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
             ("500", &["invalid_place"]),
-            ("503", &["no_database"]),
+            ("503", &["database_not_configured"]),
         ],
     ),
     (
@@ -458,7 +458,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
-            ("409", &["name_taken"]),
+            ("409", &["already_exists"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -476,7 +476,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
-            ("409", &["conflict", "draft_conflict"]),
+            ("409", &["already_exists", "conflict", "draft_conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -486,7 +486,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["assignment_refused", "forbidden"]),
             ("404", &["not_found"]),
-            ("409", &["conflict", "user_disabled"]),
+            ("409", &["already_exists", "conflict", "user_disabled"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -499,10 +499,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             (
                 "409",
                 &[
+                    "already_exists",
                     "approval_invalid",
                     "approval_required",
                     "conflict",
-                    "directory_exists",
                 ],
             ),
             ("503", &["database_not_configured"]),
@@ -516,7 +516,12 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("404", &["not_found"]),
             (
                 "409",
-                &["conflict", "incus_project_exists", "reserved_name"],
+                &[
+                    "already_exists",
+                    "conflict",
+                    "incus_project_exists",
+                    "reserved_name",
+                ],
             ),
             ("503", &["database_not_configured"]),
         ],
@@ -527,7 +532,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
-            ("409", &["conflict"]),
+            ("409", &["already_exists", "conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -539,10 +544,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             (
                 "409",
                 &[
+                    "already_exists",
                     "approval_invalid",
                     "approval_required",
                     "conflict",
-                    "provider_exists",
                 ],
             ),
             ("503", &["database_not_configured"]),
@@ -592,7 +597,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             (
                 "409",
-                &["approval_invalid", "approval_required", "username_taken"],
+                &["already_exists", "approval_invalid", "approval_required"],
             ),
             ("503", &["database_not_configured"]),
         ],
@@ -611,7 +616,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
-            ("409", &["conflict"]),
+            ("409", &["already_exists"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -621,7 +626,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
-            ("409", &["conflict"]),
+            ("409", &["already_exists", "conflict"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -630,7 +635,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required", "would_escalate"]),
-            ("409", &["conflict"]),
+            ("409", &["already_exists"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -639,7 +644,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
-            ("409", &["conflict"]),
+            ("409", &["already_exists"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -778,6 +783,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             (
                 "409",
                 &[
+                    "already_exists",
                     "confirmation_required",
                     "conflict",
                     "incus_project_exists",
@@ -910,7 +916,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["assignment_refused"]),
             ("404", &["not_found"]),
-            ("409", &["conflict", "self_grant", "user_disabled"]),
+            (
+                "409",
+                &["already_exists", "conflict", "self_grant", "user_disabled"],
+            ),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1171,9 +1180,9 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "approval_required",
                     "instance_state_unknown",
                     "session_unavailable",
+                    "too_many_sessions",
                 ],
             ),
-            ("429", &["too_many_sessions"]),
             (
                 "503",
                 &[
@@ -1375,7 +1384,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request", "unknown_machine"]),
             ("403", &["forbidden", "mfa_required"]),
-            ("409", &["conflict"]),
+            ("409", &["already_exists"]),
             ("502", &["provisioner_unavailable"]),
             (
                 "503",
@@ -1459,7 +1468,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
             ("409", &["sector_in_use"]),
-            ("503", &["no_database"]),
+            ("503", &["database_not_configured"]),
         ],
     ),
     (
@@ -1467,7 +1476,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
-            ("429", &["too_many_open_requests"]),
+            ("409", &["too_many_open_requests"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1672,7 +1681,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "membership_refused", "mfa_required"]),
             ("404", &["not_found"]),
-            ("409", &["conflict"]),
+            ("409", &["already_exists"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1797,7 +1806,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),
             ("404", &["not_found"]),
-            ("409", &["name_taken"]),
+            ("409", &["already_exists"]),
             ("503", &["database_not_configured"]),
         ],
     ),
@@ -1828,10 +1837,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             (
                 "409",
                 &[
+                    "already_exists",
                     "approval_invalid",
                     "approval_required",
                     "conflict",
-                    "directory_exists",
                 ],
             ),
             ("503", &["database_not_configured"]),
@@ -1846,10 +1855,10 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             (
                 "409",
                 &[
+                    "already_exists",
                     "approval_invalid",
                     "approval_required",
                     "conflict",
-                    "provider_exists",
                     "would_lock_out",
                 ],
             ),

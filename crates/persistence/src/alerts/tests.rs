@@ -178,7 +178,7 @@ async fn channels_keep_a_secret_reference_and_their_delivery_state_comes_from_th
         .expect("create");
     assert!(matches!(
         create_channel(&pool, &input, "user:1").await,
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Exists(_))
     ));
     // The database refuses what the API would refuse too.
     for (url, secret) in [

@@ -56,7 +56,7 @@ pub(super) const REFUSED_TO_PERSONAL_TOKENS: &[(&str, &str)] = &[
     // Interactive sessions are for signed-in people (secure-remote-access: never API tokens).
     (
         "POST",
-        "/api/v1/applications/{name}/instances/{instance}/sessions",
+        "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
     ),
     // New credentials: a token must not mint something that outlives it.
     ("POST", "/api/v1/me/tokens"),

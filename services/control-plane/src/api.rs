@@ -465,11 +465,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/applications/{name}/access", get(sessions::access))
         .route(
-            "/api/v1/applications/{name}/instances/{instance}/sessions",
+            "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
             post(sessions::open),
         )
-        .route("/api/v1/sessions", get(sessions::list))
-        .route("/api/v1/sessions/{id}", delete(sessions::terminate))
+        .route("/api/v1/remote-sessions", get(sessions::list))
+        .route("/api/v1/remote-sessions/{id}", delete(sessions::terminate))
         .route(
             "/api/v1/applications/{name}/plan",
             post(applications::preview),
@@ -796,7 +796,51 @@ pub fn router(state: AppState) -> Router {
     #[cfg(test)]
     let app = app.layer(middleware::from_fn(error_codes::honest::check));
     // Outermost: every request (including refusals and unknown routes) gets a request id.
-    app.layer(middleware::from_fn(requests::trace))
+    let app = app.layer(middleware::from_fn(requests::trace));
+    // Before routing: a path renamed before the first beta is answered under its new name.
+    Router::new().fallback_service(tower::Layer::layer(&middleware::from_fn(renamed_path), app))
+}
+
+/// A path renamed before the first beta and still answered for one pre-release, as the path it
+/// became; `None` for every other path. The remote sessions moved from `/api/v1/sessions` (which
+/// read like sign-in sessions) to `/api/v1/remote-sessions`.
+fn renamed(path: &str) -> Option<String> {
+    const OLD: &str = "/api/v1/sessions";
+    if let Some(rest) = path.strip_prefix(OLD)
+        && (rest.is_empty() || rest.starts_with('/'))
+    {
+        return Some(format!("/api/v1/remote-sessions{rest}"));
+    }
+    let open = path.strip_prefix("/api/v1/applications/")?;
+    let parts: Vec<&str> = open.split('/').collect();
+    matches!(parts.as_slice(), [_, "instances", _, "sessions"]).then(|| {
+        format!(
+            "{}remote-sessions",
+            path.strip_suffix("sessions").unwrap_or(path)
+        )
+    })
+}
+
+/// Routes a request for a renamed path ([`renamed`]) as the new path, and marks the answer
+/// `Deprecation: true` so a client can see that it should move. Runs before routing.
+async fn renamed_path(mut req: Request, next: Next) -> Response {
+    let Some(new) = renamed(req.uri().path()) else {
+        return next.run(req).await;
+    };
+    let target = match req.uri().query() {
+        Some(q) => format!("{new}?{q}"),
+        None => new,
+    };
+    let Ok(uri) = target.parse() else {
+        return next.run(req).await;
+    };
+    *req.uri_mut() = uri;
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(
+        header::HeaderName::from_static("deprecation"),
+        HeaderValue::from_static("true"),
+    );
+    res
 }
 
 /// API errors with a stable machine code and a readable message.
@@ -808,6 +852,8 @@ pub struct ApiError {
     /// What went wrong on the server's side when the message hides it (the database's text):
     /// logged by the access line, never sent to the client.
     detail: Option<String>,
+    /// Seconds to wait, sent as `Retry-After` (a `429 rate_limited` refusal).
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -827,7 +873,14 @@ impl ApiError {
             code,
             message: message.into(),
             detail: None,
+            retry_after: None,
         }
+    }
+
+    /// Sends `Retry-After` with the refusal: how many seconds until a rate limit lets it through.
+    fn with_retry_after(mut self, secs: u64) -> Self {
+        self.retry_after = Some(secs);
+        self
     }
 
     /// Keeps the server-side cause for the access line, which logs it as `error`.
@@ -856,6 +909,10 @@ impl IntoResponse for ApiError {
         if self.status == StatusCode::UNAUTHORIZED {
             res.headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Some(secs) = self.retry_after {
+            res.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(secs));
         }
         res.extensions_mut().insert(requests::ErrorCode {
             code,
@@ -894,6 +951,7 @@ impl From<apelora_persistence::StoreError> for ApiError {
         match &e {
             E::NotFound(_) => ApiError::new(StatusCode::NOT_FOUND, "not_found", e.to_string()),
             E::Conflict(_) => ApiError::new(StatusCode::CONFLICT, "conflict", e.to_string()),
+            E::Exists(_) => ApiError::new(StatusCode::CONFLICT, "already_exists", e.to_string()),
             // The database's own text stays in the server log; the client gets a next step.
             // Logged once, by the access line, with the database's text as `error`.
             _ if e.is_unavailable() => {
@@ -1988,7 +2046,7 @@ impl Modify for ErrorResponses {
 /// TypeScript client from that file; a test fails when either is stale.
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Apelora control plane API", description = "Inventory, audit and identity for an Apelora fabric. Inventory responses name their source (mock or Incus) and when they were observed.\n\nConventions: a list answers `items`; a paged list also answers `next` while older entries remain, which the next request passes as `after`. Something created at once answers 201 with it, something queued answers 202 with how to follow it (a job or an operation), and a change or removal with nothing to return answers 204. A removal that needs a name typed again takes it as the `confirm` query parameter. A check that changes nothing has a noun path (`…/evacuation`, `…/migration`, `…/restoration`). `Idempotency-Key` makes a request that queues work safe to repeat; other requests ignore it. An error answers `error.code` and `error.message`; each code has one status.", license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")),
+    info(title = "Apelora control plane API", description = "Inventory, audit and identity for an Apelora fabric. Inventory responses name their source (mock or Incus) and when they were observed.\n\nConventions: a list answers `items`; a paged list also answers `next` while older entries remain, which the next request passes as `after`. Something created at once answers 201 with it, something queued answers 202 with how to follow it (a job or an operation), and a change or removal with nothing to return answers 204. `DELETE` removes a record at once; `POST …/<verb>` acts on a record that stays (`…/archive`, `…/cancel`) or queues work (`…/members/{member}/remove`). A removal that needs a name typed again takes it as the `confirm` query parameter. A check that changes nothing has a noun path (`…/evacuation`, `…/migration`, `…/restoration`). `Idempotency-Key` makes a request that queues work safe to repeat; other requests ignore it. An error answers `error.code` and `error.message`; each code has one status. A name that is taken answers 409 `already_exists`, and a record still in use 409 `conflict`. A limit on how many things a caller holds answers 409; 429 means only a request rate (`rate_limited`, with `Retry-After`).", license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")),
     paths(health, ready, sign_in, sessions_auth::sign_in_password, sessions_auth::complete_setup, sessions_auth::sign_out, sessions_auth::change_password,
         account::my_tokens, account::create_my_token, account::rotate_my_token, account::revoke_my_token,
         account::personal_tokens, account::revoke_personal_token, account::my_sign_ins, account::end_my_sign_in,
