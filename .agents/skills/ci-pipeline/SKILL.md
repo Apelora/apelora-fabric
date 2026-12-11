@@ -18,6 +18,7 @@ description: Change Apelora's GitHub Actions CI — the fast gate (ci.yml), the 
 | Caches | `Swatinem/rust-cache` with `save-if: main`; Playwright browsers through `.github/actions/playwright-browsers`; `setup-node` `cache: npm` |
 | Secrets | None in CI; no `pull_request_target`. Nothing outside the runner is touched. The only Incus is the one `real-incus.yml` installs on the throwaway runner, with identities generated there that never leave it; never give CI credentials for the lab or any other Incus. A `workflow_run` job with write permissions never checks out pull request code |
 | Dependabot | Groups: per ecosystem minor/patch; crates that only build together in their own group (`rustcrypto`); a pin that follows another crate goes under `ignore` with the reason. Auto-merge only patch/minor updates of CI actions after CI passed on the exact head commit; crate and npm updates build shipping code and wait for a person (ADR 0024, decision 14) |
+| API compatibility | `api-compatibility` (every change, no `npm ci`): `npm run test:scripts`, `scripts/api/check-compat.mjs` (breaking changes in `openapi.json` since the newest release tag; while that is an alpha each must be named by operation in current-state's *API changes in the next release that clients must make*, from the first beta only a long-enough deprecation may break, ADR 0024 decision 7) and `scripts/api/check-callers.mjs` (every `/api/v1` call in scripts, tests/lab, runbooks and guides exists; no DELETE with a body). The scripts use Node's standard library only; their tests are `node:test` (`scripts/api/*.test.mjs`), written first for each new rule. It needs `fetch-depth: 0` for the tags |
 | CodeQL | Advanced setup only (`codeql.yml`); test code is excluded by file name (`codeql-config.yml`). Fix shipping-code findings in code; dismiss only intended behaviour, with the reason. `code-scanning-alerts.yml` (daily and after CodeQL on main) keeps one `security` issue open while a critical/high/error alert is open, using `scripts/security/code-scanning.sh` |
 
 ## Procedure
@@ -31,5 +32,6 @@ description: Change Apelora's GitHub Actions CI — the fast gate (ci.yml), the 
 
 - Every `uses:` is SHA-pinned; no `ubuntu-latest`; every job has a timeout.
 - actionlint passes (it runs in `ci.yml`; run it locally before pushing a workflow), and a new job shows up in `gh pr checks` — an invalid file is refused without any job reporting red.
-- A documentation-only change runs only the dependency job; a workflow change runs everything.
+- A documentation-only change runs only the dependency and API compatibility jobs; a workflow change runs everything.
+- `npm run test:scripts`, `node scripts/api/check-compat.mjs` and `node scripts/api/check-callers.mjs` pass locally before a push that touches the API, current-state's client-changes list, or a script or guide that calls the API.
 - `CI passed` is green, and the nightly full suite passes on main.

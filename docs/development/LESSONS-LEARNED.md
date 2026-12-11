@@ -287,6 +287,7 @@ Read these first. Most entries below come from one of four causes:
 
 - **"an module" left behind after renaming "appliance"** → the article sat before a line break. → Do renames with a regex that crosses line breaks, then grep `.env.example`, `CITATION.cff`, scripts and docs. Keep serde aliases and a migration for stored data.
 - **A private struct still had the old field name** → serde aliases go on every deserialised type, including private worker types.
+- **The lab's screen test sent a DELETE's `confirm` in a JSON body for six weeks after the API moved it to `?confirm=<name>`** (2026-12-11, fixed in d76d3e9) → the #49 change (64301e5, released in `v0.1.0-alpha.11`) updated the Console and the Rust tests, but scripts and guides call the API by hand, and nothing compared them with the API document. Every cleanup deletion was refused, the script did not check, and test volumes stayed on the lab. Breaking changes were also listed in current-state only from memory: 17 of the 21 since `alpha.14` were described there without their operations. → CI's `api-compatibility` job (docs/development/CI.md): `scripts/api/check-callers.mjs` checks every `/api/v1` call in scripts, `tests/lab`, runbooks and guides against `openapi.json` and refuses a DELETE with a body; `scripts/api/check-compat.mjs` fails on a breaking change since the last release that current-state does not name by operation.
 
 ## Secrets and evidence
 

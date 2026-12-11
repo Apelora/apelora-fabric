@@ -44,7 +44,7 @@ tar -tzf /tmp/apelora-pack/apelora-install-files-v0.1.0-alpha.99.tar.gz
 ## Steps
 
 1. **`main` is green.** The tagged commit must be on `main`, and its CI run must have passed (the workflow checks both and stops otherwise).
-2. **What works today is current.** `docs/architecture/current-state.md` describes this version; anything the install guide or scripts pin to a version (for example the default tag in `scripts/test-cluster/install-units.sh`) is updated in the same commit.
+2. **What works today is current.** `docs/architecture/current-state.md` describes this version; anything the install guide or scripts pin to a version (for example the default tag in `scripts/test-cluster/install-units.sh`) is updated in the same commit. Its list **API changes in the next release that clients must make** names every breaking change: CI's *API compatibility* job fails otherwise ([CI](CI.md#api-compatibility)). Save the detected changes for the notes now, while the previous tag is still the newest: `node scripts/api/check-compat.mjs --markdown > /tmp/apelora-api-changes.md`.
 3. **Tag and push.**
 
    ```sh
@@ -80,6 +80,15 @@ tar -tzf /tmp/apelora-pack/apelora-install-files-v0.1.0-alpha.99.tar.gz
 The workflow writes them from the commit subjects since the previous version tag, with a link to the full comparison, how to install that version, and how to check the downloads. Write commit subjects so they read well in that list: what changed, for whom.
 
 When a version changes something an existing installation relies on (a database migration that changes behaviour, a permission, a refused setting), add an **Upgrading from the previous version** section at the top once the release is published: what changes at first start and what an administrator must do. Then `gh release edit "$TAG" --notes-file notes.md --repo Apelora/apelora-fabric`.
+
+**API changes.** Until the first beta, `/api/v1` may break clients, and every release that does says so ([ADR 0024](../adr/0024-enterprise-roadmap-decisions.md), decision 7):
+
+1. Before tagging, CI's *API compatibility* job has passed on the commit, so current-state's list **API changes in the next release that clients must make** names every change the API document shows.
+2. Add an **API changes clients must make** section to the notes, next to *Upgrading from the previous version*. Copy the list from current-state: it says what a client must change.
+3. Check it against `/tmp/apelora-api-changes.md` from step 2 of the release, which lists what the document shows, per operation. If you did not save it, run the report on the tagged commit against the previous tag: `git switch --detach "$TAG" && node scripts/api/check-compat.mjs --markdown --base <previous tag>`.
+4. After the release is published, empty the list in current-state in the next commit on `main`. Keep the heading and the paragraph that says how to list a change. The new tag is now the baseline, so the list starts again for the next release.
+
+From the first beta the API is frozen: a breaking change fails CI unless what it removes was deprecated long enough ([CI](CI.md#api-compatibility)). Deprecations and removals are still listed in the notes.
 
 ## Signed bundles: a maintainer signs offline
 

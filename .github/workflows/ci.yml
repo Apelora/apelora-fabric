@@ -1,9 +1,9 @@
 name: CI
 
 # Fast gate for every push and pull request (docs/development/CI.md): frontend checks, Rust lint
-# and tests, generated-file drift, dependency licences and advisories, and the @smoke browser
-# tests. Only the areas a change touches run (scripts/ci/changed-areas.sh, against the pull
-# request's base or the previous commit on main). The full browser suite runs nightly and on
+# and tests, generated-file drift, dependency licences and advisories, API compatibility, and the
+# @smoke browser tests. Only the areas a change touches run (scripts/ci/changed-areas.sh, against
+# the pull request's base or the previous commit on main). The full browser suite runs nightly and on
 # demand (e2e-full.yml). No secrets and no Incus credentials are available here; nothing touches
 # real infrastructure. Actions are pinned to commit SHAs; Dependabot moves them.
 on:
@@ -114,6 +114,28 @@ jobs:
       - name: Known vulnerabilities in the npm packages the apps ship
         run: npm audit --omit=dev --audit-level=high
 
+  # Runs on every change: the API document, current-state's list of client changes, scripts and
+  # guides each feed it, and it takes seconds (Node's standard library only, no npm ci).
+  api-compatibility:
+    name: API compatibility (breaking changes listed, our callers use real operations)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The newest release tag and its API document are read from the history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The checks' own tests (scripts/api)
+        run: npm run test:scripts
+      - name: Breaking API changes since the newest release follow ADR 0024 decision 7 (listed in current-state while alphas last)
+        run: node scripts/api/check-compat.mjs
+      - name: Scripts, lab tests and guides call operations that exist, and no DELETE sends a body
+        run: node scripts/api/check-callers.mjs
+
   rust-lint:
     name: Rust (fmt, clippy)
     needs: changes
@@ -214,7 +236,7 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, frontend, dependencies, rust-lint, rust-test, e2e-smoke]
+    needs: [changes, frontend, dependencies, api-compatibility, rust-lint, rust-test, e2e-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

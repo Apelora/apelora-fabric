@@ -16,6 +16,7 @@
     "build": "npm run build -w @apelora/studio && npm run build -w @apelora/fabric-console",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run",
+    "test:scripts": "node --test \"scripts/api/*.test.mjs\"",
     "test:e2e": "playwright test",
     "lint": "eslint .",
     "schema": "npm run schema -w @apelora/assembly-model",

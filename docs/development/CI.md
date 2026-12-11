@@ -6,7 +6,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 
 | Workflow | When | What | Typical time |
 |---|---|---|---|
-| `ci.yml` | every pull request and push to main, by hand | the areas the change touches: frontend (typecheck, lint, unit, build, release packing of the screens and the install files, generated files), Rust lint (fmt, clippy) and Rust test (with PostgreSQL and the database backup drill) as separate jobs, dependencies, secrets and workflow files (actionlint), example systemd units and the NGINX configuration (`scripts/ci/verify-install-examples.sh`), the example collector compose file (`scripts/ci/verify-observe-examples.sh`), signing and checking release bundles and the published release keys (`scripts/release/test-sign.sh`, every change), the `@smoke` browser tests; `CI passed` sums them up | a few minutes; the smoke tests take about 35 s locally |
+| `ci.yml` | every pull request and push to main, by hand | the areas the change touches: frontend (typecheck, lint, unit, build, release packing of the screens and the install files, generated files), Rust lint (fmt, clippy) and Rust test (with PostgreSQL and the database backup drill) as separate jobs, dependencies, secrets and workflow files (actionlint), example systemd units and the NGINX configuration (`scripts/ci/verify-install-examples.sh`), the example collector compose file (`scripts/ci/verify-observe-examples.sh`), signing and checking release bundles and the published release keys (`scripts/release/test-sign.sh`, every change), the `@smoke` browser tests, and, on every change, API compatibility ([below](#api-compatibility)); `CI passed` sums them up | a few minutes; the smoke tests take about 35 s locally |
 | `e2e-full.yml` | nightly on main, by hand, on a pull request labelled `full-e2e` | the whole Playwright suite, split by test over four runners | about a quarter of the single-runner time |
 | `real-incus.yml` | pull requests that touch the Incus adapter, domain, persistence, worker, lab setup, or the workspace/toolchain files; nightly; by hand | Incus on the runner, from the channel in `upstream.lock.yaml` (`scripts/test-cluster/install-incus.sh`, then `up.sh` with `APELORA_TEST_LOCAL=1`), then the one-member REAL INCUS TESTED tests: container and OCI lifecycle, refused architecture, join tokens, volumes, in-place resize, logs, a cluster setting. The step fails unless those 9 tests actually ran. | about 3 minutes (9 tests in 49 s after a cold compile) |
 | `codeql.yml` | pull requests, main, weekly | CodeQL for Rust, TypeScript and the workflows, shipping code only | |
@@ -16,7 +16,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 | `mutation.yml`, `upstream-check.yml` | as described in each file | | |
 | `release.yml` | a version tag (`v*`) | checks the tag, that it is on `main` and that CI passed; builds each service for both architectures and each screen, plus one archive of install files, with checksums and a provenance attestation; publishes pre-releases, drafts final versions | [releasing](RELEASING.md) |
 
-Which areas run is decided by `scripts/ci/changed-areas.sh`: a pull request compares with its base, a push with the commit before it. A change to `.github/workflows/`, `.github/actions/` or `scripts/ci/` runs everything, and so does a manual run or an unknown base. A documentation-only change runs only the dependency and secret job, which also checks that counts stated in the documentation (built-in alert rules, module classes, deployable classes, API operations) match the code.
+Which areas run is decided by `scripts/ci/changed-areas.sh`: a pull request compares with its base, a push with the commit before it. A change to `.github/workflows/`, `.github/actions/` or `scripts/ci/` runs everything, and so does a manual run or an unknown base. A documentation-only change runs only the API compatibility job and the dependency and secret job, which also checks that counts stated in the documentation (built-in alert rules, module classes, deployable classes, API operations) match the code.
 
 ## The smoke set
 
@@ -27,6 +27,73 @@ test("lists directories with their status in words", { tag: "@smoke" }, async ({
 ```
 
 Add a smoke test when a new area or page appears. Keep the set small (about 30 tests). Everything else runs in the nightly full suite, and before a push locally (`npm run test:e2e`). To run the full suite on a pull request, add the `full-e2e` label. To run only the smoke set locally: `npx playwright test --grep @smoke`.
+
+## API compatibility
+
+The `api-compatibility` job in `ci.yml` runs on every change. It enforces the API rule of [ADR 0024](../adr/0024-enterprise-roadmap-decisions.md), decision 7, and checks that our own scripts and guides call the API as it is. It runs three steps, all plain Node.js with no packages:
+
+1. `npm run test:scripts`: the checks' own tests (`scripts/api/*.test.mjs`, `node:test`).
+2. `node scripts/api/check-compat.mjs`: the breaking changes since the last release.
+3. `node scripts/api/check-callers.mjs`: our own callers.
+
+Run the same three commands locally before pushing a change to the API, to `current-state.md`, or to a script or guide that calls the API.
+
+### Breaking changes since the last release
+
+`check-compat.mjs` compares `packages/api-client/openapi.json` in the working tree with the same file at the newest release tag merged into `HEAD`. It orders tags itself (alpha, beta, rc, then the final version), because `git tag --sort=-v:refname` puts `v0.1.0` before `v0.1.0-rc.1`.
+
+It reports a change as breaking when a client written for the release could fail:
+
+| Part | Reported |
+|---|---|
+| Operations | A method and path that is gone. Renaming a path parameter (`{id}` to `{name}`) is not a change |
+| Request | A parameter or body property that was removed, moved between the JSON body, the query string and the headers, became required, or is new and required. A body that is now required. A type that accepts less. An enum value or one-of form that is no longer accepted |
+| Response | A property that was removed or may now be absent. A type that may now hold more, `null` included. An enum value or one-of form that is no longer answered. A success status that changed or was added |
+| Errors | An `error.code` (as each response's description lists it) that moved to another status, or is no longer answered |
+
+`$ref`s are followed, and `allOf` parts are merged. Additions an existing client does not notice are not reported: new operations, optional inputs, response properties, enum values in answers, and new error statuses. A change in behaviour that leaves the document as it was is not reported either. List such a change by hand when it breaks clients, as was done for the role of a token named `fabric-administrator`.
+
+What happens next depends on the newest tag:
+
+- **An alpha (now).** Breaking changes are allowed, and each must be listed in [current-state](../architecture/current-state.md) under **API changes in the next release that clients must make**. That list becomes the release notes' list ([releasing](RELEASING.md#release-notes)). An unlisted change fails the job and names the operation.
+- **A beta, rc or final version.** `/api/v1` is frozen, and any breaking change fails the job, with one exception. The change may ship when all of these hold:
+  - the newest release marks the operation, parameter or property `deprecated: true` in its document;
+  - the first release that marked it so, counting back without a gap, is six months older than the commit being checked;
+  - that release is two minor versions behind the newest release;
+  - the change is listed in current-state.
+
+  With utoipa, Rust's `#[deprecated]` on the handler, the field or the parameter writes that mark. A renamed path therefore stays in the document, marked deprecated, until the window has passed. The middleware that answers the old remote-session paths does not put them in the document, so it does not meet this rule. This part is tested with throwaway repositories in `check-compat.test.mjs`. It has not yet run on a real beta.
+
+**List a change.** In the client-changes section of current-state, name the operation by its method and path in backticks, for example `` `DELETE /api/v1/sessions/{id}` ``. Say what a client must change. The path alone, without a method, covers every method on it. Parameter names do not matter: `<id>`, `{id}` and `{name}` are the same. A change inside a shared schema can also be listed by the schema's name in the document, in backticks. Only that section counts. Keep paths you do not mean to list out of its introduction, because every path there counts as listed.
+
+Other ways to run it:
+
+| Command | What it does |
+|---|---|
+| `node scripts/api/check-compat.mjs --report` | Lists every breaking change with its verdict, and never fails |
+| `node scripts/api/check-compat.mjs --markdown` | Prints the changes grouped by operation, for the release notes |
+| `--base <tag>` | Compares with that release tag instead of the newest one |
+| `--now <date>` | Sets the date the six months are counted to. By default it is the date of `HEAD`'s commit, so a run gives the same answer tomorrow |
+
+### Our own callers
+
+`check-callers.mjs` reads every `/api/v1/...` use in `scripts/`, `tests/lab`, `docs/runbooks` and `docs/guides`, and checks it against `openapi.json`. It reports each problem as `file:line`:
+
+- a path that no operation has;
+- a method the path does not take;
+- a DELETE that sends a body (`-d`, `--data`, `--json`, `-F`). Clients and proxies drop such a body, and the API takes a typed confirmation as `?confirm=<name>`.
+
+How it reads each kind of file:
+
+| Where | What counts as a call |
+|---|---|
+| Shell scripts, `sh` blocks in Markdown, inline code that starts with `curl` | A command run by `curl`, or by a shell function in the same file whose body runs `curl` (`api`, `json`). The method is `-X`; without it, POST when data is sent without `-G`, else GET. `$API/...` is under `/api/v1`, unless the file sets `API` to an address without it. Comments and heredoc bodies are not commands |
+| `tests/lab` | `api(...)` and `api<T>(...)` with a literal path, as GET under `/api/v1` |
+| Any text | `/api/v1/...` with the method just before it (`` `GET /api/v1/jobs/{id}` ``). Without a method, any method will do. A path with `…` is an abbreviation and is skipped |
+
+`$x`, `${x}`, `$(...)`, `<x>` and `{x}` each stand for one path segment. `GET /api/v1/openapi.json` and the terminal websocket `/api/v1/remote-sessions/connect` are served but are not in the document, and are accepted. A line that names an old path on purpose can carry `api-check: ignore` (in a `#` comment, or `<!-- api-check: ignore -->` in Markdown).
+
+The check does not compare JSON field names with the document: a body or `jq` filter that uses a renamed field still passes.
 
 ## Speed rules
 

@@ -42,6 +42,7 @@ docker compose -f infra/dev/compose.yaml up -d   # PostgreSQL 18 on 127.0.0.1:15
 DATABASE_URL=… cargo run -p apelora-control-plane -- migrate   # schema changes, as the database owner; command line tools never migrate (ADR 0023)
 DATABASE_URL=… cargo run -p apelora-control-plane -- token create --name me --role fabric-admin   # API token (shown once)
 npm run api:generate   # after API changes: OpenAPI document + TypeScript client (packages/api-client)
+npm run test:scripts && node scripts/api/check-compat.mjs && node scripts/api/check-callers.mjs   # API compatibility (CI): breaking changes since the last release named in current-state; scripts and guides call real operations
 npm run typecheck && npm run lint && npm test && npm run build
 npm run test:e2e         # Playwright (needs: npx playwright install chromium)
 npx playwright test --grep @smoke   # the browser tests CI runs on every change (docs/development/CI.md)

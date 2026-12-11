@@ -20,6 +20,7 @@ description: Cut and publish Apelora Fabric releases — version tags (v0.1.0-al
 | Bundles | Decided 2026-12-10 (ADR 0010 amendment, option B): CI publishes bundles unsigned; a maintainer signs them offline with `scripts/release/sign.sh <tag>` (checks checksum and attestation first, `ssh-keygen -Y sign -n apelora-release` with a hardware `ed25519-sk` key, `verify.sh`, then `--apply` uploads `apelora-bundle-<tag>-<arch>.sig`). Never add a signing key or secret to CI. An agent never signs and never holds the key: signing is the owner's or a maintainer's step |
 | Release keys | Published as `allowed_signers` lines between `apelora-release-signers` markers in `SECURITY.md` and the install guide's *Trust the release keys*; the two must match (`scripts/release/test-sign.sh`, CI). Until the owner makes the key they are placeholders containing `PLACEHOLDER-NOT-A-KEY`; never replace them with a key you made |
 | Notes | Generated from commit subjects since the previous tag: write subjects that say what changed for whom |
+| API changes | Before the first beta every breaking API change goes into the notes (ADR 0024, decision 7). CI's `api-compatibility` job makes sure current-state's *API changes in the next release that clients must make* names each one; before tagging, save `node scripts/api/check-compat.mjs --markdown` (the detected changes per operation, against the previous tag); after publishing, add an *API changes clients must make* section from that list, then empty the list in the next commit (heading and how-to paragraph stay). From the first beta the job fails on any breaking change that was not deprecated long enough |
 | Before tagging | `docs/architecture/current-state.md` describes the version; anything pinned to a version (e.g. the default tag in `scripts/test-cluster/install-units.sh`) is updated in the same commit |
 | Permission | Publishing is outward-facing: tag only when the owner asked for releases or approved this one |
 | Workflow changes | Actions pinned by commit hash with the version in a comment; least-privilege `permissions` per job; `actionlint` passes (it runs in CI) |
@@ -27,10 +28,10 @@ description: Cut and publish Apelora Fabric releases — version tags (v0.1.0-al
 ## Procedure
 
 1. `git switch main && git pull --ff-only`; confirm CI on `HEAD` passed (`gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)"`).
-2. Pick the next tag: `git tag --list 'v*' --sort=-v:refname | head -3`.
+2. Pick the next tag: `git tag --list 'v*' --sort=-v:refname | head -3` (git sorts `v0.1.0` before `v0.1.0-rc.1`; `scripts/api/check-compat.mjs` orders tags itself). Save the API changes for the notes while the previous tag is still the newest: `node scripts/api/check-compat.mjs --markdown > /tmp/apelora-api-changes.md`.
 3. `git tag -a "$TAG" -m "Apelora $TAG" && git push origin "$TAG"`; watch `release.yml`.
 4. Verify: `gh release view "$TAG"`, download the assets, check `SHA256SUMS-*`, `gh attestation verify <archive> --repo Apelora/apelora-fabric`, list `apelora-install-files-$TAG.tar.gz`; both `apelora-bundle-$TAG-<arch>.tar.gz` are there and listed in their `SHA256SUMS-services-<arch>`.
-5. If the version changes behaviour an existing installation relies on (migrations, permissions, refused settings), add an *Upgrading from the previous version* section to the top of the notes (`gh release edit "$TAG" --notes-file …`).
+5. If the version changes behaviour an existing installation relies on (migrations, permissions, refused settings), add an *Upgrading from the previous version* section to the top of the notes (`gh release edit "$TAG" --notes-file …`). If current-state lists API changes clients must make, add them as their own section, checked against `/tmp/apelora-api-changes.md`; then empty that list on `main` (RELEASING.md, *Release notes*).
 6. Tell the owner the release link, what it contains, and that its bundles wait for a signature: the owner (or a maintainer) runs `bash scripts/release/sign.sh "$TAG"` and then `--apply` with the hardware key (RELEASE-SIGNING.md, section 3). For a final version, that happens before the draft is published.
 
 ## Acceptance
