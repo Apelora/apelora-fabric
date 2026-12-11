@@ -17,7 +17,7 @@ description: Change Apelora's GitHub Actions CI — the fast gate (ci.yml), the 
 | Jobs | `timeout-minutes` on every job; least `permissions` (workflow default `contents: read`, widen per job); add new jobs to `ci-ok.needs` |
 | Caches | `Swatinem/rust-cache` with `save-if: main`; Playwright browsers through `.github/actions/playwright-browsers`; `setup-node` `cache: npm` |
 | Secrets | None in CI; no `pull_request_target`. Nothing outside the runner is touched. The only Incus is the one `real-incus.yml` installs on the throwaway runner, with identities generated there that never leave it; never give CI credentials for the lab or any other Incus. A `workflow_run` job with write permissions never checks out pull request code |
-| Dependabot | Groups: per ecosystem minor/patch; crates that only build together in their own group (`rustcrypto`); a pin that follows another crate goes under `ignore` with the reason. Auto-merge only patch/minor after CI passed on the exact head commit |
+| Dependabot | Groups: per ecosystem minor/patch; crates that only build together in their own group (`rustcrypto`); a pin that follows another crate goes under `ignore` with the reason. Auto-merge only patch/minor updates of CI actions after CI passed on the exact head commit; crate and npm updates build shipping code and wait for a person (ADR 0024, decision 14) |
 | CodeQL | Advanced setup only (`codeql.yml`); test code is excluded by file name (`codeql-config.yml`). Fix shipping-code findings in code; dismiss only intended behaviour, with the reason. `code-scanning-alerts.yml` (daily and after CodeQL on main) keeps one `security` issue open while a critical/high/error alert is open, using `scripts/security/code-scanning.sh` |
 
 ## Procedure

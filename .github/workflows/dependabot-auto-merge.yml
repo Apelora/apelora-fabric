@@ -1,9 +1,11 @@
 name: Dependabot auto-merge
 
-# Merges a Dependabot pull request once CI has passed on its exact head commit, when every
-# dependency in it moves by a patch or minor version (security updates included). Major versions
-# stay open for review. The decision reads Dependabot's own commit metadata through the API; no
-# code from the pull request is checked out or run here. A merge made with this workflow's token
+# Merges a Dependabot pull request once CI has passed on its exact head commit, when it updates
+# CI actions only and every action in it moves by a patch or minor version (security updates
+# included). Updates to Rust crates and npm packages build the code that ships, so a person reviews
+# each of them (ADR 0024, decision 14); major versions also stay open for review. The decision
+# reads the branch name and Dependabot's own commit metadata through the API; no code from the
+# pull request is checked out or run here. A merge made with this workflow's token
 # starts no workflows by itself, so CI is started on main afterwards. See docs/development/CI.md.
 on:
   workflow_run:
@@ -18,7 +20,7 @@ concurrency:
 
 jobs:
   merge:
-    name: Merge a passing patch or minor update
+    name: Merge a passing patch or minor update of CI actions
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
@@ -41,6 +43,12 @@ jobs:
           pr=$(gh pr list -R "$REPO" --head "$HEAD_BRANCH" --state open --json number,headRefOid,author \
             --jq ".[] | select(.headRefOid == \"$HEAD_SHA\" and .author.login == \"app/dependabot\") | .number")
           if [ -z "$pr" ]; then echo "No open Dependabot pull request at $HEAD_SHA (updated or closed since)."; exit 0; fi
+          # Dependabot names its branches after the ecosystem: dependabot/github_actions/…,
+          # dependabot/cargo/…, dependabot/npm_and_yarn/…. Only CI actions merge by themselves.
+          case "$HEAD_BRANCH" in
+            dependabot/github_actions/*) ;;
+            *) echo "Left for review: pull request #$pr updates code that ships (ADR 0024, decision 14)."; exit 0 ;;
+          esac
           # Dependabot lists each dependency it moves, with `update-type: version-update:semver-…`.
           types=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq .commit.message \
             | grep -oE 'update-type: version-update:semver-[a-z]+' | sed 's/.*semver-//' | sort -u)

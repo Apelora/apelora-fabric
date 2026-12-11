@@ -12,7 +12,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 | `codeql.yml` | pull requests, main, weekly | CodeQL for Rust, TypeScript and the workflows, shipping code only | |
 | `code-scanning-alerts.yml` | daily, after each CodeQL run on main, by hand | `scripts/security/code-scanning.sh` lists the open alerts on main; one issue titled "Open code scanning alerts on main", labelled `security`, stays open and up to date while a critical, high or error alert is open, and closes when none is left | under a minute |
 | `dependency-review.yml` | pull requests | refuses new dependencies with high-severity advisories | |
-| `dependabot-auto-merge.yml` | after CI finishes on a Dependabot pull request | merges passing patch and minor updates | |
+| `dependabot-auto-merge.yml` | after CI finishes on a Dependabot pull request | merges passing patch and minor updates of CI actions | |
 | `mutation.yml`, `upstream-check.yml` | as described in each file | | |
 | `release.yml` | a version tag (`v*`) | checks the tag, that it is on `main` and that CI passed; builds each service for both architectures and each screen, plus one archive of install files, with checksums and a provenance attestation; publishes pre-releases, drafts final versions | [releasing](RELEASING.md) |
 
@@ -44,10 +44,11 @@ Add a smoke test when a new area or page appears. Keep the set small (about 30 t
 `dependabot-auto-merge.yml` runs when CI completes. It merges a Dependabot pull request when:
 
 - CI succeeded on the pull request's exact head commit,
-- the pull request comes from Dependabot in this repository, and
-- every dependency in it moves by a patch or minor version, read from Dependabot's commit metadata (`update-type: version-update:semver-…`).
+- the pull request comes from Dependabot in this repository,
+- it updates CI actions only (its branch starts with `dependabot/github_actions/`), and
+- every action in it moves by a patch or minor version, read from Dependabot's commit metadata (`update-type: version-update:semver-…`).
 
-It never checks out or runs the pull request's code. A major version (and anything without metadata) stays open for review. After merging it starts CI on main, because a merge made with the workflow's token starts no workflows by itself. For 0.x crates Dependabot calls `0.29 → 0.30` a minor update; CI is the gate for those, which is why it has to stay meaningful.
+It never checks out or runs the pull request's code. A major version (and anything without metadata) stays open for review. So does every Rust crate and npm package update, because those build the code that ships: a person reviews and merges each one ([ADR 0024](../adr/0024-enterprise-roadmap-decisions.md), decision 14). Dependabot proposes an update only three days after its release (`cooldown` in `.github/dependabot.yml`); security updates are not delayed. After merging it starts CI on main, because a merge made with the workflow's token starts no workflows by itself. For 0.x crates Dependabot calls `0.29 → 0.30` a minor update; the reviewer should read such an update as a breaking one.
 
 Repository settings (enabled through the API): Dependabot alerts and Dependabot security updates.
 
