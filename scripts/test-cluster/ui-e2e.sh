@@ -61,7 +61,8 @@ cleanup() {
     # Volumes outlive their module on purpose (data is never deleted by a redeploy); delete them by name.
     for app in $apps; do
       for v in $(api "$API/applications/$app/volumes" | jq -r '.items[]?.incusName'); do
-        api -X DELETE -d "{\"confirm\":\"$v\"}" "$API/applications/$app/volumes/$v" >/dev/null
+        # The name is typed again as ?confirm= (a DELETE body is dropped by some clients).
+        api -X DELETE "$API/applications/$app/volumes/$v?confirm=$(jq -rn --arg v "$v" '$v|@uri')" >/dev/null
       done
     done
   fi
