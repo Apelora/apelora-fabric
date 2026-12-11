@@ -7,6 +7,7 @@ import { budgetIssues, compileNetwork, effectiveValue, type ApplicationAssembly,
 import { useStudioApi } from "../../features/editor/context";
 import { client, messageOf, writeToken } from "../../features/deploy/api";
 import { useLive } from "../../features/deploy/live";
+import { DOCS, DocsLink } from "../chrome/DocsLink";
 
 type Step =
   | { kind: "connecting" }
@@ -194,7 +195,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
         {step.kind === "unreachable" && (
           <div className="flex flex-col gap-2 text-sm" data-testid="deploy-unreachable">
             <p>The Apelora control plane is not reachable, so this design stays design-only.</p>
-            <p className="text-base-content/70">Start it with <code className="rounded bg-base-200 px-1 py-1 text-xs">cargo run -p apelora-control-plane</code>, then try again.</p>
+            <p className="text-base-content/70">Ask whoever runs Apelora to start it, then try again. <DocsLink href={DOCS.tryIt}>Run one on your own computer</DocsLink></p>
             <div className="modal-action mt-0">
               <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => void connect()}>Try again</button>
@@ -350,7 +351,7 @@ function NetworkRules({ plan, enforced, published }: { plan: NetworkPlan; enforc
     <details className="rounded-box border border-base-300 px-3 py-2" data-testid="network-rules">
       <summary className="min-h-6 cursor-pointer py-1">Connections in this design ({plan.intents.length})</summary>
       <p className="mt-2 text-xs text-base-content/60">
-        Each consumer finds its provider in the environment variable shown ($APELORA_SERVICE_…).{" "}
+        Each consumer finds its provider's address in the variable at the end of its line (<DocsLink href={DOCS.namesInside}>names inside an application</DocsLink>).{" "}
         {enforced
           ? "Each cable allows one service; everything else between the application's instances is rejected. Only cables between deployed modules apply."
           : "Each cable allows one service, by name. The control plane does not enforce them: instances share the project's network."}

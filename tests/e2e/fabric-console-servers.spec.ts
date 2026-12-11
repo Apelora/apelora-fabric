@@ -195,7 +195,7 @@ test("upgrades: skew against the pin, what blocks the next member, and the rolli
   await expect(page.getByTestId("version-group")).toContainText("Older than the pin");
   await expect(page.getByTestId("upgrade-ready")).toBeVisible();
   await expect(page.getByTestId("rolling-procedure").getByRole("listitem")).toHaveCount(5);
-  await expect(page.getByTestId("rolling-procedure")).toContainText("docs/runbooks/incus-rolling-upgrade.md");
+  await expect(page.getByTestId("rolling-procedure").getByRole("link", { name: /The whole procedure, step by step/ })).toHaveAttribute("href", /\/docs\/runbooks\/incus-rolling-upgrade\/$/);
   expect(await serious(page)).toEqual([]);
 
   versions = mixedBlocked;
@@ -228,10 +228,14 @@ test("power-offs, the replica spread and the upgrade assistant", async ({ page }
   await expect(page.getByTestId("power-off")).toContainText("Switched off through lima");
   await expect(page.getByTestId("power-off")).not.toContainText("bmc");
   await expect(page.getByTestId("rebalance-move")).toContainText("shop-web-01-r2");
-  await expect(page.getByTestId("rebalance")).toContainText("APELORA_REBALANCE=1");
+  await expect(page.getByTestId("rebalance")).toContainText("Nothing moves until rebalancing is turned on for the worker.");
+  await expect(page.getByTestId("rebalance")).not.toContainText("APELORA_");
+  await expect(page.getByTestId("rebalance").getByRole("link", { name: /Turn on rebalancing/ })).toHaveAttribute("href", /\/docs\/install\/settings\/#apelora_rebalance$/);
 
   await page.goto("/#/servers/upgrades");
   await expect(page.getByTestId("upgrade-order").getByRole("listitem").first()).toContainText("node-4");
+  await expect(page.getByTestId("rolling-procedure")).not.toContainText("docs/");
+  await expect(page.getByTestId("rolling-procedure").getByRole("link", { name: /The whole procedure, step by step/ })).toHaveAttribute("href", /\/docs\/runbooks\/incus-rolling-upgrade\/$/);
   await page.getByTestId("upgrade-next").click();
   const dialog = page.getByTestId("upgrade-dialog");
   await expect(dialog.getByTestId("upgrade-step-confirm")).toBeDisabled();

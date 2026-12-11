@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { DESIGN_LABEL, NEEDS_ATTENTION, RUNTIME_LABEL, environmentLabel, healthLine, keepEnvironment, replicaLine, type AppView, type EnvChoice } from "./model";
+import { DESIGN_LABEL, NEEDS_ATTENTION, RUNTIME_LABEL, environmentLabel, eventLabel, healthLine, keepEnvironment, outcomeLabel, replicaLine, type AppView, type EnvChoice } from "./model";
 
 const denied = { allowed: false };
 const actions = { migrate: denied, restart: denied, shutdown: denied, start: denied, stop: denied };
@@ -70,4 +70,14 @@ test("an environment choice is kept only while the new list still offers it", ()
   expect(keepEnvironment(api[1]!.id, api)).toBe(api[1]!.id);
   expect(keepEnvironment(api[1]!.id, [api[0]!])).toBe(api[0]!.id);
   expect(keepEnvironment("local", [])).toBe("");
+});
+
+test("eventLabel and outcomeLabel name an application's events in words", () => {
+  expect(eventLabel("application.deploy.requested")).toBe("Deployment requested");
+  expect(eventLabel("application.stop.requested")).toBe("Stop requested");
+  expect(eventLabel("application.volume.snapshot.delete")).toBe("Volume snapshot delete");
+  expect(eventLabel("role.assign")).toBe("Role assign");
+  expect(outcomeLabel("success")).toBe("Succeeded");
+  expect(outcomeLabel("denied")).toBe("Denied");
+  expect(outcomeLabel("odd")).toBe("odd");
 });

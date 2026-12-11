@@ -100,7 +100,9 @@ test("a refused registration keeps the dialog open with the reason", async ({ pa
 test("without MAAS the section says how to connect it", async ({ page }) => {
   await stub(page, { ...base, "GET /api/v1/provisioners/maas/machines": { json: { source: src, configured: false, items: [] } } });
   await page.goto("/#/servers/machines");
-  await expect(page.getByTestId("maas-not-configured")).toContainText("APELORA_MAAS_URL");
+  await expect(page.getByTestId("maas-not-configured")).toContainText("MAAS (Metal as a Service) is not connected.");
+  await expect(page.getByTestId("maas-not-configured")).not.toContainText("APELORA_");
+  await expect(page.getByTestId("maas-not-configured").getByRole("link", { name: /Connect MAAS/ })).toHaveAttribute("href", /\/docs\/install\/settings\/#apelora_maas_url$/);
   await expect(page.getByTestId("maas-not-configured")).not.toContainText("secret");
   await expect(page.getByTestId("maas-row")).toHaveCount(0);
 });

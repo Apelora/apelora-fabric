@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 import type { ClusterMembersReport, ClusterSetting, ClusterSettingsReport, ClusterVersionComparison, ClusterVersionState, UpgradeView, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
+import { Badge, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
+import { DOCS } from "../../lib/docs";
 import { client, messageOf, useLoad } from "../../lib/api";
 import { holdsPlatform } from "../../lib/identity";
 import { ChangeSetting } from "./ChangeSetting";
@@ -78,8 +79,6 @@ const AGAINST: Record<ClusterVersionComparison, string> = {
   unknown: "Cannot compare",
 };
 
-const UPGRADE_RUNBOOK = "docs/runbooks/incus-rolling-upgrade.md";
-
 /** Servers → Upgrades: version skew against the pinned release and the rolling procedure. Read-only. */
 export function UpgradesTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: string) => void }) {
   const [report, reload] = useLoad<ClusterMembersReport>(() => client.get("cluster_members"), onAuth);
@@ -126,7 +125,7 @@ export function UpgradesTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
                 <li>Wait until it is Online with the new release. <em>Blocked</em> means the release changes the database: upgrade the rest without waiting.</li>
                 <li>Restore it. Upgrade the database leader last.</li>
               </ol>
-              <p className="text-sm text-base-content/70">Full procedure: {UPGRADE_RUNBOOK}</p>
+              <p className="text-sm"><DocsLink href={DOCS.incusUpgrade}>The whole procedure, step by step</DocsLink></p>
             </section>
           </div>
         );

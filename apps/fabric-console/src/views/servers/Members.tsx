@@ -2,7 +2,8 @@ import { useState } from "react";
 
 import type { ClusterGroupList, ClusterMemberDetail, ClusterMembersReport, ClusterQuorum, ClusterQuorumState, HealthServer, HealthServers, RecoveryReport, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
+import { Badge, ConfirmDialog, DocsLink, ErrorPanel, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
+import { settingDoc } from "../../lib/docs";
 import { client, messageOf, useLoad, type Load } from "../../lib/api";
 import { holdsPlatform } from "../../lib/identity";
 import { bytes } from "../Health";
@@ -244,7 +245,7 @@ export function MembersTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
               {(r.rebalance ?? []).length > 0 && (
                 <div className="flex flex-col gap-2" data-testid="rebalance">
                   <h3 className="text-sm font-semibold">Replica spread</h3>
-                  <p className="text-sm text-base-content/70">A dry run. Nothing moves unless the worker is started with <code className="font-mono text-xs">APELORA_REBALANCE=1</code>.</p>
+                  <p className="text-sm text-base-content/70">A dry run. Nothing moves until rebalancing is turned on for the worker. <DocsLink href={settingDoc("APELORA_REBALANCE")}>Turn on rebalancing</DocsLink></p>
                   <ul className="flex flex-col gap-1 text-sm">
                     {(r.rebalance ?? []).map((m) => (
                       <li key={m.instance} data-testid="rebalance-move">

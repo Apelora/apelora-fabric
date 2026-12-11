@@ -80,11 +80,11 @@ function Row({ item, names, testId, scope }: { item: AuditItem; names: Names; te
         {/* On a phone the outcome sits here, so identifiers keep room to wrap at their separators. */}
         <span className="mb-1 block sm:hidden"><Badge tone={outcome.tone}>{outcome.label}</Badge></span>
         {describe(item.action)}
-        <span className="block break-words font-mono text-xs text-base-content/70"><Ident text={item.action} /></span>
         <span className="block break-words font-mono text-xs md:hidden"><Ident text={item.target} /></span>
         {reason && <span className="mt-1 block text-xs" data-testid="audit-reason">Reason: {reason}</span>}
         <details className="mt-1 text-xs">
           <summary className="min-h-6 cursor-pointer py-1 text-base-content/70">Details</summary>
+          <p className="mt-1" data-testid="audit-key">Event key <span className="break-words font-mono"><Ident text={item.action} /></span>, for the Action filter</p>
           {request && <p className="mt-1 font-mono">Request {request}</p>}
           <pre tabIndex={0} aria-label={`Details of event ${item.id}`} className="mt-1 max-w-[16rem] overflow-x-auto rounded border border-base-300 bg-base-200 p-2 font-mono sm:max-w-md">{JSON.stringify(detail, null, 2)}</pre>
         </details>

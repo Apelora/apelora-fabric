@@ -38,7 +38,11 @@ test("not set up: says how, and what is at stake", async ({ page }) => {
   await install(page, admin, { configured: false, backups: 0, newestBackup: null, lastDrill: null, lastVerified: null, assessment: null });
   await page.goto("/#/administration");
   const s = page.getByTestId("database-backups");
-  await expect(s.getByTestId("backups-not-configured")).toContainText("APELORA_DB_BACKUP_DIR");
+  // What to do and where it is written down, not the setting's name (Better Design review item 13).
+  const note = s.getByTestId("backups-not-configured");
+  await expect(note).toContainText("Point the control plane at the directory the backup script writes to");
+  await expect(note).not.toContainText("APELORA_");
+  await expect(note.getByRole("link", { name: /Set up database backups/ })).toHaveAttribute("href", /\/docs\/runbooks\/apelora-database-backup\/$/);
 });
 
 test("a recent encrypted backup and a verified restore", async ({ page }) => {

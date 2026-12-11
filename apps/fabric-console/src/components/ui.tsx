@@ -3,6 +3,7 @@ import { Fragment, createContext, useContext, useEffect, useId, useRef, useState
 import type { Source } from "@apelora/api-client";
 
 import { needsDatabase, type Load } from "../lib/api";
+import { settingDoc } from "../lib/docs";
 
 /** A warning triangle, drawn in the text colour; decorative next to words that say the same. */
 export function WarnIcon({ size = 12 }: { size?: number }) {
@@ -118,7 +119,7 @@ export function Section<T>({ title, level, hidden = false, state, testId, onRetr
           <Heading level={level} hidden={hidden}>{title}</Heading>
           {needsDatabase(state) ? (
             <Notice title="Needs a database" testId={`${testId}-needs-database`}>
-              This control plane runs without a database, for a quick look only. To use this page, start PostgreSQL and run the control plane with <code>DATABASE_URL</code> set (see the settings reference).
+              This control plane runs without a database, for a quick look only. To use this page, whoever runs Apelora connects it to PostgreSQL. <DocsLink href={settingDoc("DATABASE_URL")}>Connect the database</DocsLink>
             </Notice>
           ) : (
             <ErrorPanel message={state.message} testId={`${testId}-error`} onRetry={onRetry} />

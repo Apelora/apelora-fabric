@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { BackupState, DatabaseBackupReport } from "@apelora/api-client";
 
-import { Badge, Notice, Section, SectionHeader, type Tone } from "../components/ui";
+import { Badge, DocsLink, Notice, Section, SectionHeader, type Tone } from "../components/ui";
+import { DOCS } from "../lib/docs";
 import { client, useLoad } from "../lib/api";
 import { fmtTime } from "../lib/identity";
 
@@ -29,7 +30,8 @@ export function DatabaseBackupsSection({ onAuth }: { onAuth: (m: string) => void
             <>
               <SectionHeader title="Apelora's database backups" />
               <Notice tone="neutral" testId="backups-not-configured">
-                Not set up here. Set <code className="rounded bg-base-200 px-1 py-1 text-xs">APELORA_DB_BACKUP_DIR</code> on the control plane to the directory the backup script writes to, and this shows whether it runs and whether a restore has been proven. Without backups, losing the database loses every application, role and audit record.
+                Not set up here. Point the control plane at the directory the backup script writes to, and this shows whether backups run and whether a restore has been proven. Without backups, losing the database loses every application, role and audit record.{" "}
+                <DocsLink href={DOCS.databaseBackup}>Set up database backups</DocsLink>
               </Notice>
             </>
           );
@@ -69,7 +71,7 @@ export function DatabaseBackupsSection({ onAuth }: { onAuth: (m: string) => void
                   </div>
                 )}
               </dl>
-              <p className="text-xs text-base-content/60">Read from the records the backup and drill scripts write. Nothing here runs or restores anything: see the runbook <code>apelora-database-backup.md</code>.</p>
+              <p className="text-xs text-base-content/70">Read from the records the backup and drill scripts write. Nothing here runs or restores anything. <DocsLink href={DOCS.databaseBackup}>Back up and restore the database</DocsLink></p>
             </div>
           </>
         );

@@ -14,6 +14,7 @@ import { MetricsSection } from "./MetricsSection";
 import { NumberField, PortSection, nicStatus } from "./PropertiesInspector";
 import { ShapeProperties, Swatches } from "./ShapeProperties";
 import { moveChoice, tabStop } from "../chrome/roving";
+import { DOCS, DocsLink } from "../chrome/DocsLink";
 
 const W = 420;
 
@@ -134,7 +135,7 @@ function VolumesSection({ appId, cls, volumes }: { appId: string; cls: ModuleCla
             </select>
           </label>
         )}
-        {shared && <p className="mb-2 text-xs text-base-content/60" data-testid="volume-shared-note">After its server fails and is fenced, this module restarts on another server with its data. The cluster needs a shared storage pool (<code>APELORA_SHARED_POOL</code>); without one the plan is refused.</p>}
+        {shared && <p className="mb-2 text-xs text-base-content/60" data-testid="volume-shared-note">After its server fails and is fenced, this module restarts on another server with its data. This needs a shared storage pool in the cluster; without one, the deployment is refused. <DocsLink href={DOCS.sharedPools}>About shared pools</DocsLink></p>}
         {volumes.length === 0 ? <p className="text-xs text-base-content/60">None. Add one for data that must survive restarts and redeployments.</p> : (
           <ul className="flex flex-col gap-2">
             {volumes.map((v, i) => (
@@ -298,7 +299,6 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
         </Section>
       )}
       {cls && <MetricsSection cls={cls} app={app} />}
-      <Section title="Health policy"><p className="text-xs text-base-content/70">Placeholder: health checks are defined in a later milestone.</p></Section>
       <div className="flex gap-2">
         <button className="btn btn-sm btn-outline flex-1" data-testid="save-as-class" title="Turn this module, with its ports, into a reusable catalog module" disabled={!!cls?.composition} onClick={() => useCustomCatalog.getState().openDesigner(draftFromPorts(app.name, app.ports, app.resources, cls?.iconAssetPath ?? "generic-box", cls?.properties, app.config))}><IconBox size={14} />Save as custom module…</button>
         <button className="btn btn-sm btn-outline" data-testid="delete-module" onClick={() => { api.getState().deleteElements([app.id], []); }}><IconTrash size={14} />Delete</button>

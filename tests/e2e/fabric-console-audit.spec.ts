@@ -82,8 +82,11 @@ test.describe("audit log", () => {
     await expect(denied.getByTestId("audit-outcome")).toHaveText("Denied");
     await expect(denied.getByTestId("audit-reason")).toHaveText("Reason: you cannot grant more than you hold");
     await expectTargets(denied);
+    // The event's key is for the Action filter: it waits under Details (Better Design review item 13).
+    await expect(denied.getByText("role.assign", { exact: true })).toBeHidden();
     await denied.getByText("Details").click();
     await expect(denied).toContainText("Request req-1");
+    await expect(denied.getByTestId("audit-key")).toHaveText("Event key role.assign, for the Action filter");
     // An older row without a recorded name: the person by id, as far as the reader may see names.
     await expect(page.getByTestId("audit-row").last()).toContainText("Person 00000000");
   });

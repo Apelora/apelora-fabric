@@ -1,8 +1,8 @@
 import type { CertificateStatus } from "@apelora/api-client";
 
-import { Notice, SectionHeader } from "../components/ui";
+import { DocsLink, Notice, SectionHeader } from "../components/ui";
+import { DOCS } from "../lib/docs";
 
-const RUNBOOK = "docs/runbooks/certificates.md";
 
 /** Titles for the three ids an older control plane reports without a title of its own. */
 const LEGACY: Record<string, { title: string; usedFor: string }> = {
@@ -44,7 +44,7 @@ export function CertificatesList({ certificates }: { certificates: CertificateSt
       <SectionHeader title="Certificates" count={certificates.length} />
       {due.length > 0 && (
         <Notice tone="warn" testId="certificates-due" title={due.length === 1 ? "1 certificate needs attention" : `${due.length} certificates need attention`}>
-          They are listed first. How to renew a certificate: {RUNBOOK}.
+          They are listed first. <DocsLink href={DOCS.certificates}>How to renew a certificate</DocsLink>
         </Notice>
       )}
       {certificates.length === 0

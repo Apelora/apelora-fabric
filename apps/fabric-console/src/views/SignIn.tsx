@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ApiRequestError, startOidcSignIn, type Health, type SignInOptions } from "@apelora/api-client";
 
+import { DocsLink } from "../components/ui";
 import { client, messageOf } from "../lib/api";
+import { DOCS } from "../lib/docs";
 import { SignInArt } from "./SignInArt";
 
 /** Why the sign-in page is shown, in words for the person (not the API's message). */
@@ -296,7 +298,7 @@ export function SignInPage({ reason, health, onToken }: { reason: SignInReason; 
         {options && providers.length === 0 && !tokens && accounts.length === 0 && (
           <div className="flex flex-col gap-2 text-sm" data-testid="sign-in-none">
             <p className="font-medium">Sign-in is not set up yet</p>
-            <p className="text-base-content/70">API tokens and local accounts are turned off and no identity provider is configured. An administrator sets one with the <span className="font-mono text-xs">APELORA_OIDC_*</span> settings of the control plane, or turns API tokens back on.</p>
+            <p className="text-base-content/70">API tokens and local accounts are turned off and no identity provider is configured. Ask whoever runs Apelora to set up an identity provider or to turn API tokens back on. <DocsLink href={DOCS.signIn}>Sign-in methods</DocsLink></p>
           </div>
         )}
       </div>

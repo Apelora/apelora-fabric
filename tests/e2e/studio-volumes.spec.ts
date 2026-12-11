@@ -121,7 +121,12 @@ test("a module's volumes can live on the shared pool, all of them or none, and t
   // One choice for the whole module: both volumes move together, and a new one follows.
   await choose.selectOption("data-replicated");
   await expect(page.getByTestId("volume-shared-note")).toContainText("restarts on another server");
-  await expect(page.getByTestId("volume-shared-note")).toContainText("APELORA_SHARED_POOL");
+  // What the cluster needs, in words, with the page that explains it (Better Design review item 13).
+  await expect(page.getByTestId("volume-shared-note")).toContainText("This needs a shared storage pool in the cluster");
+  await expect(page.getByTestId("volume-shared-note")).not.toContainText("APELORA_");
+  await expect(page.getByTestId("volume-shared-note").getByRole("link")).toHaveAttribute("href", /\/docs\/concepts\/storage\/#11-local-pools-and-shared-pools-the-part-that-decides-ha$/);
+  // No placeholder for health checks: readiness is set in its own section.
+  await expect(page.getByTestId("inspector-module")).not.toContainText("Placeholder");
   await page.getByTestId("add-volume").click();
   await expect(page.getByTestId("volume-row")).toHaveCount(3);
   await page.keyboard.press("Escape");

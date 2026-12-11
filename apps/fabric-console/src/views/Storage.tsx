@@ -4,7 +4,8 @@ import type {
   Job, OrphanList, RestorePlan, ScheduleState, StoragePoolReport, StorageVolume, StorageVolumeList, VolumeBackupItem, VolumeBackupList, WhoAmI,
 } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../components/ui";
+import { Badge, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../components/ui";
+import { settingDoc } from "../lib/docs";
 import { JobStatus } from "../components/jobs";
 import { client, followJob, idempotencyKey, messageOf, useLoad } from "../lib/api";
 import { fmtTime } from "../lib/identity";
@@ -291,7 +292,7 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
       ) : !!target && shown && (
         <>
           <p className="text-sm text-base-content/80">Copies in another pool, on another server where there is one, so they survive losing this server.</p>
-          {list && !list.backupPool && <Notice tone="info" testId="backups-off">Backups are off: no backup pool is set (APELORA_BACKUP_POOL).</Notice>}
+          {list && !list.backupPool && <Notice tone="info" testId="backups-off">Backups are off: no backup pool is set. <DocsLink href={settingDoc("APELORA_BACKUP_POOL")}>Set a backup pool</DocsLink></Notice>}
           {list && (
             <p className="text-sm text-base-content/70" data-testid="backups-schedule">{scheduleText("Backups", list.schedules.backups)}{list.schedules.backups?.error ? `. Last run failed: ${list.schedules.backups.error}` : ""}</p>
           )}
@@ -399,7 +400,7 @@ function SchedulesDialog({ volume, backupPool, onClose, onSaved }: { volume: Sto
         <ScheduleFields legend="Snapshots" value={snap} onChange={setSnap} testId="schedule-snapshots"
           note="In the volume's own pool. They protect against mistakes, not against losing the server." />
         <ScheduleFields legend="Backups" value={back} onChange={setBack} testId="schedule-backups" disabled={!backupPool && !back.on}
-          note={backupPool ? `Copies into pool ${backupPool}, on another server where there is one.` : "No backup pool is set (APELORA_BACKUP_POOL), so backups cannot be scheduled."} />
+          note={backupPool ? `Copies into pool ${backupPool}, on another server where there is one.` : "No backup pool is set, so backups cannot be scheduled. Whoever runs Apelora sets one."} />
         {error && <ErrorPanel message={sentence(error)} testId="schedules-error" />}
         <div className="modal-action mt-0">
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>

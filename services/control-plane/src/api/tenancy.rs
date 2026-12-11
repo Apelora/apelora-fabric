@@ -38,7 +38,9 @@ use super::authz::{allow, allow_platform, audit_alone, audit_scoped, begin, comm
 use super::deploy::store;
 use super::{ApiError, AppState, ErrorBody, Principal, Source, source};
 
-pub(super) const NO_ADMIN: &str = "no administrator identity is configured (APELORA_INCUS_ADMIN_CLIENT_CERT): Apelora cannot create Incus projects or set their limits";
+/// Shown in the Console, so it says what is missing and where it is set instead of naming the
+/// setting (`APELORA_INCUS_ADMIN_CLIENT_CERT`, explained under Administration, Settings).
+pub(super) const NO_ADMIN: &str = "no administrator identity for Incus is configured, so Apelora cannot create Incus projects or set their limits; whoever runs Apelora adds one (Administration, Settings, Incus connection)";
 
 /// The deploy identity's fingerprint (SHA-256 of its certificate), as Incus names it in its
 /// trust store: lowercase hexadecimal of the DER form.
@@ -94,7 +96,8 @@ pub(super) fn detail_of(state: &AppState, e: &idb::EnvironmentRow) -> String {
         .as_deref()
         .is_some_and(|p| state.deploy_projects.iter().any(|d| d == p))
     {
-        return "a platform deploy project (APELORA_DEPLOY_PROJECTS), set up by the operator; Prepare Incus project checks it and adopts it".into();
+        // One of APELORA_DEPLOY_PROJECTS: named in Administration, Settings, not here.
+        return "a project the control plane is set to deploy into, set up by whoever runs Apelora; Prepare Incus project checks it and adopts it".into();
     }
     "Apelora prepares it at the first deployment, or now with Prepare Incus project on Tenancy & quotas".into()
 }

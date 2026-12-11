@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ClassImage, CoverageKind, ImageMirrorsReport, ProbeState } from "@apelora/api-client";
 
-import { Badge, Section, SectionHeader, type Tone } from "../components/ui";
+import { Badge, DocsLink, Section, SectionHeader, type Tone } from "../components/ui";
+import { settingDoc } from "../lib/docs";
 import { client, useLoad } from "../lib/api";
 
 const PROBE: Record<ProbeState, { label: string; tone: Tone }> = {
@@ -104,7 +105,8 @@ export function ImageMirrorsSection({ onAuth }: { onAuth: (m: string) => void })
                 </ul>
               )}
               <p className="text-xs text-base-content/60">
-                Read-only: set APELORA_IMAGE_MIRRORS and APELORA_IMAGE_SERVERS alike for the control plane and the worker. Mirrors are checked at most once a minute.
+                Read-only: mirrors are set in the control plane's and the worker's settings, the same for both. Mirrors are checked at most once a minute.{" "}
+                <DocsLink href={settingDoc("APELORA_IMAGE_MIRRORS")}>Set image mirrors</DocsLink>
               </p>
             </div>
           </div>

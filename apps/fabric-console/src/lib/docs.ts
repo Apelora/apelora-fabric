@@ -16,6 +16,10 @@ export const DOCS = {
   certificates: `${DOCS_URL}/runbooks/certificates/`,
   incusUpgrade: `${DOCS_URL}/runbooks/incus-rolling-upgrade/`,
   monitoring: `${DOCS_URL}/concepts/monitoring/`,
+  /** Trusting a collector's certificate on Incus for metrics only. */
+  monitoringIncus: `${DOCS_URL}/concepts/monitoring/#41-incus-servers-and-instances`,
+  /** JSON logs, traces and the example collector stack. */
+  monitoringLogs: `${DOCS_URL}/concepts/monitoring/#24-logs-traces-and-profiles`,
   databaseBackup: `${DOCS_URL}/runbooks/apelora-database-backup/`,
   sectors: `${DOCS_URL}/install/sectors/`,
   maas: `${DOCS_URL}/design/provisioner-maas/`,
@@ -26,3 +30,9 @@ export const DOCS = {
   volumes: `${DOCS_URL}/runbooks/volumes/`,
   upgrades: `${DOCS_URL}/runbooks/backups-and-upgrades/`,
 } as const;
+
+/**
+ * One setting's entry in the settings reference (`DATABASE_URL`, `APELORA_REBALANCE`): where
+ * whoever runs Apelora reads how to set it, so the screen can say what to do in words.
+ */
+export const settingDoc = (name: string): string => `${DOCS.settings}#${name.toLowerCase()}`;

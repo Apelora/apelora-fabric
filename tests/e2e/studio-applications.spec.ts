@@ -275,7 +275,7 @@ function actionsFor(status: Status, busy: boolean, denied = false) {
   }
 }
 
-interface Sim { apps: Record<string, { status: Status; denied?: boolean; versions: number; error?: string; needsConfirm?: boolean }>; ops: Record<string, { name: string; kind: string; polls: number; fail?: boolean; error?: string }>; posted: unknown[]; previews?: string[]; staleAll?: boolean; listFails?: boolean; provider?: "mock" }
+interface Sim { apps: Record<string, { status: Status; denied?: boolean; versions: number; error?: string; needsConfirm?: boolean }>; ops: Record<string, { name: string; kind: string; polls: number; fail?: boolean; error?: string }>; posted: unknown[]; previews?: string[]; staleAll?: boolean; listFails?: boolean; provider?: "mock"; events?: unknown[] }
 
 function appInfo(sim: Sim, name: string) {
   const a = sim.apps[name]!;
@@ -317,7 +317,7 @@ async function installApi(page: Page, sim: Sim) {
       return json({ source: { provider: "incus", observedAt: T }, target, items, possible: !blocked.length && items.some((i) => !i.alreadyThere), stops: items.filter((i) => i.stops && !i.alreadyThere).map((i) => i.instance) });
     }
     if (rest === "draft") return json({ document: { apiVersion: "fabric.apelora/v1alpha1", kind: "ApplicationAssembly", metadata: { name, uid: "assembly-x" }, spec: { modules: [], connections: [] }, editor: { layoutVersion: 1, density: "compact", nodes: [] } }, version: 1, updatedAt: T, updatedBy: "alex", validationErrors: [] });
-    if (rest === "events") return json({ items: [] });
+    if (rest === "events") return json({ items: sim.events ?? [] });
     if (rest === "operations" && req.method() === "POST") {
       const body = req.postDataJSON() as { action: string; confirmDisruption: boolean };
       sim.posted.push({ name, ...body });
@@ -394,6 +394,26 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await expect(card.getByTestId("runtime-status")).toHaveText("Not deployed");
     await expect(card).toContainText("Not deployed");
     expect((await card.innerText()).match(/Not deployed/g)).toHaveLength(1);
+  });
+
+  test("Monitoring names each event in words and its outcome, with the event's key only as a tooltip", async ({ page }) => {
+    // Better Design review item 13: raw keys such as application.deploy.requested were the event's name.
+    const ev = (id: number, action: string, outcome: string) => ({ id, action, actor: "user:alex", actorName: "alex", actorType: "user", at: T, detail: {}, outcome, target: "web-run" });
+    const sim: Sim = { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } }, events: [ev(3, "application.deploy.requested", "success"), ev(2, "application.stop.requested", "denied"), ev(1, "application.volume.grow", "success")] };
+    await installApi(page, sim);
+    await page.goto("/studio/applications/web-run/monitoring");
+    const events = page.getByTestId("events");
+    const rows = events.getByRole("listitem");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText("Deployment requested");
+    await expect(rows.nth(0)).toContainText("Succeeded");
+    await expect(rows.nth(0)).toContainText("alex");
+    await expect(rows.nth(1)).toContainText("Stop requested");
+    await expect(rows.nth(1)).toContainText("Denied");
+    await expect(rows.nth(2)).toContainText("Volume grow");
+    await expect(events).not.toContainText("application.");
+    await expect(events).not.toContainText("user:");
+    await expect(rows.nth(0).getByTestId("event-label")).toHaveAttribute("title", "application.deploy.requested");
   });
 
   test("a deployed application's Overview names its environment once and says a version is deployed before any operation", async ({ page }) => {

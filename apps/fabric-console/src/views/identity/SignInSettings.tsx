@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from "react";
 
 import type { ProviderCheck, ProviderInput, ProviderView, SignInSettings } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { Badge, ConfirmDialog, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { settingDoc } from "../../lib/docs";
 import { client, useLoad } from "../../lib/api";
 import { useRun } from "../../lib/identity";
 import { DirectoriesSection } from "./Directories";
@@ -230,7 +231,7 @@ export function SignInSettingsView({ onAuth }: { onAuth: (m: string) => void }) 
             <h2 className="text-sm font-semibold">API tokens</h2>
             <p className="text-sm text-base-content/70">
               {s.apiTokens.lockedByEnvironment
-                ? "Turned off by the control plane's environment (APELORA_LEGACY_TOKENS=disabled)."
+                ? <>Turned off in the control plane's settings; whoever runs Apelora can turn them back on there. <DocsLink href={settingDoc("APELORA_LEGACY_TOKENS")}>The API tokens setting</DocsLink></>
                 : s.apiTokens.enabled
                   ? "Accepted. Once people sign in with a provider, turn them off; automation uses a service identity."
                   : "Turned off. People sign in with a provider or a local account; automation uses a service identity."}

@@ -62,11 +62,14 @@ test.describe("sectors", () => {
     await page.getByTestId("sector-add").click();
     const dialog = page.getByTestId("sector-dialog");
     await expect(dialog.getByTestId("sector-save")).toBeDisabled();
+    // No placeholder setting names: they appear once there is a name to put in them.
+    await expect(dialog.getByTestId("sector-vars")).toHaveText("Type a credentials name to see the three settings that name the identity's files.");
     await dialog.getByTestId("sector-name").fill("rack-b1");
     await dialog.getByTestId("sector-site").fill("site-b");
     await dialog.getByTestId("sector-url").fill("https://incus.b.example:8443");
     await dialog.getByTestId("sector-credentials").fill("SITE_B");
     await expect(dialog.getByTestId("sector-vars")).toContainText("APELORA_SECTOR_SITE_B_CLIENT_KEY");
+    await expect(dialog.getByTestId("sector-vars").getByRole("link", { name: /Put a sector's identity on the control plane/ })).toHaveAttribute("href", /\/docs\/install\/sectors\/$/);
     await dialog.getByTestId("sector-save").click();
     await expect(rows).toHaveCount(2);
     expect(sent[0]).toEqual({ method: "POST", body: { name: "rack-b1", site: "site-b", url: "https://incus.b.example:8443", credentials: "SITE_B" } });

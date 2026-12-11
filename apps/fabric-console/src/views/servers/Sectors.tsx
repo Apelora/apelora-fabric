@@ -3,7 +3,8 @@ import { useState } from "react";
 
 import { ApiRequestError, type SectorInfo, type SectorList, type SectorState, type WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, WarningText, sentence, type Tone } from "../../components/ui";
+import { Badge, ConfirmDialog, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, WarningText, sentence, type Tone } from "../../components/ui";
+import { DOCS } from "../../lib/docs";
 import { client, messageOf, useLoad } from "../../lib/api";
 import { holdsPlatform } from "../../lib/identity";
 
@@ -23,7 +24,8 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const valid = NAME.test(form.name) && NAME.test(form.site) && /^https:\/\/[^/?#@\s]+\/?$/.test(form.url) && CREDENTIALS.test(form.credentials);
-  const vars = ["CLIENT_CERT", "CLIENT_KEY", "SERVER_CERT"].map((f) => `APELORA_SECTOR_${form.credentials || "<NAME>"}_${f}`);
+  // The settings that name the identity's files, once there is a name to put in them.
+  const vars = CREDENTIALS.test(form.credentials) ? ["CLIENT_CERT", "CLIENT_KEY", "SERVER_CERT"].map((f) => `APELORA_SECTOR_${form.credentials}_${f}`) : [];
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -54,8 +56,13 @@ function AddSector({ open, onClose, onAdded, onAuth }: { open: boolean; onClose:
       {field("url", "Incus address", "https://host:port of its Incus API", true)}
       {field("credentials", "Credentials name", "Capital letters, digits and '_'", true)}
       <div className="rounded-box border border-base-300 bg-base-200 px-3 py-2 text-xs" data-testid="sector-vars">
-        <p className="mb-1">On the control plane, these variables must name the identity's files:</p>
-        <ul className="font-mono">{vars.map((v) => <li key={v}>{v}</li>)}</ul>
+        {vars.length === 0 ? <p>Type a credentials name to see the three settings that name the identity's files.</p> : (
+          <>
+            <p className="mb-1">Before it connects, put the sector's Incus identity on the control plane's host and name its files in these settings:</p>
+            <ul className="font-mono">{vars.map((v) => <li key={v}>{v}</li>)}</ul>
+            <p className="mt-1"><DocsLink href={DOCS.sectors}>Put a sector's identity on the control plane</DocsLink></p>
+          </>
+        )}
       </div>
       {error && <ErrorPanel message={error} testId="sector-error" />}
       <div className="modal-action mt-0">

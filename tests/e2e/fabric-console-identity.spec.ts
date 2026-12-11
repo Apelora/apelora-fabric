@@ -966,7 +966,9 @@ test.describe("sign-in settings", () => {
   test("API tokens turned off by the environment offer no button", async ({ page }) => {
     await stub(page, { ...base(), "GET /api/v1/identity/sign-in": settings([MAIN], { enabled: false, lockedByEnvironment: true }) });
     await page.goto("/#/identity/sign-in");
-    await expect(page.getByTestId("api-tokens-setting")).toContainText("APELORA_LEGACY_TOKENS=disabled");
+    await expect(page.getByTestId("api-tokens-setting")).toContainText("Turned off in the control plane's settings");
+    await expect(page.getByTestId("api-tokens-setting")).not.toContainText("APELORA_");
+    await expect(page.getByTestId("api-tokens-setting").getByRole("link")).toHaveAttribute("href", /\/docs\/install\/settings\/#apelora_legacy_tokens$/);
     await expect(page.getByTestId("api-tokens-toggle")).toHaveCount(0);
   });
 });

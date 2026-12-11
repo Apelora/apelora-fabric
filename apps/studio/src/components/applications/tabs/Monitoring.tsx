@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { useBackend } from "../../../features/applications/backend";
 import { KIND_ACTION, KIND_LABEL, useSessions } from "../../../features/sessions/sessions";
-import type { AppDetailView, AuditItem } from "../../../features/applications/model";
+import { eventLabel, outcomeLabel, type AppDetailView, type AuditItem } from "../../../features/applications/model";
 import { ScrollTable, timeAgo } from "../common";
 
 export function Monitoring({ detail }: { detail: AppDetailView }) {
@@ -69,7 +69,7 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
         {eventsError ? <p role="alert" className="text-xs text-error">{eventsError}</p> : events === null ? <p className="text-xs text-base-content/60">Loading…</p> : events.length === 0 ? (
           <p className="text-xs text-base-content/60" data-testid="no-events">No events recorded.</p>
         ) : (
-          <ul className="flex flex-col gap-1 text-xs" data-testid="events">{events.slice(0, 20).map((e) => <li key={e.id} className="flex flex-wrap gap-2"><span className="text-base-content/60">{timeAgo(e.at)}</span><span className="font-medium">{e.action}</span><span>{e.outcome}</span><span className="text-base-content/60">{e.actor}</span></li>)}</ul>
+          <ul className="flex flex-col gap-1 text-xs" data-testid="events">{events.slice(0, 20).map((e) => <li key={e.id} className="flex flex-wrap gap-2"><span className="text-base-content/70">{timeAgo(e.at)}</span><span className="font-medium" title={e.action} data-testid="event-label">{eventLabel(e.action)}</span><span>{outcomeLabel(e.outcome)}</span><span className="text-base-content/70">{e.actorName ?? e.actor}</span></li>)}</ul>
         )}
       </section>
       <p className="rounded-box border border-dashed border-base-300 px-4 py-3 text-xs text-base-content/60" data-testid="no-metrics">CPU, memory and network metrics are not collected yet. This page shows instance status and health only.</p>

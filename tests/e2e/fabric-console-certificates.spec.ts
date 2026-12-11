@@ -78,6 +78,8 @@ test("every certificate with subject, issuer and use; what needs attention comes
   await expect(rows.nth(5)).toHaveAttribute("data-state", "ok");
   // Expired, expiring, unreadable and the refused reload.
   await expect(page.getByTestId("certificates-due")).toContainText("4 certificates need attention");
+  await expect(page.getByTestId("certificates-due")).not.toContainText("docs/");
+  await expect(page.getByTestId("certificates-due").getByRole("link", { name: /How to renew a certificate/ })).toHaveAttribute("href", /\/docs\/runbooks\/certificates\/$/);
   expect(await serious(page)).toEqual([]);
 });
 

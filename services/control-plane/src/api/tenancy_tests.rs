@@ -167,7 +167,9 @@ async fn without_an_admin_identity_environments_stay_pending_and_deployments_sti
     assert!(
         dto["incusDetail"]
             .as_str()
-            .is_some_and(|d| d.contains("APELORA_INCUS_ADMIN_CLIENT_CERT")),
+            .is_some_and(|d| d.contains("no administrator identity for Incus")
+                && d.contains("Administration, Settings")
+                && !d.contains("APELORA_")),
         "{dto}"
     );
     let (s, v) = l
@@ -936,9 +938,9 @@ async fn the_tenancy_page_shows_what_each_caller_may_see(pool: Pool) {
     assert_eq!(default_env["incusProject"], "apelora");
     assert_eq!(default_env["incusState"], "pending");
     assert!(
-        default_env["incusDetail"]
-            .as_str()
-            .is_some_and(|d| d.contains("APELORA_DEPLOY_PROJECTS")),
+        default_env["incusDetail"].as_str().is_some_and(|d| d
+            .contains("a project the control plane is set to deploy into")
+            && !d.contains("APELORA_")),
         "{default_env}"
     );
     let acme = &orgs[0];

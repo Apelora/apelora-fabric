@@ -1068,9 +1068,13 @@ test.describe("fabric console monitoring", () => {
     const steps = page.getByTestId("monitoring-steps").getByRole("listitem");
     await expect(steps).toHaveCount(5);
     await expect(steps.nth(0)).toContainText("Metrics Reader");
-    await expect(steps.nth(3)).toContainText("incus config trust add-certificate metrics.crt --type=metrics");
+    // Steps in words with a link to the page that has the commands (Better Design review item 13).
     await expect(steps.nth(3)).toContainText("/1.0/metrics");
-    await expect(steps.nth(4)).toContainText("infra/observe");
+    await expect(steps.nth(3)).not.toContainText("incus config");
+    await expect(steps.nth(3).getByRole("link")).toHaveAttribute("href", /\/docs\/concepts\/monitoring\/#41-incus-servers-and-instances$/);
+    await expect(steps.nth(4)).not.toContainText(/APELORA_|infra\//);
+    await expect(steps.nth(4).getByRole("link")).toHaveAttribute("href", /\/docs\/concepts\/monitoring\/#24-logs-traces-and-profiles$/);
+    await expect(panel).not.toContainText("docs/architecture");
     // Read-only: the panel offers no action of its own.
     await expect(panel.getByRole("button")).toHaveCount(0);
   });

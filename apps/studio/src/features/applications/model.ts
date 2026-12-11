@@ -100,6 +100,34 @@ export function healthLine(a: AppView): string {
   return replicaLine(a) ?? "—";
 }
 
+/** What happened, in words, for the application's own events; the key stays for a tooltip. */
+const EVENT_LABEL: Record<string, string> = {
+  "application.create": "Created",
+  "application.update": "Details changed",
+  "application.archive": "Archived",
+  "application.restore": "Restored from the archive",
+  "application.delete": "Deleted",
+  "application.draft.save": "Draft saved",
+  "application.version.publish": "Version published",
+  "application.deploy.requested": "Deployment requested",
+  "application.deploy": "Deployed",
+  "application.start.requested": "Start requested",
+  "application.restart.requested": "Restart requested",
+  "application.shutdown.requested": "Shut down requested",
+  "application.stop.requested": "Stop requested",
+  "application.migrate.requested": "Migration requested",
+};
+const OUTCOME_LABEL: Record<string, string> = { success: "Succeeded", denied: "Denied", failed: "Failed" };
+
+/** "application.volume.grow" reads "Volume grow" where no better words are known. */
+export function eventLabel(action: string): string {
+  const known = EVENT_LABEL[action];
+  if (known) return known;
+  const s = action.replace(/^application\./, "").replace(/[._-]+/g, " ").trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+export const outcomeLabel = (outcome: string): string => OUTCOME_LABEL[outcome] ?? outcome;
+
 /**
  * An environment by its name, with its kind only where that adds something: "Default", not
  * "Default (other)"; "production", not "production (production)"; "Live (production)".

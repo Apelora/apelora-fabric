@@ -1,6 +1,7 @@
 import type { MetricsEndpoint, MonitoringInfo } from "@apelora/api-client";
 
-import { Badge, Section, SectionHeader, TableFrame } from "../components/ui";
+import { Badge, DocsLink, Section, SectionHeader, TableFrame } from "../components/ui";
+import { DOCS } from "../lib/docs";
 import { client, useLoad } from "../lib/api";
 
 const COMPONENTS: Record<string, string> = {
@@ -85,14 +86,15 @@ export function MonitoringSection({ onAuth }: { onAuth: (m: string) => void }) {
                 <li>Scrape <code className="text-xs">/metrics</code> here with that identity's token, every 30 seconds or slower.</li>
                 <li>Scrape the worker from its host or management network. It has no sign-in.</li>
                 <li>
-                  Instance CPU, memory, disk and network come from Incus: scrape <code className="text-xs">{m.incusMetricsPath}</code> on every server. Trust the collector's certificate for metrics only:{" "}
-                  <code className="text-xs break-all">incus config trust add-certificate metrics.crt --type=metrics</code>
+                  Instance CPU, memory, disk and network come from Incus: scrape <code className="text-xs">{m.incusMetricsPath}</code> on every server, after Incus trusts the collector's certificate for metrics only.{" "}
+                  <DocsLink href={DOCS.monitoringIncus}>How to trust it</DocsLink>
                 </li>
                 <li>
-                  JSON logs (<code className="text-xs">APELORA_LOG_FORMAT=json</code>) and optional traces (<code className="text-xs">APELORA_OTLP_ENDPOINT</code>) go to the collector you run inside this site. An example stack (Prometheus, Loki, Tempo, Pyroscope, Grafana) is <code className="text-xs">infra/observe</code>.
+                  Turn on JSON logs and, if you want them, traces in the control plane's settings, and send them to the collector you run inside this site.{" "}
+                  <DocsLink href={DOCS.monitoringLogs}>Logs, traces and an example collector</DocsLink>
                 </li>
               </ol>
-              <p className="text-xs text-base-content/60">The collector runs inside this installation. Alerts and runbooks per layer: docs/architecture/MONITORING.md</p>
+              <p className="text-xs text-base-content/70">The collector runs inside this installation. <DocsLink href={DOCS.monitoring}>Alerts and runbooks for each layer</DocsLink></p>
             </div>
           </div>
         </>
