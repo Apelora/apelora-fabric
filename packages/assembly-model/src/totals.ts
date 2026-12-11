@@ -27,6 +27,9 @@ export function zoneTotals(a: ApplicationAssembly, shapeId: string): Totals {
   return sum(a, new Set(shapeContents(a, shapeId)));
 }
 
+/** A count with its noun: `1 module`, `3 modules`; `many` for irregular plurals (`2 entries`). */
+export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
 export function formatMemory(mib: number): string {
   if (mib >= 1024) { const g = mib / 1024; return `${Number.isInteger(g) ? g : g.toFixed(1)} GiB`; }
   return `${mib} MiB`;

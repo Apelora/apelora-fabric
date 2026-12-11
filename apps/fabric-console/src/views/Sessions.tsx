@@ -29,7 +29,7 @@ function useNow(ms: number) {
   return now;
 }
 
-function ActiveSessions({ onAuth }: { onAuth: (m: string) => void }) {
+function ActiveSessions({ canOpen, onAuth }: { canOpen: boolean; onAuth: (m: string) => void }) {
   const [list, reload] = useLoad<SessionList>(() => client.get("remote_sessions"), onAuth);
   usePolled(reload, POLL_MS);
   const now = useNow(5_000);
@@ -57,7 +57,12 @@ function ActiveSessions({ onAuth }: { onAuth: (m: string) => void }) {
           {notice && <Notice tone="ok" testId="sessions-notice">{notice}</Notice>}
           {error && <ErrorPanel message={error} testId="sessions-error" />}
           {l.items.length === 0 ? (
-            <p className="text-sm text-base-content/70" data-testid="sessions-empty">No sessions are open. Open one with Terminal… on Instances or Applications.</p>
+            // Terminal… is offered only to people who may open one (the same check as Instances and Applications).
+            <p className="text-sm text-base-content/70" data-testid="sessions-empty">
+              {canOpen
+                ? "No sessions are open. To open one, choose Terminal… next to an instance that Apelora deployed, on Instances or in an application's details on Applications."
+                : "No sessions are open on the applications you operate."}
+            </p>
           ) : (
             <TableFrame>
               <thead><tr><th>Person</th><th>Instance</th><th className="max-md:hidden">Started</th><th className="max-sm:hidden">Last typed</th><th>Time left</th><th><span className="sr-only">Actions</span></th></tr></thead>
@@ -218,7 +223,7 @@ export function SessionsView({ me, onAuth }: { me: WhoAmI; onAuth: (m: string) =
         <Heading level={1}>Sessions</Heading>
         <p className="text-sm text-base-content/70">Terminals open now: yours, and those on applications you operate. What people type or see is never recorded.</p>
       </div>
-      <ActiveSessions onAuth={onAuth} />
+      <ActiveSessions canOpen={holds(me, "instance.console", "instance.desktop")} onAuth={onAuth} />
       {holds(me, "audit.read")
         ? <SessionHistory me={me} onAuth={onAuth} />
         : <p className="text-sm text-base-content/70" data-testid="sessions-history-off">Past sessions are in the audit trail, which needs the audit.read permission.</p>}

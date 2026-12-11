@@ -1,4 +1,5 @@
 import type { DeployableModule } from "./runtime";
+import { plural } from "./totals";
 
 /**
  * Does a design fit the cluster's free capacity? Pure and advisory
@@ -81,7 +82,6 @@ export function formatBytes(bytes: number): string {
   return `${Math.round(bytes / MIB)} MiB`;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** `web`, `web and db`, `web, db and cache`, `web, db, cache and 2 more`. */
 function names(list: readonly string[]): string {
   const shown = list.length > 4 ? [...list.slice(0, 3), `${list.length - 3} more`] : list;

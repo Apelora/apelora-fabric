@@ -13,7 +13,7 @@ export const healthy = (provider: "incus" | "mock" = "incus"): HealthReport => (
   workers: { state: "healthy", items: [{ id: "worker-1", host: "cp-1", version: "0.1.0", startedAt: "2026-10-20T08:00:00Z", lastSeen: NOW, secondsSinceSeen: 4, state: "running" }], reason: null, nextStep: null },
   jobQueue: { state: "healthy", counts: { waiting: 0, retrying: 0, running: 1, stalled: 0, failedLastHour: 0, oldestWaitingSecs: null }, reason: null, nextStep: null },
   incus: provider === "mock"
-    ? { state: "not-set-up", provider, apiVersion: "1.0", serverVersion: null, clustered: true, roundTripMs: 0.1, members: { total: 3, online: 3, evacuated: 0, offline: 0, other: 0 }, reason: "Mock data: no Incus server is configured", nextStep: "Set APELORA_INCUS_URL and the certificate paths to read a real cluster" }
+    ? { state: "not-set-up", provider, apiVersion: "1.0", serverVersion: null, clustered: true, roundTripMs: 0.1, members: { total: 3, online: 3, evacuated: 0, offline: 0, other: 0 }, reason: "Mock data: no Incus server is configured", nextStep: "Give the control plane your cluster's address and its Incus identity: the APELORA_INCUS_URL and certificate settings, step 4 of the install guide" }
     : { state: "healthy", provider, apiVersion: "1.0", serverVersion: "7.0.1", clustered: true, roundTripMs: 6.2, members: { total: 3, online: 3, evacuated: 0, offline: 0, other: 0 }, reason: null, nextStep: null },
   networks: { state: "healthy", total: 2, problems: [], reason: null, nextStep: null },
   storagePools: { state: "healthy", total: 2, problems: [], reason: null, nextStep: null },

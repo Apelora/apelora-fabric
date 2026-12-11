@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiRequestError, type ApprovalDto, type ClusterSetting, type SettingsChangeReport } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, Notice, type Tone } from "../../components/ui";
+import { Badge, ErrorPanel, MissingNote, Notice, type Tone } from "../../components/ui";
 import { client } from "../../lib/api";
 import { actorRef, describeError, fmtTime } from "../../lib/identity";
 
@@ -41,6 +41,9 @@ export function ChangeSetting({ setting, needsApproval, onClose, onChanged, onAu
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  // Set when "Review change" is pressed with nothing to change; cleared as soon as a value is typed.
+  const [missing, setMissing] = useState(false);
   const self = useRef<Promise<string> | null>(null);
   const ids = { value: useId(), reason: useId(), title: useId() };
 
@@ -53,6 +56,12 @@ export function ChangeSetting({ setting, needsApproval, onClose, onChanged, onAu
   const body = (dryRun: boolean) => ({ changes: { [setting.key]: value.trim() === "" ? null : value.trim() }, dryRun });
 
   const review = async () => {
+    // Empty means "back to Incus's default": nothing to change when it already uses it.
+    if (value.trim() === "" && setting.usesDefault) {
+      setMissing(true);
+      field.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -117,7 +126,7 @@ export function ChangeSetting({ setting, needsApproval, onClose, onChanged, onAu
 
   const change = report?.changes[0];
   const state = request ? STATE[request.state] ?? { tone: "neutral" as Tone, label: request.state } : null;
-  const unset = value.trim() === "";
+  const dflt = setting.default != null ? ` (${setting.default})` : "";
   return (
     <dialog ref={dialog} className="modal" aria-labelledby={ids.title} data-testid="change-setting" onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <div className="modal-box flex max-w-lg flex-col gap-3">
@@ -129,10 +138,11 @@ export function ChangeSetting({ setting, needsApproval, onClose, onChanged, onAu
             <p className="text-sm text-base-content/70">{setting.meaning}</p>
             <div className="flex flex-col gap-1 text-sm">
               <label htmlFor={ids.value}>New value</label>
-              <input id={ids.value} className="input input-sm w-full" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} data-testid="setting-value" />
-              <span className="text-xs text-base-content/60">
-                Now: {setting.usesDefault ? `Incus's default${setting.default != null ? ` (${setting.default})` : ""}` : setting.value}.
-                {" "}Leave it empty to go back to Incus's default{setting.default != null ? ` (${setting.default})` : ""}.
+              <input ref={field} id={ids.value} className="input input-sm w-full" value={value} onChange={(e) => { setValue(e.target.value); setMissing(false); }} autoComplete="off" spellCheck={false} aria-invalid={missing} aria-describedby={`${ids.value}-now`} data-testid="setting-value" />
+              <span id={`${ids.value}-now`} className="text-xs text-base-content/60" data-testid="setting-now">
+                {setting.usesDefault
+                  ? `Now: Incus's default${dflt}. Type a new value to change it.`
+                  : `Now: ${setting.value}. Leave it empty to go back to Incus's default${dflt}.`}
               </span>
             </div>
           </>
@@ -178,6 +188,7 @@ export function ChangeSetting({ setting, needsApproval, onClose, onChanged, onAu
         )}
 
         {error && <ErrorPanel message={error} testId="setting-error" />}
+        {step === "edit" && missing && <MissingNote items={["Type a new value. This setting already uses Incus's default."]} testId="setting-missing" />}
 
         <div className="modal-action mt-0">
           {step === "done" ? (
@@ -185,7 +196,7 @@ export function ChangeSetting({ setting, needsApproval, onClose, onChanged, onAu
           ) : (
             <>
               <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-              {step === "edit" && <button type="button" className="btn btn-sm btn-primary" disabled={busy || (unset && setting.usesDefault)} onClick={() => void review()} data-testid="setting-review-btn">{busy ? "Checking…" : "Review change"}</button>}
+              {step === "edit" && <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => void review()} data-testid="setting-review-btn">{busy ? "Checking…" : "Review change"}</button>}
               {step === "review" && <button type="button" className="btn btn-sm btn-primary" disabled={busy || (needsApproval && !approved)} onClick={() => void apply()} data-testid="setting-apply">{busy ? "Applying…" : "Apply change"}</button>}
             </>
           )}

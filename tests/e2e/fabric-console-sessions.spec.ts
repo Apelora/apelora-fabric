@@ -307,9 +307,16 @@ test.describe("sessions page", () => {
     await group.getByRole("link", { name: "Sessions" }).click();
     await expect(page).toHaveURL(/#\/sessions$/);
     await expect(page.getByRole("heading", { level: 1, name: "Sessions" })).toBeVisible();
-    await expect(page.getByTestId("sessions-empty")).toBeVisible();
+    // Someone who may open a terminal is told where Terminal… is.
+    await expect(page.getByTestId("sessions-empty")).toHaveText("No sessions are open. To open one, choose Terminal… next to an instance that Apelora deployed, on Instances or in an application's details on Applications.");
     // Without audit.read the history is not offered, and says where it lives.
     await expect(page.getByTestId("sessions-history-off")).toContainText("audit.read");
+  });
+
+  test("an operator who cannot open terminals is not sent to a Terminal… they will not find", async ({ page }) => {
+    await rig(page, OPERATOR, { "GET /api/v1/remote-sessions": () => items([]), "GET /api/v1/identity/audit": () => items([]) });
+    await page.goto("/#/sessions");
+    await expect(page.getByTestId("sessions-empty")).toHaveText("No sessions are open on the applications you operate.");
   });
 
   test("lists open sessions with who, where, when and time left, and ends one after confirming", async ({ page }) => {

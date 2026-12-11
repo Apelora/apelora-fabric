@@ -122,6 +122,31 @@ test("leaving the value empty goes back to Incus's default", async ({ page }) =>
   expect(Object.values(r.patches[0]!.body.changes)[0]).toBeNull();
 });
 
+test("a setting already at Incus's default says so instead of offering to go back to it, and asks for a value when there is none", async ({ page }) => {
+  const r = rig();
+  await install(page, person, r);
+  await page.goto("/#/servers/settings");
+  await row(page, "Offline after (seconds)").getByTestId("change-setting-open").click();
+  const dialog = page.getByTestId("change-setting");
+  await expect(dialog.getByTestId("setting-now")).toHaveText("Now: Incus's default (20). Type a new value to change it.");
+  await expect(dialog).not.toContainText("Leave it empty");
+  // The button is never disabled without a reason: pressing it says what is missing, next to it.
+  await expect(dialog.getByTestId("setting-review-btn")).toBeEnabled();
+  await dialog.getByTestId("setting-review-btn").click();
+  await expect(dialog.getByTestId("setting-missing")).toHaveText("Type a new value. This setting already uses Incus's default.");
+  await expect(dialog.getByTestId("setting-value")).toBeFocused();
+  expect(r.patches).toEqual([]);
+  await dialog.getByTestId("setting-value").fill("30");
+  await expect(dialog.getByTestId("setting-missing")).toHaveCount(0);
+  await dialog.getByTestId("setting-review-btn").click();
+  await expect(dialog.getByTestId("setting-review")).toBeVisible();
+
+  // A setting that is set says how to go back to the default.
+  await page.keyboard.press("Escape");
+  await row(page, "Join tokens expire after").getByTestId("change-setting-open").click();
+  await expect(dialog.getByTestId("setting-now")).toHaveText("Now: 30M. Leave it empty to go back to Incus's default (3H).");
+});
+
 test("a legacy administrator token applies without an approval step", async ({ page }) => {
   const r = rig();
   await install(page, legacy, r);

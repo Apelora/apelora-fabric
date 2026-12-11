@@ -55,6 +55,18 @@ async fn development_mode_reports_every_component_honestly() {
     assert_eq!(h["overall"], "degraded");
 }
 
+#[test]
+fn the_overall_state_is_never_healthy_beside_a_mock_incus() {
+    use apelora_domain::capacity::HealthCondition::{Degraded, Healthy, NotSetUp};
+    let overall = super::fabric_health::overall_state;
+    // A real cluster: an absent identity provider is a choice, not a fault.
+    assert_eq!(overall([Healthy, NotSetUp], Healthy), Healthy);
+    // Mock data instead of Incus: the summary says so, as the Incus row does.
+    assert_eq!(overall([Healthy, Healthy], NotSetUp), NotSetUp);
+    // Anything worse still wins.
+    assert_eq!(overall([Healthy, Degraded], NotSetUp), Degraded);
+}
+
 #[tokio::test]
 async fn servers_show_resources_instances_and_warnings() {
     let mock = MockIncus::default();
@@ -280,6 +292,10 @@ async fn database_workers_and_queue_come_from_postgresql(pool: Pool) {
     assert_eq!(h["workers"]["items"][0]["state"], "running");
     assert_eq!(h["workers"]["items"][0]["host"], "host-a");
     assert_eq!(h["jobQueue"]["state"], "healthy");
+    // Everything else is healthy, but Incus is mock data: the summary says what the Incus row
+    // says, never "healthy" next to "not set up" (Better Design review, 2026-12-11).
+    assert_eq!(h["incus"]["state"], "not-set-up");
+    assert_eq!(h["overall"], "not-set-up");
 
     // It stops sending heartbeats without shutting down.
     sqlx::query("UPDATE worker_heartbeats SET last_seen = now() - interval '2 minutes'")

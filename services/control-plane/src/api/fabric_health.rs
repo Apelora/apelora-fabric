@@ -230,7 +230,8 @@ pub struct HealthIdentityProviders {
 pub struct HealthReport {
     /// RFC 3339: when this report was made.
     pub checked_at: String,
-    /// The worst component state (`not-set-up` counts as healthy).
+    /// The worst component state. `not-set-up` counts as healthy, except for Incus: with mock
+    /// data instead of a cluster the overall state is `not-set-up`, never `healthy`.
     pub overall: HealthCondition,
     /// The control plane that answered.
     pub control_plane: HealthControlPlane,
@@ -589,7 +590,11 @@ async fn incus(state: &AppState) -> IncusReading {
         (
             HealthCondition::NotSetUp,
             Some("Mock data: no Incus server is configured".into()),
-            Some("Set APELORA_INCUS_URL and the certificate paths to read a real cluster".into()),
+            Some(
+                "Give the control plane your cluster's address and its Incus identity: the \
+                 APELORA_INCUS_URL and certificate settings, step 4 of the install guide"
+                    .into(),
+            ),
         )
     } else if not_online > 0 {
         let names: Vec<String> = members
@@ -803,16 +808,18 @@ pub(super) async fn components(
     let (workers, job_queue) = workers_and_queue(pool, db_ok).await;
     let control_plane = control_plane(&state);
     let identity_providers = identity_providers(&state);
-    let overall = HealthCondition::worst([
-        control_plane.state,
-        database.state,
-        workers.state,
-        job_queue.state,
+    let overall = overall_state(
+        [
+            control_plane.state,
+            database.state,
+            workers.state,
+            job_queue.state,
+            reading.networks.state,
+            reading.pools.state,
+            identity_providers.state,
+        ],
         reading.health.state,
-        reading.networks.state,
-        reading.pools.state,
-        identity_providers.state,
-    ]);
+    );
     Ok(Json(HealthReport {
         checked_at: jiff::Timestamp::now().to_string(),
         overall,
@@ -825,6 +832,20 @@ pub(super) async fn components(
         storage_pools: reading.pools,
         identity_providers,
     }))
+}
+
+/// The overall state: the worst of the components and Incus. A component that is deliberately
+/// absent (`NotSetUp`: no database in development, no identity provider) counts as healthy, but
+/// Incus does not: without a real cluster nothing runs, so the summary says `NotSetUp` as the
+/// Incus row does, never `Healthy` beside it.
+pub(super) fn overall_state(
+    components: impl IntoIterator<Item = HealthCondition>,
+    incus: HealthCondition,
+) -> HealthCondition {
+    match HealthCondition::worst(components.into_iter().chain([incus])) {
+        HealthCondition::Healthy if incus == HealthCondition::NotSetUp => HealthCondition::NotSetUp,
+        state => state,
+    }
 }
 
 // --- Servers ----------------------------------------------------------------------------------

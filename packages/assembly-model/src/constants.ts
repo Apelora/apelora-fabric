@@ -1,4 +1,6 @@
 export const PRODUCT_NAME = "Apelora";
+/** The published documentation, as DOCS_URL + "/<section>/<page>/" (the website's own page names). */
+export const DOCS_URL = "https://apelora.github.io/docs";
 export const API_VERSION = "fabric.apelora/v1alpha1" as const;
 export const ASSEMBLY_KIND = "ApplicationAssembly" as const;
 export const CATALOG_KIND = "ModuleCatalog" as const;

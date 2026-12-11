@@ -26604,7 +26604,7 @@
           },
           "overall": {
             "$ref": "#/components/schemas/HealthCondition",
-            "description": "The worst component state (`not-set-up` counts as healthy)."
+            "description": "The worst component state. `not-set-up` counts as healthy, except for Incus: with mock\ndata instead of a cluster the overall state is `not-set-up`, never `healthy`."
           },
           "storagePools": {
             "$ref": "#/components/schemas/HealthInventory",

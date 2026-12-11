@@ -1826,7 +1826,7 @@ export type HealthReport = {
   jobQueue: HealthJobQueue;
   /** Incus networks: how many, and which are not created everywhere. */
   networks: HealthInventory;
-  /** The worst component state (`not-set-up` counts as healthy). */
+  /** The worst component state. `not-set-up` counts as healthy, except for Incus: with mock data instead of a cluster the overall state is `not-set-up`, never `healthy`. */
   overall: HealthCondition;
   /** Incus storage pools: how many, and which are not created everywhere. */
   storagePools: HealthInventory;

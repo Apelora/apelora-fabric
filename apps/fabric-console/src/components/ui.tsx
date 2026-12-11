@@ -304,3 +304,24 @@ export function FormDialog({ open, title, children, onClose, testId, wide }: { o
     </dialog>
   );
 }
+
+/**
+ * A page of the published documentation (lib/docs.ts). It opens in a new tab, so the Console keeps
+ * its place; the screen says what to do, the page says how.
+ */
+export function DocsLink({ href, children, testId }: { href: string; children: ReactNode; testId?: string }) {
+  return (
+    <a className="link" href={href} target="_blank" rel="noreferrer" data-testid={testId}>
+      {children}<span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+/**
+ * What a form still needs, said next to its button once the person has tried to send it (validate
+ * on submit; nothing is red when a dialog opens, and the button is never disabled without a reason).
+ */
+export function MissingNote({ items, testId }: { items: string[]; testId?: string }) {
+  if (items.length === 0) return null;
+  return <p role="alert" className="text-sm text-error" data-testid={testId}>{items.join(" ")}</p>;
+}

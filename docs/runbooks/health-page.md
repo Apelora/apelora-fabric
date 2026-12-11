@@ -15,7 +15,7 @@ Use the Health page when you want to know what is wrong and where to look first.
 
 1. **Check when it last read.** The top of the page says *Checked … ago*. The page reads again every 20 seconds while it is visible. Choose **Read now** to read at once.
 2. **If you see "Could not read the latest state",** the last read failed. The figures on screen are the last ones that were read, and the notice says how old they are. Nothing is filled in.
-3. **Read the overall state.** It is the worst state of any component (see States). *Not set up* counts as healthy here.
+3. **Read the overall state.** It is the worst state of any component (see States). *Not set up* counts as healthy here, except for Incus. With mock data instead of a cluster, the overall state is *Not set up*.
 4. **Find the rows that are Down or Degraded.** Each row gives its reason. Use the table in [What to do per row](#what-to-do-per-row) for the first checks.
 5. **Look at the server cards** under **Servers**, for the server a row or a warning names (see [Servers](#servers)).
 

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiRequestError, completeOidcSignIn, type ClusterResponse, type Health, type Permission, type WhoAmI } from "@apelora/api-client";
+import { plural } from "@apelora/assembly-model";
 
-import { MOCK_LABEL, MockData, Section, SectionHeader, StatusRow, TableFrame } from "./components/ui";
+import { DocsLink, MOCK_LABEL, MockData, Section, SectionHeader, StatusRow, TableFrame } from "./components/ui";
+import { DOCS } from "./lib/docs";
 import { client, messageOf, readToken, useLoad, writeToken, type Load } from "./lib/api";
 import { useMedia } from "./lib/media";
 import { AdministrationView } from "./views/Administration";
@@ -284,12 +286,17 @@ export function App() {
         ? { tone: "off" as const, value: "Not reachable" }
         : { tone: "ok" as const, value: `Running · ${api.health.provider === "mock" ? "mock data" : "Incus"}` };
   const incusConnected = !!up?.incus.connected;
-  const incusVersion = clusterLoad?.kind === "ok" ? clusterLoad.data.server.serverVersion : null;
+  const cluster = clusterLoad?.kind === "ok" ? clusterLoad.data : null;
+  const incusVersion = cluster?.server.serverVersion ?? null;
   const incusError = clusterLoad?.kind === "error" ? clusterLoad.message : null;
+  // Counted from the same answer as the member table below, so the summary never contradicts it.
+  const memberCount = cluster ? plural(cluster.members.length, "member") : null;
   const incus = up
     ? incusConnected
-      ? { tone: "ok" as const, value: `Connected${incusVersion ? ` · Incus ${incusVersion}` : ""}` }
-      : { tone: "off" as const, value: up.provider === "incus" ? "Unreachable" : "Not connected" }
+      ? { tone: "ok" as const, value: `Connected${incusVersion ? ` · Incus ${incusVersion}` : ""}${memberCount ? `, ${memberCount}` : ""}` }
+      : up.provider === "mock"
+        ? { tone: "pending" as const, value: `Mock · ${memberCount ? `${memberCount}, ` : ""}not a real cluster` }
+        : { tone: "off" as const, value: "Unreachable" }
     : { tone: "pending" as const, value: "Unknown" };
   const mock = up?.provider === "mock";
   const badge = incusConnected ? "Connected" : mock ? MOCK_LABEL : "Not connected";
@@ -357,17 +364,24 @@ export function App() {
 
                 {current === "overview" && !incusConnected && (
                   <section className="flex flex-col items-start gap-3 rounded-box border border-dashed border-base-300 p-6" data-testid="empty-state">
-                    <h2 className="font-semibold">No cluster connected yet</h2>
                     {api.kind === "down" ? (
-                      <p className="text-sm text-base-content/70">
-                        Start the control plane with <code className="rounded bg-base-200 px-1 py-1 text-xs">cargo run -p apelora-control-plane</code>, then check again.
-                      </p>
+                      <>
+                        <h2 className="font-semibold">The control plane does not answer</h2>
+                        <p className="text-sm text-base-content/70">Ask the person who runs Apelora to start it, then check again.</p>
+                        <p className="text-sm"><DocsLink href={DOCS.apiOutage}>What to do when the control plane is down</DocsLink></p>
+                      </>
                     ) : up?.provider === "incus" ? (
-                      <p className="text-sm text-base-content/70">The control plane is configured for Incus but cannot reach it{incusError ? `: ${incusError}` : "."}</p>
+                      <>
+                        <h2 className="font-semibold">Incus does not answer</h2>
+                        <p className="text-sm text-base-content/70">The control plane is set up for an Incus cluster but cannot reach it{incusError ? `: ${incusError}` : "."}</p>
+                        <p className="text-sm"><DocsLink href={DOCS.incusTroubleshooting}>Incus troubleshooting</DocsLink></p>
+                      </>
                     ) : (
-                      <p className="text-sm text-base-content/70">
-                        The tables show mock data. Set <code className="rounded bg-base-200 px-1 py-1 text-xs">APELORA_INCUS_URL</code> and the certificate paths for the control plane to read a real cluster.
-                      </p>
+                      <>
+                        <h2 className="font-semibold">Showing a mock cluster</h2>
+                        <p className="text-sm text-base-content/70">The members and instances here are sample data. To manage your own servers, connect the control plane to your Incus cluster.</p>
+                        <p className="text-sm"><DocsLink href={DOCS.connectIncus}>Connect Apelora to Incus</DocsLink></p>
+                      </>
                     )}
                     <button type="button" className={`btn btn-sm ${authNeeded ? "btn-outline" : "btn-primary"}`} onClick={check} disabled={api.kind === "checking"}>
                       Check again

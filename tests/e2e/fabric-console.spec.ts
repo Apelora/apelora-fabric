@@ -37,14 +37,23 @@ test.describe("fabric console", () => {
     const status = page.getByTestId("status");
     await expect(status).toContainText("Not reachable");
     await expect(status).toContainText("Unknown");
-    await expect(page.getByTestId("empty-state")).toContainText("cargo run -p apelora-control-plane");
+    // What to do, and where it is written down: no command line or setting names on the page.
+    const empty = page.getByTestId("empty-state");
+    await expect(empty).toContainText("Ask the person who runs Apelora to start it, then check again.");
+    await expect(empty.getByRole("link", { name: /control plane is down/ })).toHaveAttribute("href", /\/docs\/runbooks\/api-outage\/$/);
+    await expect(empty).not.toContainText("cargo");
     await expect(page.getByTestId("members")).toHaveCount(0);
     up = true;
     await page.getByRole("button", { name: "Check again" }).click();
     await expect(status).toContainText("Running · mock data");
     await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
-    await expect(page.getByTestId("empty-state")).toContainText("APELORA_INCUS_URL");
     await expect(page.getByTestId("member-row")).toHaveCount(3);
+    // The summary counts the members the table lists: never "Not connected" above three Online members.
+    await expect(status).toContainText("Mock · 3 members, not a real cluster");
+    await expect(status).not.toContainText("Not connected");
+    await expect(empty).toContainText("sample data");
+    await expect(empty.getByRole("link", { name: /Connect Apelora to Incus/ })).toHaveAttribute("href", /\/docs\/install\/install-on-your-servers\/#4-/);
+    await expect(empty).not.toContainText("APELORA_");
     // The header says it once for the page; the sections do not repeat it.
     await expect(page.getByTestId("source-note")).toHaveCount(0);
     await page.getByRole("navigation", { name: "Console" }).getByRole("link", { name: "Instances" }).click();
@@ -58,7 +67,7 @@ test.describe("fabric console", () => {
   test("Incus connected: real data is attributed to Incus, no mock badge or empty state", { tag: "@smoke" }, async ({ page }) => {
     await api(page, { "/api/v1/health": { json: health("incus", true) }, "/api/v1/cluster": { json: cluster("incus", ["node-1", "node-2"]) }, "/api/v1/instances": { json: instances("incus") } });
     await page.goto("/");
-    await expect(page.getByTestId("status")).toContainText("Connected · Incus 7.0.2");
+    await expect(page.getByTestId("status")).toContainText("Connected · Incus 7.0.2, 2 members");
     await expect(page.getByTestId("mock-badge")).toHaveText("Connected");
     await expect(page.getByTestId("empty-state")).toHaveCount(0);
     await expect(page.getByTestId("member-row")).toHaveCount(2);
