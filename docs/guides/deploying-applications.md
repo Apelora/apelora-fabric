@@ -113,10 +113,10 @@ The **Monitoring** tab lists every instance with its status, location, health an
 The recent events are what happened to the application: creation, saves, versions, deployments and operations. With permission to read the audit trail (`audit.read`) for the application, they are its audit rows in full, refusals, sessions and details included. Without it, only its own actions that were carried out or failed are listed, without their details.
 
 <p align="center">
-  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have green marks; the gateway, the load balancer, the database and the dashboard module, which are design only, have grey marks." width="720">
+  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have a green circle in their title bar; the gateway, the load balancer, the database and the dashboard module, which are design only, have a grey ring." width="720">
 </p>
 
-*Green: running. Grey: not deployed (design only). The live view never changes the design. Sample data.*
+*Green circle: running. Grey ring: not deployed (design only). The live view never changes the design. Sample data.*
 
 ## Update a running application
 
