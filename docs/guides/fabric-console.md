@@ -104,8 +104,10 @@ When the cluster database warns that it cannot reach a majority: [the cluster lo
 - The home sector is the Incus cluster this control plane runs against.
 - Platform administrators who may manage the cluster (`cluster.manage`) can **Register a sector…**: another Incus cluster, with its name, site, Incus address and a credentials name. The dialog shows which `APELORA_SECTOR_<NAME>_…` variables must name its identity's files on the control plane.
 - Each sector shows whether it is **Connected**, **Unreachable** or has its **Identity missing**, with its member count and Incus release.
-- Apelora only reads a registered sector. Applications still deploy to the home sector only.
-- **Forget…**, with the name typed, stops reading a sector. It changes nothing in it.
+- **Projects…** sets the Incus projects a registered sector admits. Each admitted project shows whether the sector's certificate can use it. An application whose project is admitted can be deployed there, and stays there.
+- **Forget…**, with the name typed, stops reading a sector. It changes nothing in it. It is refused while an application lives there.
+
+The whole procedure, from preparing the other cluster to deploying: [another Incus cluster as a sector](sectors.md).
 
 ### Machines and join tokens
 
@@ -359,6 +361,6 @@ From the menu under your name:
 - The upgrade assistant has been tested only against a simulated cluster. The package upgrade on a server is yours to do.
 - Alerts have never been sent to a real receiver. Try a webhook with **Send test** before you rely on it.
 - The database backups section reads the scripts' records. It has not been checked against a scheduled run.
-- Registered sectors are only read, and have been tried only against simulated clusters.
+- Deploying into a registered sector has been tried with one standalone Incus server as the sector. A sector that is a cluster of several servers has not been tried.
 - Commissioning, installing and releasing machines through MAAS have not been run against a real MAAS.
 - Health shows the present only, without history.

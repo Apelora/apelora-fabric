@@ -17,9 +17,10 @@ Where to start, by what you want to do. The same pages are published, with the A
 3. [Access, roles and tokens](guides/access-and-tokens.md): giving and taking access, approvals, policies and quotas.
 4. [A tour of the Fabric Console](guides/fabric-console.md): every page, what it is for, and who sees it.
 5. [Certificates and names](guides/certificates-and-names.md): HTTPS, trusting your own certificate authority, and service names.
-6. [Backups and upgrades](guides/looking-after-apelora.md): Apelora's database, new Apelora releases and new Incus releases.
-7. [Runbooks](runbooks/README.md): what to do when something fails, step by step.
-8. [Settings reference](architecture/SETTINGS.md): every environment variable.
+6. [Another Incus cluster as a sector](guides/sectors.md): deploying into a second cluster from the same installation.
+7. [Backups and upgrades](guides/looking-after-apelora.md): Apelora's database, new Apelora releases and new Incus releases.
+8. [Runbooks](runbooks/README.md): what to do when something fails, step by step.
+9. [Settings reference](architecture/SETTINGS.md): every environment variable.
 
 ## I automate through the API
 

@@ -11,6 +11,10 @@ The words Apelora uses, in plain English, each with the page that explains it. F
 | **Control plane** | The program that serves the API. It keeps Apelora's records in PostgreSQL and checks every request | [Install Apelora](installing-apelora.md) |
 | **Deployment worker** | The program that carries out the work the control plane queues. It also replaces lost replicas and keeps the network rules in place | [Install Apelora](installing-apelora.md) |
 | **Incus** | The software that runs your modules as containers and virtual machines on your servers. It also owns the cluster | [Install Incus](install-incus.md) |
+| **Readiness** | Whether a running control plane or worker can take work now: it reaches its database and is not stopping. Asked at `/api/v1/ready` (control plane) and `/readyz` (worker), for load balancers and service managers. `/api/v1/health` only says the process runs | [Install Apelora, step 6](installing-apelora.md#6-create-the-tables-and-start-the-services) |
+| **Migrate, service role** | `apelora-control-plane migrate` creates and upgrades Apelora's tables, signed in as the database's owner. The two services sign in as the service role, which can read and write records but cannot change the tables or the audit trail | [Install Apelora, step 2](installing-apelora.md#2-postgresql) |
+| **Release, install files, upgrade bundle** | A release is a version tag such as `v0.1.0-alpha.14`, with one archive per program. Its install files archive holds the service units, web server files and backup scripts. Its upgrade bundle holds the programs and screens for one architecture, signed by a maintainer after publication | [Upgrading Apelora](installing-apelora.md#upgrading-apelora) |
+| **Trust bundle** | Your organisation's certificate authorities, in one file (`APELORA_CA_BUNDLE`), trusted for every connection Apelora opens | [Certificates and names](certificates-and-names.md#trusting-your-own-certificate-authority) |
 | **Mock** | Simulated data, used for trying Apelora without servers. The screens say *Mock* whenever they show it | [Testing without hardware](testing-without-hardware.md) |
 
 ## Designs and applications
@@ -62,10 +66,11 @@ The words Apelora uses, in plain English, each with the page that explains it. F
 | **Evacuate, restore** | Moving every instance off a server before maintenance, and back afterwards | [Maintenance on a server](../runbooks/member-maintenance.md) |
 | **Fencing** | Proving a failed server is really off before its stateful modules start elsewhere, so two servers never write the same disk | [A server fails](../runbooks/member-failure.md) |
 | **Join token** | A single-use secret that lets an approved new server join the cluster | [Add a server](../runbooks/member-join.md) |
+| **Rebalancing, replica spread** | Moving a stateless replica that shares a server with another replica of its module to a server of its own, one move at a time. Off unless the worker runs with `APELORA_REBALANCE=1` | [Spread replicas again](../runbooks/member-maintenance.md#spread-replicas-again) |
 | **Preflight** | Read-only checks that say what is not yet right with the cluster for Apelora | [A tour of the Fabric Console](fabric-console.md#preflight) |
 | **Pin** | The Incus release this version of Apelora was tested with. **Servers → Upgrades** compares each server with it | [Backups and upgrades](looking-after-apelora.md#upgrade-incus) |
 | **Deploy identity, admin identity** | The two client certificates Apelora uses with Incus: one restricted to the deploy projects, one for cluster administration | [Certificates and names](certificates-and-names.md#apeloras-incus-client-certificates) |
-| **Sector** | Another Incus cluster registered with the same control plane. Today Apelora reads sectors; applications deploy to the home cluster | [A tour of the Fabric Console](fabric-console.md#sectors) |
+| **Sector, home sector** | An Incus cluster that one Apelora installation deploys into. The home sector is the cluster Apelora was installed against; others are registered under **Servers → Sectors**. An application can be deployed into a registered sector that admits its project, and stays in the sector of its first deployment. Volumes, quotas, replica recovery and enforced connections work only on the home sector | [Another Incus cluster as a sector](sectors.md) |
 
 ## People and access
 

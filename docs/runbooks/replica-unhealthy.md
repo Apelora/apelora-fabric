@@ -45,6 +45,7 @@ Apelora restarts only one replica of a module per pass, and does not restart the
 |---|---|---|
 | The worker logs `health: the readiness command could not be run` | Incus cannot run the command, for example because the program is missing from the image. Such a result decides nothing, and the replica is not restarted for it. | Fix the command in Studio → Properties → **Application check**, or fix the image. |
 | The replica is restarted, then turns unhealthy again | The cause is still there. Apelora does not restart it again within five minutes. | Follow "What to do" above. |
+| The replica passes its checks, but the audit trail shows `application.replica.unreachable` and it is out of its service address | Instances on other servers cannot reach it, although its own server can. This is a network problem between servers, not a health problem | Nothing at first: it goes back by itself once the other servers reach it. If it stays out, see [network incidents](network-incident.md#one-members-ovn-controller-or-tunnel-is-down) |
 | A single-instance or stateful module is unhealthy and nothing restarts it | Apelora restarts only stateless replicas. | Find and fix the cause, then restart the module yourself if needed. |
 
 ## Details

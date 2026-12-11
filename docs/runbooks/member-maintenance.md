@@ -62,6 +62,23 @@ You can move a single module before an evacuation, or instead of one.
 - **A virtual machine with "Keep running when moved"** (Studio, Properties, Availability) moves to another server while it runs. Open its instance in **Workloads → Instances** and choose **Move…**, or let the evacuation move it.
 - **A container, or a virtual machine whose volumes are on its own server,** stops for the move. Choose **Move…** and tick **Allow a short stop**. Apelora copies the volumes and starts it on the new server.
 
+## Spread replicas again
+
+After an evacuation and a restore, or after a failure, two replicas of a stateless module can end up on the same server. Incus does not move them back apart. Apelora can.
+
+1. **See what would move.** Open **Servers → Members**. Under the members, **Replica spread** lists each replica Apelora would move, from which server to which, and why. It is a dry run: nothing moves yet. If the list is not there, every module's replicas are already on servers of their own.
+2. **Decide whether a short stop is acceptable.** A container, or a virtual machine without **Keep running when moved**, stops while it moves and starts on the other server (a few seconds for a container on the test cluster, about 25 seconds for a virtual machine). The module's other replicas keep serving. A virtual machine with **Keep running when moved** moves while it runs.
+3. **Turn the moves on.** On the host that runs the worker, as root, add the setting to `/etc/apelora/apelora.env` and restart the worker:
+
+   ```sh
+   echo 'APELORA_REBALANCE=1' >>/etc/apelora/apelora.env
+   systemctl restart apelora-deployment-worker
+   ```
+
+   Good: `systemctl is-active apelora-deployment-worker` says `active`. The worker that leads supervision now moves one replica per pass (every 30 seconds by default). It waits while a move is running, and for five minutes after a move failed.
+4. **Watch it.** **Workloads → Operations** shows each `instance.move` job, and the audit trail records `application.replica.rebalance`. Good: **Replica spread** empties.
+5. **Leave it on, or turn it off again** by removing the line and restarting the worker. With it on, Apelora spreads replicas again whenever they come to share a server.
+
 ## If something goes wrong
 
 | What you see | Why | What to do |

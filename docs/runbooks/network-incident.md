@@ -48,6 +48,8 @@ To prevent this in production, run the OVN central database as a cluster on thre
 
 The member's instances lose their connections to the other members. The member itself stays Online in Incus. The port checks of its service backends may still pass, because they run on the same member, so requests sent to its replicas can fail.
 
+What Apelora does on its own: it keeps checking each replica in a service address from instances on other members. When they get no answer from a replica on this member, but still reach another replica, Apelora takes that replica out of its service address, so requests go to the others. The audit trail records `application.replica.unreachable`, naming the checking instance, its member, the port and the reason. Apelora never takes out the last replica that answers. The replica goes back by itself (`application.replica.reachable`) once the other members reach it again. [A server fails, Details](member-failure.md#details) has the exact rules.
+
 1. **Check Open vSwitch on the member.**
 
    ```sh

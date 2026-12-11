@@ -49,6 +49,25 @@ The rule **Apelora's database restore is not proven** reads the record that the 
 
    See Details for the body and the retries.
 
+### Alert from your own metrics collector (optional)
+
+The built-in alerts stop when no worker runs, and they cannot report that the control plane or the database is down. A metrics collector outside Apelora can. The repository has example rules for a Prometheus-compatible collector, `infra/observe/alerts.yml`, for exactly these cases.
+
+1. **Make your collector scrape Apelora.** It needs the control plane's `/metrics` (with a token of the **Metrics Reader** role) and each worker's `/metrics` on `127.0.0.1:9471` by default ([monitoring, where to scrape](../architecture/MONITORING.md#2-where-to-scrape-apelora)).
+2. **Download the rules for the release you run,** on the collector's host:
+
+   ```sh
+   TAG=v0.1.0-alpha.14
+   curl -fsSLo alerts.yml "https://raw.githubusercontent.com/Apelora/apelora-fabric/$TAG/infra/observe/alerts.yml"
+   grep -c 'alert:' alerts.yml
+   ```
+
+   Good: the number of rules, `8` in `v0.1.0-alpha.14`. Releases up to `v0.1.0-alpha.13` have no such file. The rules of a newer tag have not been tried against them.
+3. **Add the file to your collector's rule files,** check it with your collector's own tool, and reload the collector. Adjust the thresholds to your installation.
+4. **Send the collector's alerts somewhere.** The rules only raise alerts in the collector. Connect it to your paging or chat system as you do for your other systems.
+
+Each rule names the section of a runbook to start with (its `runbook` annotation). [Monitoring](../architecture/MONITORING.md#example-alert-rules-infraobservealertsyml) lists what each one watches.
+
 ## Respond to an alert
 
 1. **Open the alert.** In the Fabric Console, open **Alerts**. Open alerts are listed with their subject.

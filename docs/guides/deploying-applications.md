@@ -58,7 +58,7 @@ You can also deploy from the application's page. Its **Deployments** tab has **D
 The dialog shows:
 
 - the **Application name**, and the **Project**: the Incus project of the application's environment. Instances are named `<application>-<module>`.
-- the **Sector**, only when there is a choice: the Incus cluster the application runs in. It lists this installation's own cluster and each other one, registered under Servers → Sectors in the Fabric Console, that admits the project. The first deployment fixes it; later deployments show it greyed out with *Stays where it was first deployed.* In another sector, volumes, quotas, moving replicas between servers, automatic replica recovery and enforced connections are not available yet.
+- the **Sector**, only when there is a choice: the Incus cluster the application runs in. It lists this installation's own cluster and each other one, registered under Servers → Sectors in the Fabric Console, that admits the project ([another Incus cluster as a sector](sectors.md)). The first deployment fixes it; later deployments show it greyed out with *Stays where it was first deployed.* In another sector, volumes, quotas, moving replicas between servers, automatic replica recovery and enforced connections are not available yet.
 - **Setup**: the fields asked at deploy time, one row per module and field. They are names, public addresses and secret references. A secret field takes a reference name. The secret itself is not stored.
 - every module. Those that deploy show their CPU, memory, replicas, volumes and image. The others are marked *Design only:* with the reason.
 
