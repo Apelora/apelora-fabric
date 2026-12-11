@@ -268,6 +268,8 @@ test.describe("emergency access", () => {
     await page.getByTestId("emergency-open").click();
     const dialog = page.getByRole("dialog", { name: "Emergency access" });
     await expect(dialog.getByTestId("emergency-warning")).toContainText("audited and time-limited");
+    // One sentence (Better Design review item 11); the checkbox below says it is recorded and ends by itself.
+    await expect(dialog.getByTestId("emergency-warning")).toHaveText("Emergency access is audited and time-limitedIt gives someone else a platform role at once, outside the normal review, until the time you choose.");
     await expect(dialog.getByTestId("emergency-missing")).toHaveCount(0);
     await dialog.getByTestId("emergency-submit").click();
     await expect(dialog.getByTestId("emergency-missing")).toHaveText("Choose the person. Choose a platform role. Give a reason of at least 10 characters. Tick that you understand it is recorded and ends by itself.");
@@ -745,6 +747,14 @@ test.describe("service identities", () => {
     await rows.nth(1).locator("summary").click();
     await expect(rows.nth(1)).toContainText("instance.create");
     await expect(page.getByTestId("no-secrets-note")).toContainText("Apelora never stores secrets");
+    // One sentence per block; what each kind can do opens on request (Better Design review item 11).
+    await expect(page.getByTestId("services-intro")).toHaveText("The credentials Apelora uses for Incus and physical machines, and automation identities that call this API.");
+    await expect(page.getByTestId("no-secrets-note")).toHaveText("Apelora never stores secretsIt records only the name of a credential kept in the secret store, and an automation identity's token only as a hash.");
+    const kinds = page.getByTestId("service-kinds");
+    await expect(kinds.getByRole("listitem")).toHaveCount(0);
+    await kinds.getByText("What each kind can do").click();
+    await expect(kinds.getByRole("listitem")).toHaveCount(5);
+    await expect(kinds).toContainText("so a leaked credential does not open the others");
   });
 
   test("an automation token is shown once in a dialog and is gone from the page and the browser after closing", async ({ page }) => {
@@ -755,6 +765,9 @@ test.describe("service identities", () => {
     await page.goto("/#/identity/services");
     await page.getByTestId("service-open").click();
     const dialog = page.getByRole("dialog", { name: "Create a service identity" });
+    // The page already says secrets are never stored: the dialog says it at the field (Better Design review item 11).
+    await expect(dialog.getByTestId("no-secrets-dialog")).toHaveCount(0);
+    await expect(dialog.getByTestId("service-days-note")).toHaveText("Shown once, when you create it, and kept only as a hash. Give it roles on the Project memberships or Users pages.");
     await dialog.getByTestId("service-name").fill("deploy-bot");
     await dialog.getByTestId("service-days").fill("30");
     await dialog.getByTestId("service-submit").click();
@@ -881,7 +894,7 @@ test.describe("sign-in settings", () => {
       "POST /api/v1/identity/sign-in/providers": () => { list = [MAIN]; return { status: 201, json: MAIN }; },
     });
     await page.goto("/#/identity/sign-in");
-    await expect(page.getByTestId("no-providers")).toBeVisible();
+    await expect(page.getByTestId("no-providers")).toHaveText("No identity provider yet: add one so people sign in with their organization's account.");
     await page.getByTestId("provider-add").click();
     const dialog = page.getByTestId("provider-dialog");
     await expectTargets(dialog);

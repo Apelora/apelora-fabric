@@ -122,7 +122,7 @@ test("a module's volumes can live on the shared pool, all of them or none, and t
   await choose.selectOption("data-replicated");
   await expect(page.getByTestId("volume-shared-note")).toContainText("restarts on another server");
   // What the cluster needs, in words, with the page that explains it (Better Design review item 13).
-  await expect(page.getByTestId("volume-shared-note")).toContainText("This needs a shared storage pool in the cluster");
+  await expect(page.getByTestId("volume-shared-note")).toContainText("needs a shared storage pool in the cluster");
   await expect(page.getByTestId("volume-shared-note")).not.toContainText("APELORA_");
   await expect(page.getByTestId("volume-shared-note").getByRole("link")).toHaveAttribute("href", /\/docs\/concepts\/storage\/#11-local-pools-and-shared-pools-the-part-that-decides-ha$/);
   // No placeholder for health checks: readiness is set in its own section.
@@ -161,6 +161,8 @@ test("a module can declare an application check: it is validated, reviewed and s
   await openProps(page, "nginx-01");
   const command = page.getByTestId("readiness-command");
   await expect(command).toHaveValue("");
+  // One sentence with what is needed to write the command (Better Design review item 11).
+  await expect(page.getByTestId("readiness-about")).toHaveText("A command run inside each instance as an unprivileged user; the instance is ready when it exits 0.");
   await expect(page.getByTestId("readiness-timeout")).toBeDisabled();
 
   // A shell and unsafe words are refused with the reason, and the field goes back.

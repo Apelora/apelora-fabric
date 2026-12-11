@@ -319,6 +319,19 @@ export function DocsLink({ href, children, testId }: { href: string; children: R
 }
 
 /**
+ * The detail behind a page's one-sentence intro: steps, lists and reasons, closed until asked for,
+ * so the page reads in seconds and nothing needed to act is lost.
+ */
+export function LearnMore({ summary, children, testId }: { summary: string; children: ReactNode; testId?: string }) {
+  return (
+    <details className="text-sm" data-testid={testId}>
+      <summary className="min-h-6 w-fit cursor-pointer py-1 text-base-content/80">{summary}</summary>
+      <div className="mt-2 flex flex-col gap-2">{children}</div>
+    </details>
+  );
+}
+
+/**
  * What a form still needs, said next to its button once the person has tried to send it (validate
  * on submit; nothing is red when a dialog opens, and the button is never disabled without a reason).
  */

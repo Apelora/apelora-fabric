@@ -178,7 +178,7 @@ export function SignInSettingsView({ onAuth }: { onAuth: (m: string) => void }) 
             <button type="button" className="btn btn-sm btn-primary" onClick={() => setDialog({ editing: null })} data-testid="provider-add">Add identity provider</button>
           </SectionHeader>
           {s.providers.length === 0 ? (
-            <p className="text-sm text-base-content/70" data-testid="no-providers">No identity provider yet. Add one so people sign in with their organization's account.</p>
+            <p className="text-sm text-base-content/70" data-testid="no-providers">No identity provider yet: add one so people sign in with their organization's account.</p>
           ) : (
             <TableFrame>
               <thead><tr><th>Provider</th><th className="max-sm:hidden">Issuer</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
@@ -216,7 +216,7 @@ export function SignInSettingsView({ onAuth }: { onAuth: (m: string) => void }) 
               <p className="text-sm text-base-content/70" data-testid="local-accounts-summary">
                 {la.enabled
                   ? `People sign in with a username and password kept by Apelora. ${la.ready} ${la.ready === 1 ? "account can" : "accounts can"} sign in${la.pending ? `; ${la.pending} ${la.pending === 1 ? "is" : "are"} waiting for setup` : ""}.`
-                  : "Off. Turn this on to let people sign in with a username and password kept by Apelora. You create their accounts under Users."}
+                  : "Turn this on to let people sign in with a username and password kept by Apelora; you create their accounts under Users."}
               </p>
               {local.error && <ErrorPanel message={local.error} testId="local-accounts-error" />}
               <button type="button" className="btn btn-sm btn-outline self-start" disabled={local.busy} onClick={() => (la.enabled ? setLocalOff(true) : setLocal(true))} data-testid="local-accounts-toggle">

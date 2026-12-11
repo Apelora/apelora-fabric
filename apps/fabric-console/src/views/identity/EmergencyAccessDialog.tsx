@@ -40,7 +40,7 @@ function EmergencyForm({ onAuth, onClose, onGranted }: { onAuth: (m: string) => 
   return (
     <div className="flex flex-col gap-4">
       <Notice tone="warn" title="Emergency access is audited and time-limited" testId="emergency-warning">
-        This gives a person a platform role at once, outside the normal review. It ends by itself after the time you choose, every request made with it is recorded, and your reason is kept in the audit history. You cannot grant it to yourself.
+        It gives someone else a platform role at once, outside the normal review, until the time you choose.
       </Notice>
 
       {person ? (

@@ -135,7 +135,7 @@ function VolumesSection({ appId, cls, volumes }: { appId: string; cls: ModuleCla
             </select>
           </label>
         )}
-        {shared && <p className="mb-2 text-xs text-base-content/60" data-testid="volume-shared-note">After its server fails and is fenced, this module restarts on another server with its data. This needs a shared storage pool in the cluster; without one, the deployment is refused. <DocsLink href={DOCS.sharedPools}>About shared pools</DocsLink></p>}
+        {shared && <p className="mb-2 text-xs text-base-content/60" data-testid="volume-shared-note">If its server fails, this module restarts on another server with its data; this needs a shared storage pool in the cluster, or the deployment is refused. <DocsLink href={DOCS.sharedPools}>About shared pools</DocsLink></p>}
         {volumes.length === 0 ? <p className="text-xs text-base-content/60">None. Add one for data that must survive restarts and redeployments.</p> : (
           <ul className="flex flex-col gap-2">
             {volumes.map((v, i) => (
@@ -189,7 +189,7 @@ function ReadinessSection({ appId, cls, current, own }: { appId: string; cls: Mo
   return (
     <Section title="Application check">
       <div data-testid="readiness">
-        <p className="text-xs text-base-content/60">A command run inside each instance; it is ready when it exits 0. Catches an application that hangs behind an open port. Runs as an unprivileged user.</p>
+        <p className="text-xs text-base-content/60" data-testid="readiness-about">A command run inside each instance as an unprivileged user; the instance is ready when it exits 0.</p>
         <div className="mt-1 flex gap-1">
           <input key={text} defaultValue={text} placeholder="pg_isready -q" aria-label="Readiness command" className="input input-xs min-w-0 flex-[3] font-mono" data-testid="readiness-command"
             onBlur={(e) => { if (e.currentTarget.value.trim() !== text && !save(e.currentTarget.value, current?.timeoutSecs)) e.currentTarget.value = text; }}

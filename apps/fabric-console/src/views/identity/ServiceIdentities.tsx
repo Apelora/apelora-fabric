@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import type { ServiceIdentityDto, ServiceKind } from "@apelora/api-client";
 
 import { SecretOnceDialog, type OneTimeSecret } from "../../components/SecretOnce";
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, FormDialog, LearnMore, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { fmtDate, fmtTime, useRun } from "../../lib/identity";
 
@@ -16,11 +16,6 @@ const KINDS: { value: ServiceKind; label: string; what: string }[] = [
 ];
 const CREDENTIAL = /^[A-Za-z0-9._/-]{1,80}$/;
 
-const NoSecrets = ({ testId }: { testId: string }) => (
-  <Notice tone="info" testId={testId} title="Apelora never stores secrets">
-    Identities that call other systems record only the <em>name</em> of a credential kept in the secret store. An automation identity gets an API token that is shown once, when you create it, and is stored only as a hash.
-  </Notice>
-);
 
 function CreateForm({ onAuth, onClose, onCreated }: { onAuth: (m: string) => void; onClose: () => void; onCreated: (r: { identity: ServiceIdentityDto; token: string | null }) => void }) {
   const [name, setName] = useState("");
@@ -49,7 +44,6 @@ function CreateForm({ onAuth, onClose, onCreated }: { onAuth: (m: string) => voi
   });
   return (
     <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ok) submit(); }}>
-      <NoSecrets testId="no-secrets-dialog" />
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={ids[0]}>Name</label>
         <input id={ids[0]} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid="service-name" />
@@ -65,7 +59,7 @@ function CreateForm({ onAuth, onClose, onCreated }: { onAuth: (m: string) => voi
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={ids[2]}>Token expires after (days, 1–365)</label>
           <input id={ids[2]} type="number" min={1} max={365} className="input input-sm w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-invalid={!daysOk} data-testid="service-days" />
-          <span className="text-xs text-base-content/60">After you create it, the token is shown once. Give it roles on the Project memberships or Users pages.</span>
+          <span className="text-xs text-base-content/60" data-testid="service-days-note">Shown once, when you create it, and kept only as a hash. Give it roles on the Project memberships or Users pages.</span>
         </div>
       ) : (
         <div className="flex flex-col gap-1 text-sm">
@@ -113,8 +107,14 @@ export function ServiceIdentitiesView({ onAuth }: { onAuth: (m: string) => void 
             <SectionHeader title="Service identities" level={1} count={items.length}>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => setCreating(true)} data-testid="service-open">Create identity</button>
             </SectionHeader>
-            <p className="text-sm text-base-content/70">The credentials Apelora uses for Incus and physical machines, and automation identities that call this API. Each kind can do one family of things, so a leaked credential does not open the others.</p>
-            <NoSecrets testId="no-secrets-note" />
+            <p className="text-sm text-base-content/70" data-testid="services-intro">The credentials Apelora uses for Incus and physical machines, and automation identities that call this API.</p>
+            <Notice tone="info" testId="no-secrets-note" title="Apelora never stores secrets">It records only the name of a credential kept in the secret store, and an automation identity&apos;s token only as a hash.</Notice>
+            <LearnMore summary="What each kind can do" testId="service-kinds">
+              <p className="text-base-content/70">Each kind can do one family of things, so a leaked credential does not open the others.</p>
+              <ul className="flex flex-col gap-1">
+                {KINDS.map((k) => <li key={k.value}><span className="font-medium">{k.label}</span>: <span className="text-base-content/70">{k.what}</span></li>)}
+              </ul>
+            </LearnMore>
             {notice && <Notice tone="ok" testId="services-notice">{notice}</Notice>}
             {error && <ErrorPanel message={error} testId="services-action-error" />}
             {items.length === 0 ? <p className="text-sm text-base-content/70" data-testid="services-empty">No service identities yet.</p> : (

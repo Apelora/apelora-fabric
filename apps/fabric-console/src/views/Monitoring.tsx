@@ -1,6 +1,6 @@
 import type { MetricsEndpoint, MonitoringInfo } from "@apelora/api-client";
 
-import { Badge, DocsLink, Section, SectionHeader, TableFrame } from "../components/ui";
+import { Badge, DocsLink, LearnMore, Section, SectionHeader, TableFrame } from "../components/ui";
 import { DOCS } from "../lib/docs";
 import { client, useLoad } from "../lib/api";
 
@@ -81,20 +81,23 @@ export function MonitoringSection({ onAuth }: { onAuth: (m: string) => void }) {
 
             <div className="flex flex-col gap-2">
               <h3 className="text-sm font-semibold">Connect your collector</h3>
-              <ol className="flex list-decimal flex-col gap-2 rounded-box border border-base-300 py-3 pr-4 pl-8 text-sm" data-testid="monitoring-steps">
-                <li>Give the collector a service identity with the role <strong>Metrics Reader</strong> (<code className="text-xs">{m.role}</code>) on the platform. It reads metrics only.</li>
-                <li>Scrape <code className="text-xs">/metrics</code> here with that identity's token, every 30 seconds or slower.</li>
-                <li>Scrape the worker from its host or management network. It has no sign-in.</li>
-                <li>
-                  Instance CPU, memory, disk and network come from Incus: scrape <code className="text-xs">{m.incusMetricsPath}</code> on every server, after Incus trusts the collector's certificate for metrics only.{" "}
-                  <DocsLink href={DOCS.monitoringIncus}>How to trust it</DocsLink>
-                </li>
-                <li>
-                  Turn on JSON logs and, if you want them, traces in the control plane's settings, and send them to the collector you run inside this site.{" "}
-                  <DocsLink href={DOCS.monitoringLogs}>Logs, traces and an example collector</DocsLink>
-                </li>
-              </ol>
-              <p className="text-xs text-base-content/70">The collector runs inside this installation. <DocsLink href={DOCS.monitoring}>Alerts and runbooks for each layer</DocsLink></p>
+              <p className="text-sm text-base-content/70" data-testid="monitoring-connect">A collector inside this installation reads these addresses with a service identity that holds Metrics Reader.</p>
+              <LearnMore summary="How to connect it" testId="monitoring-more">
+                <ol className="flex list-decimal flex-col gap-2 rounded-box border border-base-300 py-3 pr-4 pl-8 text-sm" data-testid="monitoring-steps">
+                  <li>Give the collector a service identity with the role <strong>Metrics Reader</strong> (<code className="text-xs">{m.role}</code>) on the platform. It reads metrics only.</li>
+                  <li>Scrape <code className="text-xs">/metrics</code> here with that identity's token, every 30 seconds or slower.</li>
+                  <li>Scrape the worker from its host or management network. It has no sign-in.</li>
+                  <li>
+                    Instance CPU, memory, disk and network come from Incus: scrape <code className="text-xs">{m.incusMetricsPath}</code> on every server, after Incus trusts the collector's certificate for metrics only.{" "}
+                    <DocsLink href={DOCS.monitoringIncus}>How to trust it</DocsLink>
+                  </li>
+                  <li>
+                    Turn on JSON logs and, if you want them, traces in the control plane's settings, and send them to the collector you run inside this site.{" "}
+                    <DocsLink href={DOCS.monitoringLogs}>Logs, traces and an example collector</DocsLink>
+                  </li>
+                </ol>
+              </LearnMore>
+              <p className="text-xs text-base-content/70"><DocsLink href={DOCS.monitoring}>Alerts and runbooks for each layer</DocsLink></p>
             </div>
           </div>
         </>

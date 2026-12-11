@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { ClusterMembersReport, ClusterSetting, ClusterSettingsReport, ClusterVersionComparison, ClusterVersionState, UpgradeView, WhoAmI } from "@apelora/api-client";
 
-import { Badge, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
+import { Badge, DocsLink, ErrorPanel, FormDialog, LearnMore, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../../components/ui";
 import { DOCS } from "../../lib/docs";
 import { client, messageOf, useLoad } from "../../lib/api";
 import { holdsPlatform } from "../../lib/identity";
@@ -117,14 +117,16 @@ export function UpgradesTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
 
             <section className="flex flex-col gap-2" aria-labelledby="rolling-title" data-testid="rolling-procedure">
               <h2 id="rolling-title" className="font-semibold">Rolling upgrade, one member at a time</h2>
-              <p className="text-sm text-base-content/70">Apelora does not install Incus. For each member:</p>
-              <ol className="list-decimal space-y-1 pl-6 text-sm">
-                <li>Check: nothing above blocks it, and Members shows a voter to spare.</li>
-                <li>Evacuate it from Members, after reading the dry run.</li>
-                <li>Upgrade Incus on that server and restart Incus.</li>
-                <li>Wait until it is Online with the new release. <em>Blocked</em> means the release changes the database: upgrade the rest without waiting.</li>
-                <li>Restore it. Upgrade the database leader last.</li>
-              </ol>
+              <p className="text-sm text-base-content/70" data-testid="rolling-intro">Apelora does not install Incus: you upgrade one member at a time, and Apelora evacuates and restores it.</p>
+              <LearnMore summary="The steps for each member">
+                <ol className="list-decimal space-y-1 pl-6">
+                  <li>Check: nothing above blocks it, and Members shows a voter to spare.</li>
+                  <li>Evacuate it from Members, after reading the dry run.</li>
+                  <li>Upgrade Incus on that server and restart Incus.</li>
+                  <li>Wait until it is Online with the new release. <em>Blocked</em> means the release changes the database: upgrade the rest without waiting.</li>
+                  <li>Restore it. Upgrade the database leader last.</li>
+                </ol>
+              </LearnMore>
               <p className="text-sm"><DocsLink href={DOCS.incusUpgrade}>The whole procedure, step by step</DocsLink></p>
             </section>
           </div>

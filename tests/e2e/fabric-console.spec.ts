@@ -1071,7 +1071,11 @@ test.describe("fabric console monitoring", () => {
     await expect(rows.nth(0)).toContainText("Token with fabric.metrics.read");
     await expect(rows.nth(1)).toContainText("127.0.0.1:9471/metrics");
     await expect(rows.nth(1)).toContainText("None (loopback or management network only)");
+    // One sentence says what to do; the five steps open on request (Better Design review item 11).
+    await expect(page.getByTestId("monitoring-connect")).toHaveText("A collector inside this installation reads these addresses with a service identity that holds Metrics Reader.");
     const steps = page.getByTestId("monitoring-steps").getByRole("listitem");
+    await expect(steps).toHaveCount(0);
+    await page.getByTestId("monitoring-more").getByText("How to connect it").click();
     await expect(steps).toHaveCount(5);
     await expect(steps.nth(0)).toContainText("Metrics Reader");
     // Steps in words with a link to the page that has the commands (Better Design review item 13).

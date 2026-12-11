@@ -194,6 +194,10 @@ test("upgrades: skew against the pin, what blocks the next member, and the rolli
   await expect(page.getByTestId("version-group")).toHaveCount(1);
   await expect(page.getByTestId("version-group")).toContainText("Older than the pin");
   await expect(page.getByTestId("upgrade-ready")).toBeVisible();
+  // One sentence says who does what; the five steps open on request (Better Design review item 11).
+  await expect(page.getByTestId("rolling-intro")).toHaveText("Apelora does not install Incus: you upgrade one member at a time, and Apelora evacuates and restores it.");
+  await expect(page.getByTestId("rolling-procedure").getByRole("listitem")).toHaveCount(0);
+  await page.getByTestId("rolling-procedure").getByText("The steps for each member").click();
   await expect(page.getByTestId("rolling-procedure").getByRole("listitem")).toHaveCount(5);
   await expect(page.getByTestId("rolling-procedure").getByRole("link", { name: /The whole procedure, step by step/ })).toHaveAttribute("href", /\/docs\/runbooks\/incus-rolling-upgrade\/$/);
   expect(await serious(page)).toEqual([]);

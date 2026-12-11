@@ -246,7 +246,7 @@ export function DirectoriesSection({ directories, onAuth, reload }: { directorie
       </div>
       {action.error && <ErrorPanel message={action.error} testId="directories-error" />}
       {directories.length === 0 ? (
-        <p className="text-sm text-base-content/70" data-testid="no-directories">No directory yet. Add one so people sign in with their existing LDAP username and password.</p>
+        <p className="text-sm text-base-content/70" data-testid="no-directories">No directory yet: add one so people sign in with their existing LDAP username and password.</p>
       ) : (
         <TableFrame>
           <thead><tr><th>Directory</th><th className="max-sm:hidden">Groups</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>

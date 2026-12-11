@@ -255,6 +255,12 @@ test.describe("Administration: settings, support bundle, licences", () => {
     await page.route("**/api/v1/support-bundle", (r) => refuse ? r.fallback() : r.fulfill({ status: 200, headers: { "content-type": "application/x-tar" }, body: Buffer.alloc(2048) }));
     await page.goto("/#/administration");
     const section = page.getByTestId("support-bundle");
+    // One sentence, with what it never holds; the list of contents opens on request (Better Design review item 11).
+    await expect(section.getByTestId("support-bundle-intro")).toHaveText("One file for whoever helps you with a problem; it never holds tokens, passwords, keys or log lines.");
+    await expect(section.getByRole("listitem")).toHaveCount(0);
+    await section.getByText("What it holds").click();
+    await expect(section.getByRole("listitem")).toHaveCount(5);
+    await expect(section).toContainText("Each download is audited; nothing is uploaded.");
     const download = page.waitForEvent("download");
     await section.getByTestId("support-bundle-download").click();
     expect((await download).suggestedFilename()).toMatch(/^apelora-support-\d{8}-\d{6}\.tar$/);
