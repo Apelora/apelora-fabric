@@ -732,22 +732,36 @@ impl Supervisor {
             };
             // A replica that moved (an evacuation or a restore finished), a member that came
             // back and a drain that started or ended all change which replicas serve.
+            // The layout counts as synced only once a sync that reads it is queued: a sync already
+            // running may have read the cluster before the change and would leave a moved replica
+            // out for good (issue #51, 2026-12-11), so the change is kept until the next pass.
             let layout = replica_layout(d, &observed, &unavailable, &drains);
+            let key = (d.application_id, d.project.clone());
             let moved = self
                 .layouts
-                .insert((d.application_id, d.project.clone()), layout.clone())
-                .is_some_and(|before| before != layout);
-            if moved {
-                tracing::info!(application = %d.application, project = %d.project, "supervisor: replicas moved, a member changed or a drain changed; syncing the service addresses");
-            }
-            if (queued_here > 0 || sync_failed || moved)
-                && let Some(sync) = sync_request_for(d)
-                && !apelora_persistence::application_job_in_flight(
+                .get(&key)
+                .is_some_and(|before| *before != layout);
+            let sync = sync_request_for(d);
+            let in_flight = sync.is_some()
+                && apelora_persistence::application_job_in_flight(
                     pool,
                     "network.sync",
                     d.application_id,
                 )
-                .await?
+                .await?;
+            if !moved || sync.is_none() || !in_flight {
+                self.layouts.insert(key, layout);
+            }
+            if moved && sync.is_some() {
+                if in_flight {
+                    tracing::debug!(application = %d.application, project = %d.project, "supervisor: replicas changed while a network sync runs; syncing again after it");
+                } else {
+                    tracing::info!(application = %d.application, project = %d.project, "supervisor: replicas moved, a member changed or a drain changed; syncing the service addresses");
+                }
+            }
+            if (queued_here > 0 || sync_failed || moved)
+                && let Some(sync) = sync
+                && !in_flight
             {
                 let payload =
                     serde_json::to_value(sync).map_err(|e| StoreError::Conflict(e.to_string()))?;
@@ -1601,6 +1615,96 @@ mod tests {
             .filter(|j| j.kind == "network.sync")
             .count();
         assert_eq!(syncs, 2, "not while the retry is waiting");
+    }
+
+    /// Seen on the lab (2026-12-11, issue #51): a replica moved back while a sync was running;
+    /// that sync had read the cluster before the move finished and left it out, and no later
+    /// pass synced again, so the service ran on one replica.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_move_seen_while_a_sync_runs_is_synced_after_it(pool: Pool) {
+        let provider = Provider::Mock(MockIncus::default());
+        deploy(&pool, &provider).await;
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("app");
+        let d =
+            serde_json::to_value([desired("web-01", 2, Availability::Stateless)]).expect("json");
+        let conns = json!([]);
+        apelora_persistence::record_deployment(
+            &pool,
+            &apelora_persistence::NewDeployment {
+                application_id: app.id,
+                project: PROJECT,
+                revision: 2,
+                desired: &d,
+                connections: Some(&conns),
+                uplink: Some("incusbr0"),
+                service_range: None,
+                published: None,
+            },
+        )
+        .await
+        .expect("record");
+        let syncs = || async {
+            recent_jobs(&pool, 50)
+                .await
+                .expect("jobs")
+                .into_iter()
+                .filter(|j| j.kind == "network.sync")
+                .map(|j| (j.id, j.status))
+                .collect::<Vec<_>>()
+        };
+        let mut s = Supervisor::new(Duration::ZERO)
+            .with_health(HealthPolicy::immediate())
+            .with_move_grace(Duration::from_secs(3600));
+        s.pass(&pool, &provider).await.expect("first pass");
+        let before = syncs().await.len();
+
+        // A sync is running when the replica moves.
+        let running = enqueue_job(&pool, "network.sync", Some(app.id), &json!({}), None)
+            .await
+            .expect("enqueue")
+            .id();
+        sqlx::query("UPDATE jobs SET status = 'running' WHERE id = $1")
+            .bind(running)
+            .execute(&pool)
+            .await
+            .expect("running");
+        let Provider::Mock(m) = &provider else {
+            unreachable!("mock")
+        };
+        assert!(m.moved_by_evacuation(PROJECT, "shop-web-01", "mock-member-02"));
+        s.pass(&pool, &provider)
+            .await
+            .expect("pass during the sync");
+        assert_eq!(syncs().await.len(), before + 1, "none queued beside it");
+
+        // It finishes, having read the cluster before the move: the next pass syncs again.
+        sqlx::query("UPDATE jobs SET status = 'succeeded' WHERE id = $1")
+            .bind(running)
+            .execute(&pool)
+            .await
+            .expect("done");
+        s.pass(&pool, &provider).await.expect("pass after the sync");
+        let after = syncs().await;
+        assert!(
+            after
+                .iter()
+                .any(|(id, status)| *id != running && status == "pending"),
+            "the move is synced after the running sync: {after:?}"
+        );
+        // And only once.
+        let pending = after.iter().filter(|(_, st)| st == "pending").count();
+        sqlx::query("UPDATE jobs SET status = 'succeeded' WHERE kind = 'network.sync'")
+            .execute(&pool)
+            .await
+            .expect("done");
+        s.pass(&pool, &provider).await.expect("quiet pass");
+        assert_eq!(pending, 1);
+        assert!(
+            !syncs().await.iter().any(|(_, st)| st == "pending"),
+            "nothing new to sync"
+        );
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

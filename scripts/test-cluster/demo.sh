@@ -417,6 +417,12 @@ say "the worker's checks so far: $({ curl -s -m 3 "http://${APELORA_WORKER_METRI
 # What is left on the lab is a rare single request lost while OVN applies a change: allow one
 # in a thousand, and fail on anything more (a replica unreachable after it moved back, issue #51).
 [ "$requests" -ge 40 ] && [ $(( failed * 1000 )) -le "$requests" ] && pass "$failed of $requests requests failed while $target was evacuated and restored (at most one in a thousand)" || fail "$failed of $requests requests failed during the evacuation and the restore"
+# The returning replica must serve again, not only cause no failures: on 2026-12-11 it stayed out
+# of its service address for the whole window, the service ran on one replica, and the counts
+# above looked clean (issue #51; the supervisor had marked the move synced while a sync ran).
+final=$(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -r --arg b "$backend" '.backends[] | select(.name == $b) | .target_address' | head -1)
+[ -n "$own" ] && [ -n "$final" ] && [ "$d_requests" -gt 0 ] && pass "$mover serves again after the restore: backend $backend at $final, $d_requests requests answered at its own address" \
+  || fail "$mover is not serving after the restore: backend $backend ${final:-missing} at the end of the window (${own:-missing} at its start), $d_requests requests sent to its own address"
 pass "member restored"
 # Incus starts the replicas it moves; the supervisor must not start them as well (issue #52).
 moved_starts=$(api "$API/audit?action=application.replica.restart&from=$evac_from" | jq '.items | length')
