@@ -10,7 +10,7 @@ use super::identity_tests::Lab;
 use super::manage_tests::{Shop, mock_lab, settle, shop};
 use super::*;
 
-const VOLUME: &str = "/api/v1/applications/shop/volumes/shop-db-01-data";
+pub(super) const VOLUME: &str = "/api/v1/applications/shop/volumes/shop-db-01-data";
 
 fn module(id: &str, availability: &str, volume: bool) -> Value {
     let mut m = super::tests::module(id);
@@ -23,7 +23,7 @@ fn module(id: &str, availability: &str, volume: bool) -> Value {
 
 /// `shop` deployed with a stateless web module (published on 443, internet access for the
 /// web) and a database with a volume; the backup pool is configured.
-async fn deployed_shop(pool: Pool) -> (Lab, MockIncus, Shop) {
+pub(super) async fn deployed_shop(pool: Pool) -> (Lab, MockIncus, Shop) {
     let (mut l, mock) = mock_lab(pool);
     l.state = l
         .state
@@ -59,7 +59,7 @@ async fn deployed_shop(pool: Pool) -> (Lab, MockIncus, Shop) {
     (l, mock, s)
 }
 
-async fn job_status(l: &Lab, id: &Value) -> (String, Option<String>) {
+pub(super) async fn job_status(l: &Lab, id: &Value) -> (String, Option<String>) {
     let id: uuid::Uuid = id.as_str().expect("job id").parse().expect("uuid");
     let j = apelora_persistence::get_job(&l.pool, id)
         .await

@@ -413,6 +413,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
 | `APELORA_VOLUME_POOL` | Recommended | none | The pool for `data-local` volumes. Without it, designs with volumes are refused (preflight warns). |
 | `APELORA_SHARED_POOL` | For replicated volumes | none | The `lvmcluster` pool for `data-replicated` volumes ([storage pools](incus-storage.md)). |
 | `APELORA_BACKUP_POOL` | For backups | none | The pool volume backups are copied to ([a pool for backups](incus-storage.md#2-a-pool-for-backups-optional)). Both services read it: the control plane for backups people start and before a restore, the worker for scheduled backups. Without it, backups are refused. |
+| `APELORA_EXPORT_DIR`, `APELORA_EXPORT_AGE_RECIPIENTS`, `APELORA_IMPORT_DIR` | For exports of volume backups | none | The mounted directory on your organisation's storage that backups are exported to, encrypted with `age` to the public keys in the recipients file, and the worker's directory of decrypted exports to import. Both services read `APELORA_EXPORT_DIR`; the other two are the worker's. The set-up, including the `age` program and the worker's `ReadWritePaths=` drop-in, is in the [volumes runbook](../runbooks/volumes.md#export-backups-to-your-organisations-storage). |
 | `APELORA_IMAGE_SERVERS` | Recommended | `any` | Where instances may get their images. With `any`, the default, image sources are **unrestricted**: a design may use any image server its module classes name, on the internet included. Set `mirrors-only`, with `APELORA_IMAGE_MIRRORS`, so that images come only from your own mirrors ([running without internet access](../architecture/DISCONNECTED.md)). Both services read it. |
 | `APELORA_LOG_FORMAT` | No | `text` | `json` for structured logs. |
 | `APELORA_TLS_CERT`, `APELORA_TLS_KEY` | Only without the web server | none | HTTPS served by the control plane itself. |
@@ -867,7 +868,7 @@ Installations made with `v0.1.0-alpha.13` or earlier have one database role, whi
 
 ## Backups
 
-Back up Apelora's own database from the first day: a daily `pg_dump` with the provided scripts and systemd timers, a weekly restore drill, and optional continuous archiving. The runbook has every step: [back up and restore Apelora's own database](../runbooks/apelora-database-backup.md). Your applications' volumes are backed up by Apelora itself into `APELORA_BACKUP_POOL` ([volumes](../runbooks/volumes.md)).
+Back up Apelora's own database from the first day: a daily `pg_dump` with the provided scripts and systemd timers, a weekly restore drill, and optional continuous archiving. The runbook has every step: [back up and restore Apelora's own database](../runbooks/apelora-database-backup.md). Your applications' volumes are backed up by Apelora itself into `APELORA_BACKUP_POOL`, and their backups can be exported, encrypted, to your own storage ([volumes](../runbooks/volumes.md)).
 
 ## Uninstalling
 

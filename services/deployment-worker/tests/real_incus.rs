@@ -1816,3 +1816,252 @@ async fn a_stateful_instance_is_rebuilt_in_place_keeping_its_volume_and_data(poo
         Ok(true)
     );
 }
+
+/// A volume backed up, exported encrypted to a directory, and brought back (ADR 0028): the
+/// export job has Incus write an archive of the backup copy, encrypts it with `age` to the
+/// recipients file and writes it with its checksum and manifest; the file holds none of the
+/// volume's data and does not open with another key; decrypted with the organisation's key and
+/// put in the import directory, the import job makes a new volume of it in the backup pool on
+/// another member; restored into the module's volume, the data written before the backup is back.
+///
+/// The worker reads its settings as in production; the lab script sets them
+/// (`scripts/test-cluster/export-drill.sh`): `APELORA_EXPORT_DIR` (holding
+/// `.apelora-export-target`), `APELORA_EXPORT_AGE_RECIPIENTS`, `APELORA_IMPORT_DIR`, and
+/// `APELORA_TEST_AGE_IDENTITY`, the private key, which stands in for the organisation's.
+#[ignore = "needs a disposable Incus with a backup pool, restricted.backups=allow and age: scripts/test-cluster/export-drill.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_volume_is_exported_encrypted_and_restored_from_the_export(pool: Pool) {
+    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+    let (export_dir, import_dir, identity) = (
+        std::path::PathBuf::from(env("APELORA_EXPORT_DIR")),
+        std::path::PathBuf::from(env("APELORA_IMPORT_DIR")),
+        env("APELORA_TEST_AGE_IDENTITY"),
+    );
+    let provider = real_incus();
+    let project = project();
+    let backup_pool = std::env::var("APELORA_TEST_BACKUP_POOL").unwrap_or_else(|_| "backup".into());
+    let application = unique("apl-ex");
+    let name = format!("{application}-db");
+    let volume = format!("{name}-data");
+    let marker = format!("apelora-a13-{}", uuid::Uuid::new_v4().simple());
+    apelora_persistence::ensure_application(&pool, &application)
+        .await
+        .expect("application");
+    let spec = json!({ "project": project, "name": name, "kind": "container", "start": true,
+        "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": "debian/13" },
+        "owner": { "application": application, "module": "db", "replica": 1 },
+        "volumes": [{ "name": "data", "sizeMib": 128, "path": "/srv/data", "pool": "local" }] });
+    converge(&pool, &provider, "instance.create", &spec).await;
+    let member = status(&provider, &project, &name)
+        .await
+        .expect("created")
+        .location;
+    assert_eq!(
+        exec_when_ready(
+            &provider,
+            &project,
+            &name,
+            &format!("echo {marker} > /srv/data/marker && sync")
+        )
+        .await,
+        0
+    );
+    eprintln!("evidence: {name} on {member} wrote {marker} to its volume {volume}");
+
+    // 1. Backed up: a copy in the backup pool on another member.
+    converge(
+        &pool,
+        &provider,
+        "volume.backup",
+        &json!({ "application": application,
+        "project": project, "module": "db", "volume": volume, "pool": "local", "member": member,
+        "sizeMib": 128, "backupPool": backup_pool }),
+    )
+    .await;
+    let backup = apelora_persistence::volume_backups(&pool, &application, &volume)
+        .await
+        .expect("backups")
+        .pop()
+        .expect("a backup");
+    eprintln!(
+        "evidence: backup {} in pool {} on {}",
+        backup.name, backup.storage_pool, backup.member
+    );
+
+    // 2. Exported, encrypted, to the directory.
+    let job = finish(
+        &pool,
+        &provider,
+        "volume.export",
+        &json!({ "application": application,
+        "project": project, "module": "db", "volume": volume, "backup": backup.name }),
+    )
+    .await;
+    assert_eq!(job.status, "succeeded", "export: {:?}", job.last_error);
+    let record = apelora_persistence::exports::export_record(&pool, job.id)
+        .await
+        .expect("read")
+        .expect("the export is recorded");
+    let file = export_dir.join(&record.location);
+    let encrypted = std::fs::read(&file).expect("the encrypted file");
+    eprintln!(
+        "evidence: export {} ({} bytes encrypted, archive {} bytes, archive SHA-256 {})",
+        file.display(),
+        encrypted.len(),
+        record.archive_bytes,
+        record.archive_sha256
+    );
+    assert!(encrypted.starts_with(b"age-encryption.org/v1\n"));
+    assert_eq!(encrypted.len() as i64, record.encrypted_bytes);
+    let windows = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+    assert!(
+        !windows(&encrypted, marker.as_bytes()) && !windows(&encrypted, b"ustar"),
+        "the encrypted file shows neither the data nor the archive"
+    );
+    for (suffix, what) in [(".sha256", "checksum"), (".json", "manifest")] {
+        let beside = std::path::PathBuf::from(format!("{}{suffix}", file.display()));
+        assert!(beside.is_file(), "the {what} is beside the export");
+    }
+    // Unreadable without the key: another identity cannot open it.
+    let stranger = export_dir.with_file_name("a13-stranger-identity");
+    let made = std::process::Command::new("age-keygen")
+        .arg("-o")
+        .arg(&stranger)
+        .output()
+        .expect("age-keygen");
+    assert!(made.status.success());
+    let wrong = std::process::Command::new("age")
+        .args(["--decrypt", "-i"])
+        .arg(&stranger)
+        .arg(&file)
+        .output()
+        .expect("age");
+    std::fs::remove_file(&stranger).expect("remove the stranger's key");
+    assert!(
+        !wrong.status.success(),
+        "another key does not open the export"
+    );
+    eprintln!(
+        "evidence: age --decrypt with another key: {} ({})",
+        wrong.status,
+        String::from_utf8_lossy(&wrong.stderr).trim()
+    );
+
+    // 3. The data changes after the export.
+    assert_eq!(
+        exec_when_ready(
+            &provider,
+            &project,
+            &name,
+            "echo changed > /srv/data/marker && sync"
+        )
+        .await,
+        0
+    );
+
+    // 4. Decrypted where the key is, put in the import directory, imported as a new volume.
+    let staged = import_dir
+        .join(apelora_domain::storage::staged_name(&record.location).expect("staged name"));
+    let out = std::process::Command::new("age")
+        .args(["--decrypt", "-i", &identity, "-o"])
+        .arg(&staged)
+        .arg(&file)
+        .output()
+        .expect("age");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // As the runbook puts it there: only the worker's user may change it.
+    std::fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+        .expect("mode 0600");
+    let imported_name = format!("{volume}-im-a13");
+    let job = finish(
+        &pool,
+        &provider,
+        "volume.import",
+        &json!({ "application": application,
+        "project": project, "module": "db", "volume": volume, "member": member,
+        "export": record.id, "backupPool": backup_pool, "backupName": imported_name }),
+    )
+    .await;
+    assert_eq!(job.status, "succeeded", "import: {:?}", job.last_error);
+    assert!(
+        !staged.exists(),
+        "the decrypted archive is deleted once imported"
+    );
+    let copy = apelora_persistence::volume_backups(&pool, &application, &volume)
+        .await
+        .expect("backups")
+        .into_iter()
+        .find(|b| b.imported_from == Some(record.id))
+        .expect("the import is recorded as a backup");
+    let incus_copy = provider
+        .volume(&project, &backup_pool, Some(&copy.member), &copy.name)
+        .await
+        .expect("read")
+        .expect("the imported volume exists in Incus");
+    assert_ne!(copy.member, member, "on another member than the volume's");
+    assert_eq!(
+        incus_copy.application.as_deref(),
+        Some(application.as_str())
+    );
+    eprintln!(
+        "evidence: imported as volume {} in pool {} on {}",
+        copy.name, copy.storage_pool, copy.member
+    );
+
+    // 5. Restored from the imported backup: the data from before the export is back.
+    let target = json!({ "project": project, "name": name });
+    converge(&pool, &provider, "instance.stop", &target).await;
+    converge(
+        &pool,
+        &provider,
+        "volume.restore",
+        &json!({ "application": application,
+        "project": project, "module": "db", "volume": volume, "pool": "local", "member": member,
+        "sizeMib": 128, "backup": copy.name, "backupPool": copy.storage_pool,
+        "backupMember": copy.member }),
+    )
+    .await;
+    converge(&pool, &provider, "instance.start", &target).await;
+    assert_eq!(
+        exec_when_ready(
+            &provider,
+            &project,
+            &name,
+            &format!("grep -qx {marker} /srv/data/marker")
+        )
+        .await,
+        0,
+        "the volume holds the data from before the export"
+    );
+    eprintln!("evidence: after the restore {name} reads {marker} from {volume}");
+
+    // Clean up everything this test made.
+    converge(&pool, &provider, "instance.delete", &target).await;
+    let mut volumes = vec![("local".to_owned(), member.clone(), volume.clone())];
+    for b in apelora_persistence::volume_backups(&pool, &application, &volume)
+        .await
+        .expect("backups")
+    {
+        volumes.push((b.storage_pool, b.member, b.name));
+    }
+    for (p, m, v) in volumes {
+        assert_eq!(
+            provider
+                .delete_volume(&project, &p, Some(&m), &v, &application)
+                .await,
+            Ok(true),
+            "{v}"
+        );
+    }
+    for f in [
+        file.clone(),
+        format!("{}.sha256", file.display()).into(),
+        format!("{}.json", file.display()).into(),
+    ] {
+        std::fs::remove_file(f).expect("remove the export's files");
+    }
+}

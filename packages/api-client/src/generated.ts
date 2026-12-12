@@ -1996,6 +1996,12 @@ export type ImageSource = {
   server: string;
 };
 
+/** Confirms importing an export. */
+export type ImportExportRequest = {
+  /** The export's file name (the last part of `file`), typed again by the person importing it. */
+  confirm: string;
+};
+
 /** The result of preparing an environment's Incus project. */
 export type IncusProjectPrepared = {
   /** What was done, or why it is still pending. */
@@ -4850,6 +4856,8 @@ export type VersionList = {
 export type VolumeBackupItem = {
   /** The restore job that took it just before overwriting the volume. */
   beforeRestore?: string | null;
+  /** The export it was imported from; absent for a copy made in the cluster. */
+  importedFrom?: string | null;
   /** The member that holds the copy, for a member-local pool. */
   member: string;
   /** The backup's Incus name. */
@@ -4883,6 +4891,44 @@ export type VolumeClass = "data-local" | "data-replicated";
 
 /** What the volume holds: a mounted filesystem or a raw disk (virtual machines only). */
 export type VolumeContent = "filesystem" | "block";
+
+/** One export of a volume's backup, as the worker recorded it when its files were complete. */
+export type VolumeExportItem = {
+  /** The archive's size before encryption, in bytes. */
+  archiveBytes: number;
+  /** SHA-256 of the archive before encryption: an import checks the decrypted file against it. */
+  archiveSha256: string;
+  /** The backup copy that was exported (Incus name). */
+  backup: string;
+  /** When that backup was taken (RFC 3339): the data is as it was then. */
+  backupTakenAt: string;
+  /** The encrypted file's size in bytes. */
+  encryptedBytes: number;
+  /** SHA-256 of the encrypted file, as in its `.sha256` file. */
+  encryptedSha256: string;
+  /** When the export was written (RFC 3339). */
+  exportedAt: string;
+  /** The encrypted file, relative to the export directory; its checksum and manifest are beside it, with `.sha256` and `.json` added. Type this name to import it. */
+  file: string;
+  /** The export's id (the job that made it). */
+  id: string;
+  /** When retention deleted its files from the directory (RFC 3339); absent while they are kept. */
+  prunedAt?: string | null;
+  /** The public age recipients it was encrypted to. */
+  recipients: string[];
+  /** Exported after a scheduled backup, not on request. */
+  scheduled: boolean;
+  /** Where it went: `directory`. */
+  target: string;
+};
+
+/** A volume's exports. */
+export type VolumeExportList = {
+  /** Exports are configured (`APELORA_EXPORT_DIR`); without them backups cannot be exported. */
+  configured: boolean;
+  /** Oldest first. */
+  items: VolumeExportItem[];
+};
 
 /** One of the application's volumes: Apelora's record, with what Incus reports now. */
 export type VolumeItem = {
@@ -5004,8 +5050,11 @@ export const operations = {
   volume_backups: { method: "GET", path: "/api/v1/applications/{name}/volumes/{volume}/backups", params: ["name","volume"], public: false },
   back_up_volume: { method: "POST", path: "/api/v1/applications/{name}/volumes/{volume}/backups", params: ["name","volume"], public: false },
   delete_volume_backup: { method: "DELETE", path: "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}", params: ["name","volume","backup"], public: false },
+  export_volume_backup: { method: "POST", path: "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/export", params: ["name","volume","backup"], public: false },
   preview_volume_restore: { method: "GET", path: "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/restoration", params: ["name","volume","backup"], public: false },
   restore_volume_backup: { method: "POST", path: "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/restore", params: ["name","volume","backup"], public: false },
+  volume_exports: { method: "GET", path: "/api/v1/applications/{name}/volumes/{volume}/exports", params: ["name","volume"], public: false },
+  import_volume_export: { method: "POST", path: "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import", params: ["name","volume","export"], public: false },
   set_volume_schedules: { method: "PUT", path: "/api/v1/applications/{name}/volumes/{volume}/schedules", params: ["name","volume"], public: false },
   volume_snapshots: { method: "GET", path: "/api/v1/applications/{name}/volumes/{volume}/snapshots", params: ["name","volume"], public: false },
   take_volume_snapshot: { method: "POST", path: "/api/v1/applications/{name}/volumes/{volume}/snapshots", params: ["name","volume"], public: false },
@@ -5241,10 +5290,16 @@ export type Responses = {
   back_up_volume: JobAccepted;
   /** Deletes one backup copy. The volume it was taken from is left as it is. The backup's Incus name must be typed again. A copy Incus no longer has is forgotten anyway, so a record of a missing copy can be cleared. Needs `application.delete` (and an approval where a policy asks for one); audited. */
   delete_volume_backup: null;
+  /** Exports one of the volume's backups out of the cluster: the worker has Incus write an archive of the backup copy, encrypts it to the organisation's public age recipients and writes it, with a checksum and a manifest, to the export directory. Nothing is changed in the volume or the backup. Queues a `volume.export` job. Needs `application.operate` (and an approval where a policy asks); audited. */
+  export_volume_backup: JobAccepted;
   /** Dry run of restoring the volume from one of its backups: what is replaced (data written since the backup, the volume's snapshots), which instances must be stopped, where the safety backup goes, and the steps. Changes nothing. Needs `application.operate`. */
   preview_volume_restore: RestorePreview;
   /** Restores the volume from one of its backups, after the dry run passes again and the volume's name is typed: a safety backup of the current data first (unless declined), then the backup is copied over the volume. Every instance using it must be stopped; they stay stopped. Queues a `volume.restore` job. Needs `application.operate` (and an approval where a policy asks); audited with the job. */
   restore_volume_backup: JobAccepted;
+  /** The volume's exports, oldest first, and whether exports are configured. Needs `application.view`. */
+  volume_exports: VolumeExportList;
+  /** Brings an export back into the cluster as a new backup of the volume. Before this, someone who holds the private key decrypts the export and puts the archive (the file name without `.age`) in the worker's import directory (`APELORA_IMPORT_DIR`). The worker checks it against the size and SHA-256 recorded with the export, has Incus make a new volume from it in the backup pool, records it as a backup of the volume and deletes the archive. Restore the volume from that backup as from any other. Queues a `volume.import` job. Needs `application.operate` (and an approval where a policy asks); audited. */
+  import_volume_export: JobAccepted;
   /** Sets or turns off the volume's snapshot and backup schedules. A new or changed schedule first runs at the worker's next pass (within a minute). Needs `application.deploy`; audited. */
   set_volume_schedules: null;
   /** The volume's snapshots, oldest first. Needs `application.view`. */
@@ -5591,8 +5646,11 @@ export type Bodies = {
   volume_backups: never;
   back_up_volume: never;
   delete_volume_backup: never;
+  export_volume_backup: never;
   preview_volume_restore: never;
   restore_volume_backup: RestoreVolumeRequest;
+  volume_exports: never;
+  import_volume_export: ImportExportRequest;
   set_volume_schedules: SetVolumeSchedules;
   volume_snapshots: never;
   take_volume_snapshot: never;

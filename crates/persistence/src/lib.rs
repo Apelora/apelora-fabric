@@ -17,6 +17,7 @@ pub mod certificates;
 pub mod coordination;
 pub mod directories;
 pub mod drains;
+pub mod exports;
 mod health;
 pub mod identity;
 pub mod jobs;

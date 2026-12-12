@@ -59,7 +59,7 @@ Every key is from the pinned Incus release's documentation (`doc/config_options.
 | `restricted.devices.gpu`, `.pci`, `.usb`, `.unix-char`, `.unix-block`, `.unix-hotplug`, `.infiniband`, `.proxy` | `block` | no host devices |
 | `restricted.cluster.target` | `allow` | Apelora's worker places replicas and moves instances to named members (refused otherwise: lessons learned, REAL INCUS TESTED) |
 | `restricted.snapshots` | `allow` | volume snapshots and schedules |
-| `restricted.backups` | `block` | Apelora backs up by copying volumes, not with Incus backups |
+| `restricted.backups` | `allow` | Apelora backs up by copying volumes; an export has Incus write an archive of a backup copy ([ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md)) |
 | `restricted.networks.zones` | `block` | no DNS zones |
 | `features.images` | `false` | images are shared with the `default` project, as in the lab's deploy project |
 | `features.profiles`, `features.storage.volumes`, `features.storage.buckets` | `true` | the environment's own profile and volumes |

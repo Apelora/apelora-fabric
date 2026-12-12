@@ -1,0 +1,200 @@
+# ADR 0028 — Volume backups leave the cluster as encrypted exports: a mounted directory first
+
+Status: **accepted** (2026-12-12, owner's standing instruction: decide by best practice and record it) · Date: 2026-12-12
+
+## Context
+
+A volume backup today is a copy in the `backup` pool on another member of the same cluster
+(tier 1 in [GLOBAL-FABRIC §5](../architecture/GLOBAL-FABRIC.md#5-backups-and-recovery)).
+Application data never leaves the cluster: losing the cluster, its storage or its site loses
+every copy (enterprise readiness review, item A13). [ADR 0024](0024-enterprise-roadmap-decisions.md)
+decision 15 orders the targets: a mounted directory first, then an object store with
+write-once retention, then another sector. Decision 8 says secrets reach programs as files.
+
+What is already in place:
+
+- backups are `volume.backup` jobs that copy a volume, through a short-lived snapshot, into
+  the backup pool, recorded in `volume_backups`, and restores are `volume.restore` jobs that
+  copy a backup over its stopped volume after a dry run and a typed name;
+- the worker reaches Incus with the restricted deploy identity, and every change it sends is
+  fenced by its job lease (A6) and by the plane record (ADR 0027);
+- Apelora's own database dumps are encrypted with the `age` tool to public recipients only
+  (`APELORA_BACKUP_AGE_RECIPIENTS`, [database backup runbook](../runbooks/apelora-database-backup.md));
+  the private key stays with the organisation and is used only to restore.
+
+Incus can turn a custom volume into a portable archive and back through its documented REST
+API: `POST /1.0/storage-pools/<pool>/volumes/custom/<volume>/backups` makes the archive on the
+volume's member, `GET …/backups/<name>/export` downloads it, and
+`POST /1.0/storage-pools/<pool>/volumes/custom` with the archive as an
+`application/octet-stream` body makes a new volume from it (API extension
+`custom_volume_backup`). A restricted project refuses the first call unless an administrator
+sets `restricted.backups=allow`.
+
+## Decision
+
+1. **What is exported is a recorded backup copy, not the live volume.** An export reads the
+   copy a `volume.backup` job made. That copy is one point in time and is attached to nothing,
+   so exporting it never slows the application or races its writes. A person exports a backup
+   with `POST …/volumes/{volume}/backups/{backup}/export`. With `APELORA_EXPORT_SCHEDULED=1`,
+   every scheduled backup is exported after it is taken.
+2. **The worker runs the export, through Incus's REST API only.** A `volume.export` job:
+   1. asks Incus for an archive of the backup copy (`volume_only`, not optimised, so any pool
+      driver can import it; `gzip`; it expires after 24 hours in case the job never deletes it);
+   2. streams it from `…/export` straight into the encryption, so the unencrypted archive is never
+      written to a disk by Apelora;
+   3. deletes the archive in Incus, whatever happened.
+   Incus's own upload to a backup target is not used: it would send the archive unencrypted and
+   put the store's credentials in Incus.
+3. **Encryption is the age format, to public recipients, made by the `age` program.** The
+   worker runs `age --encrypt -r <recipient>…`, one `-r` per recipient it read and checked
+   from the file, and pipes the archive through it; the file is not read again, so what is
+   recorded is what the export was encrypted to. Only public
+   recipients are configured (`APELORA_EXPORT_AGE_RECIPIENTS`, a file of `age1…` lines in the
+   same format as `APELORA_BACKUP_AGE_RECIPIENTS`). The worker refuses a recipients file that
+   holds a private key, or holds no `age1…` line. The private key never reaches Apelora: the
+   organisation keeps it and uses it only to restore. The `age` program is the reference
+   implementation (BSD-3-Clause) that operators already install for the database dumps and use
+   to decrypt; no Rust dependency is added. The Rust implementation would add about 80 crates
+   (localisation and post-quantum stacks) for one primitive, which the tree does not need.
+   The recipient type is whatever the organisation's `age-keygen` makes: X25519 keys
+   (`age1…`) or, from recent versions of the program, post-quantum hybrid keys (`age1pq1…`;
+   the lab's age 1.4.0 makes these by default). The `age` on the worker host must know the
+   type; if it does not, every export fails with age's own message, and nothing is written.
+4. **Integrity: two checksums, a manifest, and Apelora's record.** For each export the worker
+   records:
+   - the SHA-256 of the encrypted file, computed from the bytes it wrote, in a `.sha256` file
+     (`sha256sum -c` format), so the storage can be checked without the key;
+   - the SHA-256 and size of the archive before encryption;
+   - a `.json` manifest: the export's id, application, module, volume, backup, the time the
+     backup was taken and the time it was exported, the archive's format, both checksums and
+     sizes, and the recipients.
+   The same facts go into the table `volume_exports`. The age format authenticates every chunk,
+   so decryption fails on a changed or cut-off file. It does not say who encrypted: anyone with
+   the public recipient can make a valid file. So a restore checks the decrypted archive
+   against the checksum in Apelora's database, not only the one in the manifest beside it.
+5. **Naming and layout in the directory.** Under `APELORA_EXPORT_DIR`:
+   `<application>/<volume>/<backup>.<export id, first 8 hex>.tar.gz.age`, with `.sha256` and
+   `.json` beside it. Directories are made with mode `0700`, files with `0600`. Names come
+   from Incus names Apelora checked, never from input taken as a path.
+6. **Writes are all or nothing.** The encrypted file is written as `.<name>.partial` in the
+   same directory, synced, renamed into place, then the checksum file and the manifest are
+   written the same way, and the directory is synced. A manifest therefore means a complete
+   export. A retried attempt removes its own partial file first. A failed write (a full disk,
+   a lost mount) removes the partial file and fails the attempt with the reason: *the export
+   directory is full* for `ENOSPC`.
+7. **A mounted directory must prove it is the mounted target.** The administrator creates an
+   empty file `.apelora-export-target` on the mounted storage. The worker refuses to export when
+   the directory lacks it, so a share that is not mounted does not fill the member's own disk
+   with exports.
+8. **Retention.** `APELORA_EXPORT_KEEP` (default `0`: keep all) keeps that many of each volume's
+   exports in the directory. After a successful export, the oldest ones Apelora recorded beyond
+   that number are deleted, their three files only, and each deletion is audited and marked in
+   the record (`pruned_at`), which stays. Files Apelora did not write are never touched. With
+   `0` the organisation's own retention on the storage decides.
+9. **Restore from an export: the organisation decrypts, Apelora checks and imports.**
+   1. An operator, on a machine that holds the private key, checks the `.sha256` and decrypts
+      the file with `age --decrypt`.
+   2. They copy the archive into the worker's import directory, `APELORA_IMPORT_DIR`: a
+      directory on the worker's own disk, mode `0700`, that only the worker's account reads.
+   3. `POST …/volumes/{volume}/exports/{export}/import`, with the export's file name typed
+      again, queues a `volume.import` job. The worker opens the archive it expects by name
+      (never a path from the request, never through a link), checks its size and SHA-256
+      against the export's record, and refuses to import anything else. It also refuses a
+      file that anyone but its owner could change (a mode other than `0600`-like, a second hard
+      link, or an import directory others can write): the worker can read it, so its owner is
+      the worker's user or root, and nobody else can swap its content between the check and the
+      upload.
+   4. Incus makes a new volume from the archive in the backup pool, on another member than the
+      volume's, through the documented import call. The worker labels it as the application's
+      backup of the volume, records it in `volume_backups` (`imported_from` names the export),
+      and deletes the archive from the import directory.
+   5. The existing restore (dry run, typed name, safety backup, `volume.restore`) brings that
+      copy back into the module's volume, or it stays available as one more backup.
+   The unencrypted archive exists only on the operator's machine and briefly in the worker's
+   import directory. The alternatives put the private key in Apelora (see Alternatives).
+10. **Permissions and audit.**
+    - Exporting needs `application.operate`, like backing up: the file is encrypted to the
+      organisation's key, so the person who asks for it cannot read it. Data leaves the
+      cluster, so where a policy asks for approvals of `application.operate`, an export needs
+      one, for the target `<project>/<volume>/backups/<backup>/export`.
+    - Importing needs `application.operate` and an approval where a policy asks for one, like a
+      restore: it creates a volume from a file on the worker's host. Its approval target is
+      `<project>/<volume>/exports/<export>/import`, so an approval granted for an import
+      cannot be spent on a restore of the same volume (target `<project>/<volume>`).
+    - Listing exports needs `application.view`.
+    - Audited: `application.volume.export.requested` and `application.volume.import.requested`
+      (with the job, in the request's transaction), `application.volume.exported` (file, sizes,
+      checksums, recipients), `application.volume.export.pruned` and
+      `application.volume.imported`, each written by the worker with its record.
+11. **The project must allow Incus backups.** A project Apelora creates now gets
+    `restricted.backups=allow` (it was `block`, when backups were only copies). An existing
+    project needs an Incus administrator to set it once. Until then an export fails with
+    Incus's refusal and the job says which setting is missing.
+
+### Later slice, designed here: an object store with write-once retention
+
+Not built. The same archive, encryption, checksums and manifest go to an S3-compatible object
+store instead of a directory:
+
+- The worker uploads the encrypted stream itself, in parts, through `apelora_tls::outbound`,
+  and the manifest and checksum as objects next to it. Incus never sees the store.
+- The bucket must have object lock on. Each object is written with compliance-mode retention
+  until a date (`APELORA_EXPORT_RETAIN_DAYS`), so nobody, Apelora included, can delete or
+  change it before then. The worker checks the bucket's lock settings before the first upload
+  and refuses a bucket without them.
+- The store's access key and secret reach the worker as files (ADR 0024 decision 8), are
+  never logged, and give write access to that bucket only. Apelora does no pruning there:
+  retention expires the objects.
+- Integrity: the upload carries a SHA-256 checksum per part and for the whole object, and the
+  worker reads the object's checksum back before it records the export.
+- Restore is the same as for a directory: the operator downloads and decrypts, Apelora checks
+  and imports.
+
+## Consequences
+
+- Application data can leave the cluster, encrypted, and come back into it after the cluster
+  that made it is gone, provided this plane's database (with the export records) is restored
+  first.
+- The worker's host needs the `age` program when exports are on. The worker checks for it at
+  start and refuses to start without it.
+- Each export needs space for one compressed archive on the member that holds the backup copy,
+  in Incus's backup storage, until the job deletes it.
+- An import needs the archive on the worker's disk, unencrypted, until the job deletes it. The
+  runbook says to copy it there just before the import and to use a directory only the worker
+  reads.
+- `restricted.backups=allow` lets any identity that may use the project, not only Apelora's
+  worker, create Incus backups of its instances and volumes and download them unencrypted.
+  For Apelora's own identities that adds nothing they could not already read; an organisation
+  that gives other identities access to the project should know it. Each archive Apelora
+  makes is unencrypted on the member's disk, in Incus's backup storage, until the job deletes
+  it (it also expires after a day): the member's disk must be trusted as much as the volume
+  itself already is.
+- A scheduled export is queued without a request audit row (no person asked for it); the
+  scheduled backup it follows and the export's completion are audited.
+- The export directory is the organisation's. Apelora prunes only what it wrote, and only when
+  told to.
+
+## Alternatives
+
+- **Encrypt inside the worker with the Rust `age` crate.** No program to install, but about 80
+  new crates, and the decrypting side would still be the `age` program.
+- **Use Incus's own upload to a backup target.** One call, but the archive leaves the member
+  unencrypted and the store's credentials live in Incus.
+- **Export the live volume.** Saves the copy step, but reads a volume in use, and the export
+  would not match any backup Apelora recorded.
+- **Give the worker the private key for restores.** One step fewer, but the key that opens
+  every export would sit on the host that writes them, so whoever takes that host reads every
+  export.
+- **Have Apelora generate a key pair per restore, and the operator re-encrypt to it.** Keeps the
+  archive encrypted until the worker reads it, but puts a private key in Apelora's database and
+  adds a step that is easy to get wrong.
+- **Stream the archive in through the API.** No file on the worker's disk, but the API would
+  carry gigabytes per request and do long work inline, which the API never does.
+
+## Related
+
+- [ADR 0003](0003-incus-identities-and-cluster-join.md): the deploy identity.
+- [ADR 0012](0012-tenancy-on-incus-projects.md): the project's restrictions.
+- [ADR 0024](0024-enterprise-roadmap-decisions.md), decisions 8 and 15.
+- [ADR 0026](0026-jobs-run-side-by-side-recovery-first.md): one job per volume at a time.
+- [Volumes runbook](../runbooks/volumes.md): exporting and restoring from an export.

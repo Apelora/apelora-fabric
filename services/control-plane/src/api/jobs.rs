@@ -199,6 +199,8 @@ async fn authority(
             | "instance.restart"
             | "volume.backup"
             | "volume.restore"
+            | "volume.export"
+            | "volume.import"
     );
     let app_permission = if operate {
         "application.operate"

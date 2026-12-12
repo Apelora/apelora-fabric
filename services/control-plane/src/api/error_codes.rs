@@ -955,6 +955,23 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
     ),
     (
+        "export_volume_backup",
+        &[
+            ("400", &["invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            (
+                "409",
+                &[
+                    "approval_invalid",
+                    "approval_required",
+                    "export_not_configured",
+                ],
+            ),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
         "identity_audit",
         &[
             ("400", &["invalid_request"]),
@@ -963,6 +980,23 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     ("image_mirrors", &[("403", &["forbidden", "mfa_required"])]),
+    (
+        "import_volume_export",
+        &[
+            ("400", &["confirmation_mismatch", "invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            (
+                "409",
+                &[
+                    "approval_invalid",
+                    "approval_required",
+                    "backup_pool_missing",
+                ],
+            ),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
     (
         "incus_projects",
         &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],
@@ -1906,6 +1940,15 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     ),
     (
         "volume_backups",
+        &[
+            ("400", &["invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
+        "volume_exports",
         &[
             ("400", &["invalid_request"]),
             ("403", &["forbidden", "mfa_required"]),

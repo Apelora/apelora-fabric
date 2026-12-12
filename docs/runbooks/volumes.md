@@ -1,6 +1,6 @@
 # An application's volumes: kept, missing or to be deleted
 
-Use this page to look after the volumes (disks for data) that an application's modules use. You can delete a volume that is no longer needed, grow one that is filling up, take and restore snapshots, back a volume up, restore it from a backup, and deal with volumes that are kept or missing.
+Use this page to look after the volumes (disks for data) that an application's modules use. You can delete a volume that is no longer needed, grow one that is filling up, take and restore snapshots, back a volume up, restore it from a backup, export backups to your organisation's storage and restore from an export, and deal with volumes that are kept or missing.
 
 ## Before you start
 
@@ -155,6 +155,186 @@ A volume whose server is lost cannot be restored in place, because the restore n
 | The job failed while copying | The volume may hold part of the backup. | Restore again from the **Backups…** dialog. A failed restore cannot be retried from its job page. Or restore the safety backup, labelled **Safety copy before a restore**. |
 | `cancelled … before volume … was changed` | The job stopped at its safe point after the safety backup. | Nothing to undo: the volume is as it was. |
 
+## Export backups to your organisation's storage
+
+A backup in the backup pool still lives in the cluster. An *export* is a copy of a backup that leaves it: one encrypted file in a directory on your organisation's storage, usually a mounted network share. It is encrypted with [age](https://age-encryption.org) to your organisation's public keys. Apelora never holds the private key, so it cannot read an export, and neither can anyone who only has the share.
+
+The worker writes the export. The Fabric Console does not offer exports yet: use the API, as the steps show. The export and import jobs appear on the **Operations** page as **Export volume backup, encrypted** and **Import volume export as a backup**.
+
+### Set up exports once
+
+You need root on the servers that run the control plane and the worker, and a machine where your organisation keeps its private age key.
+
+1. **Make the key pair where the private key will stay**, not on an Apelora server:
+
+   ```sh
+   age-keygen -o apelora-export-key.txt
+   age-keygen -y apelora-export-key.txt > export-recipients.txt
+   ```
+
+   `apelora-export-key.txt` is the private key. Store it as your organisation stores its other recovery keys. Without it, no export can be read again. `export-recipients.txt` holds the public key, one line starting with `age1`. You may add more public keys, one per line, for example a second key kept in another place.
+
+2. **Copy the public keys to the worker's server** and protect the file:
+
+   ```sh
+   sudo install -o root -g apelora -m 0640 export-recipients.txt /etc/apelora/export-recipients.txt
+   ```
+
+3. **Install `age` on every worker's server** (Debian or Ubuntu):
+
+   ```sh
+   sudo apt install age
+   age --version
+   ```
+
+   The version must know the type of your keys. Keys starting with `age1pq1` (post-quantum, made by recent `age-keygen` versions) need a recent `age`. If yours does not know them, make the key pair again with the same `age` version as on the workers.
+
+4. **Mount the storage and mark it.** Mount the share at the same path on every worker's server, for example `/srv/apelora-exports`. Then, with the share mounted, create the marker file once:
+
+   ```sh
+   EXPORT_DIR=/srv/apelora-exports
+   sudo install -o apelora -g apelora -m 0600 /dev/null "$EXPORT_DIR/.apelora-export-target"
+   sudo chown apelora:apelora "$EXPORT_DIR" && sudo chmod 0700 "$EXPORT_DIR"
+   ```
+
+   The worker writes only into a directory that holds `.apelora-export-target`. If the share is not mounted, the marker is missing and the export fails, instead of filling the server's own disk.
+
+5. **Let the worker write there.** The worker's service unit makes the file system read-only for it. Add a drop-in:
+
+   ```sh
+   sudo systemctl edit apelora-deployment-worker
+   ```
+
+   Put these lines in it, then save:
+
+   ```ini
+   [Service]
+   ReadWritePaths=/srv/apelora-exports /srv/apelora-imports
+   ```
+
+   `/srv/apelora-imports` is the import directory (see [Restore from an export](#restore-from-an-export)). Create it now: `sudo install -d -o apelora -g apelora -m 0700 /srv/apelora-imports`.
+
+6. **Add the settings** to `/etc/apelora/apelora.env`, which both services read:
+
+   ```sh
+   APELORA_EXPORT_DIR=/srv/apelora-exports
+   APELORA_EXPORT_AGE_RECIPIENTS=/etc/apelora/export-recipients.txt
+   APELORA_IMPORT_DIR=/srv/apelora-imports
+   # Optional: export every scheduled backup, and keep the newest 14 exports of each volume.
+   APELORA_EXPORT_SCHEDULED=1
+   APELORA_EXPORT_KEEP=14
+   ```
+
+7. **Allow Incus backups in the application's Incus project.** Projects Apelora created after this release allow them. For an older or adopted project, an Incus administrator runs, once:
+
+   ```sh
+   PROJECT=apelora
+   incus project set "$PROJECT" restricted.backups=allow
+   ```
+
+   In the Fabric Console's tenancy view, an environment whose project lacks it shows a warning: `restricted.backups is block: Apelora needs allow (exports of volume backups)`.
+
+8. **Restart both services**: `sudo systemctl restart apelora-control-plane apelora-deployment-worker`. The worker's log should say `volume exports go to this directory, encrypted`. If the recipients file is missing, holds a private key, or `age` is not installed, the worker does not start and its log says why.
+
+### Export a backup
+
+It needs `application.operate`, and an approval where a policy asks for one. Set the variables first. The token is an API token with that permission.
+
+```sh
+API=https://apelora.example.org
+TOKEN=...            # an API token
+APP=shop
+VOLUME=shop-db-01-data
+```
+
+1. **Find the backup.** List the volume's backups and pick one by its time:
+
+   ```sh
+   curl -sS -H "Authorization: Bearer $TOKEN" "$API/api/v1/applications/$APP/volumes/$VOLUME/backups"
+   ```
+
+   Set `BACKUP` to its `name`. To export the data as it is now, back the volume up first (see [Back up now](#back-up-now)).
+
+2. **Ask for the export:**
+
+   ```sh
+   BACKUP=shop-db-01-data-bk-20261212120000
+   curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+     "$API/api/v1/applications/$APP/volumes/$VOLUME/backups/$BACKUP/export"
+   ```
+
+   You should see `202` with a `jobId`. The volume and the backup do not change.
+
+3. **Wait for the job.** On the **Operations** page, the job **Export volume backup, encrypted** should end as succeeded.
+
+4. **Check the export.** List the volume's exports:
+
+   ```sh
+   curl -sS -H "Authorization: Bearer $TOKEN" "$API/api/v1/applications/$APP/volumes/$VOLUME/exports"
+   ```
+
+   Each item has its `file`, relative to the export directory, its checksums and its recipients. In the export directory you should find three files: the export (`.tar.gz.age`), its checksum (`.tar.gz.age.sha256`) and its description (`.tar.gz.age.json`). To check a copy of the file without the key, run `sha256sum -c` on the `.sha256` file in the file's directory.
+
+With `APELORA_EXPORT_SCHEDULED=1`, every scheduled backup is exported the same way, without a request.
+
+## Restore from an export
+
+Use this when the backups in the cluster are gone or cannot be trusted, and you need the data from an export. You bring the export back as a new backup of the volume, then restore the volume from that backup. The volume must still exist. To rebuild a lost application, deploy it again first, so the volume exists.
+
+It needs `application.operate`, an approval where a policy asks for one, the private key, and a shell on a worker's server.
+
+1. **Find the export** in the volume's list of exports (step 4 above). Note its `id`, its `file` and its `archiveSha256`.
+
+2. **Decrypt it where the private key is.** The decrypted file is the export's file name without `.age`:
+
+   ```sh
+   FILE=shop-db-01-data-bk-20261212120000.1a2b3c4d.tar.gz.age
+   age --decrypt -i apelora-export-key.txt -o "${FILE%.age}" "$FILE"
+   sha256sum "${FILE%.age}"
+   ```
+
+   The checksum must equal the export's `archiveSha256`.
+
+3. **Put the decrypted file in the import directory** of a worker's server, owned by the worker's user:
+
+   ```sh
+   sudo install -o apelora -g apelora -m 0600 "${FILE%.age}" /srv/apelora-imports/
+   ```
+
+   > **Warning:** this file is not encrypted. Delete every other copy of it once the import is done. The worker deletes the one in the import directory.
+
+4. **Ask for the import.** Type the export's file name to confirm:
+
+   ```sh
+   EXPORT=0b4b9d2e-...   # the export's id
+   curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -H "Idempotency-Key: $(uuidgen)" -d "{\"confirm\": \"$FILE\"}" \
+     "$API/api/v1/applications/$APP/volumes/$VOLUME/exports/$EXPORT/import"
+   ```
+
+   You should see `202` with a `jobId`. The worker checks the file's size and SHA-256 against what it recorded when it wrote the export. It takes nothing else.
+
+5. **Wait for the job.** On the **Operations** page, **Import volume export as a backup** should end as succeeded. The volume's backups now hold one named `<volume>-im-<time>`, with `importedFrom` set to the export's id. Its time is the time of the original backup.
+
+6. **Restore the volume from that backup**, as in [Restore a volume from a backup](#restore-a-volume-from-a-backup).
+
+### If an export or import fails
+
+| What you see | Why | What to do |
+|---|---|---|
+| `409 export_not_configured` | `APELORA_EXPORT_DIR` is not set on the control plane. | Set up exports (above). |
+| `exports are not configured …` on the job | The worker that ran it has no `APELORA_EXPORT_DIR`. | Give every worker the same settings, then retry the job. |
+| `… has no .apelora-export-target file: is the storage mounted? Nothing was exported …` | The share is not mounted, or the marker was never made. | Mount the share. Create the marker if it is a new share (step 4 of the set-up). Retry the job. |
+| `… doesn't allow for backup creation: an Incus administrator allows backups in the project once …` | The project refuses Incus backups. | Run the command the message gives, then retry the job. |
+| `the export directory is full` | The share has no room left. Nothing was kept: Apelora removes a partly written file. | Make room, or lower `APELORA_EXPORT_KEEP`, then retry the job. |
+| `permission denied: …` | The worker cannot write the directory. | Check the owner (`apelora`), the mode and the `ReadWritePaths` drop-in (step 5). |
+| `age …` followed by age's own message | `age` cannot encrypt to a recipient, for example a key type it does not know. | See step 3 of the set-up. |
+| `… is not in the import directory …` or `… is not a regular file …` | The decrypted file is missing, has another name, or is a link. | Put it there with the export's file name without `.age`. |
+| `… or the import directory can be changed by others …` | The file's mode lets others change it, it has a second hard link, or others can write the directory. | Copy it again with `install -o apelora -g apelora -m 0600` (step 3) into a directory with mode `0700`. |
+| `… is not a directory (links are never followed) …` on an export | A folder in the export directory is a link. | Replace the link with a real folder, or remove it, then retry the job. |
+| `… is not the export's content …` | The file is not the archive Apelora exported: another export, a damaged copy, or a changed file. | Decrypt the right export again. Never import a file you cannot explain. |
+| `409 backup_pool_missing` | `APELORA_BACKUP_POOL` is not set. | An import becomes a backup: set the backup pool. |
+
 ## Volumes no application uses
 
 The **Storage** page's **Volumes no application uses** lists custom volumes in Apelora's Incus projects that no application and no backup record refers to, with their size and why each is listed. They were left behind outside Apelora, or Apelora created them for an application that no longer records them.
@@ -188,21 +368,35 @@ Evacuating a server (moving its instances away for maintenance) **stops** such a
 | Delete a backup copy | `application.delete` | `DELETE …/volumes/<volume>/backups/<backup>?confirm=<backup>` | `application.volume.backup.delete` |
 | Dry run of a restore | `application.operate` | `GET …/volumes/<volume>/backups/<backup>/restoration` (add `?safetyBackup=false` to see it without the safety backup) | — |
 | Restore from a backup | `application.operate` | `POST …/volumes/<volume>/backups/<backup>/restore` with `{"confirm": "<volume>", "safetyBackup": true}` and an `Idempotency-Key` header (job `volume.restore`) | `application.volume.restore.requested`; when done, `application.volume.restored` |
+| List exports | `application.view` | `GET …/volumes/<volume>/exports` | — |
+| Export a backup | `application.operate`, approval where a policy asks | `POST …/volumes/<volume>/backups/<backup>/export` (job `volume.export`) | `application.volume.export.requested`; when written, `application.volume.exported`; removed by `APELORA_EXPORT_KEEP`, `application.volume.export.pruned` |
+| Import an export | `application.operate` | `POST …/volumes/<volume>/exports/<export>/import` with `{"confirm": "<file name>"}` (job `volume.import`) | `application.volume.import.requested`; when done, `application.volume.imported` |
 
-`…` stands for `/api/v1/applications/<name>`. Where a policy asks for an approval, the delete and restore requests need one too.
+`…` stands for `/api/v1/applications/<name>`. Where a policy asks for an approval, the delete, restore, export and import requests need one too. An export's approval is for that backup's export, and an import's for that export's import, so neither can be used for a restore.
 
 | Setting | What it does |
 |---|---|
 | `APELORA_VOLUME_POOL` | The pool behind the `data-local` volume class |
 | `APELORA_BACKUP_POOL` | The pool backups are copied to. Set it for both the control plane and the worker. Without it, backups are off. |
+| `APELORA_EXPORT_DIR` | The directory exports are written to. It must hold `.apelora-export-target`. Set it for both services. Without it, exports are off. |
+| `APELORA_EXPORT_AGE_RECIPIENTS` | The worker's file of public age keys. Required with `APELORA_EXPORT_DIR`. |
+| `APELORA_EXPORT_KEEP` | Exports kept per volume. `0`, the default, keeps them all. Only files Apelora wrote and recorded are deleted. |
+| `APELORA_EXPORT_SCHEDULED` | `1` exports every scheduled backup. |
+| `APELORA_IMPORT_DIR` | The worker's directory of decrypted exports to import. Without it, imports are off. |
+
+What an export holds: the volume's data at the time of the backup, as an Incus archive of a custom volume (compressed with gzip), encrypted. Snapshots of the volume are not in it. The files are `<application>/<volume>/<backup>.<id>.tar.gz.age`, with `.sha256` and `.json` beside it. Directories are made with mode `0700` and files with `0600`. The file is written under a temporary name and renamed when complete, so a file with the final name is always whole. The archive Incus made for the export is deleted afterwards, whether the export worked or not.
 
 ## Before you rely on it
 
 - Deploying an application with volumes, keeping a volume when its module was removed, and deleting it from the Console have run on a test cluster. So have growing a volume in use, deleting a snapshot, and the restore job itself.
 - A volume shown **Not found in Incus**, and a server outage with a volume on it, have not been tried yet.
 - Deleting a backup copy, and the restore's dry run and dialog, have been tested with simulated data only. Try a restore on a test volume first.
+- On a test cluster, a backup has been exported to a directory, shown unreadable with another key, decrypted, imported and restored, with the data read back. The API requests and scheduled exports have been tested with simulated data only. Practise a restore from an export before you need one.
+- Exports to object storage with write-once retention are not built yet.
 
 ## Further reading
 
 - [Storage](../architecture/STORAGE.md): volume classes, pools and backup tiers.
 - [A storage problem](storage-incident.md): a pool filling up or down, or backups that stop.
+- [ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md): why exports work this way, and the object-store design.
+- [age](https://age-encryption.org): the encryption format and program.

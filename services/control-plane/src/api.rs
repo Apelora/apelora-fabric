@@ -60,6 +60,9 @@ pub struct AppState {
     /// Pool that receives volume backups (`APELORA_BACKUP_POOL`, also read by the worker);
     /// `None`: backups cannot be asked for and restores take no safety backup.
     backup_pool: Option<Arc<str>>,
+    /// Volume backups can be exported out of the cluster (`APELORA_EXPORT_DIR` is set; the
+    /// worker reads the same setting and the recipients, ADR 0028).
+    exports: bool,
     /// OIDC token validation; `None`: people cannot sign in with an identity provider yet.
     oidc: Option<Arc<apelora_identity::Verifier>>,
     /// How a browser signs people in with the identity provider (public client, PKCE);
@@ -146,6 +149,7 @@ impl AppState {
             volume_pool: None,
             shared_pool: None,
             backup_pool: None,
+            exports: false,
             oidc: None,
             sign_in: None,
             auth_runtime: Arc::default(),
@@ -289,6 +293,11 @@ impl AppState {
 
     pub fn with_backup_pool(mut self, pool: Option<String>) -> Self {
         self.backup_pool = pool.map(Arc::from);
+        self
+    }
+
+    pub fn with_exports(mut self, configured: bool) -> Self {
+        self.exports = configured;
         self
     }
 
@@ -594,6 +603,18 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}",
             delete(storage::delete_backup),
+        )
+        .route(
+            "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/export",
+            post(exports::export),
+        )
+        .route(
+            "/api/v1/applications/{name}/volumes/{volume}/exports",
+            get(exports::list),
+        )
+        .route(
+            "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import",
+            post(exports::import),
         )
         .route("/api/v1/audit", get(audit::list))
         .route("/api/v1/audit/export", get(audit::export))
@@ -2101,7 +2122,8 @@ impl Modify for ErrorResponses {
         fabric_health::components, fabric_health::servers, fabric_health::capacity,
         networks::settings, networks::applications,
         storage::pool_usage, storage::volumes, storage::orphans, storage::backups, storage::back_up,
-        storage::delete_backup, storage::set_schedules, storage::preview_restore, storage::restore),
+        storage::delete_backup, storage::set_schedules, storage::preview_restore, storage::restore,
+        exports::list, exports::export, exports::import),
     modifiers(&BearerAuth, &Timestamps, &ErrorResponses),
     security(("bearer" = [])),
     tags((name = "system"), (name = "inventory"), (name = "deployment"), (name = "applications"), (name = "cluster"), (name = "administration"), (name = "audit"), (name = "identity"), (name = "sessions"), (name = "alerts"))
@@ -2143,6 +2165,7 @@ mod deploy;
 mod directories;
 mod document;
 mod error_codes;
+mod exports;
 mod extract;
 mod fabric_health;
 pub mod headers;
@@ -2187,6 +2210,8 @@ mod containment_tests;
 mod db_backups_tests;
 #[cfg(test)]
 mod directories_tests;
+#[cfg(test)]
+mod exports_tests;
 #[cfg(test)]
 mod fabric_health_tests;
 #[cfg(test)]

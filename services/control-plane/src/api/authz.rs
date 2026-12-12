@@ -765,6 +765,22 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
         "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/restore",
         &["application.operate"],
     ),
+    // Exports of a volume's backups out of the cluster, and imports back (ADR 0028).
+    (
+        "GET",
+        "/api/v1/applications/{name}/volumes/{volume}/exports",
+        &["application.view"],
+    ),
+    (
+        "POST",
+        "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/export",
+        &["application.operate"],
+    ),
+    (
+        "POST",
+        "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import",
+        &["application.operate"],
+    ),
     (
         "POST",
         "/api/v1/applications/{name}/plan",

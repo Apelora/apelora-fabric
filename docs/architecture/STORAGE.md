@@ -224,6 +224,17 @@ flowchart TB
 
 The step-by-step procedure is in the [volumes runbook](../runbooks/volumes.md#restore-a-volume-from-a-backup).
 
+### 5.4 Exports out of the cluster
+
+An export takes a backup copy out of the cluster, encrypted, to the organisation's storage ([ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md)). The first target is a mounted directory (`APELORA_EXPORT_DIR`). An object store with write-once retention is designed in the ADR and not built.
+
+- **Export.** A `volume.export` job has Incus write an archive of the backup copy (custom volume backup, `volume_only`, gzip, expiring after 24 hours), downloads it and pipes it through `age --encrypt -R` to the public recipients in `APELORA_EXPORT_AGE_RECIPIENTS`. The private key never reaches Apelora. The file is written as `<application>/<volume>/<backup>.<id>.tar.gz.age` under a temporary name, synced and renamed, with a `.sha256` file and a `.json` manifest beside it. The archive in Incus is deleted whatever happened. The worker writes only into a directory that holds `.apelora-export-target`, so an unmounted share is never filled.
+- **Record.** Each export is a row in `volume_exports` (migration 0043): the backup, its time, the archive's size and SHA-256 before encryption, the encrypted file's size and SHA-256, the recipients, and whether a schedule made it. `APELORA_EXPORT_SCHEDULED=1` exports every scheduled backup. `APELORA_EXPORT_KEEP` deletes the oldest exports of a volume beyond that number, and only files Apelora recorded; the row stays, with `pruned_at`.
+- **Import.** Someone with the private key decrypts an export and puts the archive in the worker's `APELORA_IMPORT_DIR`. A `volume.import` job (the file name typed, an approval where a policy asks) takes only a regular file whose size and SHA-256 match the record, because age does not say who encrypted a file. Incus imports it as a new volume in the backup pool on another member. It is recorded as a backup of the volume (`volume_backups.imported_from`, with the original backup's time), and the staged file is deleted. The restore in §5.3 then brings it into the volume.
+- **Incus project.** Incus backups need `restricted.backups=allow` in a restricted project. Projects Apelora creates have it; an adopted project without it is reported.
+
+The steps are in the [volumes runbook](../runbooks/volumes.md#export-backups-to-your-organisations-storage).
+
 ## 6. Moving modules and surviving failures
 
 | Workload | Volume | Evacuation or failure |
@@ -246,6 +257,7 @@ How a module's volumes fit the rest of the chain, from application to instance, 
 - Pool configuration and driver credentials, such as Ceph keys, are for administrators only. They live in the backend's secret store, never in the browser, designs, logs or the repository.
 - Storage actions need permissions and are audited. Actions on one volume need the application's permissions: `application.view` to read, `application.operate` to snapshot, back up and restore, `application.deploy` to grow and set schedules, `application.delete` to delete. Storage overviews need `cluster.view`. The permission for pools and volume classes is `storage.manage`, held by Fabric Administrator. No route uses it yet, because pools are set by settings (see [roles](ACCESS-AND-ROLES.md)).
 - Backup copies are independent of the pool they protect.
+- Exports are encrypted to the organisation's public keys before they are written. Apelora holds no key that opens them. An import is checked against the checksum Apelora recorded, so a file someone else encrypted to the same keys is refused.
 
 ## 8. Failure handling
 
@@ -323,6 +335,9 @@ Every change is audited.
 | Set or clear the snapshot and backup schedules | `PUT …/volumes/{volume}/schedules` | `application.deploy` | `application.volume.schedules`, in the change's transaction |
 | Dry run of a restore from a backup | `GET …/backups/{backup}/restoration` | `application.view` | — |
 | Restore from a backup (queues `volume.restore`) | `POST …/backups/{backup}/restore` | `application.operate`, approval where a policy asks | `application.volume.restore.requested`, then `application.volume.restored` by the worker |
+| List a volume's exports, oldest first, and whether exports are configured | `GET …/volumes/{volume}/exports` | `application.view` | — |
+| Export a backup, encrypted (queues `volume.export`) | `POST …/backups/{backup}/export` | `application.operate`, approval where a policy asks | `application.volume.export.requested`, then `application.volume.exported` (and `application.volume.export.pruned`) by the worker |
+| Import an export as a new backup, file name typed (queues `volume.import`) | `POST …/volumes/{volume}/exports/{export}/import` | `application.operate`, approval where a policy asks | `application.volume.import.requested`, then `application.volume.imported` by the worker |
 | Pools: each pool's use per member, read from the members' state; a shared pool counted once; what Apelora uses it for | `GET /api/v1/storage/pools` | `cluster.view` | — |
 | Every recorded volume the caller may see, with what Incus reports, its schedules and its number of backups | `GET /api/v1/storage/volumes` | `application.view` on each application | — |
 | Orphans: custom volumes in Apelora's projects that no volume or backup record refers to, with their size and why they are listed | `GET /api/v1/storage/orphans` | `cluster.view` | — |
@@ -338,6 +353,10 @@ The storage overviews read one custom-volume list per project and pool, not one 
 | `APELORA_VOLUME_POOL` | Pool behind the `data-local` class. The control plane resolves the class to it. |
 | `APELORA_SHARED_POOL` | Shared pool behind the `data-replicated` class, read by the control plane. The module's root disk goes there too. |
 | `APELORA_BACKUP_POOL` | Pool that backups are copied into. Read by the control plane and the worker. |
+| `APELORA_EXPORT_DIR`, `APELORA_EXPORT_AGE_RECIPIENTS` | Where exports are written, and the public age keys they are encrypted to. Without them, exports are off. |
+| `APELORA_EXPORT_KEEP`, `APELORA_EXPORT_SCHEDULED` | Exports kept per volume (0: all); export every scheduled backup. |
+| `APELORA_IMPORT_DIR` | The worker's directory of decrypted exports to import. |
+| Export names | `<application>/<volume>/<backup>.<first 8 hex digits of the export id>.tar.gz.age`; an imported backup `<volume>-im-YYYYMMDDHHMMSS` |
 | Volumes per instance | At most four |
 | Volume kinds | `filesystem`, or `block` for virtual machines only |
 | Schedules | Every 15 minutes to once a week, keep 1 to 50 |

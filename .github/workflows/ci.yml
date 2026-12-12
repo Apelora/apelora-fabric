@@ -182,7 +182,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install age (volume export tests and the database backup drill encrypt with it)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq age
       - run: cargo test --locked --workspace
+        env:
+          # The volume export tests run, rather than skip, because age is installed (ADR 0028).
+          APELORA_REQUIRE_AGE: "1"
       - name: Backup and restore drill of Apelora's own database (scripts/ops)
         # `apelora-control-plane migrate` applies the migrations to the service database (command
         # line tools never change the schema, ADR 0023); the
@@ -192,8 +199,6 @@ jobs:
           APELORA_PG_CLIENT_IMAGE: postgres:18-alpine
           APELORA_REQUIRE_AGE: "1"
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq age
           cargo run -q --locked -p apelora-control-plane -- migrate >/dev/null
           bash scripts/enrol/test-enrol-member.sh
           bash scripts/ops/test-db-backup.sh

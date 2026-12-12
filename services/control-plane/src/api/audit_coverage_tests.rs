@@ -172,7 +172,8 @@ impl Story {
             .state
             .clone()
             .with_volume_pool(Some("mock-local".into()))
-            .with_backup_pool(Some("mock-backup".into()));
+            .with_backup_pool(Some("mock-backup".into()))
+            .with_exports(true);
         l.state.sign_in_attempts = std::sync::Arc::new(sessions_auth::Attempts::new(
             1000,
             std::time::Duration::from_secs(60),
@@ -1068,6 +1069,53 @@ async fn every_state_changing_route_audits_its_change_in_the_same_transaction(po
         r,
         json!({ "confirm": "shop-db-01-data" }),
         "application.volume.restore.requested",
+    )
+    .await;
+    settle(&s.l).await;
+    // An export of the backup, and an import of an export the worker recorded (ADR 0028).
+    s.step(
+        Atomic,
+        "POST",
+        "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/export",
+        &format!("{volume}/backups/{backup}/export"),
+        r,
+        Value::Null,
+        "application.volume.export.requested",
+    )
+    .await;
+    settle(&s.l).await;
+    let export = uuid::Uuid::new_v4();
+    let file = format!("{backup}.{}.tar.gz.age", &export.simple().to_string()[..8]);
+    apelora_persistence::exports::record_export(
+        &s.l.pool,
+        &apelora_persistence::exports::NewExport {
+            id: export,
+            application: "shop",
+            project: &incus_project,
+            module: "db-01",
+            source: "shop-db-01-data",
+            backup: &backup,
+            backup_taken_at: time::OffsetDateTime::now_utc(),
+            size_mib: 1024,
+            location: &format!("shop/shop-db-01-data/{file}"),
+            archive_bytes: 1,
+            archive_sha256: &"a".repeat(64),
+            encrypted_bytes: 1,
+            encrypted_sha256: &"b".repeat(64),
+            recipients: &["age1example".to_owned()],
+            scheduled: false,
+        },
+    )
+    .await
+    .expect("an export recorded");
+    s.step(
+        Atomic,
+        "POST",
+        "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import",
+        &format!("{volume}/exports/{export}/import"),
+        r,
+        json!({ "confirm": file }),
+        "application.volume.import.requested",
     )
     .await;
     settle(&s.l).await;

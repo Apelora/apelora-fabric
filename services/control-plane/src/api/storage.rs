@@ -34,7 +34,7 @@ use super::{ApiError, AppState, ErrorBody, Principal, Source, source};
 
 type Res<T> = Result<T, ApiError>;
 
-fn not_found(what: String) -> ApiError {
+pub(super) fn not_found(what: String) -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         "not_found",
@@ -530,6 +530,8 @@ pub struct VolumeBackupItem {
     pub scheduled: bool,
     /// The restore job that took it just before overwriting the volume.
     pub before_restore: Option<Uuid>,
+    /// The export it was imported from; absent for a copy made in the cluster.
+    pub imported_from: Option<Uuid>,
     /// It exists in Incus; `None` when Incus could not be read.
     pub present: Option<bool>,
 }
@@ -548,7 +550,7 @@ pub struct VolumeBackupList {
     pub items: Vec<VolumeBackupItem>,
 }
 
-async fn recorded(state: &AppState, name: &str, volume: &str) -> Res<VolumeRecord> {
+pub(super) async fn recorded(state: &AppState, name: &str, volume: &str) -> Res<VolumeRecord> {
     apelora_persistence::application_volume(store(state)?, name, volume)
         .await?
         .ok_or_else(|| not_found(format!("volume {volume} of application {name}")))
@@ -592,6 +594,7 @@ pub(super) async fn backups(
             taken_at: rfc3339(b.created_at),
             scheduled: b.scheduled,
             before_restore: b.before_restore,
+            imported_from: b.imported_from,
         })
         .collect();
     Ok(Json(VolumeBackupList {
@@ -604,7 +607,7 @@ pub(super) async fn backups(
 
 /// Queues a job for an application together with its audit row (one transaction).
 #[allow(clippy::too_many_arguments)]
-async fn queue(
+pub(super) async fn queue(
     state: &AppState,
     p: &Principal,
     headers: &HeaderMap,
@@ -647,7 +650,7 @@ async fn queue(
     Ok((StatusCode::ACCEPTED, Json(JobAccepted { job_id, created })))
 }
 
-fn no_backup_pool() -> ApiError {
+pub(super) fn no_backup_pool() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
         "backup_pool_missing",

@@ -696,6 +696,66 @@ The storage pool that volume backups are copied to. The control plane uses it fo
 - **If it is wrong:** An invalid name: the service refuses to start. A missing pool: each backup fails with Incus's error. Not set: backups answer `409 backup_pool_missing`, and scheduled ones are recorded as not configured.
 - **Related:** `APELORA_VOLUME_POOL`
 
+### `APELORA_EXPORT_DIR`
+
+The directory volume backups are exported to, encrypted, usually a mount of the organisation's storage ([ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md)). The worker writes the files; the control plane only offers the export when it is set. The directory must hold a file named `.apelora-export-target`, so an unmounted share is never written to.
+
+- **Read by:** control plane and worker
+- **Required:** For volume exports, on the control plane and every worker
+- **Default:** None: backups cannot be exported
+- **Allowed values:** An absolute path the worker's user can write. Use the same value for both services.
+- **Example:** `/srv/apelora-exports`
+- **If it is wrong:** Not absolute: the service refuses to start. Set on the worker without `APELORA_EXPORT_AGE_RECIPIENTS`, or without the `age` program: the worker refuses to start. No marker file, or not writable: each export fails and says why.
+- **Related:** `APELORA_EXPORT_AGE_RECIPIENTS`, `APELORA_EXPORT_KEEP`, `APELORA_BACKUP_POOL`
+
+### `APELORA_EXPORT_AGE_RECIPIENTS`
+
+A file of the public age keys (`age1...`, one per line) every export is encrypted to. The private keys stay with the organisation; Apelora never holds them and cannot read an export.
+
+- **Read by:** worker
+- **Required:** When `APELORA_EXPORT_DIR` is set
+- **Default:** None: exports are off
+- **Allowed values:** An absolute path to a file with one `age1...` public key per line; `#` comments and blank lines are ignored.
+- **Example:** `/etc/apelora/export-recipients.txt`
+- **If it is wrong:** Missing, empty, a line that is not a public key, or a private key in the file: the worker refuses to start, without printing the file.
+- **Related:** `APELORA_EXPORT_DIR`
+
+### `APELORA_EXPORT_KEEP`
+
+How many exports of each volume stay in the export directory. After an export, the oldest beyond this number are deleted; only files Apelora recorded are touched. `0` keeps every export.
+
+- **Read by:** worker
+- **Required:** No
+- **Default:** `0`
+- **Allowed values:** A whole number from 0 to 10000.
+- **Example:** `14`
+- **If it is wrong:** Not a number or out of range: the worker refuses to start.
+- **Related:** `APELORA_EXPORT_DIR`
+
+### `APELORA_EXPORT_SCHEDULED`
+
+Export every scheduled backup as soon as it is taken, so the organisation's storage holds a copy of each.
+
+- **Read by:** worker
+- **Required:** No
+- **Default:** `0`
+- **Allowed values:** `1` (on) or `0` (off).
+- **Example:** `1`
+- **If it is wrong:** Any other value: the worker refuses to start.
+- **Related:** `APELORA_EXPORT_DIR`
+
+### `APELORA_IMPORT_DIR`
+
+The directory the worker reads decrypted exports from when someone imports one. A person who holds the private key decrypts the export and puts the archive here; the worker checks it against the recorded SHA-256, imports it and deletes it.
+
+- **Read by:** worker
+- **Required:** For importing exports
+- **Default:** None: exports cannot be imported
+- **Allowed values:** An absolute path to a directory only the worker's user can write (mode 0700). An archive is taken only with mode 0600 and one link, owned by that user.
+- **Example:** `/srv/apelora-imports`
+- **If it is wrong:** Not absolute: the worker refuses to start. A missing file, a different checksum, or a file or directory others could change: the import fails and says why.
+- **Related:** `APELORA_EXPORT_DIR`, `APELORA_BACKUP_POOL`
+
 ## Jobs
 
 Each worker runs several jobs at once, each in its own *slot* ([ADR 0026](../adr/0026-jobs-run-side-by-side-recovery-first.md)). Recovery jobs come first: they bring back instances from a failed server, lost or unhealthy replicas, and an application's networks after its instances moved. A worker claims them before anything else and keeps its last free slot for them, so a recovery never waits behind deployments or backups. The other limits hold back ordinary jobs only. They count the jobs the worker itself is running, so each worker applies them on its own. A worker with an invalid value refuses to start.
@@ -726,12 +786,12 @@ How many jobs this worker runs at once in any one registered sector before it le
 
 ### `APELORA_WORKER_KIND_JOBS`
 
-How many ordinary jobs of a kind this worker runs at once. Moves, backups and restores copy whole instances or volumes, so by default one of each runs at a time. A kind you name replaces its default; the kinds you do not name keep theirs.
+How many ordinary jobs of a kind this worker runs at once. Moves, backups, restores, exports and imports copy whole instances or volumes, so by default one of each runs at a time. A kind you name replaces its default; the kinds you do not name keep theirs.
 
 - **Read by:** worker
 - **Required:** No
-- **Default:** `instance.move=1,volume.backup=1,volume.restore=1`
-- **Allowed values:** A comma-separated list of `kind=number`. The kind is one the worker runs: `application.operation`, `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`, `volume.backup`, `volume.restore`, `network.sync` or `network.resync`. The number is from `1` to `APELORA_WORKER_JOBS`. `instance.recover` cannot be limited.
+- **Default:** `instance.move=1,volume.backup=1,volume.restore=1,volume.export=1,volume.import=1`
+- **Allowed values:** A comma-separated list of `kind=number`. The kind is one the worker runs: `application.operation`, `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`, `volume.backup`, `volume.restore`, `volume.export`, `volume.import`, `network.sync` or `network.resync`. The number is from `1` to `APELORA_WORKER_JOBS`. `instance.recover` cannot be limited.
 - **Example:** `volume.backup=2,instance.move=2`
 - **If it is wrong:** Not in that form, an unknown kind, `instance.recover`, or a number out of range: the worker refuses to start.
 - **Related:** `APELORA_WORKER_JOBS`

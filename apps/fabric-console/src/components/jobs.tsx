@@ -17,6 +17,8 @@ export const KIND: Record<string, string> = {
   "network.sync": "Apply network rules",
   "volume.backup": "Back up volume",
   "volume.restore": "Restore volume from a backup",
+  "volume.export": "Export volume backup, encrypted",
+  "volume.import": "Import volume export as a backup",
   "application.operation": "Application start, stop or restart",
 };
 export const kindLabel = (kind: string) => KIND[kind] ?? kind;

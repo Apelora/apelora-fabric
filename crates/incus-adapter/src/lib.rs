@@ -239,6 +239,71 @@ pub enum OperationOutcome {
 /// How long creating or attaching a volume may take before the job retries.
 const VOLUME_BUDGET: Duration = Duration::from_secs(300);
 
+/// How long Incus may take to write or import a volume archive before the job retries.
+const ARCHIVE_BUDGET: Duration = Duration::from_secs(3600);
+
+/// The size of each piece the mock hands out when an archive is read.
+const MOCK_CHUNK: usize = 16 * 1024;
+
+/// The first line of the mock's volume archives (the real ones are Incus's tarballs).
+const MOCK_ARCHIVE_MAGIC: &[u8] = b"apelora-mock-volume-archive/1\n";
+
+/// A volume archive as the mock writes it: the marker line, the size in MiB, then the data.
+fn mock_archive(size_mib: u32, content: &[u8]) -> Vec<u8> {
+    let mut out = MOCK_ARCHIVE_MAGIC.to_vec();
+    out.extend_from_slice(format!("{size_mib}\n").as_bytes());
+    out.extend_from_slice(content);
+    out
+}
+
+/// The size and the data of a mock archive; `None` for anything else.
+fn parse_mock_archive(bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
+    let rest = bytes.strip_prefix(MOCK_ARCHIVE_MAGIC)?;
+    let end = rest.iter().position(|b| *b == b'\n')?;
+    let size = std::str::from_utf8(&rest[..end]).ok()?.parse().ok()?;
+    Some((size, rest[end + 1..].to_vec()))
+}
+
+/// A volume archive being read from Incus, piece by piece ([`Provider::volume_archive`]).
+pub struct VolumeArchive {
+    /// Its size in bytes, when Incus said (`Content-Length`).
+    pub length: Option<u64>,
+    source: ArchiveSource,
+}
+
+enum ArchiveSource {
+    Mock(std::collections::VecDeque<Result<Vec<u8>, AdapterError>>),
+    Incus(Box<reqwest::Response>),
+}
+
+impl std::fmt::Debug for VolumeArchive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VolumeArchive")
+            .field("length", &self.length)
+            .finish_non_exhaustive()
+    }
+}
+
+impl VolumeArchive {
+    /// The next piece; `None` once the archive has been read to its end.
+    pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, AdapterError> {
+        match &mut self.source {
+            ArchiveSource::Mock(pieces) => pieces.pop_front().transpose(),
+            ArchiveSource::Incus(res) => {
+                res.chunk()
+                    .await
+                    .map(|c| c.map(|b| b.to_vec()))
+                    .map_err(|e| {
+                        AdapterError::Connectivity(format!(
+                            "reading the volume archive: {}",
+                            e.without_url()
+                        ))
+                    })
+            }
+        }
+    }
+}
+
 /// Server-side wait per request; below the client's 20 s request timeout.
 const WAIT_STEP_SECS: u32 = 15;
 
@@ -2095,6 +2160,13 @@ impl Provider {
                 if let Some(b) = backup_of {
                     st.backup_of.insert(key.clone(), b.to_owned());
                 }
+                if let Some(c) = st
+                    .contents
+                    .get(&mock_key(project, pool, member, name))
+                    .cloned()
+                {
+                    st.contents.insert(key.clone(), c);
+                }
                 st.copies.push(format!(
                     "{name}{} -> {to_pool}/{}/{to}",
                     snapshot.map(|s| format!("/{s}")).unwrap_or_default(),
@@ -2265,6 +2337,13 @@ impl Provider {
                 }
                 st.snapshots
                     .remove(&mock_key(project, to_pool, to_member, to));
+                let data = st
+                    .contents
+                    .get(&mock_key(project, from_pool, from_member, from))
+                    .cloned()
+                    .unwrap_or_default();
+                st.contents
+                    .insert(mock_key(project, to_pool, to_member, to), data);
                 st.copies.push(format!(
                     "{from} -> {to_pool}/{}/{to} (refresh)",
                     to_member.unwrap_or("-")
@@ -2319,6 +2398,263 @@ impl Provider {
             }
         };
         self.finish(op, &format!("restoring volume {to}")).await
+    }
+
+    /// Has Incus write a portable archive of the application's volume (`volume_only`, not
+    /// optimised, gzip; Incus API extension `custom_volume_backup`), named `archive`, on the
+    /// volume's member; it expires after a day unless [`Provider::delete_volume_archive`]
+    /// removes it first. An archive of that name left by an earlier attempt is deleted first.
+    /// Incus refuses unless the project allows backups (`restricted.backups=allow`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn archive_volume(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        application: &str,
+        archive: &str,
+    ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
+        self.owned_volume(project, pool, member, name, application)
+            .await?;
+        valid_names(&[archive])?;
+        let key = mock_key(project, pool, member, name);
+        let op = match self {
+            Provider::Mock(m) => {
+                let mut st = m.storage();
+                if st.backups_blocked {
+                    return Err(AdapterError::Api {
+                        status: 403,
+                        message: format!("Project \"{project}\" doesn't allow for backup creation"),
+                    });
+                }
+                if st.fail_archive.contains(name) {
+                    return Err(AdapterError::Api {
+                        status: 500,
+                        message: "mock: the member's backup storage is full".into(),
+                    });
+                }
+                let content = st.contents.get(&key).cloned().unwrap_or_default();
+                let size = st.volumes.get(&key).and_then(|v| v.size_mib).unwrap_or(0);
+                st.archives
+                    .insert(format!("{key}#{archive}"), mock_archive(size, &content));
+                None
+            }
+            Provider::Incus(c) => {
+                match c
+                    .delete_volume_archive(project, pool, member, name, archive)
+                    .await
+                {
+                    Ok(op) => {
+                        self.finish(op, &format!("deleting the old archive {archive}"))
+                            .await?
+                    }
+                    Err(AdapterError::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+                let expires = jiff::Timestamp::now()
+                    .checked_add(jiff::SignedDuration::from_hours(24))
+                    .map_err(|e| AdapterError::Decode(e.to_string()))?
+                    .to_string();
+                c.create_volume_archive(project, pool, member, name, archive, &expires)
+                    .await?
+            }
+        };
+        self.finish_long(op, &format!("archiving volume {name}"), ARCHIVE_BUDGET)
+            .await
+    }
+
+    /// The archive [`Provider::archive_volume`] made, to read in chunks. A read.
+    pub async fn volume_archive(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        archive: &str,
+    ) -> Result<VolumeArchive, AdapterError> {
+        valid_names(&[project, pool, name, archive])?;
+        if let Some(m) = member {
+            valid_member(m)?;
+        }
+        match self {
+            Provider::Mock(m) => {
+                let st = m.storage();
+                let key = mock_key(project, pool, member, name);
+                let bytes = st
+                    .archives
+                    .get(&format!("{key}#{archive}"))
+                    .cloned()
+                    .ok_or_else(|| AdapterError::NotFound(format!("archive {archive}")))?;
+                let length = Some(bytes.len() as u64);
+                let mut chunks: std::collections::VecDeque<Result<Vec<u8>, AdapterError>> =
+                    bytes.chunks(MOCK_CHUNK).map(|c| Ok(c.to_vec())).collect();
+                // A download that breaks part-way, as a dropped connection does.
+                if st.cut_archive.contains(name) {
+                    let keep = chunks.len() / 2;
+                    chunks.truncate(keep);
+                    chunks.push_back(Err(AdapterError::Connectivity(
+                        "mock: the connection was reset while reading the archive".into(),
+                    )));
+                }
+                Ok(VolumeArchive {
+                    length,
+                    source: ArchiveSource::Mock(chunks),
+                })
+            }
+            Provider::Incus(c) => {
+                let res = c
+                    .volume_archive_download(project, pool, member, name, archive)
+                    .await?;
+                Ok(VolumeArchive {
+                    length: res.content_length(),
+                    source: ArchiveSource::Incus(Box::new(res)),
+                })
+            }
+        }
+    }
+
+    /// Deletes an archive [`Provider::archive_volume`] made; `false` when it was not there.
+    pub async fn delete_volume_archive(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        archive: &str,
+    ) -> Result<bool, AdapterError> {
+        self.mock_fence().await?;
+        valid_names(&[project, pool, name, archive])?;
+        if let Some(m) = member {
+            valid_member(m)?;
+        }
+        match self {
+            Provider::Mock(m) => {
+                let key = mock_key(project, pool, member, name);
+                Ok(m.storage()
+                    .archives
+                    .remove(&format!("{key}#{archive}"))
+                    .is_some())
+            }
+            Provider::Incus(c) => {
+                match c
+                    .delete_volume_archive(project, pool, member, name, archive)
+                    .await
+                {
+                    Ok(op) => self
+                        .finish(op, &format!("deleting archive {archive}"))
+                        .await
+                        .map(|()| true),
+                    Err(AdapterError::NotFound(_)) => Ok(false),
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+
+    /// Makes a new volume `name` in `pool` (on `member` for member-local pools) from an archive
+    /// file of `len` bytes, then labels it as Apelora's backup of `backup_of` for `application`
+    /// (Incus keeps the archive's own configuration otherwise). Refuses a name that is taken.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn import_volume(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        application: &str,
+        backup_of: &str,
+        archive: tokio::fs::File,
+        len: u64,
+    ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
+        valid_names(&[project, pool, name, application, backup_of])?;
+        if let Some(m) = member {
+            valid_member(m)?;
+        }
+        if self.volume(project, pool, member, name).await?.is_some() {
+            return Err(AdapterError::Api {
+                status: 409,
+                message: format!("volume {name} already exists"),
+            });
+        }
+        let labels = std::collections::BTreeMap::from([
+            (apelora_domain::MANAGED_KEY.to_owned(), "true".to_owned()),
+            (
+                apelora_domain::APPLICATION_KEY.to_owned(),
+                application.to_owned(),
+            ),
+            (
+                apelora_domain::storage::BACKUP_OF_KEY.to_owned(),
+                backup_of.to_owned(),
+            ),
+        ]);
+        match self {
+            Provider::Mock(m) => {
+                use tokio::io::AsyncReadExt as _;
+                let mut bytes = Vec::new();
+                let mut file = archive;
+                file.read_to_end(&mut bytes)
+                    .await
+                    .map_err(|e| AdapterError::Connectivity(format!("reading the archive: {e}")))?;
+                let (size, content) =
+                    parse_mock_archive(&bytes).ok_or_else(|| AdapterError::Api {
+                        status: 400,
+                        message: "mock: the file is not a volume archive".into(),
+                    })?;
+                let key = mock_key(project, pool, member, name);
+                let mut st = m.storage();
+                st.volumes.insert(
+                    key.clone(),
+                    VolumeState {
+                        managed: true,
+                        application: Some(application.to_owned()),
+                        content: "filesystem".into(),
+                        size_mib: Some(size),
+                        location: member.unwrap_or("none").into(),
+                        used_by: Vec::new(),
+                    },
+                );
+                st.backup_of.insert(key.clone(), backup_of.to_owned());
+                st.contents.insert(key, content);
+                st.imports.push(format!(
+                    "{pool}/{}/{name} ({len} bytes)",
+                    member.unwrap_or("-")
+                ));
+                Ok(())
+            }
+            Provider::Incus(c) => {
+                let op = c
+                    .import_volume_archive(project, pool, member, name, archive, len)
+                    .await?;
+                self.finish_long(
+                    Some(op),
+                    &format!("importing volume {name}"),
+                    ARCHIVE_BUDGET,
+                )
+                .await?;
+                let labelled = match c
+                    .patch_volume_config(project, pool, member, name, &labels)
+                    .await
+                {
+                    Ok(op) => self.finish(op, &format!("labelling volume {name}")).await,
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = labelled {
+                    // An unlabelled import would be refused or taken without its backup's name
+                    // by the next attempt: delete it, so that attempt imports again.
+                    if let Err(d) = self
+                        .delete_volume(project, pool, member, name, application)
+                        .await
+                    {
+                        tracing::warn!(volume = name, error = %d, "import: the imported volume could not be labelled or deleted; delete it by hand");
+                    }
+                    return Err(e);
+                }
+                Ok(())
+            }
+        }
     }
 
     /// The network ACLs of `project`. Read-only.
@@ -2505,8 +2841,18 @@ impl Provider {
 
     /// Waits on an operation a synchronous-looking call started, if it started one.
     async fn finish(&self, op: Option<String>, what: &str) -> Result<(), AdapterError> {
+        self.finish_long(op, what, VOLUME_BUDGET).await
+    }
+
+    /// [`finish`](Self::finish) with its own budget, for operations that may take long.
+    async fn finish_long(
+        &self,
+        op: Option<String>,
+        what: &str,
+        budget: Duration,
+    ) -> Result<(), AdapterError> {
         let Some(op) = op else { return Ok(()) };
-        match self.wait_operation(&op, VOLUME_BUDGET).await? {
+        match self.wait_operation(&op, budget).await? {
             OperationOutcome::Succeeded => Ok(()),
             OperationOutcome::Failed(e) => Err(AdapterError::Api {
                 status: 500,
@@ -2783,6 +3129,19 @@ pub struct MockStorage {
     pub copies: Vec<String>,
     /// `user.apelora.backup-of` of backup copies (same keys as `volumes`).
     pub backup_of: std::collections::BTreeMap<String, String>,
+    /// What each volume holds (same keys as `volumes`; tests). Copies, restores, archives and
+    /// imports carry it.
+    pub contents: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Volume archives Incus would hold on the members, `<volume key>#<archive>`.
+    pub archives: std::collections::BTreeMap<String, Vec<u8>>,
+    /// The project refuses Incus backups, as without `restricted.backups=allow` (tests).
+    pub backups_blocked: bool,
+    /// Volumes (Incus names) whose archive cannot be written (tests).
+    pub fail_archive: std::collections::BTreeSet<String>,
+    /// Volumes (Incus names) whose archive download breaks part-way (tests).
+    pub cut_archive: std::collections::BTreeSet<String>,
+    /// Imports made, `pool/member/name (<n> bytes)` (tests).
+    pub imports: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -3163,7 +3522,10 @@ impl MockIncus {
                 status: 400,
                 message: "The storage volume is still in use".into(),
             }),
-            Some(_) => Ok(st.volumes.remove(&key).is_some()),
+            Some(_) => {
+                st.contents.remove(&key);
+                Ok(st.volumes.remove(&key).is_some())
+            }
         }
     }
 

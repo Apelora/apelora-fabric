@@ -91,6 +91,8 @@ fi
 incus project set "$PROJECT" restricted.snapshots=allow
 # Moving an instance to a chosen member (docs/design/mobility-and-ha.md) needs member targeting.
 incus project set "$PROJECT" restricted.cluster.target=allow
+# Exports of volume backups have Incus write an archive of a backup copy (ADR 0028).
+incus project set "$PROJECT" restricted.backups=allow
 # Each device separately, so an interrupted earlier run is completed.
 devices=$(incus profile device list default --project "$PROJECT")
 grep -qx root <<<"$devices" || incus profile device add default root disk path=/ pool=local --project "$PROJECT"

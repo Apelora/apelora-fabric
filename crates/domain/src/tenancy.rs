@@ -544,8 +544,8 @@ pub fn baseline_config(environment_id: &str, s: &ProvisionSettings) -> BTreeMap<
         ("restricted.cluster.target", "allow"),
         // Volume snapshots and their schedules.
         ("restricted.snapshots", "allow"),
-        // Backups are volume copies, not Incus backups.
-        ("restricted.backups", "block"),
+        // Backups are volume copies; an export has Incus write an archive of one (ADR 0028).
+        ("restricted.backups", "allow"),
         ("restricted.networks.zones", "block"),
         // Images are shared with the default project, as in the lab's deploy project.
         ("features.images", "false"),
@@ -743,10 +743,10 @@ pub fn findings(config: &BTreeMap<String, String>, s: &ProvisionSettings) -> Vec
                 TenancyFindingSeverity::Warning,
                 format!(
                     "{k} is {have}: Apelora needs {want} ({})",
-                    if k == "restricted.snapshots" {
-                        "volume snapshots and their schedules"
-                    } else {
-                        "placing replicas and moving instances between servers"
+                    match k.as_str() {
+                        "restricted.snapshots" => "volume snapshots and their schedules",
+                        "restricted.backups" => "exports of volume backups",
+                        _ => "placing replicas and moving instances between servers",
                     }
                 ),
             )
@@ -1054,6 +1054,10 @@ mod tests {
         assert_eq!(c["restricted.devices.nic"], "managed");
         assert_eq!(c["restricted.cluster.target"], "allow", "moves need it");
         assert_eq!(c["restricted.snapshots"], "allow", "volume snapshots");
+        assert_eq!(
+            c["restricted.backups"], "allow",
+            "exports of volume backups"
+        );
         assert_eq!(c["features.networks"], "false");
         assert_eq!(c[ENVIRONMENT_KEY], "env-1");
         for (k, v) in &c {
@@ -1149,11 +1153,13 @@ mod tests {
         let unrestricted = findings(&BTreeMap::new(), &s);
         assert_eq!(unrestricted.len(), 1);
         assert_eq!(unrestricted[0].severity, TenancyFindingSeverity::Error);
-        // The lab's deploy project: restricted with defaults, snapshots and targets allowed.
+        // The lab's deploy project: restricted with defaults; snapshots, targets and backups
+        // allowed.
         let lab: BTreeMap<String, String> = [
             ("restricted", "true"),
             ("restricted.snapshots", "allow"),
             ("restricted.cluster.target", "allow"),
+            ("restricted.backups", "allow"),
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), v.into()))
@@ -1169,6 +1175,18 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, TenancyFindingSeverity::Warning);
         assert_eq!(f[0].key.as_deref(), Some("restricted.devices.gpu"));
+        // A project made before exports blocks Incus backups: exports would be refused.
+        let mut older = lab.clone();
+        older.remove("restricted.backups");
+        let f = findings(&older, &s);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, TenancyFindingSeverity::Warning);
+        assert_eq!(f[0].key.as_deref(), Some("restricted.backups"));
+        assert!(
+            f[0].message.contains("exports of volume backups"),
+            "{}",
+            f[0].message
+        );
     }
 
     #[test]

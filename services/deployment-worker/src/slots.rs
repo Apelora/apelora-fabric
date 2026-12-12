@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use apelora_persistence::{ClaimFilter, ClaimedJob, Priority};
 
 /// Kinds a worker runs, which `APELORA_WORKER_KIND_JOBS` may limit.
-pub const LIMITABLE_KINDS: [&str; 13] = [
+pub const LIMITABLE_KINDS: [&str; 15] = [
     "application.operation",
     "instance.create",
     "instance.start",
@@ -25,15 +25,19 @@ pub const LIMITABLE_KINDS: [&str; 13] = [
     "instance.move",
     "volume.backup",
     "volume.restore",
+    "volume.export",
+    "volume.import",
     "network.sync",
     "network.resync",
 ];
 
 /// The default limits per kind: the jobs that copy whole instances or volumes.
-pub const DEFAULT_KIND_JOBS: [(&str, usize); 3] = [
+pub const DEFAULT_KIND_JOBS: [(&str, usize); 5] = [
     ("instance.move", 1),
     ("volume.backup", 1),
     ("volume.restore", 1),
+    ("volume.export", 1),
+    ("volume.import", 1),
 ];
 
 /// Most slots a worker may have.
@@ -212,7 +216,9 @@ mod tests {
         assert_eq!(s.kind_jobs["instance.move"], 1);
         assert_eq!(s.kind_jobs["volume.backup"], 1);
         assert_eq!(s.kind_jobs["volume.restore"], 1);
-        assert_eq!(s.kind_jobs.len(), 3);
+        assert_eq!(s.kind_jobs["volume.export"], 1, "one archive at a time");
+        assert_eq!(s.kind_jobs["volume.import"], 1);
+        assert_eq!(s.kind_jobs.len(), 5);
         assert_eq!(Slots::one().sector_jobs, 1);
         assert_eq!(Slots::with_jobs(9).sector_jobs, 4);
     }

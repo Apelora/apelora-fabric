@@ -52,7 +52,7 @@ pub struct BackupRequest {
 
 /// Where a backup goes: the online member that is not the volume's, first by name; the
 /// volume's own member when it is the only one (a standalone server: no member at all).
-async fn backup_member(
+pub(crate) async fn backup_member(
     provider: &Provider,
     source: Option<&str>,
 ) -> Result<Option<String>, AdapterError> {
@@ -168,6 +168,8 @@ async fn record(
             size_mib: req.size_mib,
             scheduled,
             before_restore,
+            imported_from: None,
+            taken_at: None,
         },
     )
     .await?;
@@ -240,6 +242,7 @@ async fn scheduled_backup(
     provider: &Provider,
     v: &DueVolume,
     backup_pool: Option<&str>,
+    export: bool,
 ) -> Result<(), StoreError> {
     let Some(backup_pool) = backup_pool else {
         apelora_metrics::VOLUME_SCHEDULE_RUNS.inc(&["backup", "not_configured"]);
@@ -265,6 +268,9 @@ async fn scheduled_backup(
         Ok((name, to, snapshot)) => {
             apelora_metrics::VOLUME_SCHEDULE_RUNS.inc(&["backup", "ok"]);
             record(pool, &req, &name, &to, &snapshot, true, None).await?;
+            if export {
+                queue_export(pool, v, &name).await?;
+            }
             // Keep the newest scheduled backups; the ones someone asked for stay.
             let scheduled: Vec<_> = volume_backups(pool, &v.application, &v.incus_name)
                 .await?
@@ -523,17 +529,39 @@ async fn restore(
     Ok(Outcome::Succeeded)
 }
 
-/// One pass: every due snapshot, then every due backup.
+/// Queues the export of a scheduled backup just taken (`APELORA_EXPORT_SCHEDULED=1`, ADR 0028),
+/// once per backup.
+async fn queue_export(pool: &Pool, v: &DueVolume, backup: &str) -> Result<(), StoreError> {
+    let Some(app) = apelora_persistence::exports::application_id(pool, &v.application).await?
+    else {
+        return Ok(());
+    };
+    apelora_persistence::enqueue_job(
+        pool,
+        "volume.export",
+        Some(app),
+        &json!({ "application": v.application, "project": v.project, "module": v.module,
+                 "volume": v.incus_name, "backup": backup, "scheduled": true }),
+        Some(&format!("export:{}:{backup}", v.project)),
+    )
+    .await?;
+    tracing::info!(application = %v.application, project = %v.project, volume = %v.incus_name, backup, "storage: export of the scheduled backup queued");
+    Ok(())
+}
+
+/// One pass: every due snapshot, then every due backup; with `export`, each scheduled backup
+/// taken is exported too.
 pub async fn scheduled_pass(
     pool: &Pool,
     provider: &Provider,
     backup_pool: Option<&str>,
+    export: bool,
 ) -> Result<(), StoreError> {
     for v in claim_due(pool, ScheduleKind::Snapshot, PER_PASS).await? {
         scheduled_snapshot(pool, provider, &v).await?;
     }
     for v in claim_due(pool, ScheduleKind::Backup, PER_PASS).await? {
-        scheduled_backup(pool, provider, &v, backup_pool).await?;
+        scheduled_backup(pool, provider, &v, backup_pool, export).await?;
     }
     Ok(())
 }
@@ -544,9 +572,10 @@ pub async fn schedule(
     provider: Provider,
     every: Duration,
     backup_pool: Option<String>,
+    export: bool,
 ) {
     loop {
-        if let Err(e) = scheduled_pass(&pool, &provider, backup_pool.as_deref()).await {
+        if let Err(e) = scheduled_pass(&pool, &provider, backup_pool.as_deref(), export).await {
             tracing::error!(error = %e, "storage: schedule pass failed");
         }
         tokio::time::sleep(every).await;
@@ -593,7 +622,7 @@ mod tests {
         set_volume_schedules(&pool, id, Some((60, 2)), None)
             .await
             .expect("schedule");
-        scheduled_pass(&pool, &provider, None)
+        scheduled_pass(&pool, &provider, None, false)
             .await
             .expect("pass 1");
         provider
@@ -609,7 +638,9 @@ mod tests {
             .expect("manual snapshot");
         for _ in 0..2 {
             due_now(&pool, "next_snapshot_at").await;
-            scheduled_pass(&pool, &provider, None).await.expect("pass");
+            scheduled_pass(&pool, &provider, None, false)
+                .await
+                .expect("pass");
         }
         let names: Vec<String> = provider
             .volume_snapshots(
@@ -630,7 +661,9 @@ mod tests {
         );
         assert!(names.contains(&"before-upgrade".to_owned()), "{names:?}");
         // Not due again until the interval has passed.
-        scheduled_pass(&pool, &provider, None).await.expect("pass");
+        scheduled_pass(&pool, &provider, None, false)
+            .await
+            .expect("pass");
         assert_eq!(
             m.storage().snapshots.values().map(Vec::len).sum::<usize>(),
             3
@@ -841,7 +874,9 @@ mod tests {
             .expect("schedule");
 
         // Without a backup pool the schedule says so and nothing is copied.
-        scheduled_pass(&pool, &provider, None).await.expect("pass");
+        scheduled_pass(&pool, &provider, None, false)
+            .await
+            .expect("pass");
         let v = &application_volumes(&pool, "shop").await.expect("volumes")[0];
         assert!(
             v.backup_error
@@ -852,7 +887,7 @@ mod tests {
         assert!(m.storage().copies.is_empty());
 
         due_now(&pool, "next_backup_at").await;
-        scheduled_pass(&pool, &provider, Some("backup"))
+        scheduled_pass(&pool, &provider, Some("backup"), false)
             .await
             .expect("pass");
         let first = volume_backups(&pool, "shop", "shop-db-01-data")
@@ -891,7 +926,7 @@ mod tests {
             "succeeded"
         );
         due_now(&pool, "next_backup_at").await;
-        scheduled_pass(&pool, &provider, Some("backup"))
+        scheduled_pass(&pool, &provider, Some("backup"), false)
             .await
             .expect("pass");
         let now = volume_backups(&pool, "shop", "shop-db-01-data")

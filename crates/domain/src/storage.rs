@@ -301,6 +301,84 @@ pub fn backup_name(volume: &str, at: time::OffsetDateTime) -> String {
     format!("{}{suffix}", base.trim_end_matches('-'))
 }
 
+/// `<volume>-im-YYYYMMDDHHMMSS`: the backup copy an import makes from an export (ADR 0028),
+/// shortened like [`backup_name`] to stay a valid Incus name.
+pub fn imported_name(volume: &str, at: time::OffsetDateTime) -> String {
+    let stamp = stamped("", at).replace('-', "");
+    let suffix = format!("-im-{stamp}");
+    let room = 63 - suffix.len();
+    let base: String = volume.chars().take(room).collect();
+    format!("{}{suffix}", base.trim_end_matches('-'))
+}
+
+/// The names an export uses (ADR 0028), all built from Incus names Apelora checked: never a
+/// path someone typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportNames {
+    /// `<application>/<volume>`, under the export directory.
+    pub directory: String,
+    /// `<backup>.<first 8 hex of the export id>.tar.gz.age`: the encrypted file.
+    pub file: String,
+    /// `apelora-export-<first 8 hex>`: the archive Incus writes on the member, deleted after.
+    pub archive: String,
+    /// The decrypted archive's name in the worker's import directory (`file` without `.age`).
+    pub staged: String,
+}
+
+impl ExportNames {
+    /// The encrypted file's path under the export directory.
+    pub fn location(&self) -> String {
+        format!("{}/{}", self.directory, self.file)
+    }
+}
+
+/// The names of an export of `backup` of `volume`, whose id in hexadecimal is `id_hex` (the
+/// first 8 digits are used); `None` unless all three names are valid Incus names (letters,
+/// digits and `-`), so no name can climb out of the directory or hide a file.
+pub fn export_names(
+    application: &str,
+    volume: &str,
+    backup: &str,
+    id_hex: &str,
+) -> Option<ExportNames> {
+    let short = id_hex.get(..8)?;
+    if ![application, volume, backup]
+        .iter()
+        .all(|n| crate::is_valid_name(n))
+        || !short.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let staged = format!("{backup}.{short}.tar.gz");
+    Some(ExportNames {
+        directory: format!("{application}/{volume}"),
+        file: format!("{staged}.age"),
+        archive: format!("apelora-export-{short}"),
+        staged,
+    })
+}
+
+/// The decrypted archive's name for an export recorded at `location`: its last part without
+/// `.age`. `None` for anything [`export_names`] would not have made.
+pub fn staged_name(location: &str) -> Option<String> {
+    let mut parts = location.split('/');
+    let (Some(app), Some(volume), Some(file), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let staged = file.strip_suffix(".age")?;
+    let (backup, rest) = staged.split_once('.')?;
+    let (short, ext) = rest.split_once('.')?;
+    (crate::is_valid_name(app)
+        && crate::is_valid_name(volume)
+        && crate::is_valid_name(backup)
+        && short.len() == 8
+        && short.bytes().all(|c| c.is_ascii_hexdigit())
+        && ext == "tar.gz")
+        .then(|| staged.to_owned())
+}
+
 /// What restoring a volume from one of its backups would do (the dry run of a restore). The
 /// restore copies the backup over the volume (an Incus `refresh` copy): everything written since
 /// the backup is replaced and the volume's own snapshots are deleted, so a safety backup of the
@@ -680,5 +758,65 @@ mod tests {
         let b = backup_name(&long, at);
         assert!(crate::is_valid_name(&b) && b.len() <= 63, "{b}");
         assert!(b.ends_with("-bk-20261021090503"));
+        assert_eq!(
+            imported_name("shop-db-01-data", at),
+            "shop-db-01-data-im-20261021090503"
+        );
+        let i = imported_name(&long, at);
+        assert!(crate::is_valid_name(&i) && i.len() <= 63, "{i}");
+    }
+
+    #[test]
+    fn export_names_are_plain_relative_paths_built_from_checked_names() {
+        let id = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+        let n = export_names(
+            "shop",
+            "shop-db-01-data",
+            "shop-db-01-data-bk-20261021090503",
+            id,
+        )
+        .expect("names");
+        assert_eq!(n.directory, "shop/shop-db-01-data");
+        assert_eq!(
+            n.file,
+            "shop-db-01-data-bk-20261021090503.0f1e2d3c.tar.gz.age"
+        );
+        assert_eq!(
+            n.location(),
+            "shop/shop-db-01-data/shop-db-01-data-bk-20261021090503.0f1e2d3c.tar.gz.age"
+        );
+        assert_eq!(n.archive, "apelora-export-0f1e2d3c");
+        assert_eq!(
+            n.staged,
+            "shop-db-01-data-bk-20261021090503.0f1e2d3c.tar.gz"
+        );
+        assert_eq!(
+            staged_name(&n.location()).as_deref(),
+            Some(n.staged.as_str())
+        );
+        // Nothing that could leave the directory, hide a file or name another one.
+        for (app, volume, backup) in [
+            ("..", "v", "b"),
+            ("shop", "../etc", "b"),
+            ("shop", "v", "b/../../x"),
+            ("shop", "v", ".hidden"),
+            ("", "v", "b"),
+            ("shop", "v", "b c"),
+        ] {
+            assert!(
+                export_names(app, volume, backup, id).is_none(),
+                "{app} {volume} {backup}"
+            );
+        }
+        assert!(
+            export_names("shop", "v", "b", "0f1e").is_none(),
+            "a short id"
+        );
+        assert!(
+            export_names("shop", "v", "b", "../../xyz").is_none(),
+            "an id that is not hex"
+        );
+        assert_eq!(staged_name("shop/v/b.12345678.tar.gz"), None);
+        assert_eq!(staged_name("../b.tar.gz.age"), None);
     }
 }

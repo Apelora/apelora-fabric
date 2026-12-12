@@ -308,6 +308,8 @@ pub struct BackupRecord {
     pub created_at: OffsetDateTime,
     /// The `volume.restore` job that took it just before overwriting the volume.
     pub before_restore: Option<Uuid>,
+    /// The export it was made from (`volume.import`, ADR 0028).
+    pub imported_from: Option<Uuid>,
 }
 
 pub struct NewBackup<'a> {
@@ -322,13 +324,19 @@ pub struct NewBackup<'a> {
     pub scheduled: bool,
     /// Set for the safety backup a `volume.restore` job takes (one per job).
     pub before_restore: Option<Uuid>,
+    /// Set for a backup a `volume.import` job made from an export.
+    pub imported_from: Option<Uuid>,
+    /// When the data was taken, if not now: an import's data is as old as the backup exported.
+    pub taken_at: Option<OffsetDateTime>,
 }
 
 pub async fn record_backup(db: impl sqlx::PgExecutor<'_>, b: &NewBackup<'_>) -> Result<()> {
     sqlx::query(
         "INSERT INTO volume_backups (id, application_id, project, source, snapshot, name,
-                                     storage_pool, member, size_mib, scheduled, before_restore)
-         SELECT $1, a.id, $3, $4, $5, $6, $7, $8, $9, $10, $11 FROM applications a WHERE a.name = $2
+                                     storage_pool, member, size_mib, scheduled, before_restore,
+                                     imported_from, created_at)
+         SELECT $1, a.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($13, now())
+         FROM applications a WHERE a.name = $2
          ON CONFLICT (project, storage_pool, name) DO NOTHING",
     )
     .bind(Uuid::new_v4())
@@ -342,13 +350,15 @@ pub async fn record_backup(db: impl sqlx::PgExecutor<'_>, b: &NewBackup<'_>) -> 
     .bind(i32::try_from(b.size_mib).unwrap_or(i32::MAX))
     .bind(b.scheduled)
     .bind(b.before_restore)
+    .bind(b.imported_from)
+    .bind(b.taken_at)
     .execute(db)
     .await?;
     Ok(())
 }
 
 const BACKUP_COLUMNS: &str = "b.id, b.project, b.source, b.snapshot, b.name, b.storage_pool,
-    b.member, b.size_mib, b.scheduled, b.created_at, b.before_restore";
+    b.member, b.size_mib, b.scheduled, b.created_at, b.before_restore, b.imported_from";
 
 /// The backups of one of the application's volumes, oldest first.
 pub async fn volume_backups(

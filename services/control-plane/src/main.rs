@@ -236,6 +236,21 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         }
         tracing::info!(pool = %p, "volume backups go to this pool");
     }
+    // Exports of volume backups (ADR 0028): the worker writes them; the control plane only needs
+    // to know they are configured, to queue them.
+    let exports = match std::env::var("APELORA_EXPORT_DIR")
+        .ok()
+        .filter(|d| !d.trim().is_empty())
+    {
+        Some(d) if !std::path::Path::new(d.trim()).is_absolute() => {
+            return Err(format!("APELORA_EXPORT_DIR: give an absolute path, not {d:?}").into());
+        }
+        Some(d) => {
+            tracing::info!(dir = %d.trim(), "volume backups can be exported to this directory (written by the worker)");
+            true
+        }
+        None => false,
+    };
     let oidc = oidc_from_env(|k| std::env::var(k).ok())?;
     let sign_in = sign_in_from_env(|k| std::env::var(k).ok())?;
     if sign_in.is_some() && oidc.is_none() {
@@ -308,6 +323,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         .with_volume_pool(volume_pool)
         .with_shared_pool(shared_pool)
         .with_backup_pool(backup_pool)
+        .with_exports(exports)
         .with_rate_limits(rate_limits)
         .with_tls(listening.tls())
         .with_maas(

@@ -2080,7 +2080,9 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         // `owned_volume` reads one.
         "exec_ok",
         "finish",
+        "finish_long",
         "owned_volume",
+        "volume_archive",
     ];
     const CHANGES: &[&str] = &[
         "open_shell",
@@ -2118,6 +2120,9 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         "copy_volume",
         "delete_volume",
         "refresh_volume",
+        "archive_volume",
+        "delete_volume_archive",
+        "import_volume",
         "create_tenancy_project",
         "update_tenancy_project",
         "delete_tenancy_project",
@@ -2172,4 +2177,300 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
             "{name} is listed but is not a Provider method"
         );
     }
+}
+
+/// The archive calls as Incus's API specification describes them: the backup is made with a
+/// body that asks for a portable, volume-only gzip archive that expires, downloaded from
+/// `…/export` in pieces, deleted, and an archive file becomes a new volume through an
+/// `application/octet-stream` body naming it in `X-Incus-name`, then labelled with `PATCH`.
+#[tokio::test]
+async fn volume_archives_are_made_downloaded_deleted_and_imported_through_the_documented_calls() {
+    type Seen = Arc<std::sync::Mutex<Vec<(String, HashMap<String, String>, Vec<u8>)>>>;
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    let archive: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let served = archive.clone();
+    let app = Router::new().fallback(
+        move |method: axum::http::Method,
+              uri: Uri,
+              headers: axum::http::HeaderMap,
+              body: axum::body::Bytes| {
+            let (log, served) = (log.clone(), served.clone());
+            async move {
+                let key = format!(
+                    "{method} {}",
+                    uri.path_and_query().map(|p| p.as_str()).unwrap_or_default()
+                );
+                let h = headers
+                    .iter()
+                    .map(|(k, v)| (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned()))
+                    .collect();
+                log.lock().expect("log").push((key.clone(), h, body.to_vec()));
+                let json = |(status, body): (u16, Value)| {
+                    (StatusCode::from_u16(status).expect("status"), axum::Json(body)).into_response()
+                };
+                match key.as_str() {
+                    "GET /1.0/storage-pools/backup/volumes/custom/shop-db-bk/backups/apelora-export-1/export?project=apelora&target=node-2" => {
+                        (StatusCode::OK, served).into_response()
+                    }
+                    "POST /1.0/storage-pools/backup/volumes/custom/shop-db-bk/backups?project=apelora&target=node-2"
+                    | "DELETE /1.0/storage-pools/backup/volumes/custom/shop-db-bk/backups/apelora-export-1?project=apelora&target=node-2"
+                    | "POST /1.0/storage-pools/backup/volumes/custom?project=apelora&target=node-3"
+                    | "PATCH /1.0/storage-pools/backup/volumes/custom/shop-db-im?project=apelora&target=node-3" => json(accepted()),
+                    k if k.starts_with("GET /1.0/operations/") => json(operation("Success", "")),
+                    _ => json(error(404, "not found")),
+                }
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    let c = IncusClient::plain_for_tests(&format!("http://{addr}"));
+    let p = Provider::Incus(c.clone());
+
+    let op = c
+        .create_volume_archive(
+            "apelora",
+            "backup",
+            Some("node-2"),
+            "shop-db-bk",
+            "apelora-export-1",
+            "2026-12-13T10:00:00Z",
+        )
+        .await
+        .expect("archive");
+    assert_eq!(op.as_deref(), Some(OP));
+    let mut got = p
+        .volume_archive(
+            "apelora",
+            "backup",
+            Some("node-2"),
+            "shop-db-bk",
+            "apelora-export-1",
+        )
+        .await
+        .expect("download");
+    assert_eq!(got.length, Some(archive.len() as u64));
+    let mut read = Vec::new();
+    while let Some(piece) = got.chunk().await.expect("piece") {
+        read.extend_from_slice(&piece);
+    }
+    assert_eq!(read, archive, "every byte, in order");
+    assert!(
+        p.delete_volume_archive(
+            "apelora",
+            "backup",
+            Some("node-2"),
+            "shop-db-bk",
+            "apelora-export-1"
+        )
+        .await
+        .expect("deleted")
+    );
+    let dir = std::env::temp_dir().join(format!("apelora-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("archive.tar.gz");
+    std::fs::write(&file, b"an archive").expect("write");
+    let f = tokio::fs::File::open(&file).await.expect("open");
+    p.import_volume(
+        "apelora",
+        "backup",
+        Some("node-3"),
+        "shop-db-im",
+        "shop",
+        "shop-db-data",
+        f,
+        10,
+    )
+    .await
+    .expect("imported");
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+
+    let seen = seen.lock().expect("log");
+    let call = |k: &str| {
+        seen.iter()
+            .find(|(c, _, _)| c == k)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no call {k}: {:?}",
+                    seen.iter().map(|s| &s.0).collect::<Vec<_>>()
+                )
+            })
+            .clone()
+    };
+    let (_, _, body) = call(
+        "POST /1.0/storage-pools/backup/volumes/custom/shop-db-bk/backups?project=apelora&target=node-2",
+    );
+    let body: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(
+        body,
+        json!({ "name": "apelora-export-1", "expires_at": "2026-12-13T10:00:00Z", "volume_only": true,
+                "optimized_storage": false, "compression_algorithm": "gzip" })
+    );
+    let (_, headers, body) =
+        call("POST /1.0/storage-pools/backup/volumes/custom?project=apelora&target=node-3");
+    assert_eq!(body, b"an archive");
+    assert_eq!(headers["content-type"], "application/octet-stream");
+    assert_eq!(headers["x-incus-name"], "shop-db-im");
+    let (_, _, body) = call(
+        "PATCH /1.0/storage-pools/backup/volumes/custom/shop-db-im?project=apelora&target=node-3",
+    );
+    let body: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(
+        body,
+        json!({ "config": { "user.apelora.managed": "true", "user.apelora.application": "shop",
+                            "user.apelora.backup-of": "shop-db-data" } })
+    );
+}
+
+/// The mock models what an export needs: an archive holds the volume's data, it refuses as
+/// Incus does without `restricted.backups=allow`, a download can break part-way, and an import
+/// makes a labelled volume with the same data.
+#[tokio::test]
+async fn the_mock_archives_and_imports_volume_data() {
+    let m = MockIncus::default();
+    let p = Provider::Mock(m.clone());
+    let key = "apelora/backup/mock-member-02/shop-db-bk";
+    m.storage().volumes.insert(
+        key.into(),
+        VolumeState {
+            managed: true,
+            application: Some("shop".into()),
+            content: "filesystem".into(),
+            size_mib: Some(512),
+            location: "mock-member-02".into(),
+            used_by: Vec::new(),
+        },
+    );
+    let data: Vec<u8> = (0..100_000u32).map(|i| (i % 7) as u8).collect();
+    m.storage().contents.insert(key.into(), data.clone());
+
+    m.storage().backups_blocked = true;
+    let refused = p
+        .archive_volume(
+            "apelora",
+            "backup",
+            Some("mock-member-02"),
+            "shop-db-bk",
+            "shop",
+            "x1",
+        )
+        .await
+        .expect_err("refused");
+    assert!(
+        refused
+            .to_string()
+            .contains("doesn't allow for backup creation"),
+        "{refused}"
+    );
+    m.storage().backups_blocked = false;
+
+    p.archive_volume(
+        "apelora",
+        "backup",
+        Some("mock-member-02"),
+        "shop-db-bk",
+        "shop",
+        "x1",
+    )
+    .await
+    .expect("archived");
+    let mut a = p
+        .volume_archive(
+            "apelora",
+            "backup",
+            Some("mock-member-02"),
+            "shop-db-bk",
+            "x1",
+        )
+        .await
+        .expect("read");
+    let mut bytes = Vec::new();
+    while let Some(piece) = a.chunk().await.expect("piece") {
+        bytes.extend_from_slice(&piece);
+    }
+    assert_eq!(a.length, Some(bytes.len() as u64));
+
+    m.storage().cut_archive.insert("shop-db-bk".into());
+    let mut cut = p
+        .volume_archive(
+            "apelora",
+            "backup",
+            Some("mock-member-02"),
+            "shop-db-bk",
+            "x1",
+        )
+        .await
+        .expect("read");
+    let mut ended = None;
+    loop {
+        match cut.chunk().await {
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(e) => {
+                ended = Some(e);
+                break;
+            }
+        }
+    }
+    assert!(
+        ended.is_some(),
+        "a broken download ends with an error, never quietly"
+    );
+
+    assert!(
+        p.delete_volume_archive(
+            "apelora",
+            "backup",
+            Some("mock-member-02"),
+            "shop-db-bk",
+            "x1"
+        )
+        .await
+        .expect("deleted")
+    );
+    assert!(m.storage().archives.is_empty());
+
+    let dir = std::env::temp_dir().join(format!("apelora-mock-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("a.tar.gz");
+    std::fs::write(&file, &bytes).expect("write");
+    let f = tokio::fs::File::open(&file).await.expect("open");
+    p.import_volume(
+        "apelora",
+        "backup",
+        Some("mock-member-03"),
+        "shop-db-im",
+        "shop",
+        "shop-db-data",
+        f,
+        bytes.len() as u64,
+    )
+    .await
+    .expect("imported");
+    let f = tokio::fs::File::open(&file).await.expect("open");
+    let again = p
+        .import_volume(
+            "apelora",
+            "backup",
+            Some("mock-member-03"),
+            "shop-db-im",
+            "shop",
+            "shop-db-data",
+            f,
+            bytes.len() as u64,
+        )
+        .await
+        .expect_err("a taken name is refused");
+    assert!(again.to_string().contains("already exists"), "{again}");
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    let st = m.storage();
+    let new = "apelora/backup/mock-member-03/shop-db-im";
+    assert_eq!(st.contents[new], data, "the same data");
+    assert_eq!(st.volumes[new].size_mib, Some(512));
+    assert_eq!(st.backup_of[new], "shop-db-data");
+    assert_eq!(st.volumes[new].application.as_deref(), Some("shop"));
 }

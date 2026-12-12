@@ -4751,6 +4751,156 @@
         }
       }
     },
+    "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/export": {
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Exports one of the volume's backups out of the cluster: the worker has Incus write an\narchive of the backup copy, encrypts it to the organisation's public age recipients and\nwrites it, with a checksum and a manifest, to the export directory. Nothing is changed in the\nvolume or the backup. Queues a `volume.export` job. Needs `application.operate` (and an\napproval where a policy asks); audited.",
+        "operationId": "export_volume_backup",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "volume",
+            "in": "path",
+            "description": "The volume's Incus name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "backup",
+            "in": "path",
+            "description": "The backup's Incus name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Makes the request safe to repeat",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted: the work is queued; the response says how to follow it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `export_not_configured`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/restoration": {
       "get": {
         "tags": [
@@ -5047,6 +5197,286 @@
           },
           "502": {
             "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `incus_api_error`, `incus_authentication`, `incus_bad_response`, `incus_not_found`, `incus_unreachable`, `incus_unsupported_capability`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/applications/{name}/volumes/{volume}/exports": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "The volume's exports, oldest first, and whether exports are configured. Needs\n`application.view`.",
+        "operationId": "volume_exports",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "volume",
+            "in": "path",
+            "description": "The volume's Incus name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolumeExportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import": {
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Brings an export back into the cluster as a new backup of the volume. Before this, someone\nwho holds the private key decrypts the export and puts the archive (the file name without\n`.age`) in the worker's import directory (`APELORA_IMPORT_DIR`). The worker checks it\nagainst the size and SHA-256 recorded with the export, has Incus make a new volume from it in\nthe backup pool, records it as a backup of the volume and deletes the archive. Restore the\nvolume from that backup as from any other. Queues a `volume.import` job. Needs\n`application.operate` (and an approval where a policy asks); audited.",
+        "operationId": "import_volume_export",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "volume",
+            "in": "path",
+            "description": "The volume's Incus name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "export",
+            "in": "path",
+            "description": "The export's id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Makes the request safe to repeat",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted: the work is queued; the response says how to follow it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `confirmation_mismatch`, `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `backup_pool_missing`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27082,6 +27512,19 @@
           }
         }
       },
+      "ImportExportRequest": {
+        "type": "object",
+        "description": "Confirms importing an export.",
+        "required": [
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "description": "The export's file name (the last part of `file`), typed again by the person importing it."
+          }
+        }
+      },
       "IncusProjectPrepared": {
         "type": "object",
         "description": "The result of preparing an environment's Incus project.",
@@ -35158,6 +35601,14 @@
             "format": "uuid",
             "description": "The restore job that took it just before overwriting the volume."
           },
+          "importedFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The export it was imported from; absent for a copy made in the cluster."
+          },
           "member": {
             "type": "string",
             "description": "The member that holds the copy, for a member-local pool."
@@ -35241,6 +35692,111 @@
           "filesystem",
           "block"
         ]
+      },
+      "VolumeExportItem": {
+        "type": "object",
+        "description": "One export of a volume's backup, as the worker recorded it when its files were complete.",
+        "required": [
+          "id",
+          "backup",
+          "backupTakenAt",
+          "exportedAt",
+          "target",
+          "file",
+          "archiveBytes",
+          "archiveSha256",
+          "encryptedBytes",
+          "encryptedSha256",
+          "recipients",
+          "scheduled"
+        ],
+        "properties": {
+          "archiveBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The archive's size before encryption, in bytes."
+          },
+          "archiveSha256": {
+            "type": "string",
+            "description": "SHA-256 of the archive before encryption: an import checks the decrypted file against it."
+          },
+          "backup": {
+            "type": "string",
+            "description": "The backup copy that was exported (Incus name)."
+          },
+          "backupTakenAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When that backup was taken (RFC 3339): the data is as it was then."
+          },
+          "encryptedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The encrypted file's size in bytes."
+          },
+          "encryptedSha256": {
+            "type": "string",
+            "description": "SHA-256 of the encrypted file, as in its `.sha256` file."
+          },
+          "exportedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the export was written (RFC 3339)."
+          },
+          "file": {
+            "type": "string",
+            "description": "The encrypted file, relative to the export directory; its checksum and manifest are\nbeside it, with `.sha256` and `.json` added. Type this name to import it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The export's id (the job that made it)."
+          },
+          "prunedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When retention deleted its files from the directory (RFC 3339); absent while they are kept."
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The public age recipients it was encrypted to."
+          },
+          "scheduled": {
+            "type": "boolean",
+            "description": "Exported after a scheduled backup, not on request."
+          },
+          "target": {
+            "type": "string",
+            "description": "Where it went: `directory`."
+          }
+        }
+      },
+      "VolumeExportList": {
+        "type": "object",
+        "description": "A volume's exports.",
+        "required": [
+          "configured",
+          "items"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "Exports are configured (`APELORA_EXPORT_DIR`); without them backups cannot be exported."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolumeExportItem"
+            },
+            "description": "Oldest first."
+          }
+        }
       },
       "VolumeItem": {
         "type": "object",

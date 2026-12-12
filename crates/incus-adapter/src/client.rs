@@ -41,6 +41,9 @@ fn file_query(path: &str, project: &str) -> String {
     format!("path={}&project={}", enc(path), enc(project))
 }
 
+/// The longest an archive download or upload may take in all (a volume archive can be large).
+const ARCHIVE_TRANSFER_LIMIT: Duration = Duration::from_secs(24 * 3600);
+
 /// The guest unit for the service-name resolver. It re-reads its records on every query.
 const DNS_UNIT: &str = "\
 [Unit]
@@ -1447,6 +1450,156 @@ impl IncusClient {
             path.push_str(&format!("&target={m}"));
         }
         self.maybe_operation(Method::POST, &path, Some(&body)).await
+    }
+
+    /// `POST …/volumes/custom/<name>/backups`: Incus writes a portable archive of the volume
+    /// (`volume_only`, not optimised, so any pool driver can import it; gzip) on the volume's
+    /// member, kept until `expires_at` unless deleted first. Returns the operation id.
+    pub async fn create_volume_archive(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        archive: &str,
+        expires_at: &str,
+    ) -> Result<Option<String>, AdapterError> {
+        let body = json!({ "name": archive, "expires_at": expires_at, "volume_only": true,
+            "optimized_storage": false, "compression_algorithm": "gzip" });
+        let path = volume_path(project, pool, member, &format!("{name}/backups"));
+        self.maybe_operation(Method::POST, &path, Some(&body)).await
+    }
+
+    /// `DELETE …/volumes/custom/<name>/backups/<archive>`.
+    pub async fn delete_volume_archive(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        archive: &str,
+    ) -> Result<Option<String>, AdapterError> {
+        let path = volume_path(project, pool, member, &format!("{name}/backups/{archive}"));
+        self.maybe_operation(Method::DELETE, &path, None).await
+    }
+
+    /// `GET …/volumes/custom/<name>/backups/<archive>/export`: the archive's bytes, as a
+    /// response to read in chunks. The client's 20 s limit does not apply (an archive can take
+    /// hours); the caller limits the wait for each chunk instead.
+    pub async fn volume_archive_download(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        archive: &str,
+    ) -> Result<reqwest::Response, AdapterError> {
+        let path = volume_path(
+            project,
+            pool,
+            member,
+            &format!("{name}/backups/{archive}/export"),
+        );
+        let what = format!("GET {}", loggable(&path));
+        let res = self
+            .http
+            .get(format!("{}{}", self.base, path))
+            .timeout(ARCHIVE_TRANSFER_LIMIT)
+            .send()
+            .await
+            .map_err(|e| AdapterError::Connectivity(format!("{what}: {}", transport(&what, e))))?;
+        self.saw(&res);
+        let status = res.status().as_u16();
+        if status >= 400 {
+            let body = res.text().await.unwrap_or_default();
+            let detail = Self::body_error(&body);
+            return Err(match status {
+                401 | 403 => {
+                    AdapterError::Authentication(format!("{what}: HTTP {status}: {detail}"))
+                }
+                404 => AdapterError::NotFound(path),
+                _ => AdapterError::Api {
+                    status,
+                    message: format!("{what}: HTTP {status}: {detail}"),
+                },
+            });
+        }
+        Ok(res)
+    }
+
+    /// `POST /1.0/storage-pools/<pool>/volumes/custom` with an archive as the body
+    /// (`application/octet-stream`, `X-Incus-name`): Incus makes a new volume `name` from it.
+    /// Asks the fence first. Returns the operation id.
+    pub async fn import_volume_archive(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        archive: tokio::fs::File,
+        len: u64,
+    ) -> Result<String, AdapterError> {
+        self.fence.confirm().await?;
+        let mut path = format!("/1.0/storage-pools/{pool}/volumes/custom?project={project}");
+        if let Some(m) = member {
+            path.push_str(&format!("&target={m}"));
+        }
+        let what = format!("POST {} (archive)", loggable(&path));
+        let res = self
+            .http
+            .post(format!("{}{}", self.base, path))
+            .header("Content-Type", "application/octet-stream")
+            .header("X-Incus-name", name)
+            .header(reqwest::header::CONTENT_LENGTH, len)
+            // Ten minutes plus one second per MiB: a stalled upload ends instead of hanging.
+            .timeout(Duration::from_secs(600 + len / (1024 * 1024)))
+            .body(reqwest::Body::from(archive))
+            .send()
+            .await
+            .map_err(|e| AdapterError::Connectivity(format!("{what}: {}", transport(&what, e))))?;
+        self.saw(&res);
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap_or_default();
+        if status >= 400 {
+            let detail = Self::body_error(&body);
+            return Err(match status {
+                401 | 403 => {
+                    AdapterError::Authentication(format!("{what}: HTTP {status}: {detail}"))
+                }
+                _ => AdapterError::Api {
+                    status,
+                    message: format!("{what}: HTTP {status}: {detail}"),
+                },
+            });
+        }
+        let env: Envelope<Value> = serde_json::from_str(&body)
+            .map_err(|e| AdapterError::Decode(format!("{what}: HTTP {status}: {e}")))?;
+        let id = env.operation.rsplit('/').next().unwrap_or_default();
+        if env.kind == "async" && is_operation_id(id) {
+            Ok(id.to_owned())
+        } else {
+            Err(AdapterError::Decode(format!(
+                "{what}: expected an asynchronous operation"
+            )))
+        }
+    }
+
+    /// `PATCH` of a volume's configuration: the given keys are merged into it.
+    pub async fn patch_volume_config(
+        &self,
+        project: &str,
+        pool: &str,
+        member: Option<&str>,
+        name: &str,
+        config: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Option<String>, AdapterError> {
+        let body = json!({ "config": config });
+        self.maybe_operation(
+            Method::PATCH,
+            &volume_path(project, pool, member, name),
+            Some(&body),
+        )
+        .await
     }
 
     /// The custom volumes of `project` in `pool` (every member of a member-local pool).

@@ -221,7 +221,7 @@ async fn existing_projects_are_adopted_only_when_restricted(pool: Pool) {
             ("legacy-open", json!({})),
             (
                 "legacy-closed",
-                json!({ "restricted": "true", "restricted.devices.gpu": "allow", "restricted.snapshots": "allow", "restricted.cluster.target": "allow" }),
+                json!({ "restricted": "true", "restricted.devices.gpu": "allow", "restricted.snapshots": "allow", "restricted.cluster.target": "allow", "restricted.backups": "allow" }),
             ),
         ] {
             t.projects.insert(

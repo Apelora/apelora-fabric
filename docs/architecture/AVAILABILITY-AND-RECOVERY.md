@@ -60,7 +60,7 @@ Recovery targets per application (the Gold, Silver and Bronze classes of [the gl
 | **A1. A replica** fails its health check (port closed or readiness command failing) while it keeps running | The other replicas serve. For a closed port, the service address stops sending it requests within seconds. | Marks it unhealthy after 20 s of failed checks. Restarts a stateless replica once it has been unhealthy for 60 s, and not again within 5 minutes. Never restarts single-instance or stateful modules. | Find the cause if it fails again ([a replica fails its health check](../runbooks/replica-unhealthy.md)). | The replica was reported unhealthy 41 s after its port closed, then restarted (M15). | REAL INCUS TESTED, 2026-12-10 ([current state](current-state.md#known-limitations)) |
 | **A2. A replica's instance** stops or is deleted | The other replicas. | The supervisor recreates or restarts it on its next pass (every 30 s by default). | Nothing. | Not measured. | REAL INCUS TESTED, without a recorded time ([current state](current-state.md#gaps-against-the-target-architecture)) |
 | **A3. A volume's data** is damaged or deleted by mistake | The other volumes. | Takes snapshots and backups on the schedules you set. Backups go to a pool on another member of the same cluster. | Restore from a snapshot or a backup ([volumes](../runbooks/volumes.md)). | Not measured. | Restore job REAL INCUS TESTED, 2026-10-21 |
-| **A4. The cluster's storage, or the whole cluster,** is lost with the application data on it | Nothing in that cluster. | Nothing. Every snapshot and backup Apelora makes stays inside the cluster. | Restore from copies you made outside the cluster yourself. | Not measured. | Not built: exporting backups outside the cluster is review item A13 |
+| **A4. The cluster's storage, or the whole cluster,** is lost with the application data on it | Nothing in that cluster. | Snapshots and backups stay inside the cluster. With exports set up, each backup you export (or every scheduled one) is also written, encrypted, to a mounted directory of your organisation's storage. | Deploy the application again, then import its newest export and restore the volume from it ([volumes](../runbooks/volumes.md#restore-from-an-export)). This needs Apelora's database, which holds the export records. | Not measured. | Export, import and restore REAL INCUS TESTED, 2026-12-12 (one volume, on a cluster that was not lost). Object storage with write-once retention is not built |
 
 ## Sectors and sites
 
@@ -111,7 +111,7 @@ The full records, with every run, are in [current state](current-state.md).
 - Set up the fence probe, and a BMC map where you can, so modules on shared storage restart without a person ([a server fails](../runbooks/member-failure.md)).
 - Put the data of modules that must survive a server on the shared pool. Data on a server's own disks waits for that server.
 - Keep three database voters in the Incus cluster, and run the OVN central database on three members with TLS.
-- Copy application data outside the cluster yourself until Apelora can export it.
+- Export application backups to storage outside the cluster ([volumes](../runbooks/volumes.md#export-backups-to-your-organisations-storage)), and keep the private key away from every Apelora host.
 - Rehearse the plane's restore once on your own hardware, and time it.
 
 ## Before you rely on it

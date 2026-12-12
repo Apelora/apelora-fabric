@@ -6,6 +6,7 @@
 pub mod alerts;
 pub mod bmc;
 pub mod check_repair;
+pub mod export;
 pub mod fencing;
 pub mod health;
 pub mod lease;
@@ -110,6 +111,21 @@ async fn handle(
     }
     if job.kind == "volume.restore" {
         return storage::run_restore_job(pool, provider, job).await;
+    }
+    // Exports and imports read their settings for each job (ADR 0028), so a recipients file
+    // replaced on disk is used by the next export. A setting broken since the start fails the
+    // attempt with the reason, and the job runs again once it is fixed.
+    if job.kind == "volume.export" {
+        return match export::ExportSettings::from_env(|k| std::env::var(k).ok()) {
+            Ok(s) => export::run_export_job(pool, provider, job, s.as_ref()).await,
+            Err(why) => Ok(Outcome::Failed(why)),
+        };
+    }
+    if job.kind == "volume.import" {
+        return match export::import_dir_from_env(|k| std::env::var(k).ok()) {
+            Ok(dir) => export::run_import_job(pool, provider, job, dir.as_deref()).await,
+            Err(why) => Ok(Outcome::Failed(why)),
+        };
     }
     if job.kind == "network.sync" {
         // A newer sync of the application carries the newer design: run late, this one would
@@ -229,11 +245,26 @@ pub async fn serve_plane(
         }
         tracing::info!(pool = %p, "volume backups go to this pool");
     }
+    // Exports of backups out of the cluster (ADR 0028): APELORA_EXPORT_DIR,
+    // APELORA_EXPORT_AGE_RECIPIENTS, APELORA_EXPORT_KEEP, APELORA_EXPORT_SCHEDULED; imports from
+    // APELORA_IMPORT_DIR. Checked now, so a wrong setting or a missing `age` stops the start.
+    let exports = crate::export::ExportSettings::from_env(|k| std::env::var(k).ok())?;
+    match &exports {
+        Some(s) => {
+            crate::export::check_age()?;
+            tracing::info!(dir = %s.dir.display(), recipients = s.recipients.len(), keep = s.keep, scheduled = s.scheduled, "volume exports go to this directory, encrypted");
+        }
+        None => tracing::info!("volume exports are off (APELORA_EXPORT_DIR is not set)"),
+    }
+    if let Some(dir) = crate::export::import_dir_from_env(|k| std::env::var(k).ok())? {
+        tracing::info!(dir = %dir.display(), "volume imports read decrypted archives from this directory");
+    }
     let storage = tokio::spawn(crate::storage::schedule(
         pool.clone(),
         provider.clone(),
         Duration::from_secs(60),
         backup_pool,
+        exports.is_some_and(|s| s.scheduled),
     ));
     // The outbox relay (EVERY-SIZE.md §2.5): delivers what changes wrote to the outbox, while
     // this worker holds the `outbox-relay` lease. APELORA_OUTBOX_SINK=log (default) or off.
@@ -720,7 +751,10 @@ async fn run_claimed_until(
 /// - `application.operation`: between phases; the running phase's instance jobs finish;
 /// - `network.sync`, `volume.backup`: none after the start (each is one idempotent pass);
 /// - `volume.restore`: after the safety backup, before the backup is copied over the volume
-///   (the safety backup is kept); none once that copy has started, which is one Incus operation.
+///   (the safety backup is kept); none once that copy has started, which is one Incus operation;
+/// - `volume.export`: after Incus has written the archive, before anything is written to the
+///   export directory (the archive in Incus is deleted);
+/// - `volume.import`: none after the start (the import into Incus is one operation).
 pub fn cancelled_before_start(job: &ClaimedJob) -> bool {
     job.cancel_requested
         && job.external_operation.is_none()
