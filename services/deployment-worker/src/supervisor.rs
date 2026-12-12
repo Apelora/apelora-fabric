@@ -18,7 +18,9 @@
 //! the one that keeps replicas apart stays; the other is retired (deleted). Both are audited.
 //!
 //! Each pass also observes the health of running service replicas ([`crate::health`]) and
-//! restarts a stateless replica that keeps failing its port check.
+//! restarts a stateless replica that keeps failing its port check, and re-applies a load
+//! balancer's health check when OVN has stopped checking one of its backends
+//! ([`crate::check_repair`]).
 //!
 //! Only one worker supervises at a time: the holder of the `replica-supervisor` leader lease in
 //! PostgreSQL ([`LeaderLease`], ADR 0011). The others skip their passes and take over within
@@ -91,6 +93,9 @@ pub struct Supervisor {
     /// so Incus gets [`MOVE_START_GRACE`] to start it before the supervisor does.
     moved_stopped_since: HashMap<String, Instant>,
     move_grace: Duration,
+    /// Load balancer backends OVN has stopped checking, and when their health check was last
+    /// re-applied ([`crate::check_repair`]).
+    checks: crate::check_repair::CheckRepair,
 }
 
 /// The network sync of a recorded deployment, as the supervisor and `network.resync` queue it;
@@ -233,6 +238,28 @@ async fn queue_audited(
     Ok(job)
 }
 
+/// Queues a network sync of the application, fenced by the supervisor's lease.
+async fn queue_network_sync(
+    pool: &Pool,
+    lease: Option<&Leadership>,
+    application_id: Uuid,
+    sync: &apelora_domain::network::SyncRequest,
+) -> Result<(), StoreError> {
+    let payload = serde_json::to_value(sync).map_err(|e| StoreError::Conflict(e.to_string()))?;
+    let mut tx = begin_fenced(pool, lease).await?;
+    apelora_persistence::enqueue_job_in(
+        &mut tx,
+        "network.sync",
+        Some(application_id),
+        &payload,
+        None,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Counts a replica action for metrics (`queued`, or `deferred` by a job in flight or the
 /// back-off after a failure).
 pub(crate) fn count_action(action: &str, outcome: &str) {
@@ -262,7 +289,15 @@ impl Supervisor {
             leadership: None,
             recovery: crate::recovery::Recovery::default(),
             rebalance: false,
+            checks: crate::check_repair::CheckRepair::new(crate::check_repair::CHECK_GRACE),
         }
+    }
+
+    /// How long a load balancer backend may report `unknown` before its health check is
+    /// re-applied ([`crate::check_repair::CHECK_GRACE`] unless set).
+    pub fn with_check_grace(mut self, grace: Duration) -> Self {
+        self.checks = crate::check_repair::CheckRepair::new(grace);
+        self
     }
 
     /// How long a stopped replica that Incus moved is left for Incus to start.
@@ -301,6 +336,7 @@ impl Supervisor {
             self.reported.clear();
             self.health.forget();
             self.recovery.forget();
+            self.checks.forget();
             self.members_unreadable = false;
         }
         self.leadership = Some(lease);
@@ -720,16 +756,19 @@ impl Supervisor {
             // A network sync that failed (e.g. Incus refused a load balancer update while a
             // member was going down) is retried after a minute, so address sets and service
             // backends catch up without a new deployment.
-            let sync_failed = match apelora_persistence::latest_application_job(
-                pool,
-                "network.sync",
-                d.application_id,
-            )
-            .await?
-            {
-                Some((status, age)) => status == "failed" && age >= SYNC_RETRY_SECS,
-                None => false,
-            };
+            let latest_sync =
+                apelora_persistence::latest_application_job(pool, "network.sync", d.application_id)
+                    .await?;
+            let sync_failed = latest_sync
+                .as_ref()
+                .is_some_and(|(status, age)| status == "failed" && *age >= SYNC_RETRY_SECS);
+            // When the latest sync ended: the load balancers may have changed then.
+            let sync_ended = latest_sync
+                .as_ref()
+                .filter(|(status, _)| status != "pending" && status != "running")
+                .and_then(|(_, age)| {
+                    Instant::now().checked_sub(Duration::from_secs_f64(age.max(0.0)))
+                });
             // A replica that moved (an evacuation or a restore finished), a member that came
             // back and a drain that started or ended all change which replicas serve.
             // The layout counts as synced only once a sync that reads it is queued: a sync already
@@ -742,13 +781,13 @@ impl Supervisor {
                 .get(&key)
                 .is_some_and(|before| *before != layout);
             let sync = sync_request_for(d);
-            let in_flight = sync.is_some()
-                && apelora_persistence::application_job_in_flight(
-                    pool,
-                    "network.sync",
-                    d.application_id,
-                )
-                .await?;
+            let in_flight = apelora_persistence::application_job_in_flight(
+                pool,
+                "network.sync",
+                d.application_id,
+            )
+            .await?;
+            let mut sync_queued = false;
             if !moved || sync.is_none() || !in_flight {
                 self.layouts.insert(key, layout);
             }
@@ -760,22 +799,35 @@ impl Supervisor {
                 }
             }
             if (queued_here > 0 || sync_failed || moved)
-                && let Some(sync) = sync
+                && let Some(sync) = &sync
                 && !in_flight
             {
-                let payload =
-                    serde_json::to_value(sync).map_err(|e| StoreError::Conflict(e.to_string()))?;
-                let mut tx = begin_fenced(pool, self.leadership.as_ref()).await?;
-                apelora_persistence::enqueue_job_in(
-                    &mut tx,
-                    "network.sync",
-                    Some(d.application_id),
-                    &payload,
-                    None,
-                    None,
+                queue_network_sync(pool, self.leadership.as_ref(), d.application_id, sync).await?;
+                sync_queued = true;
+            }
+            // A backend OVN has stopped checking: its health check is re-applied (also during a
+            // rolling update, which waits for its new replica's check).
+            let repaired = self
+                .checks
+                .check(
+                    pool,
+                    provider,
+                    d,
+                    &observed,
+                    &unavailable,
+                    crate::check_repair::SyncState {
+                        busy: in_flight || sync_queued,
+                        ended: sync_ended,
+                    },
+                    Instant::now(),
                 )
                 .await?;
-                tx.commit().await?;
+            // The repair writes the whole load balancer back. A sync that changed it in the same
+            // moment would be undone without anyone noticing, so a sync follows every repair (it
+            // writes nothing when the load balancer is as it should be).
+            if repaired && let Some(sync) = &sync {
+                tracing::debug!(application = %d.application, project = %d.project, "supervisor: syncing the service addresses after a health check repair");
+                queue_network_sync(pool, self.leadership.as_ref(), d.application_id, sync).await?;
             }
             if updating {
                 continue;
@@ -2080,30 +2132,13 @@ mod tests {
     async fn a_replica_about_to_move_leaves_its_service_address_unless_nothing_else_serves(
         pool: Pool,
     ) {
-        use apelora_domain::network::{Connection, SyncRequest, network_name};
+        use apelora_domain::network::network_name;
         use apelora_persistence::Outcome;
         use apelora_persistence::drains::{Drain, drain, end_drains_from};
         let mock = MockIncus::default();
         let provider = Provider::Mock(mock.clone());
         deploy(&pool, &provider).await;
-        let s = SyncRequest {
-            project: PROJECT.into(),
-            application: "shop".into(),
-            uplink: "incusbr0".into(),
-            modules: vec!["web-01".into(), "db-01".into()],
-            connections: vec![Connection {
-                from: "db-01".into(),
-                to: "web-01".into(),
-                transport: "tcp".into(),
-                port: Some(80),
-            }],
-            replicas: [("web-01".to_owned(), 2)].into(),
-            stateless: vec!["web-01".into()],
-            service_range: Some("198.18.100.0/28".into()),
-            published: Vec::new(),
-            internet: Default::default(),
-            resolvers: Vec::new(),
-        };
+        let s = web_sync();
         let backends = || async {
             assert_eq!(
                 crate::network::sync(&pool, &provider, &s).await,
@@ -2145,6 +2180,82 @@ mod tests {
         assert_eq!(backends().await, ["r2"]);
         end_drains_from(&pool, &at(r1)).await.expect("end");
         assert_eq!(backends().await, ["r1", "r2"]);
+    }
+
+    /// `shop`'s sync with web-01's service address (two replicas, reached by db-01 on port 80).
+    fn web_sync() -> apelora_domain::network::SyncRequest {
+        use apelora_domain::network::{Connection, SyncRequest};
+        SyncRequest {
+            project: PROJECT.into(),
+            application: "shop".into(),
+            uplink: "incusbr0".into(),
+            modules: vec!["web-01".into(), "db-01".into()],
+            connections: vec![Connection {
+                from: "db-01".into(),
+                to: "web-01".into(),
+                transport: "tcp".into(),
+                port: Some(80),
+            }],
+            replicas: [("web-01".to_owned(), 2)].into(),
+            stateless: vec!["web-01".into()],
+            service_range: Some("198.18.100.0/28".into()),
+            published: Vec::new(),
+            internet: Default::default(),
+            resolvers: Vec::new(),
+        }
+    }
+
+    /// Issue #51, 2026-12-11 experiment: switching the health check off and on after every
+    /// change put every backend, healthy ones included, back to `unknown` for about 5 s, in
+    /// which OVN cannot take a failing replica out. On Incus 7.7 a plain update keeps the check,
+    /// so the sync sends the update and nothing else, also while a new backend is unchecked.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_backend_change_sends_the_update_and_does_not_switch_the_health_check(pool: Pool) {
+        use apelora_persistence::Outcome;
+        use apelora_persistence::drains::{Drain, drain, end_drains_from};
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let s = web_sync();
+        let sync = async || {
+            assert_eq!(
+                crate::network::sync(&pool, &provider, &s).await,
+                Outcome::Succeeded
+            );
+            let net = mock.net();
+            (net.load_balancer_writes, net.health_check_repairs)
+        };
+        assert_eq!(
+            sync().await,
+            (1, 0),
+            "created, with its health check as sent"
+        );
+        assert_eq!(sync().await, (1, 0), "nothing changed, nothing written");
+        let r1 = "shop-web-01";
+        let at = provider
+            .instances()
+            .await
+            .expect("instances")
+            .into_iter()
+            .find(|i| i.name == r1)
+            .expect("r1")
+            .location;
+        let out = Drain {
+            project: PROJECT.into(),
+            instance: r1.into(),
+            from_member: at.clone(),
+        };
+        drain(&pool, &[out], "test").await.expect("drain");
+        assert_eq!(sync().await, (2, 0), "r1 out: one update, no switch");
+        end_drains_from(&pool, &at).await.expect("end");
+        // r1 joins again and OVN has not checked it yet: that is normal for about 5 s.
+        mock.net().unchecked.insert(r1.into());
+        assert_eq!(sync().await, (3, 0), "r1 back: one update, no switch");
+        assert_eq!(
+            sync().await,
+            (3, 0),
+            "an unchecked backend is no reason to switch"
+        );
     }
 
     /// Issue #51: a replica that moved back to a restored member answered OVN's health check
@@ -2773,6 +2884,194 @@ mod tests {
             .ensure_load_balancer(PROJECT, &network_name("shop"), &lb, "shop")
             .await
             .expect("load balancer");
+    }
+
+    /// `shop` deployed with its web service, and a repair that remembers between checks.
+    async fn repair_setup(
+        pool: &Pool,
+        mock: &MockIncus,
+    ) -> (
+        Provider,
+        apelora_persistence::DeploymentRecord,
+        crate::check_repair::CheckRepair,
+    ) {
+        let provider = Provider::Mock(mock.clone());
+        deploy(pool, &provider).await;
+        web_service(pool, &provider).await;
+        let d = apelora_persistence::list_deployments(pool)
+            .await
+            .expect("deployments")
+            .remove(0);
+        let repair = crate::check_repair::CheckRepair::new(crate::check_repair::CHECK_GRACE);
+        (provider, d, repair)
+    }
+
+    /// One repair check of `shop` at `at`, with no network sync around; the repairs so far.
+    async fn repairs_at(
+        pool: &Pool,
+        mock: &MockIncus,
+        provider: &Provider,
+        d: &apelora_persistence::DeploymentRecord,
+        repair: &mut crate::check_repair::CheckRepair,
+        at: Instant,
+    ) -> u32 {
+        let observed = provider.instances().await.expect("instances");
+        repair
+            .check(
+                pool,
+                provider,
+                d,
+                &observed,
+                &[],
+                crate::check_repair::SyncState::default(),
+                at,
+            )
+            .await
+            .expect("check");
+        mock.net().health_check_repairs
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_backend_still_unknown_after_the_grace_gets_one_repair_per_grace(pool: Pool) {
+        use crate::check_repair::CHECK_GRACE as GRACE;
+        let mock = MockIncus::default();
+        let (provider, d, mut repair) = repair_setup(&pool, &mock).await;
+        let s = Duration::from_secs(1);
+        let t0 = Instant::now();
+        // OVN does not check r2 (as when Incus 7.0.1 lost the check on an update).
+        mock.net().unchecked.insert("shop-web-01-r2".into());
+        let mut at = async |t| repairs_at(&pool, &mock, &provider, &d, &mut repair, t).await;
+        assert_eq!(at(t0).await, 0, "first seen unknown");
+        assert_eq!(at(t0 + GRACE - s).await, 0, "still within the grace");
+        assert_eq!(at(t0 + GRACE).await, 1, "unknown for the grace: repaired");
+        assert_eq!(at(t0 + GRACE + s).await, 1, "exactly once");
+        assert_eq!(at(t0 + GRACE * 2 - s).await, 1, "not again within a grace");
+        assert_eq!(at(t0 + GRACE * 2).await, 2, "again after another grace");
+        // OVN checks it again: nothing more to repair.
+        mock.net().unchecked.clear();
+        assert_eq!(at(t0 + GRACE * 3).await, 2);
+        assert_eq!(at(t0 + GRACE * 6).await, 2);
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_backend_that_comes_online_within_the_grace_is_not_repaired(pool: Pool) {
+        use crate::check_repair::CHECK_GRACE as GRACE;
+        let mock = MockIncus::default();
+        let (provider, d, mut repair) = repair_setup(&pool, &mock).await;
+        let t0 = Instant::now();
+        // A backend that just joined: unknown until OVN's first check, about 5 s later.
+        mock.net().unchecked.insert("shop-web-01".into());
+        let mut at = async |t| repairs_at(&pool, &mock, &provider, &d, &mut repair, t).await;
+        assert_eq!(at(t0).await, 0);
+        mock.net().unchecked.clear();
+        assert_eq!(at(t0 + Duration::from_secs(6)).await, 0, "online");
+        assert_eq!(at(t0 + GRACE * 2).await, 0);
+        assert_eq!(
+            mock.net().load_balancer_writes,
+            1,
+            "only web_service wrote it"
+        );
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_backend_with_no_health_entry_is_repaired_once_it_runs(pool: Pool) {
+        use crate::check_repair::CHECK_GRACE as GRACE;
+        let mock = MockIncus::default();
+        let (provider, d, mut repair) = repair_setup(&pool, &mock).await;
+        let t0 = Instant::now();
+        let r2 = "shop-web-01-r2";
+        mock.net().no_health.insert(r2.into());
+        provider
+            .change_state(PROJECT, r2, apelora_domain::InstanceAction::Stop, true)
+            .await
+            .expect("stop");
+        let mut at = async |t| repairs_at(&pool, &mock, &provider, &d, &mut repair, t).await;
+        assert_eq!(
+            at(t0).await,
+            0,
+            "a stopped replica is the supervisor's to start, not OVN's to check"
+        );
+        provider
+            .change_state(PROJECT, r2, apelora_domain::InstanceAction::Start, false)
+            .await
+            .expect("start");
+        assert_eq!(at(t0 + Duration::from_secs(1)).await, 1, "repaired at once");
+        assert_eq!(at(t0 + GRACE).await, 1, "at most once per grace");
+        assert_eq!(at(t0 + GRACE + Duration::from_secs(1)).await, 2);
+    }
+
+    /// The Incus 7.0.1 protection: an update that loses the health check leaves every backend
+    /// `unknown`, and the supervisor re-applies it, though no sync runs again. Never while a sync
+    /// is queued or running (the repair writes the whole load balancer back), and a sync follows
+    /// the repair, in case one changed the load balancer at the same moment.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn the_supervisor_repairs_a_health_check_an_update_lost(pool: Pool) {
+        let mock = MockIncus::default();
+        mock.net().drops_check_on_change = true;
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        web_service(&pool, &provider).await;
+        // The same deployment, with its connections enforced: it has a network sync.
+        let recorded = apelora_persistence::list_deployments(&pool)
+            .await
+            .expect("deployments")
+            .remove(0);
+        let s = web_sync();
+        apelora_persistence::record_deployment(
+            &pool,
+            &apelora_persistence::NewDeployment {
+                application_id: recorded.application_id,
+                project: PROJECT,
+                revision: 2,
+                desired: &recorded.desired,
+                connections: Some(&serde_json::to_value(&s.connections).expect("json")),
+                uplink: Some("incusbr0"),
+                service_range: s.service_range.as_deref(),
+                published: None,
+            },
+        )
+        .await
+        .expect("record");
+        let syncs = || async {
+            recent_jobs(&pool, 50)
+                .await
+                .expect("jobs")
+                .iter()
+                .filter(|j| j.kind == "network.sync" && j.status == "pending")
+                .count()
+        };
+        let unknown = || async {
+            provider
+                .load_balancer_health(PROJECT, "shop", "198.18.100.1")
+                .await
+                .expect("state")
+                .iter()
+                .filter(|(_, status)| status == "unknown")
+                .count()
+        };
+        assert_eq!(unknown().await, 2, "the update lost the check");
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("app");
+        enqueue_job(&pool, "network.sync", Some(app.id), &json!({}), None)
+            .await
+            .expect("enqueue");
+        // A zero grace: the first pass that may repair, does.
+        let mut supervisor = Supervisor::new(Duration::ZERO).with_check_grace(Duration::ZERO);
+        supervisor.pass(&pool, &provider).await.expect("pass");
+        assert_eq!(mock.net().health_check_repairs, 0, "a sync is queued");
+        sqlx::query("UPDATE jobs SET status = 'succeeded' WHERE kind = 'network.sync'")
+            .execute(&pool)
+            .await
+            .expect("sync done");
+        assert_eq!(syncs().await, 0);
+        supervisor.pass(&pool, &provider).await.expect("pass");
+        assert_eq!(mock.net().health_check_repairs, 1);
+        assert_eq!(unknown().await, 0, "checked again");
+        assert_eq!(syncs().await, 1, "a sync follows the repair");
+        supervisor.pass(&pool, &provider).await.expect("pass");
+        assert_eq!(mock.net().health_check_repairs, 1, "nothing left to repair");
+        assert_eq!(syncs().await, 1, "and only one");
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

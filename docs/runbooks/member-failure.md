@@ -41,7 +41,7 @@ Use this page when a cluster member goes **Offline**. It says what Apelora does 
 
    You should see the member disappear from **Servers → Members**. Load balancer changes go through again, and the substitutes receive the traffic. Then follow [A member that will not return](#a-member-that-will-not-return).
 6. **When the member returns,** Incus starts its instances again. For a while, each replica slot then holds two instances. The supervisor keeps the one that spreads the replicas over different members and deletes the other. You should see `application.replica.retire` in the audit trail. A replica that goes back into its service address is checked from another member first, as in step 3.
-7. **Check the load balancer's health checks.** If a backend still shows `unknown` in `GET /1.0/networks/<network>/load-balancers/<address>/state` on Incus, wait for the next network sync: it applies the health check again. A failed sync is retried after a minute.
+7. **Check the load balancer's health checks.** Read `GET /1.0/networks/<network>/load-balancers/<address>/state` on Incus. Each backend of a running replica should show `online` or `offline`. A replica that just joined shows `unknown` for about 5 seconds, until the load balancer checks it for the first time. If a backend still shows `unknown` after that, wait one supervision pass: Apelora applies the health check again (see Details for the timings).
 
 ## Modules on shared storage
 
@@ -140,7 +140,8 @@ Apelora does not remove an unreachable member. For a member that is evacuated an
 |---|---|---|
 | **Traffic stuck: a server is unreachable** in the Studio's header, or "Incus refuses load balancer changes while … is unreachable" on the application's row | Incus refuses every load balancer change while any member is unreachable. The substitute runs but gets no traffic. | Bring the member back, or remove it (step 5 of [What to do](#what-to-do)). The notice clears after the first network sync that goes through. |
 | The alert **Jobs are failing** for `network.sync` | Same cause as above. | Same as above. |
-| A backend stays `unknown` in the load balancer's state | Its health check has not been applied again yet. | Wait for the next network sync. A failed sync is retried after a minute. |
+| A backend stays `unknown` in the load balancer's state | The load balancer is not checking that backend. A replica that just joined is `unknown` for about 5 s. Longer than 15 s means the check was lost (older Incus versions lost it on some load balancer changes). | Wait one supervision pass (30 s by default). Apelora switches the health check off and on again, and the worker logs `OVN is not checking a service backend; its load balancer's health check was re-applied`. If the worker logs that the health check `could not be re-applied`, Incus is refusing load balancer changes: see the first row of this table. |
+| Every backend shows `unknown` for about 5 s, then `online` again | Apelora just switched the health check off and on (the row above). While it is off, the load balancer cannot take a failing replica out. | Nothing. It happens at most once every 15 s per service address, and only as a repair. |
 | The `network.sync` job says `waiting for <replica> on <member> to answer <instance> on <member> at port <port> …; it stays out of <module>'s service address until then, at most 120 s` | A replica that moved, a substitute or a returning replica does not answer from another member yet. Its own health check may still pass, because the load balancer checks it from its own member. The other replicas serve meanwhile. | Wait up to two minutes. If it keeps appearing, check the network path between the two members named (see [A network incident](network-incident.md)). After 120 s the replica joins anyway, and the worker logs `still does not answer from another member; it joins its service address anyway`. |
 | The audit log shows `application.replica.unreachable` for a replica | After it joined its service address, an instance on another server stopped getting an answer from it, while its own server still did and the same instance still reached another replica. Apelora took it out of the service address; the other replicas serve. The entry names the checking instance, its server, the port and the reason. | Nothing at first: it goes back by itself once the other servers reach it again (`application.replica.reachable`). If it stays out, check the network path between the two servers named (see [A network incident](network-incident.md)). Restarting the replica through Apelora also moves it back through the check. |
 | A server stays **Waiting for fencing** | See the reasons table under [Modules on shared storage](#modules-on-shared-storage). | As the table says. |
@@ -233,6 +234,17 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
 | While it stays out | Checked every 10 s; its drain is renewed, so the 15-minute limit on drains does not put it back |
 | Metric | `apelora_supervisor_actions_total{action="reach_watch"}`, outcome `passed`, `unchecked`, `inconclusive`, `taken_out`, `kept_out` or `put_back` |
 
+**The load balancer's health check.** Each service address checks its backends' port every 5 s. A change to the backends keeps that check running, so Apelora does not touch it after a change. Switching it off and on again (`healthcheck=false`, then `healthcheck=true`) puts every backend back to `unknown` for about 5 s, healthy ones included, and in that time the load balancer cannot take a failing replica out. Apelora does it only as a repair, from the supervisor's pass:
+
+| What | Value |
+|---|---|
+| Repaired when | A backend of a running replica on an online server shows `unknown` for 15 s (three check intervals), counted from the last change to the load balancer if that came later, or has no entry in the state at all |
+| Not repaired | While a network sync of the application is queued or running, or within 15 s of the previous repair of the same service address |
+| How often | At most once every 15 s per service address; in practice once per supervision pass (`APELORA_SUPERVISE_SECS`, 30 s by default) while the backend stays `unknown` |
+| After a repair | A network sync of the application follows. It changes nothing when the load balancer is as it should be, and puts back a change the repair may have written over |
+| Log | `OVN is not checking a service backend; its load balancer's health check was re-applied` (warning, the first time), with the backend, the instance and the reason (`still_unknown` or `no_health_entry`); `every backend of the service has a health check result again` (info) once they all report |
+| Metric | `apelora_supervisor_actions_total{action="health_check_repair"}`, outcome `repaired` or `failed` |
+
 **Audit actions:**
 
 | Action | When |
@@ -254,6 +266,7 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
 - A virtual machine module has restarted on another server, as a cold start, on nested virtual machines, not on a physical server.
 - Fencing through a BMC has been tried with a lab stand-in for a BMC. The Redfish and IPMI providers have been checked against test servers only, not real BMCs.
 - Removing a member that will not return, including to unblock its service addresses, has not been tried on a cluster yet.
+- On a test cluster with Incus 7.7, the health check stayed in place through every load balancer change of an evacuation and a restore: the replica that did not move stayed `online` throughout. The repair ran once in that run, after Apelora restarted a replica whose port was closed: its backend stayed `unknown` for 20 seconds, and after the repair the load balancer checked it again. The sync that follows a repair has been tried only against a simulated Incus.
 - The check before a replica joins a service address has been tried on a test cluster. With the path to a returning replica broken on purpose, the replica stayed out and the service lost no request. It joined once the path worked again.
 - In one of four ordinary test runs, a returning replica passed the check, joined, and then failed every request the load balancer sent it for several minutes, while the load balancer still called it healthy. The cause is not known yet, and no remedy has been tried. If you see it, note which replica last moved and to which server, and report it.
 

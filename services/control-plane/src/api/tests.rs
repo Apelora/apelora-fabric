@@ -1920,9 +1920,10 @@ async fn connected_stateless_modules_get_a_service_address_until_removed(pool: P
     let (owner, lb) = &lbs["apelora/shop/198.18.100.1"];
     assert_eq!((owner.as_str(), lb.module.as_str()), ("shop", "web-01"));
     assert_eq!(lb.ports, vec![("tcp".to_owned(), 80)]);
-    assert!(
-        mock.net().health_check_repairs >= 1,
-        "a new load balancer gets its health check re-applied"
+    assert_eq!(
+        mock.net().health_check_repairs,
+        0,
+        "a new load balancer keeps the health check it is created with: no off and on (issue #51)"
     );
     assert_eq!(
         lb.backends

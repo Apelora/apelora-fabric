@@ -183,7 +183,8 @@ fn check_client_certificate(pem: &[u8]) -> Result<(), AdapterError> {
 
 /// Created by Apelora for exactly this application (marker and label both match).
 /// Health checks on every service: a backend that stops answering on its port is taken out
-/// within about ten seconds and put back once it answers again.
+/// within about ten seconds (two failed checks [`HEALTH_CHECK_INTERVAL_SECS`] apart) and put
+/// back once it answers again.
 fn load_balancer_body(lb: &LoadBalancer, application: &str) -> Value {
     let backends: Vec<String> = lb.backends.iter().map(|b| b.name.clone()).collect();
     json!({
@@ -193,7 +194,7 @@ fn load_balancer_body(lb: &LoadBalancer, application: &str) -> Value {
             APPLICATION_KEY: application,
             MODULE_KEY: lb.module,
             "healthcheck": "true",
-            "healthcheck.interval": "5",
+            "healthcheck.interval": HEALTH_CHECK_INTERVAL_SECS.to_string(),
             "healthcheck.failure_count": "2",
             "healthcheck.success_count": "2",
         },
@@ -303,6 +304,11 @@ pub(crate) fn parse_mib(size: &str) -> Option<u32> {
 
 /// The most a raw download (a log) may be before it is refused: 64 MiB.
 pub const RAW_LIMIT: u64 = 64 << 20;
+
+/// How often OVN checks each load balancer backend Apelora creates (`healthcheck.interval`).
+/// A newly added backend reports `unknown` until the first check, about one interval later
+/// (REAL INCUS TESTED, Incus 7.7: 5.2 to 6.4 s).
+pub const HEALTH_CHECK_INTERVAL_SECS: u64 = 5;
 
 /// Incus reports "never" as the zero time (`0001-01-01T00:00:00Z`): that is no value.
 fn timestamp(s: String) -> Option<String> {
@@ -2002,8 +2008,8 @@ impl IncusClient {
         }
     }
 
-    /// Each backend's health check status (`online`, `offline`, or `unknown` when no check
-    /// runs), as `(backend, status)`.
+    /// Each backend's health check status (`online`, `offline`, or `unknown` when OVN has not
+    /// checked it), as `(backend, status)`. A backend Incus reports nothing for is left out.
     pub async fn load_balancer_health(
         &self,
         project: &str,
@@ -2017,6 +2023,7 @@ impl IncusClient {
             .await?;
         Ok(state
             .backend_health
+            .unwrap_or_default()
             .into_iter()
             .map(|(name, b)| {
                 let status = b
@@ -2030,6 +2037,8 @@ impl IncusClient {
 
     /// Re-applies the load balancer's health check (off, then on): Incus 7.0.1 can lose it in
     /// OVN on some updates while still reporting it configured (docs/development/TEST-CLUSTER.md).
+    /// A repair only: the switch puts every backend, healthy ones included, back to `unknown` for
+    /// about one check interval, in which OVN cannot take a failing backend out (issue #51).
     pub async fn reapply_health_check(
         &self,
         project: &str,

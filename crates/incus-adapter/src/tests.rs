@@ -922,6 +922,42 @@ async fn network_objects_are_created_once_never_adopted_and_addresses_are_read()
     );
 }
 
+/// The load balancer's state (`backend_health`, each backend's ports with a status): a backend
+/// OVN has not checked yet is `unknown`; one without ports says nothing either; and a state with
+/// no health at all (`backend_health: null`) leaves every backend out rather than failing, so
+/// the supervisor can see the missing entries and repair them.
+#[tokio::test]
+async fn load_balancer_health_reads_each_backend_and_tolerates_none() {
+    let state = "/1.0/networks/shop/load-balancers/198.18.100.1/state?project=apelora";
+    let none = "/1.0/networks/shop/load-balancers/198.18.100.2/state?project=apelora";
+    let base = fixture_server(vec![
+        (
+            state,
+            sync(json!({ "backend_health": {
+                "r1": { "address": "10.0.0.2", "ports": [{ "protocol": "tcp", "port": 80, "status": "online" }] },
+                "r2": { "address": "10.0.0.3", "ports": [{ "protocol": "tcp", "port": 80, "status": "unknown" }] },
+                "r3": { "address": "10.0.0.4", "ports": [] }
+            } })),
+        ),
+        (none, sync(json!({ "backend_health": null }))),
+    ])
+    .await;
+    let c = IncusClient::plain_for_tests(&base);
+    assert_eq!(
+        c.load_balancer_health("apelora", "shop", "198.18.100.1")
+            .await
+            .expect("state"),
+        [("r1", "online"), ("r2", "unknown"), ("r3", "unknown")]
+            .map(|(b, s)| (b.to_owned(), s.to_owned()))
+    );
+    assert_eq!(
+        c.load_balancer_health("apelora", "shop", "198.18.100.2")
+            .await
+            .expect("a state without health is not an error"),
+        Vec::<(String, String)>::new()
+    );
+}
+
 #[tokio::test]
 async fn an_attached_instance_gets_its_nic_on_the_application_network_with_its_acl() {
     let (base, seen) =

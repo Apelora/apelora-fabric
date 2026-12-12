@@ -391,7 +391,7 @@ This makes a throwaway application network, two web servers on different members
 | `Cannot find unique matching interface for eno1` | The bridge has the card's MAC address, and the card is matched by its MAC address | Remove `macaddress` from the bridge. |
 | After a restart, the card has its old address again | cloud-init wrote its own network file at boot | Do step 2 of [a bridge on the single card](#a-bridge-on-the-single-card), and remove `/etc/netplan/50-cloud-init.yaml`. |
 | `Invalid uplink network "uplink": Network not found` when setting the project | The uplink does not exist yet | Create the uplink first, then set the project. |
-| A backend stays `tcp/80: unknown` | The health check was turned on when the load balancer was created, before its backends were added (seen once on the lab) | Turn it off and on: `healthcheck=false`, then `healthcheck=true`. Apelora does this itself. |
+| A backend stays `tcp/80: unknown` | The health check was turned on when the load balancer was created, before its backends were added (seen once on the lab) | Turn it off and on: `healthcheck=false`, then `healthcheck=true`. For its own service addresses, Apelora does this itself when a backend stays `unknown` for 15 seconds. |
 | The service address does not answer from the uplink network | Nothing routes it to the application network's router | Add the route of step 6 on that machine, or on the uplink network's router. |
 
 ### Details

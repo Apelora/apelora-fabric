@@ -122,7 +122,9 @@ pub(crate) struct LoadBalancerPort {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct LoadBalancerState {
-    pub backend_health: BTreeMap<String, BackendHealth>,
+    /// `null` when Incus has no health check to report for the load balancer: then no backend
+    /// has an entry, which the supervisor repairs (not a decode error).
+    pub backend_health: Option<BTreeMap<String, BackendHealth>>,
 }
 
 #[derive(Debug, Default, Deserialize)]

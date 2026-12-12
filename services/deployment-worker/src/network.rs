@@ -396,20 +396,12 @@ async fn services(
             backends,
             ports: s.ports_of(a),
         };
-        let changed = provider.ensure_load_balancer(p, &network, &lb, app).await?;
-        // Incus 7.0.1 can drop the health check in OVN on an update while still reporting it
-        // configured; its state then says `unknown`. Re-apply it after every change and
-        // whenever a backend reports no check.
-        let address = lb.listen_address.to_string();
-        let unchecked = provider
-            .load_balancer_health(p, &network, &address)
-            .await?
-            .iter()
-            .any(|(_, status)| status == "unknown");
-        if changed || unchecked {
-            provider
-                .reapply_health_check(p, &network, &address, app)
-                .await?;
+        // The update keeps the health check (Incus 7.7). It is not switched off and on here:
+        // that put every backend back to `unknown` for about 5 s, in which OVN cannot take a
+        // failing replica out (issue #51, 2026-12-11). A backend OVN stops checking (Incus 7.0.1
+        // could lose the check on an update) is repaired by the supervisor (`check_repair`).
+        if provider.ensure_load_balancer(p, &network, &lb, app).await? {
+            tracing::debug!(application = %app, module = %a, service_address = %lb.listen_address, backends = lb.backends.len(), "network: service load balancer written");
         }
     }
     for (address, _) in provider.owned_load_balancers(p, &network, app).await? {

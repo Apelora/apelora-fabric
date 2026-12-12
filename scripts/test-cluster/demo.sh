@@ -435,7 +435,9 @@ say "after the window: $mover in Incus: $(incus_ list "^$mover\$" --project apel
 count_log() { { grep -E "$1" "$run/worker.log" || true; } | wc -l | tr -d ' '; }
 say "checks before a replica joins its service address (worker log): $(count_log 'answers from other members') passed, $(count_log 'stays out of its service address') held, $(count_log 'joins its service address unchecked') unchecked, $(count_log 'anyway after the hold') joined after the hold; after joining (reach watch): $(count_log 'it leaves its service address until it answers again') taken out, $(count_log 'goes back to its service address') put back"
 { grep -E 'reach: ' "$run/worker.log" || true; } | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400 >> "$log"
-say "the worker's checks so far: $({ curl -s -m 3 "http://${APELORA_WORKER_METRICS_ADDR:-127.0.0.1:9471}/metrics" | grep -E '^apelora_supervisor_actions_total\{.*action="(rejoin_check|reach_watch)"' || true; } | sed -E 's/^apelora_supervisor_actions_total\{.*(action="[a-z_]+",outcome="[a-z_]+")\}/\1/' | tr '\n' ' ')"
+# The health check is re-applied only as a repair, never after a change (issue #51).
+say "health check repairs (worker log, first per load balancer): $(count_log 'health check was re-applied') made, $(count_log 'health check could not be re-applied') failed"
+say "the worker's checks so far: $({ curl -s -m 3 "http://${APELORA_WORKER_METRICS_ADDR:-127.0.0.1:9471}/metrics" | grep -E '^apelora_supervisor_actions_total\{.*action="(rejoin_check|reach_watch|health_check_repair)"' || true; } | sed -E 's/^apelora_supervisor_actions_total\{.*(action="[a-z_]+",outcome="[a-z_]+")\}/\1/' | tr '\n' ' ')"
 # Draining removes the ten seconds in which a moving replica still got requests (issue #50).
 # What is left on the lab is a rare single request lost while OVN applies a change: allow one
 # in a thousand, and fail on anything more (a replica unreachable after it moved back, issue #51).

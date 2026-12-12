@@ -17,7 +17,10 @@ mod simplestreams;
 pub mod tenancy;
 mod wire;
 
-pub use client::{IncusCertificates, IncusClient, IncusConfig, ServerTrust, certificate_not_after};
+pub use client::{
+    HEALTH_CHECK_INTERVAL_SECS, IncusCertificates, IncusClient, IncusConfig, ServerTrust,
+    certificate_not_after,
+};
 pub use shell::{MAX_CHUNK, MockShell, ShellInput, ShellRequest, ShellSession};
 pub use tenancy::{IncusProfile, MOCK_DEPLOY_FINGERPRINT, MockTenancy};
 pub use wire::Operation;
@@ -1369,6 +1372,12 @@ impl Provider {
                         ),
                     });
                 }
+                if changed {
+                    net.load_balancer_writes += 1;
+                    if net.drops_check_on_change {
+                        net.lost_checks.insert(key.clone());
+                    }
+                }
                 net.load_balancers
                     .insert(key, (application.to_owned(), lb.clone()));
                 Ok(changed)
@@ -1380,7 +1389,8 @@ impl Provider {
         }
     }
 
-    /// Each backend's health check status, as `(backend, status)`.
+    /// Each backend's health check status, as `(backend, status)`; a backend Incus reports
+    /// nothing for is left out.
     pub async fn load_balancer_health(
         &self,
         project: &str,
@@ -1390,21 +1400,26 @@ impl Provider {
         match self {
             Provider::Mock(m) => {
                 let net = m.net();
+                let key = format!("{project}/{network}/{address}");
+                let lost = net.lost_checks.contains(&key);
                 Ok(net
                     .load_balancers
-                    .get(&format!("{project}/{network}/{address}"))
+                    .get(&key)
                     .map(|(_, lb)| {
-                        let failing = &net.failing;
                         lb.backends
                             .iter()
-                            .map(|b| {
+                            .filter_map(|b| {
                                 let instance = b.description.split(' ').next().unwrap_or_default();
-                                let status = if failing.contains(instance) {
+                                let status = if net.no_health.contains(instance) {
+                                    return None;
+                                } else if lost || net.unchecked.contains(instance) {
+                                    "unknown"
+                                } else if net.failing.contains(instance) {
                                     "offline"
                                 } else {
                                     "online"
                                 };
-                                (b.name.clone(), status.to_owned())
+                                Some((b.name.clone(), status.to_owned()))
                             })
                             .collect()
                     })
@@ -1424,7 +1439,35 @@ impl Provider {
     ) -> Result<(), AdapterError> {
         match self {
             Provider::Mock(m) => {
-                m.net().health_check_repairs += 1;
+                let mut net = m.net();
+                let key = format!("{project}/{network}/{address}");
+                match net.load_balancers.get(&key) {
+                    None => {
+                        return Err(AdapterError::NotFound(format!(
+                            "load balancer {address} on {network}"
+                        )));
+                    }
+                    Some((app, _)) if app != application => {
+                        return Err(AdapterError::Api {
+                            status: 409,
+                            message: format!(
+                                "load balancer {address} on {network} does not belong to application {application}"
+                            ),
+                        });
+                    }
+                    Some(_) => {}
+                }
+                // Two updates, which Incus refuses while a member is down, like any other.
+                if let Some(member) = &net.unreachable_member {
+                    return Err(AdapterError::Api {
+                        status: 500,
+                        message: format!(
+                            "PUT /1.0/networks/{network}/load-balancers/{address}?project={project}: Failed updating load balancer: peer node {member} is down"
+                        ),
+                    });
+                }
+                net.health_check_repairs += 1;
+                net.lost_checks.remove(&key);
                 Ok(())
             }
             Provider::Incus(c) => {
@@ -2507,8 +2550,20 @@ pub struct MockNetwork {
     pub load_balancers: std::collections::BTreeMap<String, (String, LoadBalancer)>,
     /// How often a health check was re-applied.
     pub health_check_repairs: u32,
+    /// How often a load balancer was created or changed (an unchanged one is not written).
+    pub load_balancer_writes: u32,
     /// Instances whose load balancer check fails (tests): their backends report `offline`.
     pub failing: std::collections::BTreeSet<String>,
+    /// Instances OVN has not checked (tests): their backends report `unknown`, as a new backend
+    /// does for one check interval, or one whose check is not running.
+    pub unchecked: std::collections::BTreeSet<String>,
+    /// Instances whose backends have no entry in the load balancer's state at all (tests).
+    pub no_health: std::collections::BTreeSet<String>,
+    /// Like Incus 7.0.1: a load balancer change loses the health check in OVN, so every backend
+    /// reports `unknown` until the check is re-applied (tests).
+    pub drops_check_on_change: bool,
+    /// `project/network/address` of the load balancers whose health check was lost that way.
+    pub lost_checks: std::collections::BTreeSet<String>,
     /// Instances restarted, in order (tests).
     pub restarts: Vec<String>,
     /// Instances rebuilt, in order (tests).

@@ -5,6 +5,7 @@
 
 pub mod alerts;
 pub mod bmc;
+pub mod check_repair;
 pub mod fencing;
 pub mod health;
 pub mod lifecycle;
