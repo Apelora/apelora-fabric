@@ -47,7 +47,7 @@ Created token <id> (<your-name>, role fabric-admin (legacy), expires in 90 days)
 
 - **It is shown once.** Copy it into a password manager straight away. Never put it in a file, a ticket, a chat or a shell variable that is saved. Apelora keeps only a hash of it and cannot show it again.
 - **Expiry.** Every token expires. `--expires-in-days <days>` sets 1 to 365 days; without it, 90. A token that never expires cannot be made.
-- **List and revoke.** Use the same wrapper with `token list` (each token's id, name, role and state) or `token revoke <id>`. In the Console, **Administration → API tokens** lists them and has **Revoke** on each. Both are audited.
+- **List and revoke.** Use the same wrapper with `token list` (each token's id, name, role and state: `active`, `expired` or `revoked`) or `token revoke <id>`. In the Console, **Administration → API tokens** lists them and has **Revoke** on each. Both are audited.
 
 Inside this repository, for development, `.cargo/config.toml` already supplies the development database: `cargo run -p apelora-control-plane -- token create --name me --role fabric-admin`.
 

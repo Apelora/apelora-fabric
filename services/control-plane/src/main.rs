@@ -238,10 +238,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             "APELORA_OIDC_CLIENT_ID needs APELORA_OIDC_ISSUER and APELORA_OIDC_AUDIENCE".into(),
         );
     }
-    let legacy_tokens = !matches!(
-        std::env::var("APELORA_LEGACY_TOKENS").ok().as_deref(),
-        Some("disabled" | "off" | "false" | "0")
-    );
+    let legacy_tokens = legacy_tokens_from_env(|k| std::env::var(k).ok())?;
     if !legacy_tokens {
         tracing::info!(
             "legacy API tokens are disabled: callers use OIDC or service identities, and approvals apply to everyone"
@@ -786,7 +783,7 @@ async fn token_command(
         }
         Some("list") => {
             for t in apelora_persistence::list_tokens(pool).await? {
-                let state = if t.revoked_at.is_some() { "revoked" } else { "active" };
+                let state = token_state(t.revoked_at, t.expires_at, time::OffsetDateTime::now_utc());
                 println!("{}  {:<20} {:<24} {state}", t.id, t.name, role_label(&t.role));
             }
         }
@@ -801,6 +798,36 @@ async fn token_command(
         _ => return Err("usage: token create --name <n> --role <r> [--expires-in-days <1-365, default 90>] | token list | token revoke <id>".into()),
     }
     Ok(())
+}
+
+/// Whether legacy API tokens are accepted (`APELORA_LEGACY_TOKENS`). A security switch fails
+/// closed: a value it does not know (`Disabled`, `no`) stops the control plane at start with the
+/// values it accepts, rather than leaving the tokens on without a word. Values are lower case,
+/// like `APELORA_CONSOLE_ACCESS`.
+fn legacy_tokens_from_env(get: impl Fn(&str) -> Option<String>) -> Result<bool, String> {
+    match get("APELORA_LEGACY_TOKENS").as_deref().map(str::trim) {
+        None | Some("" | "enabled" | "on" | "true" | "1") => Ok(true),
+        Some("disabled" | "off" | "false" | "0") => Ok(false),
+        Some(other) => Err(format!(
+            "APELORA_LEGACY_TOKENS: unknown value {other:?}; use `disabled` (or `off`, `false`, `0`) to refuse API tokens, or `enabled` (or `on`, `true`, `1`, or leave it unset) to accept them"
+        )),
+    }
+}
+
+/// What `token list` prints for a token: `revoked`, `expired` (it no longer authenticates, as
+/// `authenticate` judges it), or `active`.
+fn token_state(
+    revoked_at: Option<time::OffsetDateTime>,
+    expires_at: Option<time::OffsetDateTime>,
+    now: time::OffsetDateTime,
+) -> &'static str {
+    if revoked_at.is_some() {
+        "revoked"
+    } else if expires_at.is_some_and(|t| t <= now) {
+        "expired"
+    } else {
+        "active"
+    }
 }
 
 /// The role `token create --role` gives a token: read exactly as `POST /api/v1/tokens` reads it, so
@@ -852,6 +879,41 @@ fn cli_token_days(arg: Option<&str>) -> Result<i64, String> {
 
 #[cfg(test)]
 mod cli_tests {
+    /// A security switch with a value it does not know fails closed: the control plane refuses to
+    /// start and names the values it accepts, instead of leaving API tokens on (`Disabled`).
+    #[test]
+    fn legacy_tokens_accept_only_known_values_and_refuse_to_start_on_others() {
+        use super::legacy_tokens_from_env as legacy;
+        let with =
+            |v: &'static str| move |k: &str| (k == "APELORA_LEGACY_TOKENS").then(|| v.to_owned());
+        assert_eq!(legacy(|_| None), Ok(true), "on by default");
+        for on in ["", " ", "enabled", "on", "true", "1"] {
+            assert_eq!(legacy(with(on)), Ok(true), "{on:?}");
+        }
+        for off in ["disabled", "off", "false", "0", " disabled "] {
+            assert_eq!(legacy(with(off)), Ok(false), "{off:?}");
+        }
+        for unknown in ["Disabled", "OFF", "no", "disable", "yes"] {
+            let e = legacy(with(unknown)).expect_err(unknown);
+            assert!(e.contains("APELORA_LEGACY_TOKENS"), "{e}");
+            assert!(e.contains("`disabled`") && e.contains("`enabled`"), "{e}");
+        }
+    }
+
+    /// `token list` says which tokens still work: an expired one is not `active`.
+    #[test]
+    fn token_list_marks_expired_and_revoked_tokens() {
+        use super::token_state;
+        let now = time::OffsetDateTime::now_utc();
+        let hour = time::Duration::hours(1);
+        assert_eq!(token_state(None, Some(now + hour), now), "active");
+        assert_eq!(token_state(None, None, now), "active");
+        assert_eq!(token_state(None, Some(now - hour), now), "expired");
+        assert_eq!(token_state(None, Some(now), now), "expired");
+        assert_eq!(token_state(Some(now), Some(now + hour), now), "revoked");
+        assert_eq!(token_state(Some(now), Some(now - hour), now), "revoked");
+    }
+
     #[test]
     fn command_line_audit_rows_name_the_operating_system_user() {
         use super::os_user;

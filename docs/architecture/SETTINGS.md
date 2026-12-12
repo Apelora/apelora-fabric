@@ -575,9 +575,9 @@ Whether the old platform-wide API tokens (`apl_`) are accepted. Personal and ser
 - **Read by:** control plane
 - **Required:** No
 - **Default:** `enabled`
-- **Allowed values:** `disabled`, `off`, `false` or `0` refuse them. Anything else accepts them.
+- **Allowed values:** `disabled`, `off`, `false` or `0` refuse them; `enabled`, `on`, `true` or `1` accept them. Lower case.
 - **Example:** `disabled`
-- **If it is wrong:** A misspelt value accepts the tokens, without a message. Turned off here, the Console cannot turn them back on.
+- **If it is wrong:** Another value, such as `Disabled`: the control plane refuses to start and names the values it accepts. Turned off here, the Console cannot turn them back on.
 - **Related:** `APELORA_OIDC_ISSUER`
 
 ## Networking

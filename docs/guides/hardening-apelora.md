@@ -418,7 +418,7 @@ API tokens (`apl_…`) carry a platform-wide role and are not subject to approva
    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane token list' | grep active
    ```
 
-   Every line is `<id>  <name>  <role>  active`. A role marked `(legacy)` is an older, wider role. The list says `active` for a token that has expired too: the Console's **Administration → API tokens** shows the expiry.
+   Every line is `<id>  <name>  <role>  active`. A role marked `(legacy)` is an older, wider role. Tokens that no longer work end in `expired` or `revoked` and are left out by the `grep`. Releases up to `v0.1.0-alpha.16` print `active` for an expired token too; there, the Console's **Administration → API tokens** shows the expiry.
 
 3. **Revoke each one** once its script uses a service identity:
 
@@ -439,7 +439,7 @@ API tokens (`apl_…`) carry a platform-wide role and are not subject to approva
 
    Good: `1`. A restart ends open terminal sessions. Running applications are not affected.
 
-   > **Warning:** only `disabled`, `off`, `false` or `0`, in lower case, turn tokens off. Any other value, such as `Disabled`, leaves them on without a message. The log line above is the proof.
+   If the control plane does not start and its log says `APELORA_LEGACY_TOKENS: unknown value`, correct the spelling: the values are lower case. Releases up to `v0.1.0-alpha.16` accepted any other value, such as `Disabled`, as leaving tokens on, without a message. There, the log line above is the proof.
 
 5. **Check from any machine:**
 
@@ -678,7 +678,8 @@ Say these plainly to anyone who asks how the installation is protected.
 | The control plane does not start: `refusing to serve plain HTTP on …: bearer tokens would cross the network unencrypted` | `APELORA_API_ADDR` is not loopback, and neither TLS nor a proxy is declared | Set it back to `127.0.0.1:8080`, or follow section 3.2 |
 | A service does not start: `refusing to connect to PostgreSQL at … with sslmode=…` | The database is on another server without `sslmode=verify-full` | Set up TLS ([install Apelora, step 2](installing-apelora.md#on-another-server-over-tls)). Do not add `APELORA_DATABASE_ALLOW_PLAINTEXT` |
 | `DELETE 0` in section 4, step 4 | The services sign in as the database owner | [Give the services a role of their own](installing-apelora.md#give-the-services-a-role-of-their-own) |
-| `grep -c 'legacy API tokens are disabled'` prints `0` after the restart | The value is not one of `disabled`, `off`, `false` or `0` in lower case, or the line is in a file the control plane does not load | Write `APELORA_LEGACY_TOKENS=disabled` in `/etc/apelora/control-plane.env` and restart |
+| The control plane does not start: `APELORA_LEGACY_TOKENS: unknown value …` | The value is not one it knows, such as `Disabled` | Write `APELORA_LEGACY_TOKENS=disabled` in `/etc/apelora/control-plane.env` and restart |
+| `grep -c 'legacy API tokens are disabled'` prints `0` after the restart | The line is in a file the control plane does not load, or the release is `v0.1.0-alpha.16` or earlier and the value is misspelt | Write `APELORA_LEGACY_TOKENS=disabled` in `/etc/apelora/control-plane.env` and restart |
 | `401` with *legacy API tokens are disabled; sign in with your identity provider or use a service identity* | API tokens are off, as section 5.3 intends | Use a service identity's token, or the way back in of section 5.4 |
 | The Console refuses with *nothing was changed: … so nobody could sign in* | The change would leave no way in | Set up the provider or local accounts first ([turning API tokens off](signing-in.md#8-turning-api-tokens-off)) |
 | `403` with `"code":"mfa_required"` | An access policy or a role condition needs a sign-in with a second factor, and the caller has none | Sign in through the provider with the second factor. A service identity can never give one: leave its actions out of the policy |
@@ -721,7 +722,7 @@ Both services read `apelora.env`. Only the control plane reads `control-plane.en
 
 - **What has run.** The published `v0.1.0-alpha.16` was installed by the install guide on Debian 13, with systemd 257, Debian's PostgreSQL 17 and NGINX 1.26, in a container on a workstation, with the simulated cluster instead of Incus. On it, the commands of this page were run as written: the firewall and the listener list, the unit confinement and its score, the worker's drop-in, the file modes, the headers and the redirect through the example proxy, the two database roles and the refused audit change, turning API tokens off and the way back in, the Metrics Reader identity, the mirror settings' log lines, the audit export, and the backup timers and directory.
 - **Tried on a workstation build.** The refusals of plain HTTP and of a database without `verify-full`, and the access policies, against a control plane built from the source with PostgreSQL 18.
-- **Changed since that run, and checked by the control plane's tests only** (against PostgreSQL 18, with the simulated cluster): the multi-factor policy's *infrastructure* option no longer covers reads, metrics and alerts, so the metrics collector keeps scraping, and the policy and its last multi-factor provider cannot be removed in a way that would lock everyone out (section 6.3).
+- **Changed since that run, and checked by the control plane's tests only** (against PostgreSQL 18, with the simulated cluster): the multi-factor policy's *infrastructure* option no longer covers reads, metrics and alerts, so the metrics collector keeps scraping, and the policy and its last multi-factor provider cannot be removed in a way that would lock everyone out (section 6.3); a misspelt `APELORA_LEGACY_TOKENS` stops the control plane at start, and `token list` prints `expired` for an expired token (section 5.3).
 - **Not run for this page.** A production host, PostgreSQL on another server, the Incus commands of sections 3.4, 3.5 and 12, a real image mirror, a backup and its drill, and sign-in through a real identity provider. Those steps repeat the pages they link to, whose own *Before you rely on it* lists say what was tried.
 - Treat your first hardened installation as an evaluation, and report what you find.
 

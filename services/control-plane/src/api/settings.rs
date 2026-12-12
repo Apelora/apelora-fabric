@@ -815,9 +815,9 @@ pub const SETTINGS: &[Setting] = &[
         group: SignIn,
         default: Some("enabled"),
         what: "Whether the old platform-wide API tokens (`apl_`) are accepted. Personal and service tokens are not affected. The Console has the same switch, and a token must pass both.",
-        values: "`disabled`, `off`, `false` or `0` refuse them. Anything else accepts them.",
+        values: "`disabled`, `off`, `false` or `0` refuse them; `enabled`, `on`, `true` or `1` accept them. Lower case.",
         example: "`disabled`",
-        wrong: "A misspelt value accepts the tokens, without a message. Turned off here, the Console cannot turn them back on.",
+        wrong: "Another value, such as `Disabled`: the control plane refuses to start and names the values it accepts. Turned off here, the Console cannot turn them back on.",
         related: &["APELORA_OIDC_ISSUER"],
         ..BASE
     },
