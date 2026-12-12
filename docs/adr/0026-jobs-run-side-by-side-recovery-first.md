@@ -51,7 +51,8 @@ lost on every attempt is failed (A2); a stopping worker drains and hands back wh
    start of one instance never run at once. It is strict for the jobs one worker claims, because
    a worker claims one after the other. Two workers claiming at the same moment can both get a
    job for one target; the handlers already read Incus before they change it, so that is rare
-   and not harmful, as before this decision.
+   and not harmful, as before this decision. (Amended below: claims now take a lock, so the rule
+   holds between workers too, and creates of one module run one at a time.)
 6. **Limits are per worker.** They count the jobs the worker itself runs, read from its own
    memory, and are passed to the claim as the kinds and sectors to skip. With two workers the
    cluster runs at most twice as many.
@@ -74,6 +75,39 @@ The worker reports its slots (`apelora_worker_job_slots`), its running jobs by p
 - Not built: cluster-wide limits (they would need a shared counter in the database), ageing of
   priorities, a sector state *unreachable* that stops claiming its jobs altogether, and limits
   that change without a restart.
+
+## Amendment (2026-12-12): what relied on running one job at a time
+
+The first lab runs with two workers (enterprise review A12) found three things that had relied
+on the order that one job at a time gave.
+
+The first put both replicas of a new module on one member. One worker had claimed both creates
+and sent them to Incus 20 ms apart; the placement scriptlet counts a module's replicas per
+member, and neither create could see the other yet. Two changes, both in `claim_job_within`:
+
+- **A create waits while another replica of its module is being created**
+  (`placement_key`: project, application and module, within the sector). Other modules' creates
+  still run beside it. A module of eight replicas is now created one replica after the other,
+  as before this decision.
+- **Every claim takes a transaction-scoped advisory lock first** (`CLAIM_LOCK`), so claims run
+  one after the other across all workers. Point 5's rule, and the rule above, now hold between
+  workers too: two workers woken by the same notification no longer both get a job for one
+  target. A claim is one short statement, so the wait is short. Tests:
+  `replicas_of_one_module_are_created_one_at_a_time`,
+  `a_claim_waits_for_a_claim_another_worker_is_making`.
+
+The second: a deployment's `network.sync` now runs beside its creates instead of after them, and
+waited for replicas still queued with its ordinary retries (five attempts, about 30 s of
+back-off), so it failed when the creates took longer. **A sync now waits without using an
+attempt while a missing replica's create is queued or running** (`network::sync`, test
+`a_sync_waits_without_using_attempts_for_replicas_whose_create_is_queued`).
+
+The third: a sync retried after a failure ran after a newer sync of the same application, and
+put back the network and ACLs the newer one (an empty design) had removed. **A `network.sync`
+changes nothing when a newer `network.sync` or `network.resync` of its application was queued
+after it** (`newer_network_sync`, test
+`a_sync_older_than_another_sync_of_its_application_changes_nothing`): the newer one carries the
+newer design.
 
 ## Alternatives considered
 

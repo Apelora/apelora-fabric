@@ -223,3 +223,76 @@ async fn a_retry_keeps_the_priority_of_the_job_it_retries(pool: PgPool) {
     assert_eq!(claimed.id, retry);
     assert_eq!(Priority::of_value(claimed.priority), Priority::Recovery);
 }
+
+/// An `instance.create` payload as the control plane and the supervisor queue it: the owner
+/// names the application, the module and the replica.
+fn create(app: &str, module: &str, replica: u8) -> Value {
+    let name = if replica == 1 {
+        format!("{app}-{module}")
+    } else {
+        format!("{app}-{module}-r{replica}")
+    };
+    json!({ "project": "p", "name": name,
+            "owner": { "application": app, "module": module, "replica": replica } })
+}
+
+// Incus places each new instance on its own (the placement scriptlet counts a module's replicas
+// per member), so two replicas of one module created at the same moment both see an empty
+// cluster and can land on one member: seen on the lab on 2026-12-12 with four slots per worker.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn replicas_of_one_module_are_created_one_at_a_time(pool: PgPool) {
+    let web_1 = queue(&pool, "instance.create", create("shop", "web-01", 1)).await;
+    let web_2 = queue(&pool, "instance.create", create("shop", "web-01", 2)).await;
+    let db = queue(&pool, "instance.create", create("shop", "db-01", 1)).await;
+    let elsewhere = queue(&pool, "instance.create", create("blog", "web-01", 1)).await;
+    let any = ClaimFilter::default();
+
+    let first = claim(&pool, &any).await.expect("job");
+    assert_eq!(first.id, web_1);
+    // The second replica waits for the first; another module, or another application's module
+    // of the same name, does not.
+    assert_eq!(claim(&pool, &any).await.map(|j| j.id), Some(db));
+    assert_eq!(claim(&pool, &any).await.map(|j| j.id), Some(elsewhere));
+    assert_eq!(claim(&pool, &any).await, None);
+    done(&pool, &first).await;
+    assert_eq!(claim(&pool, &any).await.map(|j| j.id), Some(web_2));
+}
+
+// Two workers are woken by the same notification and claim at the same moment: the rule of one
+// job per target must hold between them too, not only within one worker. A claim still open in
+// worker A's transaction makes worker B's claim wait, and B then sees A's job running.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn a_claim_waits_for_a_claim_another_worker_is_making(pool: PgPool) {
+    let stop = queue(
+        &pool,
+        "instance.stop",
+        json!({ "project": "p", "name": "a" }),
+    )
+    .await;
+    queue(
+        &pool,
+        "instance.start",
+        json!({ "project": "p", "name": "a" }),
+    )
+    .await;
+    let any = ClaimFilter::default();
+
+    let mut a = pool.begin().await.expect("begin");
+    let first = claim_on(&mut a, "a", 30, &any)
+        .await
+        .expect("claim")
+        .expect("job");
+    assert_eq!(first.id, stop);
+    let b = tokio::spawn({
+        let pool = pool.clone();
+        async move { claim_job(&pool, "b", 30).await.expect("claim") }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(
+        !b.is_finished(),
+        "worker B claimed while worker A's claim was still open"
+    );
+    a.commit().await.expect("commit");
+    // The start waits for the stop of the same instance, which A now runs.
+    assert_eq!(b.await.expect("task"), None);
+}

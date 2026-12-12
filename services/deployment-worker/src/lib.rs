@@ -112,6 +112,12 @@ async fn handle(
         return storage::run_restore_job(pool, provider, job).await;
     }
     if job.kind == "network.sync" {
+        // A newer sync of the application carries the newer design: run late, this one would
+        // put back what that one changed (ADR 0026 amendment).
+        if let Some(newer) = apelora_persistence::newer_network_sync(pool, job.id).await? {
+            tracing::info!(%newer, "network: a newer sync of this application was queued after this one; this one changes nothing");
+            return Ok(Outcome::Succeeded);
+        }
         return Ok(match network::from_payload(&job.payload) {
             Ok(s) => network::sync(pool, provider, &s).await,
             Err(msg) => Outcome::Rejected(msg),
@@ -997,6 +1003,59 @@ mod tests {
 
     async fn drain(pool: &Pool, provider: &Provider) {
         while run_once(pool, provider, "test-worker").await.expect("run") {}
+    }
+
+    // Since jobs run side by side (ADR 0026) a sync retried after a failure can run after a newer
+    // sync of the same application. On the lab (2026-12-12) the sync of the full design ran after
+    // the sync of the empty one and made the removed network and ACLs again.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_older_than_another_sync_of_its_application_changes_nothing(pool: Pool) {
+        let provider = mock();
+        let sync = |application: &str, modules: serde_json::Value| {
+            json!({ "project": "apelora", "application": application, "uplink": "incusbr0",
+                    "modules": modules, "connections": [] })
+        };
+        let old = enqueue_job(
+            &pool,
+            "network.sync",
+            None,
+            &sync("shop", json!(["web-01"])),
+            None,
+        )
+        .await
+        .expect("enqueue")
+        .id();
+        let newer = enqueue_job(&pool, "network.sync", None, &sync("shop", json!([])), None)
+            .await
+            .expect("enqueue")
+            .id();
+        enqueue_job(&pool, "network.sync", None, &sync("blog", json!([])), None)
+            .await
+            .expect("enqueue");
+        let job = claim_job(&pool, "w", 30)
+            .await
+            .expect("claim")
+            .expect("job");
+        assert_eq!(job.id, old);
+        assert_eq!(
+            handle(&pool, &provider, &job, "w").await.expect("handle"),
+            Outcome::Succeeded
+        );
+        assert!(
+            provider
+                .network("apelora", &apelora_domain::network::network_name("shop"))
+                .await
+                .expect("network")
+                .is_none(),
+            "the older sync made the application's network"
+        );
+        // The newest sync of each application runs as usual.
+        assert_eq!(
+            apelora_persistence::newer_network_sync(&pool, newer)
+                .await
+                .expect("query"),
+            None
+        );
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

@@ -48,6 +48,14 @@ pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome 
         // not logged as a failure until then.
         Ok(missing) => {
             let waiting = missing.join(", ");
+            // A replica whose create is still queued or running will come: the sync waits for
+            // it without using an attempt. Since jobs run side by side (ADR 0026) the sync runs
+            // beside the creates, and creates of one module run one after the other, so a
+            // module of several replicas, or a slow image download, outlasts the retries.
+            if let Some(queued) = queued_creates(pool, &s.project, &missing).await {
+                tracing::debug!(application = %s.application, project = %s.project, %queued, "network: waiting for replicas whose create is queued or running");
+                return Outcome::Waiting(CREATE_WAIT_SECS);
+            }
             tracing::debug!(application = %s.application, project = %s.project, %waiting, "network: not everything has an address yet; the sync is retried");
             Outcome::Retry(format!("waiting for {waiting}"))
         }
@@ -69,6 +77,24 @@ pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome 
         }
         Err(SyncError::Store(e)) => Outcome::Failed(format!("database: {e}")),
     }
+}
+
+/// How often a sync looks again while it waits for replicas whose create is queued.
+const CREATE_WAIT_SECS: u32 = 10;
+
+/// The missing instances that still have an `instance.create` job queued or running, or `None`.
+/// A database error counts as none: the sync then retries as before.
+async fn queued_creates(pool: &Pool, project: &str, missing: &[String]) -> Option<String> {
+    let mut queued = Vec::new();
+    for name in missing {
+        if apelora_persistence::job_in_flight(pool, "instance.create", project, name)
+            .await
+            .unwrap_or(false)
+        {
+            queued.push(name.as_str());
+        }
+    }
+    (!queued.is_empty()).then(|| queued.join(", "))
 }
 
 enum SyncError {

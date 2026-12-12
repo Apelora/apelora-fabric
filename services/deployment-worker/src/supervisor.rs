@@ -2770,6 +2770,50 @@ mod tests {
         assert_eq!(backends().await, ["r1", "r2"]);
     }
 
+    // Since jobs run side by side (ADR 0026) a deployment's sync runs beside its creates, and
+    // creates of one module run one at a time: on the lab (2026-12-12) the sync of six new
+    // replicas used its five attempts (about 30 s of back-off) before the last ones were made.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_waits_without_using_attempts_for_replicas_whose_create_is_queued(pool: Pool) {
+        use apelora_domain::network::SyncRequest;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let s = SyncRequest {
+            project: PROJECT.into(),
+            application: "shop".into(),
+            uplink: "incusbr0".into(),
+            modules: vec!["web-01".into(), "db-01".into()],
+            connections: Vec::new(),
+            replicas: [("web-01".to_owned(), 3)].into(),
+            stateless: vec!["web-01".into()],
+            service_range: Some("198.18.100.0/28".into()),
+            published: Vec::new(),
+            internet: Default::default(),
+            resolvers: Vec::new(),
+        };
+        // Nothing will make the third replica: an ordinary retry, which uses an attempt.
+        match crate::network::sync(&pool, &provider, &s).await {
+            Outcome::Retry(m) => assert!(m.contains("shop-web-01-r3"), "{m}"),
+            other => panic!("the sync must be retried: {other:?}"),
+        }
+        // Its create is queued: the sync waits for it and keeps its attempts.
+        apelora_persistence::enqueue_job(
+            &pool,
+            "instance.create",
+            None,
+            &serde_json::json!({ "project": PROJECT, "name": "shop-web-01-r3" }),
+            None,
+        )
+        .await
+        .expect("enqueue");
+        match crate::network::sync(&pool, &provider, &s).await {
+            Outcome::Waiting(secs) => assert!(secs > 0),
+            other => panic!("the sync must wait for the queued create: {other:?}"),
+        }
+    }
+
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn a_sync_puts_ipv6_backends_behind_an_ipv6_service_address(pool: Pool) {
         use apelora_domain::network::{Connection, SyncRequest, network_name};

@@ -651,6 +651,27 @@ pub async fn application_job_in_flight(
     .await?)
 }
 
+/// A `network.sync` or `network.resync` of the same application queued after the sync `job_id`,
+/// if there is one (not cancelled). The newer job carries the newer design (a resync reads the
+/// recorded deployment when it runs), so the older sync has nothing left to do: run late, it
+/// would put back what the newer one changed. Since jobs run side by side (ADR 0026), a sync
+/// retried after a failure can come after a newer one.
+pub async fn newer_network_sync(pool: &PgPool, job_id: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar::<_, Uuid>(
+        "SELECT n.id FROM jobs me JOIN jobs n
+             ON n.kind IN ('network.sync', 'network.resync') AND n.id <> me.id
+            AND n.payload->>'application' = me.payload->>'application'
+            AND (n.kind = 'network.resync' OR n.payload->>'project' = me.payload->>'project')
+            AND n.created_at > me.created_at AND n.status <> 'cancelled'
+         WHERE me.id = $1
+         ORDER BY n.created_at DESC
+         LIMIT 1",
+    )
+    .bind(job_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// A job a worker currently owns. Every write about it must quote `generation`.
 #[derive(Debug, Clone, PartialEq, FromRow)]
 pub struct ClaimedJob {
@@ -918,6 +939,27 @@ pub struct ClaimFilter {
     pub skip_sectors: Vec<String>,
 }
 
+/// The transaction-scoped advisory lock every claim takes first, so claims run one after the
+/// other across all workers: a claim then sees the jobs that earlier claims set running, and one
+/// job per target ([`target_key`], [`placement_key`]) holds between workers too, not only within
+/// one. A claim is one short statement, so the wait is short.
+const CLAIM_LOCK: &str = "apelora.jobs.claim";
+
+/// What a create places, as SQL over the row aliased `t`: the application's module, within its
+/// project and sector. Incus places each new instance on its own (the placement scriptlet counts
+/// a module's replicas per member), so two replicas of one module created at the same moment
+/// both see the other missing and can land on one member. Creates of one module therefore run
+/// one at a time; other modules' creates run beside them. NULL for every other job.
+fn placement_key(t: &str) -> String {
+    format!(
+        "CASE WHEN {t}.kind = 'instance.create' AND {t}.payload ? 'owner'
+                  THEN 'p/' || coalesce({t}.sector, '') || '/' || ({t}.payload->>'project') || '/'
+                       || ({t}.payload->'owner'->>'application') || '/'
+                       || coalesce({t}.payload->'owner'->>'module', {t}.payload->'owner'->>'appliance')
+         END"
+    )
+}
+
 /// What a job works on, as SQL over the row aliased `t`, for one job per target: the instance
 /// (`project`/`name`), the volume (`project`/`module`/`volume`), or the application's networks
 /// for `network.sync` and `network.resync`; each within its sector. NULL for a job with no
@@ -942,8 +984,8 @@ fn target_key(t: &str) -> String {
 ///   longest due.
 /// - A job whose target (see [`target_key`]) another job is working on under a live lease waits
 ///   for it, so two jobs never change the same instance, volume or application's networks at
-///   once. Strict for the jobs one worker claims, which it claims one after the other; two
-///   workers claiming at the same moment can still both get one.
+///   once; a create waits likewise while another replica of its module is being created
+///   ([`placement_key`]). Claims take [`CLAIM_LOCK`] first, so this holds between workers too.
 /// - Recovery work is never held back by `filter`'s kinds and sectors.
 ///
 /// Concurrent workers never claim the same job (`FOR UPDATE SKIP LOCKED`). The claim uses an
@@ -956,6 +998,24 @@ pub async fn claim_job_within(
     lease_secs: i64,
     filter: &ClaimFilter,
 ) -> Result<Option<ClaimedJob>> {
+    let mut tx = pool.begin().await?;
+    let claimed = claim_on(&mut tx, worker, lease_secs, filter).await?;
+    tx.commit().await?;
+    Ok(claimed)
+}
+
+/// [`claim_job_within`] inside the caller's transaction: takes [`CLAIM_LOCK`], which is held
+/// until that transaction ends, then claims.
+async fn claim_on(
+    conn: &mut sqlx::PgConnection,
+    worker: &str,
+    lease_secs: i64,
+    filter: &ClaimFilter,
+) -> Result<Option<ClaimedJob>> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(CLAIM_LOCK)
+        .execute(&mut *conn)
+        .await?;
     let most = if filter.recovery_only {
         Priority::Recovery
     } else {
@@ -973,7 +1033,7 @@ pub async fn claim_job_within(
                AND NOT EXISTS (
                    SELECT 1 FROM jobs r
                    WHERE r.status = 'running' AND r.lease_until >= now() AND r.id <> j.id
-                     AND {running} = {candidate})
+                     AND ({running} = {candidate} OR {running_place} = {candidate_place}))
              ORDER BY j.priority, j.run_after, j.created_at
              FOR UPDATE OF j SKIP LOCKED
              LIMIT 1
@@ -1003,6 +1063,8 @@ pub async fn claim_job_within(
          SELECT * FROM claimed",
         running = target_key("r"),
         candidate = target_key("j"),
+        running_place = placement_key("r"),
+        candidate_place = placement_key("j"),
     );
     Ok(sqlx::query_as::<_, ClaimedJob>(&sql)
         .bind(worker)
@@ -1010,7 +1072,7 @@ pub async fn claim_job_within(
         .bind(most.value())
         .bind(&filter.skip_kinds)
         .bind(&filter.skip_sectors)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?)
 }
 
