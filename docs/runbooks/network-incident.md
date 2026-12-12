@@ -64,6 +64,30 @@ What Apelora does on its own: it keeps checking each replica in a service addres
 
 3. **If you cannot fix it quickly, evacuate the member** so its replicas move to other members. See [Maintenance on a server](member-maintenance.md). Restore the member once its controller and tunnel work again.
 
+## Requests to a service address are refused while replicas join or leave
+
+Clients of a service address get `Connection refused` for a share of their requests, while each replica answers on its own address and the Fabric Console shows every replica healthy.
+
+What Apelora does on its own:
+
+- A new replica joins a service address that other replicas already serve only 10 s after its address first appears. Until then the other replicas take all requests. On Incus 7.7, OVN refused every request it sent to a backend added two to three seconds after the backend's network came up, until the next change of the load balancer.
+- A replica that is about to be deleted (for example when you scale down) leaves its service addresses first, then is deleted. The last replica of a service is deleted at once.
+- A change that takes replicas out of a service address can still refuse new connections for up to half a second while OVN applies it.
+
+If requests are still refused:
+
+1. **Find which address refuses.** From an instance on the same network, request the service address and then each replica's own address. If every replica answers on its own address, the service address is at fault.
+
+2. **Look at who sends the refusal.** On every member, capture the connection attempts to the service port (here port 80) for half a minute:
+
+   ```sh
+   timeout 30 tcpdump -ni any -e 'tcp port 80 and tcp[tcpflags] & (tcp-syn|tcp-rst) != 0'
+   ```
+
+   A reset sent from the service address within a millisecond of the client's SYN, on the client's own member, with no SYN reaching any replica, comes from OVN, not from the module.
+
+3. **Make OVN apply the load balancer again.** Any change of the service's backends does that, and in the lab runs it ended the refusals. In Studio, raise the module's replicas by one and deploy. When the new replica has joined (10 s after it runs), lower the replicas again and deploy.
+
 ## The uplink is unreachable
 
 The **uplink** is the network that connects the OVN networks to the outside.
@@ -76,6 +100,7 @@ Restore the uplink network. Apelora needs no action.
 ## Before you rely on it
 
 - Only the central database outage has been tried, on a test cluster with one central database. The controller, tunnel and uplink cases are written from how OVN works.
+- The refusals while replicas join or leave were reproduced and their fix tried on the four-member test cluster with Incus 7.7 (2026-12-12, scaling from two replicas to eight and back, with the members kept busy). The capture in step 2 was used there; step 3 is how those refusals ended, not a procedure tried on its own.
 
 ## Further reading
 
