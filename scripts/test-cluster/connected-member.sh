@@ -4,8 +4,12 @@
 # small application through a control plane and a worker of its own, makes the member that holds
 # one web replica (and not the client) the first address in APELORA_INCUS_URL, force-stops that
 # member's VM, and measures how long Apelora took to move to another address, to put a
-# substitute replica in place, and how the service answered meanwhile. Then it starts the member
-# again, waits for the extra replica to be retired, and removes everything it made.
+# substitute replica in place and to send it requests, and how the service answered meanwhile.
+# Then it starts the member again and measures, for up to 240 s (a returning replica may wait
+# 120 s to rejoin, ADR 0021), until one instance per replica is left and both answer through the
+# service address, with the requests that failed meanwhile; then it removes everything it made.
+# A backend is found by its description, which starts with its instance's name (backends are
+# named r1, r2, r1-s1, …), and each web replica's page, the substitute's too, holds its name.
 #
 #   bash scripts/test-cluster/connected-member.sh          # plan: what it would change, nothing changed
 #   bash scripts/test-cluster/connected-member.sh run      # do it
@@ -117,7 +121,7 @@ cleanup() {
   sleep 2
   # Whatever the application left (a failed run): its instances, load balancers, network, ACLs.
   for i in $(incus_ list --project apelora -c n --format csv | grep "^$APP-" || true); do incus_ delete --force "$i" --project apelora; done
-  if incus_ network list --project apelora -c n --format csv | grep -qx "$APP"; then
+  if grep -qx "$APP" < <(incus_ network list --project apelora -c n --format csv); then
     for lb in $(incus_ network load-balancer list "$APP" --project apelora -c l --format csv); do incus_ network load-balancer delete "$APP" "$lb" --project apelora; done
     incus_ network delete "$APP" --project apelora
   fi
@@ -205,6 +209,9 @@ say "APELORA_INCUS_URL=$urls; worker: $in_use"
   || fail "the worker does not use $victim's address"
 
 # --- The member fails --------------------------------------------------------------------------
+# The client asks the service address six times about every second, from 6 s before the stop
+# until 20 s after the service is whole again with the member back.
+web_names=$(echo "$status" | jq -r '.items[] | select(.module=="web-01") | .instance' | tr '\n' ' ')
 rm -f "$run/stop-watch"; : > "$run/watch"
 ( while [ ! -f "$run/stop-watch" ]; do echo "$(date +%s) $(probe "$svc")" >> "$run/watch"; sleep 1; done ) &
 sleep 6
@@ -213,50 +220,99 @@ t0=$(date +%s)
 mark_w=$(wc -l < "$run/worker.log"); mark_c=$(wc -l < "$run/control-plane.log")
 say "force-stopping $victim ($stopped_vm), the member in use"
 limactl stop -f "$stopped_vm" >/dev/null 2>&1
-t_switch=""; t_cp=""; t_sub=""; t_lb=""; sub=""
+# The instances behind the service address: each backend's description starts with its
+# instance's name (the backends themselves are named r1, r2, r1-s1, …).
+backends() {
+  incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" \
+    | jq -r '[.backends[].description | split(" ")[0]] | sort | join(" ")' 2>/dev/null || true
+}
+# The first second at or after $2 in which $1 answered through the service address.
+answered_after() {
+  awk -v n="$1" -v t="$2" '$1 >= t { for (i = 2; i <= NF; i++) if ($i == n) { print $1; exit } }' "$run/watch"
+}
+# The first second at or after $1 in which a replica other than the deployed ones answered (the
+# substitute, also before its page names it: NGINX's own page ends in </html>).
+other_answered_after() {
+  awk -v t="$1" -v known="$web_names" 'BEGIN { split(known, k, " "); for (i in k) seen[k[i]] = 1 }
+    $1 >= t { for (i = 2; i <= NF; i++) if ($i != "FAIL" && !($i in seen)) { print $1; exit } }' "$run/watch"
+}
+# "<requests> <failed> <first failure> <last failure>" between seconds $1 and $2.
+window() {
+  awk -v a="$1" -v b="$2" '$1 >= a && $1 < b { for (i = 2; i <= NF; i++) { n++; if ($i == "FAIL") { f++; if (!first) first = $1; last = $1 } } }
+    END { printf "%d %d %d %d\n", n, f, first, last }' "$run/watch"
+}
+checks_failed=0
+miss() { say "FAIL  $*"; checks_failed=$((checks_failed + 1)); }
+t_switch=""; t_cp=""; t_sub=""; t_lb=""; t_ans=""; sub=""
 for _ in $(seq 1 120); do
   sleep 5
   now=$(date +%s)
-  [ -z "$t_switch" ] && tail -n +$((mark_w + 1)) "$run/worker.log" | grep -q "moved to another member's address" && t_switch=$((now - t0)) && say "worker moved to another address (seen at +${t_switch} s)"
-  [ -z "$t_cp" ] && tail -n +$((mark_c + 1)) "$run/control-plane.log" | grep -q "moved to another member's address" && t_cp=$((now - t0)) && say "control plane moved to another address (seen at +${t_cp} s)"
+  [ -z "$t_switch" ] && grep -q "moved to another member's address" < <(tail -n +$((mark_w + 1)) "$run/worker.log") && t_switch=$((now - t0)) && say "worker moved to another address (seen at +${t_switch} s)"
+  [ -z "$t_cp" ] && grep -q "moved to another member's address" < <(tail -n +$((mark_c + 1)) "$run/control-plane.log") && t_cp=$((now - t0)) && say "control plane moved to another address (seen at +${t_cp} s)"
   if [ -z "$t_sub" ]; then
     sub=$(incus_ list --project apelora -c ns --format csv | grep -E "^$APP-web-01(-r[0-9]+)?-s[0-9]+,RUNNING" | cut -d, -f1 | head -1 || true)
-    [ -n "$sub" ] && t_sub=$((now - t0)) && say "substitute $sub running (seen at +${t_sub} s)"
+    if [ -n "$sub" ]; then
+      t_sub=$((now - t0)); say "substitute $sub running (seen at +${t_sub} s)"
+      # Its page names it, as the deployed replicas' pages do.
+      echo "incus exec $sub --project apelora -- sh -c 'echo $sub > /usr/share/nginx/html/index.html' </dev/null" | member "$cli_vm"
+    fi
   fi
   if [ -n "$t_sub" ] && [ -z "$t_lb" ]; then
-    backends=$(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -r '[.backends[].name] | join(" ")' 2>/dev/null || true)
-    [[ $backends == *"$sub"* ]] && t_lb=$((now - t0)) && say "substitute behind the service address (seen at +${t_lb} s): $backends"
+    b=$(backends)
+    [[ " $b " == *" $sub "* ]] && t_lb=$((now - t0)) && say "substitute behind the service address (seen at +${t_lb} s): $b"
   fi
-  if [ -n "$t_switch" ] && [ -n "$t_sub" ] && [ -n "$t_lb" ]; then break; fi
+  if [ -n "$t_sub" ] && [ -z "$t_ans" ]; then
+    a=$(other_answered_after "$t0")
+    [ -n "$a" ] && t_ans=$((a - t0)) && say "substitute answered through the service address at +${t_ans} s"
+  fi
+  if [ -n "$t_switch" ] && [ -n "$t_cp" ] && [ -n "$t_lb" ] && [ -n "$t_ans" ]; then break; fi
   blocked=$(api "$API/applications/$APP/status" | jq -r '.trafficBlocked // empty')
   [ -n "$blocked" ] && [ -n "$t_sub" ] && { say "status: $blocked"; break; }
 done
 sleep 20
-touch "$run/stop-watch"; sleep 3
-requests=$(awk '{print NF-1}' "$run/watch" | paste -sd+ - | bc)
-failed=$({ grep -o FAIL "$run/watch" || true; } | wc -l | tr -d ' ')
-after=$(awk -v t="$t0" '$1 >= t' "$run/watch")
-f_first=$(echo "$after" | grep FAIL | head -1 | cut -d' ' -f1); f_last=$(echo "$after" | grep FAIL | tail -1 | cut -d' ' -f1)
-say "RESULT  worker moved +${t_switch:-never} s, control plane +${t_cp:-never} s, substitute running +${t_sub:-never} s, behind the service +${t_lb:-never} s; service: $requests requests from 6 s before the stop to 20 s after the last step, $failed failed${f_first:+ (from +$((f_first - t0)) s to +$((f_last - t0)) s)}"
 say "worker's view: $(curl -s "http://$METRICS/metrics" | grep -E '^apelora_incus_endpoint(s|_position|_switches_total)\{' | tr '\n' ' ')"
 say "jobs since the stop: $(sql "SELECT string_agg(kind || '=' || status, ' ' ORDER BY created_at) FROM jobs WHERE created_at >= to_timestamp($t0)")"
 say "switch lines: $(tail -n +$((mark_w + 1)) "$run/worker.log" | grep "moved to another member's address" | head -3 | tr '\n' ' ')"
-[ -n "$t_switch" ] && pass "the worker kept reaching the cluster after the member it used was lost" || fail "the worker never moved to another address"
-[ -n "$t_sub" ] && pass "a substitute replica was put in place" || fail "no substitute replica"
+[ -n "$t_switch" ] && pass "the worker kept reaching the cluster after the member it used was lost" || miss "the worker never moved to another address"
+[ -n "$t_sub" ] && pass "a substitute replica was put in place" || miss "no substitute replica"
+[ -n "$t_lb" ] && [ -n "$t_ans" ] && pass "the substitute serves the service address" || miss "the substitute never served the service address"
 
 # --- The member comes back ---------------------------------------------------------------------
-limactl start "$stopped_vm" >/dev/null 2>&1; stopped_vm=""
 t1=$(date +%s)
+read -r req1 fail1 first1 last1 < <(window $((t0 - 6)) "$t1")
+say "RESULT  member down: worker moved +${t_switch:-never} s, control plane +${t_cp:-never} s, substitute running +${t_sub:-never} s, behind the service +${t_lb:-never} s, answering +${t_ans:-never} s; $req1 requests from 6 s before the stop to the restart, $fail1 failed$( [ "$fail1" -gt 0 ] && echo " (from +$((first1 - t0)) s to +$((last1 - t0)) s)")"
+limactl start "$stopped_vm" >/dev/null 2>&1; stopped_vm=""
+t_online=""
 for _ in $(seq 1 60); do
-  [ "$(incus_ cluster list --format csv -c ns | grep -c ONLINE)" -eq 4 ] && break
+  [ "$(incus_ cluster list --format csv -c ns | grep -c ONLINE)" -eq 4 ] && t_online=$(( $(date +%s) - t1 )) && break
   sleep 5
 done
-say "members after the restart ($(( $(date +%s) - t1 )) s): $(incus_ cluster list --format csv -c ns | tr '\n' ' ')"
-ok=""
-for _ in $(seq 1 60); do
-  [ "$(incus_ list --project apelora -c n --format csv | grep -c "^$APP-web-01")" -eq 2 ] && ok=1 && break
+say "members after the restart (+${t_online:-?} s): $(incus_ cluster list --format csv -c ns | tr '\n' ' ')"
+# Whole: one instance per replica again, the service address lists exactly those two, and both
+# answer through it. A returning replica may wait up to 120 s to rejoin (ADR 0021): watch 240 s.
+t_one=""; t_whole=""; web=""
+for _ in $(seq 1 48); do
+  web=$(incus_ list --project apelora -c n --format csv | grep "^$APP-web-01" | sort | tr '\n' ' ' || true)
+  if [ -z "$t_one" ] && [ "$(echo "$web" | wc -w)" -eq 2 ]; then
+    t_one=$(( $(date +%s) - t1 )); say "two web replicas again at +${t_one} s: $web"
+  fi
+  if [ -n "$t_one" ]; then
+    b=$(backends); now=$(date +%s); ok=1
+    [ "$(echo "$b" | wc -w)" -eq 2 ] || ok=""
+    for w in $web; do
+      [[ " $b " == *" $w "* ]] || ok=""
+      [ -n "$(answered_after "$w" $((now - 10)))" ] || ok=""
+    done
+    if [ -n "$ok" ]; then t_whole=$((now - t1)); say "service whole at +${t_whole} s: behind it $b, both answer"; break; fi
+  fi
   sleep 5
 done
-[ -n "$ok" ] && pass "member back; two web replicas again after $(( $(date +%s) - t1 )) s: $(incus_ list --project apelora -c nL --format csv | grep "^$APP-web" | tr '\n' ' ')" || fail "the extra replica was not retired"
-out=$(probe "$svc"); say "service after: $out"
-[[ $out != *FAIL* ]] && pass "service whole after the member returned" || say "NOTE  service after the return: $out"
+sleep 20
+touch "$run/stop-watch"; sleep 3
+say "kept: $(tail -n +$((mark_w + 1)) "$run/worker.log" | grep -o 'retiring a duplicate replica.*' | head -3 | tr '\n' ' ')"
+read -r req2 fail2 first2 last2 < <(window "$t1" 99999999999)
+say "RESULT  member back: Online +${t_online:-never} s after its start, two web replicas +${t_one:-never} s, service whole +${t_whole:-never} s; $req2 requests from the start to 20 s after, $fail2 failed$( [ "$fail2" -gt 0 ] && echo " (from +$((first2 - t1)) s to +$((last2 - t1)) s)")"
+say "load average on the members: $(for v in $lab_vms; do echo 'cut -d" " -f1-3 /proc/loadavg' | member "$v" | tr '\n' ' '; done)"
+[ -n "$t_one" ] && pass "member back; one instance per replica again: $web" || miss "the extra replica was not retired"
+[ -n "$t_whole" ] && pass "service whole after the member returned" || miss "the service was not whole within 240 s of the member's start: behind it $(backends)"
+[ "$checks_failed" -eq 0 ] || exit 1
