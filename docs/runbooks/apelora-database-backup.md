@@ -63,12 +63,14 @@ Use a separate server or a network share, mounted on the host that runs the back
    ```
 
    The scripts refuse a directory that does not exist. A missing mount then fails loudly instead of filling a local disk.
-3. **Create a backup role that can read everything.** As a PostgreSQL superuser, run:
+3. **Create a backup role that can read everything and create the drill's scratch database.** As a PostgreSQL superuser, run:
 
    ```sql
-   CREATE ROLE apelora_backup LOGIN PASSWORD '…';   -- set the password from the secret store
+   CREATE ROLE apelora_backup LOGIN CREATEDB PASSWORD '…';   -- set the password from the secret store
    GRANT pg_read_all_data TO apelora_backup;
    ```
+
+   The drill (section 7) runs with the same environment file as the backup, so as this role, and restores into a new scratch database. Without `CREATEDB` every drill fails with `cannot create the scratch database`. If you drill on another server (`APELORA_DRILL_DATABASE_URL`), leave `CREATEDB` out here and give it to the drill's role on that server.
 
 4. **Copy the scripts.** Copy `db-backup.sh`, `db-restore-drill.sh`, `db-restore-new-host.sh`, `db-common.sh` and `db-verify.sql` from `scripts/ops/` to one directory, for example `/opt/apelora/ops/`. Releases after `v0.1.0-alpha.12` carry them, and the units of section 5, in `apelora-install-files-<tag>.tar.gz` at the same paths. Keep them together: the scripts load `db-common.sh` and `db-verify.sql` from their own directory.
 5. **Write the environment file** `/etc/apelora/db-backup.env`, owned by root, mode `0600`:
@@ -238,8 +240,8 @@ Use this when the control plane's host or its database is lost. In a small insta
 - The old plane may still be running, or may come back later. Two planes that drive one cluster undo each other's work. This procedure gives the restored plane its own Incus identities, removes the old plane's, and then makes the restored plane the newest copy (steps 8 to 11). From then on, a worker of the old plane changes nothing, even one that still reaches Incus.
 
 1. **Prepare the host.** Any Linux host that can reach the Incus API of the members (port 8443) and the backup storage. Install:
-   - PostgreSQL of the same or a newer major version than `server_version` in the backup's manifest;
-   - the Apelora control plane and worker at **the same release as the backup, or newer**. The manifest's `migrations.latest` must not be above what the binaries know: an older binary refuses to start on it. A newer release upgrades the restored database with `apelora-control-plane migrate` (step 7).
+   - PostgreSQL of the same or a newer major version than `contents.server_version` in the backup's manifest (`apelora-db-<time>.dump.json`);
+   - the Apelora control plane and worker at **the same release as the backup, or newer**. The manifest's `contents.migrations.latest` must not be above what the binaries know: an older binary refuses to start on it. A newer release upgrades the restored database with `apelora-control-plane migrate` (step 7).
 2. **Fetch the secrets** from the secret store:
    - the database password;
    - the pinned Incus server certificate;
@@ -253,7 +255,7 @@ Use this when the control plane's host or its database is lost. In a small insta
    ```
 
    You should see `apelora-db-<time>.dump: OK`.
-4. **Create an empty database and its two roles** on the new host, as the PostgreSQL superuser. `apelora` owns the database. The services sign in as `apelora_service` ([installing Apelora, step 2](../guides/installing-apelora.md#2-postgresql)):
+4. **Create an empty database and its roles** on the new host, as the PostgreSQL superuser. `apelora` owns the database. The services sign in as `apelora_service` ([installing Apelora, step 2](../guides/installing-apelora.md#2-postgresql)):
 
    ```sh
    createuser --login apelora          # then set its password from the secret store
@@ -262,6 +264,8 @@ Use this when the control plane's host or its database is lost. In a small insta
    ```
 
    An installation whose services signed in as the owner had no `apelora_service`: leave it out.
+
+   Create the backup role again too, as in [section 3, step 3](#3-set-up-the-backup-host). A dump holds no roles: without it, the first backup of the restored database fails with `cannot query …; check the connection settings and that the role may read the database`.
 
 5. **Restore the backup.** Set the addresses first. `DATABASE_URL` names the old, live database: the script only compares its host and port, to refuse restoring onto that server, and never connects to it.
 
@@ -276,7 +280,7 @@ Use this when the control plane's host or its database is lost. In a small insta
 
    It also marks the restored plane as waiting. You should see `[ok] plane: the restored plane changes nothing in Incus until plane advance runs`. Its worker changes nothing until step 11. If you see `[--] plane: the backup has no plane table` instead, the backup is from a release before the plane record: use `--take-over` in step 11.
 6. **Check the restored database** the way the drill does:
-   - `SELECT count(*), max(version) FROM _sqlx_migrations WHERE success` equals `migrations` in the manifest;
+   - `SELECT count(*), max(version) FROM _sqlx_migrations WHERE success` equals `contents.migrations.count` and `contents.migrations.latest` in the manifest. The two differ when migration numbers were skipped: 40 migrations up to number 42 is normal;
    - the audit trigger is present: `SELECT tgname FROM pg_trigger WHERE tgname = 'audit_events_no_change'` returns one row.
 7. **Restore the configuration.** Put back the environment files (`apelora.env`, `control-plane.env` and `migrate.env`) from configuration management and the secrets from the store. Set `DATABASE_URL` to the new database in `apelora.env` and in `migrate.env`. Then give the service role its rights again, because the restore leaves out every right (`--no-privileges`):
 
@@ -328,7 +332,19 @@ Use this when the control plane's host or its database is lost. In a small insta
 13. **Start the worker.** Its readiness check should answer `200`: `curl -s http://127.0.0.1:9471/readyz`. If it answers `not_ready` and names the plane, see [A worker says its plane is not the one recorded](#a-worker-says-its-plane-is-not-the-one-recorded).
 14. **Point clients at the new host:** the DNS name or load balancer, and the API's TLS certificate.
 15. **Reconcile what the backup missed** (section 9).
-16. **Take a new backup and run a drill at once.**
+16. **Take a new backup and run a drill at once.** First set `DATABASE_URL` in `/etc/apelora/db-backup.env` to the new database ([section 3, step 5](#3-set-up-the-backup-host)). Then run the backup and the drill by hand (section 3, step 6, and section 7). You should see `backup written: …` and every drill check `[ok]`.
+
+**What to expect.** Measured on a test cluster of four servers, with a small database (a dump of 0.1 MB) and the steps run by a script without pauses. Times are from the moment the old plane was lost:
+
+| Step done | After |
+|---|---|
+| Backup restored and checked (step 5) | 3.3 to 5.3 seconds |
+| API ready (step 10) | 4.7 to 6.9 seconds |
+| Worker ready (step 13) | 5.6 to 7.9 seconds |
+| First job succeeded | 6.8 to 9.1 seconds |
+
+- These are the machine's times. They start with the new host installed, the secrets at hand and the backup on reachable storage. A person following this page needs longer, mostly for steps 1, 2 and 8. A larger database takes longer to restore: a drill (section 7) shows how long yours takes.
+- The applications kept serving. Of 4,128 to 4,808 requests sent to a service address from the loss onwards, at most 3 failed per run. They all failed in the same second, when the restored plane's first deployment set the service address to the backed-up design's two replicas while Incus still ran a third (section 9).
 
 If you recovered to a point in time instead (section 6), follow steps 7 to 16 too, and run `plane advance` before the worker starts. The flag of step 5 is set only by `db-restore-new-host.sh`, so nothing stops a worker that starts too early.
 
@@ -454,8 +470,9 @@ Every failure exits with status 1 and a message saying why. A failed backup keep
 - The example units have been started on a test host. The timers have not yet fired on their own schedule on a production host. Check the first scheduled backup and drill yourself: **Administration → Apelora's database backups** shows them.
 - Continuous archiving and point-in-time recovery have been tried on a throwaway PostgreSQL.
 - Restoring onto a new host has been tried with a second PostgreSQL on the same machine, not on a second machine.
-- Starting the control plane and the worker on a restored database has been rehearsed on one machine without a cluster (`scripts/ops/test-db-plane.sh`). Before `plane advance` the worker claimed nothing and was not ready; after it, the jobs in the backup were picked up, and later ones were absent. Reconciling what the backup missed against a live cluster (section 9) has not been rehearsed.
-- A worker of an older copy of the plane stopping on a real cluster has been tried on a test cluster. Rotating the identities during a restore (steps 8 and 9) follows the certificate rotation, which has been tried on its own; the whole restore with a second plane still running has not been rehearsed.
+- Starting the control plane and the worker on a restored database has been rehearsed on one machine without a cluster (`scripts/ops/test-db-plane.sh`). Before `plane advance` the worker claimed nothing and was not ready; after it, the jobs in the backup were picked up, and later ones were absent.
+- Section 8 has been rehearsed end to end on a test cluster, with an application serving throughout: steps 4 to 16, including new Incus identities, removing the old one, `plane advance` and reconciling a replica the backup missed (section 9). The new host was a second PostgreSQL on the same workstation, and only the deploy identity was rotated: the test cluster's admin identity is shared. The times above come from those runs.
+- A worker of an older copy of the plane stopping on a real cluster has been tried on a test cluster. The whole restore with the old plane still running has not been rehearsed: in the rehearsal, the old plane was stopped.
 - The Console's backup view has been tested with sample records, not against a real scheduled run.
 - Rehearse the whole path once before you need it.
 
