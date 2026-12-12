@@ -2629,6 +2629,240 @@ async fn mfa_policy_for_production_applies_to_signed_in_people(pool: Pool) {
     );
 }
 
+/// A multi-factor policy that no sign-in here can satisfy would leave nobody able to act: no
+/// person could change the cluster (or work in production) again. It is refused, and nothing is
+/// saved. Here the only identity provider reports no multi-factor sign-in (no `amr` or `acr`
+/// values count), and API tokens, local accounts and directories never do.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_mfa_policy_that_no_sign_in_here_could_satisfy_is_refused(pool: Pool) {
+    let mut l = lab(pool);
+    let mut cfg = apelora_identity::OidcConfig::new(ISS, AUD);
+    cfg.mfa_amr = vec![];
+    cfg.mfa_acr = vec![];
+    l.state = l
+        .state
+        .clone()
+        .with_oidc(Some(apelora_identity::Verifier::with_keys(
+            cfg,
+            l.jwks.clone(),
+        )));
+    let w = world(&l).await;
+    for parameters in [
+        json!({ "infrastructure": true }),
+        json!({ "environments": ["production"] }),
+    ] {
+        let (s, b) = l
+            .req(
+                "PUT",
+                "/api/v1/identity/policies",
+                &w.admin,
+                Some(json!({ "name": "mfa", "kind": "mfa", "parameters": parameters })),
+            )
+            .await;
+        assert_eq!(
+            (s, code(&b)),
+            (StatusCode::CONFLICT, Some("mfa_unavailable")),
+            "{b}"
+        );
+        assert!(
+            b["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("nothing was saved")),
+            "{b}"
+        );
+    }
+    let (_, policies) = l
+        .req("GET", "/api/v1/identity/policies", &w.admin, None)
+        .await;
+    assert_eq!(policies["items"], json!([]), "nothing was saved");
+    // A policy that asks for nothing, or is switched off, changes nobody's access.
+    for (parameters, enabled) in [
+        (json!({ "infrastructure": false, "environments": [] }), true),
+        (json!({ "infrastructure": true }), false),
+    ] {
+        let (s, b) = l
+            .req(
+                "PUT",
+                "/api/v1/identity/policies",
+                &w.admin,
+                Some(json!({ "name": "mfa", "kind": "mfa", "parameters": parameters, "enabled": enabled })),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+    }
+}
+
+/// The other side of the rule above: while an enabled multi-factor policy asks for something,
+/// the last identity provider that reports a second factor cannot be removed, turned off or
+/// saved without its multi-factor values. Nothing is changed.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn the_last_multi_factor_provider_stays_while_a_policy_needs_it(pool: Pool) {
+    let mut l = lab(pool);
+    let mut cfg = apelora_identity::OidcConfig::new(ISS, AUD);
+    cfg.mfa_amr = vec![];
+    l.state = l
+        .state
+        .clone()
+        .with_oidc(Some(apelora_identity::Verifier::with_keys(
+            cfg,
+            l.jwks.clone(),
+        )));
+    let w = world(&l).await;
+    let second = json!({ "name": "Second IdP", "issuer": "https://127.0.0.1:9/realms/second", "audiences": ["apelora-api"] });
+    let (s, b) = l
+        .req(
+            "POST",
+            "/api/v1/identity/sign-in/providers",
+            &w.admin,
+            Some(second.clone()),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let id: Uuid = b["id"].as_str().expect("id").parse().expect("uuid");
+    // It answers (its keys are known here instead of fetched) and counts `otp` and `hwk`.
+    let record = apelora_persistence::auth_settings::get_provider(&l.pool, id)
+        .await
+        .expect("read")
+        .expect("saved");
+    let verifier = apelora_identity::Verifier::with_keys(
+        apelora_identity::OidcConfig::new(record.issuer.clone(), AUD),
+        l.jwks.clone(),
+    );
+    *l.state.auth_runtime.write().expect("lock") = Arc::new(auth_config::AuthRuntime {
+        providers: vec![auth_config::RuntimeProvider {
+            record,
+            verifier: Some(verifier),
+            error: None,
+        }],
+        ..Default::default()
+    });
+    let (s, b) = l.req("PUT", "/api/v1/identity/policies", &w.admin, Some(json!({ "name": "production", "kind": "mfa", "parameters": { "environments": ["production"] } }))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let path = format!("/api/v1/identity/sign-in/providers/{id}");
+    let mut off = second.clone();
+    off["enabled"] = json!(false);
+    let mut no_mfa = second;
+    no_mfa["mfaAmr"] = json!([]);
+    for (method, url, body) in [
+        ("PUT", path.clone(), Some(off)),
+        ("PUT", path.clone(), Some(no_mfa)),
+        ("DELETE", super::tests::confirmed(&path, "Second IdP"), None),
+    ] {
+        let (s, b) = l.req(method, &url, &w.admin, body).await;
+        assert_eq!(
+            (s, code(&b)),
+            (StatusCode::CONFLICT, Some("mfa_unavailable")),
+            "{method} {url}: {b}"
+        );
+    }
+    let (_, list) = l
+        .req("GET", "/api/v1/identity/sign-in", &w.admin, None)
+        .await;
+    assert!(list.to_string().contains("Second IdP"), "{list}");
+    // Without the policy, the provider may go.
+    let (_, policies) = l
+        .req("GET", "/api/v1/identity/policies", &w.admin, None)
+        .await;
+    let policy = policies["items"][0]["id"].as_str().expect("id").to_owned();
+    let (s, _) = l
+        .req(
+            "DELETE",
+            &format!("/api/v1/identity/policies/{policy}"),
+            &w.admin,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, b) = l
+        .req(
+            "DELETE",
+            &super::tests::confirmed(&path, "Second IdP"),
+            &w.admin,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{b}");
+}
+
+/// The *infrastructure* option covers changes to the cluster, networks, storage and hardware,
+/// and the security permissions, never reads: a metrics collector's service identity keeps
+/// scraping, a person reading the cluster is not asked, and a person changing it, or removing
+/// the policy, is.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn the_infrastructure_mfa_policy_asks_people_who_change_the_cluster_and_no_collector(
+    pool: Pool,
+) {
+    let l = lab(pool);
+    let w = world(&l).await;
+    let dana = l.user("sub-dana", "dana").await;
+    let (s, b) = l
+        .grant(
+            &w.admin,
+            dana,
+            "fabric-administrator",
+            json!({ "type": "platform" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let (s, ci) = l
+        .req(
+            "POST",
+            "/api/v1/identity/service-identities",
+            &w.admin,
+            Some(json!({ "name": "metrics-collector", "kind": "automation" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{ci}");
+    let collector = ci["token"].as_str().expect("token").to_owned();
+    let (s, a) = l.req("POST", "/api/v1/identity/assignments", &w.admin, Some(json!({ "principal": { "type": "service", "id": ci["identity"]["id"] }, "role": { "type": "builtin", "key": "metrics-reader" }, "scope": { "type": "platform" } }))).await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    let (s, b) = l.req("PUT", "/api/v1/identity/policies", &w.admin, Some(json!({ "name": "infrastructure needs MFA", "kind": "mfa", "parameters": { "infrastructure": true } }))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, b) = l.req("GET", "/metrics", &collector, None).await;
+    assert_eq!(s, StatusCode::OK, "the collector still scrapes: {b}");
+    let dana_plain = l.token("sub-dana", "dana");
+    for path in ["/api/v1/cluster", "/api/v1/monitoring"] {
+        let (s, b) = l.req("GET", path, &dana_plain, None).await;
+        assert_eq!(s, StatusCode::OK, "reading is not a change: {path} {b}");
+    }
+    // Forgetting a sector is a cluster change (`cluster.manage`).
+    let (s, b) = l
+        .req("DELETE", "/api/v1/sectors/no-such", &dana_plain, None)
+        .await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::FORBIDDEN, Some("mfa_required")),
+        "{b}"
+    );
+    let (s, b) = l
+        .req(
+            "DELETE",
+            "/api/v1/sectors/no-such",
+            &l.token_mfa("sub-dana", "dana"),
+            None,
+        )
+        .await;
+    assert_ne!(s, StatusCode::FORBIDDEN, "{b}");
+    // A session without a second factor cannot switch the rule off (security review, 2026-12-12).
+    let (_, policies) = l
+        .req("GET", "/api/v1/identity/policies", &w.admin, None)
+        .await;
+    let policy = format!(
+        "/api/v1/identity/policies/{}",
+        policies["items"][0]["id"].as_str().expect("id")
+    );
+    let (s, b) = l.req("DELETE", &policy, &w.admin, None).await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::FORBIDDEN, Some("mfa_required")),
+        "{b}"
+    );
+    let (s, b) = l
+        .req("DELETE", &policy, &l.token_mfa("sub-root", "root"), None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{b}");
+}
+
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn the_preview_shows_effective_permissions_with_their_origins_before_saving(pool: Pool) {
     let l = lab(pool);

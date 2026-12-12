@@ -14,7 +14,7 @@ export function summarize(p: PolicyDto): string {
     const envs = asStrings(p.parameters.environments);
     const parts = [
       envs.length > 0 ? `actions in ${envs.map((e) => ENV_LABEL[e as EnvKind]?.toLowerCase() ?? e).join(", ")} environments` : "",
-      p.parameters.infrastructure === true ? "infrastructure actions" : "",
+      p.parameters.infrastructure === true ? "changes to infrastructure and security" : "",
     ].filter(Boolean);
     return parts.length > 0 ? `Needs multi-factor sign-in for ${parts.join(" and ")}.` : "No environments or infrastructure selected.";
   }
@@ -77,7 +77,7 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
           ))}
           <label className="flex min-h-6 items-center gap-2 text-sm">
             <input type="checkbox" className="checkbox checkbox-xs" checked={infra} onChange={(e) => setInfra(e.target.checked)} data-testid="policy-infra" />
-            Infrastructure actions (cluster, networks, storage, hardware)
+            Changes to infrastructure and security (cluster, networks, storage, hardware, sign-in, people, tokens)
           </label>
         </fieldset>
       ) : (

@@ -11,6 +11,8 @@ pub mod backend;
 pub mod evaluate;
 #[cfg(test)]
 mod hardening;
+#[cfg(test)]
+mod mfa_policy_tests;
 pub mod permission;
 pub mod role;
 pub mod scope;

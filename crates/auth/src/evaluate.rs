@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::permission::{Class, PERMISSIONS, PermissionDef, permission};
+use crate::permission::{Class, PERMISSIONS, PermissionDef, changes_infrastructure, permission};
 use crate::role::{Builtin, CustomRole, ResolvedRole, RoleRef};
 use crate::scope::{EnvKind, Level, Resource, Scope, covers};
 
@@ -88,6 +88,11 @@ pub struct Subject {
 }
 
 impl Subject {
+    /// A service identity calling for itself (no person behind the credential).
+    pub fn is_service_identity(&self) -> bool {
+        self.service.is_some() && self.user.is_none()
+    }
+
     pub fn matches(&self, p: &PrincipalRef) -> Option<Option<Uuid>> {
         match p {
             PrincipalRef::User { id } if self.user == Some(*id) => Some(None),
@@ -101,7 +106,10 @@ impl Subject {
 /// Rules that apply to everyone (managed under "Access policies").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Policies {
+    /// A multi-factor sign-in is needed for resources in environments of these kinds.
     pub mfa_for_environments: Vec<EnvKind>,
+    /// A multi-factor sign-in is needed to change the cluster, networks, storage or hardware
+    /// ([`changes_infrastructure`]) and for every security permission.
     pub mfa_for_infrastructure: bool,
     /// Further permission ids that need approval, on top of the catalogue's.
     pub extra_approval: BTreeSet<String>,
@@ -208,8 +216,19 @@ impl Engine {
         !a.revoked && a.expires_at.is_none_or(|t| t > now)
     }
 
+    /// Does a multi-factor policy ask for a second factor here? The *infrastructure* option covers
+    /// changes to the cluster, networks, storage and hardware, and every security permission
+    /// (sign-in settings, policies, tokens, service identities, people, roles, emergency access),
+    /// since a session without a second factor could otherwise switch the rule off or mint a
+    /// credential around it. Reads, metrics and alerts are not covered.
+    ///
+    /// The policies apply to every caller that is checked here, service identities included: a
+    /// service identity cannot give a second factor, so under a policy it cannot do what the policy
+    /// covers. Exempting it would let a person without a second factor reach those actions through
+    /// a machine credential (security review of 2026-12-12).
     fn needs_mfa(&self, def: &PermissionDef, res: &Resource) -> bool {
-        (def.class != Class::Tenant && self.policies.mfa_for_infrastructure)
+        (self.policies.mfa_for_infrastructure
+            && (changes_infrastructure(def.id) || def.class == Class::Security))
             || res
                 .environment
                 .is_some_and(|e| self.policies.mfa_for_environments.contains(&e))
@@ -226,7 +245,7 @@ impl Engine {
         let Some(def) = permission(permission_id) else {
             return Decision::deny(Denial::UnknownPermission);
         };
-        if subject.service.is_some() && subject.user.is_none() && withheld_from_services(def) {
+        if subject.is_service_identity() && withheld_from_services(def) {
             return Decision::deny(Denial::NoApplicableAssignment);
         }
         let mut grants = Vec::new();
@@ -304,7 +323,7 @@ impl Engine {
         let Some(def) = permission(permission_id) else {
             return none;
         };
-        if subject.service.is_some() && subject.user.is_none() && withheld_from_services(def) {
+        if subject.is_service_identity() && withheld_from_services(def) {
             return none;
         }
         let (mut orgs, mut projects, mut apps) = (Vec::new(), Vec::new(), Vec::new());
@@ -346,7 +365,7 @@ impl Engine {
         let Some(def) = permission(permission_id) else {
             return false;
         };
-        if subject.service.is_some() && subject.user.is_none() && withheld_from_services(def) {
+        if subject.is_service_identity() && withheld_from_services(def) {
             return false;
         }
         self.assignments

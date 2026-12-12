@@ -318,6 +318,29 @@ pub fn needs_approval(id: &str) -> bool {
     permission(id).is_some_and(|p| p.approval)
 }
 
+/// Changes to the cluster, networks, storage and hardware: with every security permission, what
+/// the multi-factor policy's *infrastructure* option covers. Reading the cluster, metrics, support
+/// bundles and alerts are not in it. Every infrastructure permission is sorted into this list or
+/// out of it by a test, so a new one is a decision, not an accident.
+pub fn changes_infrastructure(id: &str) -> bool {
+    matches!(
+        id,
+        "cluster.manage"
+            | "cluster.evacuate"
+            | "cluster.evacuate_unsafe"
+            | "cluster.fence_confirm"
+            | "cluster.sensitive_change"
+            | "network.manage"
+            | "storage.manage"
+            | "hardware.commission"
+            | "hardware.deploy"
+            | "hardware.power"
+            | "hardware.delete"
+            | "machine.enrol"
+            | "quota.manage"
+    )
+}
+
 /// Interactive sessions into a module. They are the most direct way to change a running
 /// system, so they are never open to service identities or legacy tokens, and in production
 /// they need a second person's approval.
@@ -384,6 +407,30 @@ mod tests {
         );
         assert!(!needs_approval("application.deploy"));
         assert!(!needs_approval("no.such.permission"));
+    }
+
+    #[test]
+    fn every_infrastructure_permission_is_sorted_into_changes_or_not() {
+        // Infrastructure permissions that change nothing in the cluster, its networks, storage or
+        // hardware. A new infrastructure permission must be added here or to
+        // `changes_infrastructure`, so the multi-factor policy's reach stays deliberate.
+        let not_changes = [
+            "cluster.view",
+            "hardware.view",
+            "fabric.metrics.read",
+            "support.bundle",
+            "alert.respond",
+            "alert.configure",
+        ];
+        for p in PERMISSIONS {
+            if changes_infrastructure(p.id) {
+                assert_eq!(p.class, Class::Infrastructure, "{}", p.id);
+                assert!(!not_changes.contains(&p.id), "{}", p.id);
+            } else if p.class == Class::Infrastructure {
+                assert!(not_changes.contains(&p.id), "{} is not sorted", p.id);
+            }
+        }
+        assert!(!changes_infrastructure("no.such.permission"));
     }
 
     #[test]

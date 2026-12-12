@@ -307,16 +307,28 @@ pub(super) fn allow_platform(p: &Principal, permission: &str) -> Result<(), ApiE
     allow(p, permission, &Resource::platform())
 }
 
-/// Like [`allow`], satisfied by any one of the permissions.
+/// Like [`allow`], satisfied by any one of the permissions. When none is, and one of them was held
+/// but needs a multi-factor sign-in, the refusal says so (`mfa_required`), as [`allow`] does.
 pub(super) fn allow_any(
     p: &Principal,
     permissions: &[&str],
     resource: &Resource,
 ) -> Result<(), ApiError> {
-    permissions
-        .iter()
-        .find_map(|perm| allow(p, perm, resource).ok())
-        .ok_or_else(|| forbidden(permissions.first().copied().unwrap_or("access"), false))
+    let mut refusal: Option<ApiError> = None;
+    for perm in permissions {
+        match allow(p, perm, resource) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                if refusal
+                    .as_ref()
+                    .is_none_or(|r| r.code != "mfa_required" && e.code == "mfa_required")
+                {
+                    refusal = Some(e);
+                }
+            }
+        }
+    }
+    Err(refusal.unwrap_or_else(|| forbidden("access", false)))
 }
 
 /// Platform-level check by legacy permission (the way the older routes name what they need).

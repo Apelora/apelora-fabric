@@ -166,8 +166,23 @@ async fn scraping_needs_the_metrics_permission_and_shows_no_secret_name_or_id(po
         Some(2),
         "API and worker; no unauthenticated listener unless configured: {info}"
     );
-    let (s, _) = l.req("GET", "/api/v1/monitoring", &nobody, None).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, b) = l.req("GET", "/api/v1/monitoring", &nobody, None).await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("forbidden"))
+    );
+    // A person whose role counts only after a multi-factor sign-in is told so, here as on /metrics.
+    let (_, me) = l.req("GET", "/api/v1/whoami", &nobody, None).await;
+    let (s, a) = l.req("POST", "/api/v1/identity/assignments", &w.admin, Some(json!({ "principal": { "type": "user", "id": me["id"] }, "role": { "type": "builtin", "key": "viewer" }, "scope": { "type": "platform" }, "conditions": { "requireMfa": true } }))).await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    for path in ["/api/v1/monitoring", "/metrics"] {
+        let (s, b) = l.req("GET", path, &nobody, None).await;
+        assert_eq!(
+            (s, b["error"]["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("mfa_required")),
+            "{path}: {b}"
+        );
+    }
     // One job through the real worker loop.
     apelora_persistence::enqueue_job(&l.pool, "noop", None, &json!({}), None)
         .await

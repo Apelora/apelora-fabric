@@ -1014,7 +1014,7 @@ test.describe("access policies and approvals", () => {
     await page.goto("/#/identity/policies");
     const rows = page.getByTestId("policy-row");
     await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0)).toContainText("Needs multi-factor sign-in for actions in production environments and infrastructure actions.");
+    await expect(rows.nth(0)).toContainText("Needs multi-factor sign-in for actions in production environments and changes to infrastructure and security.");
     await expect(rows.nth(1)).toContainText("Extra actions that need approval: cluster.evacuate.");
     await expect(rows.nth(1)).toContainText("Disabled");
 

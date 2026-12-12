@@ -2598,11 +2598,17 @@ pub(super) async fn policies(
     }))
 }
 
-/// Creates or updates a policy by name. `mfa`: `{"environments": ["production"], "infrastructure": true}`.
+/// Creates or updates a policy by name. `mfa`: `{"environments": ["production"], "infrastructure": true}`:
+/// a multi-factor sign-in is needed for resources in those environments, and to change the
+/// cluster, networks, storage or hardware or use a security permission; reads, metrics and alerts
+/// are not covered. Service identities cannot give a second factor, so a policy refuses them what
+/// it covers. An enabled `mfa` policy that asks for something
+/// is refused (`409 mfa_unavailable`) while no identity provider set up here reports a
+/// multi-factor sign-in, since nobody could then do what it covers.
 /// `approval`: `{"actions": ["cluster.evacuate"]}` (extra actions that need approval where the API
 /// already asks for it). Needs `access_policy.manage`.
 #[utoipa::path(put, path = "/api/v1/identity/policies", tag = "identity", operation_id = "save_policy", request_body = SavePolicy,
-    responses((status = 200, body = PolicyDto), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody)))]
+    responses((status = 200, body = PolicyDto), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub(super) async fn save_policy(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
@@ -2631,6 +2637,25 @@ pub(super) async fn save_policy(
             {
                 return Err(bad(
                     "an mfa policy has environments (production, staging, development, other) and/or infrastructure (true/false)",
+                ));
+            }
+            let asks = req
+                .parameters
+                .get("infrastructure")
+                .and_then(Value::as_bool)
+                == Some(true)
+                || req
+                    .parameters
+                    .get("environments")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty());
+            // Nobody could do what the policy covers, nor remove it: changing policies is a
+            // security permission, which the infrastructure option covers too.
+            if req.enabled && asks && !state.multi_factor_sign_in_possible(None) {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "mfa_unavailable",
+                    "nothing was saved: no identity provider set up here reports a multi-factor sign-in (API tokens, local accounts and directories never do), so nobody could do what this policy covers; set up a provider whose sign-in reports a second factor first",
                 ));
             }
         }

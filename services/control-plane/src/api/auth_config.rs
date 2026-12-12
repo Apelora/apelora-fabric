@@ -112,6 +112,19 @@ impl AppState {
                 .any(|x| x.record.enabled && x.verifier.is_some() && Some(x.record.id) != leaving)
     }
 
+    /// Whether a person can sign in here in a way Apelora counts as multi-factor: an identity
+    /// provider other than `leaving` that answers and has `amr` or `acr` values that count. API
+    /// tokens, personal tokens, local accounts and directories never count.
+    pub(super) fn multi_factor_sign_in_possible(&self, leaving: Option<Uuid>) -> bool {
+        let counts = |c: &OidcConfig| !c.mfa_amr.is_empty() || !c.mfa_acr.is_empty();
+        self.oidc.as_ref().is_some_and(|v| counts(v.config()))
+            || self.runtime().providers.iter().any(|x| {
+                x.record.enabled
+                    && Some(x.record.id) != leaving
+                    && x.verifier.as_ref().is_some_and(|v| counts(v.config()))
+            })
+    }
+
     /// The providers people can sign in with from a browser.
     pub(super) fn sign_in_providers(&self) -> Vec<OidcSignIn> {
         let mut out: Vec<OidcSignIn> = self.sign_in.as_deref().cloned().into_iter().collect();
@@ -601,6 +614,9 @@ async fn save(
 ) -> Result<ProviderView, ApiError> {
     allow_platform(p, MANAGE)?;
     let fields = validate(&input).map_err(bad_request)?;
+    if let Some(id) = id {
+        mfa_guard(state, id, Some(&fields)).await?;
+    }
     if state
         .oidc
         .as_ref()
@@ -742,6 +758,7 @@ pub(super) async fn delete(
     if existing.enabled {
         lockout_guard(&state, Some(id)).await?;
     }
+    mfa_guard(&state, id, None).await?;
     let approval = guard(
         &state,
         &p,
@@ -779,6 +796,31 @@ async fn lockout_guard(state: &AppState, leaving: Option<Uuid>) -> Result<(), Ap
         StatusCode::CONFLICT,
         "would_lock_out",
         "nothing was changed: API tokens are off, no other identity provider answers and no local account can sign in, so nobody could sign in",
+    ))
+}
+
+/// Refuses a change to the provider `leaving` (removing it, turning it off, or saving it with
+/// `replacement`'s settings) that would leave no multi-factor sign-in while an enabled
+/// multi-factor policy asks for one: nobody could then do what the policy covers, nor change
+/// the policy or the sign-in settings, which the policy covers too.
+async fn mfa_guard(
+    state: &AppState,
+    leaving: Uuid,
+    replacement: Option<&ProviderFields>,
+) -> Result<(), ApiError> {
+    let replacement_counts =
+        replacement.is_some_and(|f| f.enabled && (!f.mfa_amr.is_empty() || !f.mfa_acr.is_empty()));
+    if replacement_counts || state.multi_factor_sign_in_possible(Some(leaving)) {
+        return Ok(());
+    }
+    let policies = apelora_persistence::identity::load_policies(store(state)?).await?;
+    if !policies.mfa_for_infrastructure && policies.mfa_for_environments.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::CONFLICT,
+        "mfa_unavailable",
+        "nothing was changed: an access policy needs a multi-factor sign-in, and no other identity provider here reports one, so nobody could do what the policy covers or change it; set up another provider that reports a second factor first",
     ))
 }
 

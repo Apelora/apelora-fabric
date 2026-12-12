@@ -153,11 +153,15 @@ A request that nobody decides ends after 24 hours. **Cancel request** withdraws 
 
 1. Open **Identity & Access → Access policies** and choose **Create policy**.
 2. Choose the **Kind**:
-   - *Multi-factor sign-in*: tick the environment kinds, and optionally **Infrastructure actions (cluster, networks, storage, hardware)**, under **Require multi-factor sign-in for**.
+   - *Multi-factor sign-in*: tick the environment kinds, and optionally **Changes to infrastructure and security (cluster, networks, storage, hardware, sign-in, people, tokens)**, under **Require multi-factor sign-in for**.
    - *Approval*: tick the **Actions that need approval**. Only actions that Apelora asks an approval for wherever they are carried out are listed: evacuating a server (`cluster.evacuate`, also the evacuate step of a rolling upgrade) and opening a terminal or a remote desktop (`instance.console`, `instance.desktop`, which need an approval in production anyway). The API refuses a policy on any other action with `400 approval_not_enforceable`, since the approval would never be asked for.
 3. Give it a **Name** and keep **Enabled** ticked. Saving with the same name updates the policy.
 
 A person who signed in without multi-factor authentication is then refused those actions. The refusal says multi-factor sign-in is required.
+
+- **Changes to infrastructure and security** are: the cluster and its servers (joining, evacuating, removing, fencing, sensitive settings, quotas), networks, storage pools and physical machines, and everything under **Identity & Access** that changes access (sign-in methods, policies, tokens, service identities, people, roles, emergency access). Reading the cluster, metrics and alerts is not covered, so a metrics collector keeps working.
+- **Service identities are covered too.** A program cannot give a second factor, so under a policy a service identity is refused what the policy covers. Otherwise a person without a second factor could act through a machine credential. Automation that must change infrastructure, or deploy to a covered environment, needs the policy to leave that out.
+- **Only a sign-in through an identity provider can count as multi-factor.** Personal tokens, local accounts and directory sign-ins never do. While no provider set up here reports a second factor (its *Methods that count as multi-factor* and *Assurance levels* are both empty, or it does not answer), an enabled multi-factor policy is refused with `409 mfa_unavailable`, because nobody could then do what it covers. For the same reason, while such a policy is on, the last provider that reports a second factor cannot be removed, turned off, or saved without those values.
 
 ## Emergency access
 
@@ -223,7 +227,8 @@ The API for all of this is under `/api/v1/identity/…` and `/api/v1/approvals`.
 | `403 approval_needs_a_person` | Approvals were decided with a token | Sign in as a person to approve |
 | `409 too_many_open_requests` | You have 20 requests waiting | Cancel some, or wait for them to be decided |
 | `409 already_exists` | A group, role, service identity, organisation or project with that name exists | Choose another name, or change the one that exists |
-| `403 mfa_required` | A policy needs multi-factor sign-in for this | Sign out, and sign in again with multi-factor |
+| `403 mfa_required` | A policy, or a condition on your role, needs multi-factor sign-in for this | Sign out, and sign in again through your identity provider with multi-factor |
+| `409 mfa_unavailable` when saving a multi-factor policy, or changing or removing a provider | No identity provider set up here would report a multi-factor sign-in | Set up a provider whose sign-in reports a second factor ([signing in](signing-in.md)) first |
 | `403 people_only` | Only a person may do this, not a token | Sign in, or use a personal token where allowed |
 | `409 quota_exceeded` when planning a deployment | The deployment would exceed a quota | Raise the quota, or make the design smaller |
 

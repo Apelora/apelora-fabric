@@ -11288,7 +11288,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Creates or updates a policy by name. `mfa`: `{\"environments\": [\"production\"], \"infrastructure\": true}`.\n`approval`: `{\"actions\": [\"cluster.evacuate\"]}` (extra actions that need approval where the API\nalready asks for it). Needs `access_policy.manage`.",
+        "summary": "Creates or updates a policy by name. `mfa`: `{\"environments\": [\"production\"], \"infrastructure\": true}`:\na multi-factor sign-in is needed for resources in those environments, and to change the\ncluster, networks, storage or hardware or use a security permission; reads, metrics and alerts\nare not covered. Service identities cannot give a second factor, so a policy refuses them what\nit covers. An enabled `mfa` policy that asks for something\nis refused (`409 mfa_unavailable`) while no identity provider set up here reports a\nmulti-factor sign-in, since nobody could then do what it covers.\n`approval`: `{\"actions\": [\"cluster.evacuate\"]}` (extra actions that need approval where the API\nalready asks for it). Needs `access_policy.manage`.",
         "operationId": "save_policy",
         "requestBody": {
           "content": {
@@ -11352,7 +11352,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `conflict`, `mfa_unavailable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13935,7 +13935,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `approval_invalid`, `approval_required`, `conflict`, `would_lock_out`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `approval_invalid`, `approval_required`, `conflict`, `mfa_unavailable`, `would_lock_out`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14056,7 +14056,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `would_lock_out`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `mfa_unavailable`, `would_lock_out`.",
             "content": {
               "application/json": {
                 "schema": {

@@ -5355,7 +5355,7 @@ export type Responses = {
   revoke_personal_token: null;
   /** Access policies (MFA and approval rules). Needs `access_policy.manage` or `audit.read`. */
   policies: PolicyList;
-  /** Creates or updates a policy by name. `mfa`: `{"environments": ["production"], "infrastructure": true}`. `approval`: `{"actions": ["cluster.evacuate"]}` (extra actions that need approval where the API already asks for it). Needs `access_policy.manage`. */
+  /** Creates or updates a policy by name. `mfa`: `{"environments": ["production"], "infrastructure": true}`: a multi-factor sign-in is needed for resources in those environments, and to change the cluster, networks, storage or hardware or use a security permission; reads, metrics and alerts are not covered. Service identities cannot give a second factor, so a policy refuses them what it covers. An enabled `mfa` policy that asks for something is refused (`409 mfa_unavailable`) while no identity provider set up here reports a multi-factor sign-in, since nobody could then do what it covers. `approval`: `{"actions": ["cluster.evacuate"]}` (extra actions that need approval where the API already asks for it). Needs `access_policy.manage`. */
   save_policy: PolicyDto;
   /** Deletes a policy. Needs `access_policy.manage`. */
   delete_policy: null;
