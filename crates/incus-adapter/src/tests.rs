@@ -561,6 +561,99 @@ async fn create_sends_the_spec_with_the_ownership_marker_and_returns_the_operati
     assert_eq!(body["start"], true);
 }
 
+/// A fake Incus that answers each `METHOD path?query` after its delay; anything else is a 404.
+async fn slow_server(routes: Vec<(&'static str, std::time::Duration, (u16, Value))>) -> String {
+    type Table = HashMap<String, (std::time::Duration, (u16, Value))>;
+    let table: Arc<Table> = Arc::new(
+        routes
+            .into_iter()
+            .map(|(k, d, v)| (k.to_owned(), (d, v)))
+            .collect(),
+    );
+    let app = Router::new().fallback(move |method: axum::http::Method, uri: Uri| {
+        let table = table.clone();
+        async move {
+            let key = format!(
+                "{method} {}",
+                uri.path_and_query().map(|p| p.as_str()).unwrap_or_default()
+            );
+            let (delay, (status, body)) = table
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| (std::time::Duration::ZERO, error(404, "not found")));
+            tokio::time::sleep(delay).await;
+            (
+                StatusCode::from_u16(status).expect("status"),
+                axum::Json(body),
+            )
+                .into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    format!("http://{addr}")
+}
+
+/// A12 (2026-12-12): Incus answers a create only after it has asked the image's registry, and
+/// took 30 s to pass on Docker Hub's refusal while the client gave up at 20 s, so the job said
+/// "operation timed out". A create (and a rebuild) waits longer than an ordinary request, and
+/// Incus's own answer is what the caller sees.
+#[tokio::test]
+async fn a_create_incus_answers_slowly_returns_incus_answer_not_a_timeout() {
+    use std::time::Duration;
+    let refusal = "Failed getting image: toomanyrequests: You have reached your unauthenticated pull rate limit";
+    let base = slow_server(vec![
+        (
+            "POST /1.0/instances?project=apelora",
+            Duration::from_millis(1500),
+            error(500, refusal),
+        ),
+        (
+            "GET /1.0/instances/web-01?project=apelora",
+            Duration::ZERO,
+            sync(
+                json!({ "name": "web-01", "status": "Stopped", "architecture": "x86_64",
+                "config": { "user.apelora.managed": "true" } }),
+            ),
+        ),
+        (
+            "POST /1.0/instances/web-01/rebuild?project=apelora",
+            Duration::from_millis(1500),
+            accepted(),
+        ),
+        (
+            "GET /1.0",
+            Duration::from_millis(1500),
+            sync(server_json(true)),
+        ),
+    ])
+    .await;
+    // Ordinary requests get 1 s here, requests that make Incus contact an image server 5 s.
+    let c = IncusClient::plain_for_tests(&base)
+        .with_limits_for_tests(Duration::from_secs(1), Duration::from_secs(5));
+    let p = Provider::Incus(c);
+    let err = p.create_instance(&oci_spec()).await.expect_err("refused");
+    assert!(
+        matches!(&err, AdapterError::Api { status: 500, message } if message.contains("toomanyrequests")),
+        "{err:?}"
+    );
+    assert_eq!(
+        p.rebuild_instance(&oci_spec())
+            .await
+            .expect("rebuild started"),
+        OP
+    );
+    // An ordinary request still gives up at its own limit, and says so plainly.
+    let slow = p.server_info().await.expect_err("too slow");
+    assert!(
+        matches!(&slow, AdapterError::Connectivity(m) if m.contains("GET /1.0: Incus did not answer within 1 s")),
+        "{slow:?}"
+    );
+}
+
 const FP: &str = "0f5b9e1c2d3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 
 #[tokio::test]

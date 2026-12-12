@@ -666,7 +666,36 @@ pub struct IncusClient {
     pub(crate) ws: Option<crate::shell::WsTarget>,
     /// Asked before every request that is not a read ([`crate::Provider::fenced`]).
     fence: crate::Fence,
+    /// How long a request may wait for Incus's answer.
+    limits: Limits,
 }
+
+/// How long a request waits for Incus's answer before it gives up.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// Every request but those below.
+    answer: Duration,
+    /// Requests Incus answers only after it has asked an image server (a create, a rebuild).
+    image: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            answer: ANSWER_LIMIT,
+            image: IMAGE_ANSWER_LIMIT,
+        }
+    }
+}
+
+/// How long an ordinary request waits for Incus's answer.
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
+/// How long a create or a rebuild waits for Incus's answer. Incus answers one only after it
+/// has looked the image up at its server (for an OCI image, at its registry, on every create:
+/// the architectures it is built for decide the placement), and passes on a registry's refusal
+/// only once the registry answered: Docker Hub's pull limit took 30 s (lab, 2026-12-12). The
+/// image itself is downloaded in the operation, which is waited on separately.
+const IMAGE_ANSWER_LIMIT: Duration = Duration::from_secs(120);
 
 impl IncusClient {
     /// Builds a client that authenticates with a client certificate and trusts only the
@@ -699,7 +728,8 @@ impl IncusClient {
             // the one Incus serves now, not a file).
             .tls_info(true)
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(20));
+            // Each request of `send` sets its own limit; this one covers the rest.
+            .timeout(ANSWER_LIMIT);
         let (mut builder, roots, name, pinned) = match &cfg.trust {
             ServerTrust::Pinned => {
                 let server = reqwest::Certificate::from_pem(&cfg.server_cert_pem)
@@ -769,6 +799,7 @@ impl IncusClient {
             }),
             ws: Some(ws),
             fence: crate::Fence::default(),
+            limits: Limits::default(),
         })
     }
 
@@ -835,6 +866,17 @@ impl IncusClient {
             identity: None,
             ws: None,
             fence: crate::Fence::default(),
+            limits: Limits::default(),
+        }
+    }
+
+    /// This test client with its own limits: `answer` for ordinary requests, `image` for those
+    /// Incus answers only after asking an image server.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn with_limits_for_tests(self, answer: Duration, image: Duration) -> Self {
+        Self {
+            limits: Limits { answer, image },
+            ..self
         }
     }
 
@@ -864,12 +906,25 @@ impl IncusClient {
         body: Option<&Value>,
         if_match: Option<&str>,
     ) -> Result<(Envelope<T>, Option<String>), AdapterError> {
+        self.call_within(method, path, body, if_match, self.limits.answer)
+            .await
+    }
+
+    /// [`call_tagged`](Self::call_tagged), waiting at most `limit` for Incus's answer.
+    async fn call_within<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        if_match: Option<&str>,
+        limit: Duration,
+    ) -> Result<(Envelope<T>, Option<String>), AdapterError> {
         if method != Method::GET {
             self.fence.confirm().await?;
         }
         let started = std::time::Instant::now();
         let m = apelora_metrics::method_label(method.as_str());
-        let result = self.send(method, path, body, if_match).await;
+        let result = self.send(method, path, body, if_match, limit).await;
         record_call(path, m, started.elapsed().as_secs_f64(), &result);
         result
     }
@@ -880,10 +935,14 @@ impl IncusClient {
         path: &str,
         body: Option<&Value>,
         if_match: Option<&str>,
+        limit: Duration,
     ) -> Result<(Envelope<T>, Option<String>), AdapterError> {
         let what = format!("{method} {}", loggable(path));
         let started = std::time::Instant::now();
-        let mut req = self.http.request(method, format!("{}{}", self.base, path));
+        let mut req = self
+            .http
+            .request(method, format!("{}{}", self.base, path))
+            .timeout(limit);
         if let Some(b) = body {
             req = req.json(b);
         }
@@ -892,8 +951,15 @@ impl IncusClient {
         }
         let res = match req.send().await {
             Ok(r) => r,
+            Err(e) if e.is_timeout() => {
+                tracing::debug!(request = %what, limit_secs = limit.as_secs(), "incus: no answer in time");
+                return Err(AdapterError::Connectivity(format!(
+                    "{what}: Incus did not answer within {} s",
+                    limit.as_secs()
+                )));
+            }
             Err(e) => {
-                // Keep the cause chain: it says whether TLS verification, the network or a timeout failed.
+                // Keep the cause chain: it says whether TLS verification or the network failed.
                 tracing::debug!(request = %what, "incus: request not sent or not answered");
                 return Err(AdapterError::Connectivity(format!(
                     "{what}: {}",
@@ -966,7 +1032,31 @@ impl IncusClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<String, AdapterError> {
-        let env: Envelope<Value> = self.call(method, path, body).await?;
+        self.start_operation_within(method, path, body, self.limits.answer)
+            .await
+    }
+
+    /// [`start_operation`](Self::start_operation) for a request Incus answers only after it has
+    /// asked an image server: it waits up to [`IMAGE_ANSWER_LIMIT`], so that a slow registry's
+    /// refusal reaches the caller instead of a timeout.
+    async fn start_image_operation(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<String, AdapterError> {
+        self.start_operation_within(method, path, body, self.limits.image)
+            .await
+    }
+
+    async fn start_operation_within(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        limit: Duration,
+    ) -> Result<String, AdapterError> {
+        let env: Envelope<Value> = self.call_within(method, path, body, None, limit).await?.0;
         let id = env
             .operation
             .rsplit('/')
@@ -1122,7 +1212,7 @@ impl IncusClient {
         } else {
             json!(spec.profiles)
         };
-        self.start_operation(
+        self.start_image_operation(
             Method::POST,
             &format!("/1.0/instances?project={}", spec.project),
             Some(&body),
@@ -1668,7 +1758,7 @@ impl IncusClient {
         if let Some(fp) = &spec.source.fingerprint {
             source["fingerprint"] = json!(fp);
         }
-        self.start_operation(
+        self.start_image_operation(
             Method::POST,
             &format!(
                 "/1.0/instances/{}/rebuild?project={}",
