@@ -283,7 +283,11 @@ async fn exports_to_an_object_store_are_listed_with_their_bucket_version_and_ret
     let id = uuid::Uuid::new_v4();
     let short = &id.simple().to_string()[..8];
     let key = format!("shop/shop-db-01-data/{name}.{short}.tar.gz.age");
-    let until = time::OffsetDateTime::now_utc() + time::Duration::days(30);
+    // To the second, as the worker records it: PostgreSQL keeps microseconds and a Linux clock
+    // gives nanoseconds, so an unrounded time would not read back equal.
+    let until = (time::OffsetDateTime::now_utc() + time::Duration::days(30))
+        .replace_nanosecond(0)
+        .expect("whole second");
     apelora_persistence::exports::record_export(
         &l.pool,
         &apelora_persistence::exports::NewExport {
