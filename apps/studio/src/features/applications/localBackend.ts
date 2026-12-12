@@ -52,6 +52,8 @@ function view(a: LocalApp): AppView {
   const unavailable = { allowed: false, reason: NOT_CONNECTED };
   const count = (a.draft.document as ApplicationAssembly | undefined)?.spec?.modules?.length ?? 0;
   return {
+    // Kept in this browser only, with no id from a control plane: the name stands in, as "local" does for the project.
+    id: `local:${a.name}`,
     name: a.name,
     latestRevision: latest?.revision ?? null,
     createdAt: a.createdAt,

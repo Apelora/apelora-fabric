@@ -209,6 +209,8 @@ impl Actions {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationInfo {
+    /// The application's id: the one audit events and access scopes name it by.
+    pub id: Uuid,
     /// The application's name: lowercase letters, digits and hyphens. Fixed for its life, because
     /// its instances are named after it.
     pub name: String,
@@ -452,6 +454,7 @@ async fn build_info(
         desired.len() as u32
     };
     Ok(ApplicationInfo {
+        id: row.id,
         name: row.name.clone(),
         latest_revision: row.latest_revision,
         created_at: rfc3339(row.created_at),

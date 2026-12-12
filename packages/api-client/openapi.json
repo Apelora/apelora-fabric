@@ -22493,6 +22493,7 @@
         "type": "object",
         "description": "An application: its project and environment, the state of its design and what is running.",
         "required": [
+          "id",
           "name",
           "createdAt",
           "updatedAt",
@@ -22544,6 +22545,11 @@
           "icon": {
             "type": "string",
             "description": "Key of the icon (a catalog icon such as `nginx`, or a generic one such as `generic-box`)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The application's id: the one audit events and access scopes name it by."
           },
           "latestRevision": {
             "type": [

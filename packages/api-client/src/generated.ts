@@ -417,6 +417,8 @@ export type ApplicationInfo = {
   environment?: EnvironmentRef | null;
   /** Key of the icon (a catalog icon such as `nginx`, or a generic one such as `generic-box`). */
   icon: string;
+  /** The application's id: the one audit events and access scopes name it by. */
+  id: string;
   /** The highest revision number stored for the application, published or saved by a deployment; absent before the first. */
   latestRevision?: number | null;
   /** The application's name: lowercase letters, digits and hyphens. Fixed for its life, because its instances are named after it. */

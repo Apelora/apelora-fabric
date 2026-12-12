@@ -1233,9 +1233,32 @@ async fn the_list_and_the_detail_agree_and_legacy_tokens_still_see_everything(po
         assert_eq!(one[key], detail[key], "{key}");
     }
     assert_eq!(one["deployment"]["status"], detail["deployment"]["status"]);
+    // Both carry the application's id, the one audit events name in their scope, so a client can
+    // show the application's name there.
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM applications WHERE name = 'shop'")
+        .fetch_one(&pool)
+        .await
+        .expect("id");
+    assert_eq!(one["id"].as_str(), Some(id.to_string().as_str()), "{one}");
+    assert_eq!(detail["id"], one["id"]);
     let (legacy, _) = apelora_persistence::create_token(&pool, "ci", "fabric-admin", None)
         .await
         .expect("token");
+    let (st, audit) = l.req("GET", "/api/v1/audit", &legacy, None).await;
+    assert_eq!(st, StatusCode::OK, "{audit}");
+    let scoped: Vec<&Value> = audit["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|e| !e["scope"]["application"].is_null())
+        .collect();
+    assert!(
+        !scoped.is_empty()
+            && scoped
+                .iter()
+                .all(|e| e["scope"]["application"] == one["id"]),
+        "{audit}"
+    );
     let (st, all) = l.req("GET", "/api/v1/applications", &legacy, None).await;
     assert_eq!(
         (

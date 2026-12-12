@@ -9,6 +9,7 @@ const project = { id: "p", name: "Shop", organizationId: "o", organizationSlug: 
 
 function app(patch: Partial<AppView> = {}): AppView {
   return {
+    id: "a1",
     actions,
     archived: false,
     createdAt: "2026-01-01T00:00:00Z",
