@@ -802,9 +802,9 @@ pub fn router(state: AppState) -> Router {
     Router::new().fallback_service(tower::Layer::layer(&middleware::from_fn(renamed_path), app))
 }
 
-/// A path renamed before the first beta and still answered for one pre-release, as the path it
-/// became; `None` for every other path. The remote sessions moved from `/api/v1/sessions` (which
-/// read like sign-in sessions) to `/api/v1/remote-sessions`.
+/// A path renamed before the first beta and still answered for now (`Deprecation: true`), as
+/// the path it became; `None` for every other path. The remote sessions moved from
+/// `/api/v1/sessions` (which read like sign-in sessions) to `/api/v1/remote-sessions`.
 fn renamed(path: &str) -> Option<String> {
     const OLD: &str = "/api/v1/sessions";
     if let Some(rest) = path.strip_prefix(OLD)
