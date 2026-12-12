@@ -58,7 +58,7 @@ function scopeText(scope: AuditItem["scope"], names: Names): string {
   const { organization: org, project, application: app } = scope as Record<string, unknown>;
   if (typeof org === "string") parts.push(names.org(org));
   if (typeof project === "string") parts.push(names.project(project));
-  if (typeof app === "string") parts.push(`application ${app.slice(0, 8)}`);
+  if (typeof app === "string") parts.push(names.app(app));
   return parts.join(" › ") || "—";
 }
 
@@ -70,7 +70,7 @@ function Row({ item, names, testId, scope }: { item: AuditItem; names: Names; te
   const request = typeof detail.requestId === "string" ? detail.requestId : null;
   const who = item.actorName || actorLabel(item.actor, names);
   return (
-    <tr data-testid={testId} data-outcome={item.outcome} className={denied ? "bg-error/5" : undefined}>
+    <tr data-testid={testId} data-id={item.id} data-outcome={item.outcome} className={denied ? "bg-error/5" : undefined}>
       <td className="align-top max-sm:w-24 sm:whitespace-nowrap">{fmtTime(item.at)}</td>
       <td className="align-top">
         <span className="font-medium break-words"><Ident text={who} /></span>
@@ -91,7 +91,7 @@ function Row({ item, names, testId, scope }: { item: AuditItem; names: Names; te
       </td>
       <td className="break-words align-top font-mono text-xs max-md:hidden"><Ident text={item.target} /></td>
       <td className="align-top max-sm:hidden"><Badge tone={outcome.tone} testId="audit-outcome">{outcome.label}</Badge></td>
-      {scope && <td className="align-top max-lg:hidden">{scopeText(item.scope, names)}</td>}
+      {scope && <td className="align-top max-lg:hidden" data-testid="audit-scope">{scopeText(item.scope, names)}</td>}
     </tr>
   );
 }
@@ -143,7 +143,7 @@ export function AuditExplorer({ me, onAuth, variant }: { me: WhoAmI | null; onAu
   const [showFilters, setShowFilters] = useState(() => KEYS.some((k) => filtersFromHash(window.location.hash)[k] !== ""));
   const menu = useRef<HTMLDetailsElement>(null);
   const id = useId();
-  const dir = useDirectory(me, onAuth, { orgs: true, projects: true, users: true, services: true });
+  const dir = useDirectory(me, onAuth, { orgs: true, projects: true, users: true, services: true, apps: true });
   // A Scope column that would show a dash on every row is left out.
   const anyScope = items.some((i) => scopeText(i.scope, dir.names) !== "—");
 

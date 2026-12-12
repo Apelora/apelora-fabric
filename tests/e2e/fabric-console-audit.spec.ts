@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { expectTargets } from "./helpers";
-import { auditItem, base, error, items, stub, whoami, type Call } from "./identity-fixtures";
+import { ACME, SHOP, auditItem, base, error, items, stub, uid, whoami, type Call } from "./identity-fixtures";
 
 // The Audit log (`#/audit`): filters kept in the address, paging, and the export. The API is
 // stubbed; the control plane's own tests prove the filters, the export and its audit row.
@@ -169,6 +169,44 @@ test.describe("audit log", () => {
     expect(await row.locator("td").first().evaluate((td) => getComputedStyle(td).borderLeftWidth)).toBe("0px");
     // No event here has a scope: no column of dashes.
     await expect(page.getByRole("columnheader", { name: "Scope" })).toHaveCount(0);
+  });
+
+  // Events name an application by id; deleted applications stay in the audit.
+  const SHOP_APP = uid(30);
+  const GONE_APP = "5d1c2b3a-0000-4000-8000-000000000033";
+  const scoped = [
+    auditItem(31, "application.deploy.requested", "success", { scope: { organization: ACME.id, project: SHOP.id, application: SHOP_APP } }),
+    auditItem(32, "application.delete", "success", { scope: { organization: ACME.id, project: SHOP.id, application: GONE_APP } }),
+  ];
+  const scopeOf = (page: Page, id: number) => page.locator(`[data-testid="audit-row"][data-id="${id}"] [data-testid="audit-scope"]`);
+  // Reads the audit and may see organisations and projects; `extra` adds application.view.
+  const viewer = (...extra: string[]) => ({ ...reader, capabilities: ["audit.read", "organization.view", "project.view", ...extra] });
+  const appList = { json: { items: [{ id: SHOP_APP, name: "shop", archived: false }], observedAt: "2026-10-20T09:00:00Z", stale: false } };
+
+  test("the Scope column names an application the caller may list, archived ones included, and shows a deleted one's short id", async ({ page }) => {
+    // The page opens before `whoami` answers; organisations, projects and applications are named once it has.
+    const calls = await stub(page, { ...base(viewer("application.view")), "GET /api/v1/audit": items(scoped), "GET /api/v1/applications": appList });
+    await page.goto("/#/audit");
+    await expect(scopeOf(page, 31)).toHaveText("Acme Corp › acme / Shop › shop");
+    await expect(scopeOf(page, 32)).toHaveText("Acme Corp › acme / Shop › Application 5d1c2b3a");
+    const asked = calls.filter((c) => c.path === "/api/v1/applications");
+    expect(asked.map((c) => c.query.get("includeArchived"))).toEqual(["true"]);
+  });
+
+  test("without leave to list applications, or when the list is refused, the Scope column shows short ids and no error", async ({ page }) => {
+    // No application.view: the list is not asked for.
+    const calls = await stub(page, { ...base(viewer()), "GET /api/v1/audit": items(scoped), "GET /api/v1/applications": appList });
+    await page.goto("/#/audit");
+    await expect(scopeOf(page, 31)).toHaveText("Acme Corp › acme / Shop › Application 00000000");
+    expect(calls.filter((c) => c.path === "/api/v1/applications")).toEqual([]);
+    // The permission is held, but the server refuses the list (403): the same short ids, no error.
+    await page.unrouteAll();
+    await stub(page, { ...base(viewer("application.view")), "GET /api/v1/audit": items(scoped), "GET /api/v1/applications": error(403, "forbidden", "you may not list applications") });
+    await page.reload();
+    await expect(scopeOf(page, 31)).toHaveText("Acme Corp › acme / Shop › Application 00000000");
+    await expect(scopeOf(page, 32)).toHaveText("Acme Corp › acme / Shop › Application 5d1c2b3a");
+    await expect(page.getByTestId("audit-error")).toHaveCount(0);
+    await expect(page.getByText("you may not list applications")).toHaveCount(0);
   });
 
   test("the Identity & Access history uses the same filters and export", async ({ page }) => {

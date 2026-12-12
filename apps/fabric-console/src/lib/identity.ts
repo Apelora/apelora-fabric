@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   ApiRequestError, newIdempotencyKey,
-  type Class, type EnvKind, type GroupDto, type Level, type OrganizationDto, type PermissionDto, type PrincipalRef,
+  type ApplicationInfo, type Class, type EnvKind, type GroupDto, type Level, type OrganizationDto, type PermissionDto, type PrincipalRef,
   type ProjectDto, type RoleRef, type Scope, type ServiceIdentityDto, type UserDto, type WhoAmI,
 } from "@apelora/api-client";
 
@@ -134,6 +134,13 @@ export const dataOf = <T,>(o: Optional<T[]>): T[] => (o.kind === "ok" ? o.data :
 /** Loads only when `enabled`; otherwise reports "off" without calling the API. */
 function useOptional<T>(enabled: boolean, fetcher: () => Promise<T>, onAuth: (m: string) => void): [Optional<T>, () => void] {
   const [state, reload] = useLoad<T | null>(() => (enabled ? fetcher() : Promise.resolve(null)), onAuth);
+  // A view can mount before `whoami` answers (the Audit log does): load once the caller may.
+  const was = useRef(enabled);
+  useEffect(() => {
+    if (was.current === enabled) return;
+    was.current = enabled;
+    reload();
+  }, [enabled, reload]);
   if (state.kind === "ok" && state.data === null) return [{ kind: "off" }, reload];
   return [state as Load<T>, reload];
 }
@@ -144,11 +151,13 @@ export type Names = {
   group: (id: string) => string;
   user: (id: string) => string;
   service: (id: string) => string;
+  /** The application's name, where this caller may list it; else its short id. */
+  app: (id: string) => string;
   scope: (s: Scope) => string;
   principal: (p: PrincipalRef) => string;
 };
 
-export function makeNames(d: { orgs: OrganizationDto[]; projects: ProjectDto[]; groups: GroupDto[]; users: UserDto[]; services: ServiceIdentityDto[] }): Names {
+export function makeNames(d: { orgs: OrganizationDto[]; projects: ProjectDto[]; groups: GroupDto[]; users: UserDto[]; services: ServiceIdentityDto[]; apps?: ApplicationInfo[] }): Names {
   const org = (id: string) => d.orgs.find((o) => o.id === id)?.name ?? `Organization ${short(id)}`;
   const project = (id: string) => {
     const p = d.projects.find((x) => x.id === id);
@@ -157,9 +166,12 @@ export function makeNames(d: { orgs: OrganizationDto[]; projects: ProjectDto[]; 
   const group = (id: string) => d.groups.find((g) => g.id === id)?.name ?? `Group ${short(id)}`;
   const user = (id: string) => { const u = d.users.find((x) => x.id === id); return u ? personName(u) : `Person ${short(id)}`; };
   const service = (id: string) => d.services.find((s) => s.id === id)?.name ?? `Automation ${short(id)}`;
+  // Deleted applications stay in the audit and in old grants: they keep their short id.
+  const appName = (id: string) => d.apps?.find((a) => a.id === id)?.name;
+  const app = (id: string) => appName(id) ?? `Application ${short(id)}`;
   return {
-    org, project, group, user, service,
-    scope: (s) => (s.type === "platform" ? "Platform" : s.type === "organization" ? `Organization ${org(s.id)}` : s.type === "project" ? `Project ${project(s.id)}` : s.type === "application" ? `Application ${short(s.id)}` : `Hardware pool ${s.name}`),
+    org, project, group, user, service, app,
+    scope: (s) => (s.type === "platform" ? "Platform" : s.type === "organization" ? `Organization ${org(s.id)}` : s.type === "project" ? `Project ${project(s.id)}` : s.type === "application" ? `Application ${appName(s.id) ?? short(s.id)}` : `Hardware pool ${s.name}`),
     principal: (p) => (p.type === "user" ? user(p.id) : p.type === "group" ? group(p.id) : service(p.id)),
   };
 }
@@ -174,13 +186,14 @@ export function actorLabel(actor: string, names: Names): string {
   return actor;
 }
 
-export type Wanted = { orgs?: boolean; projects?: boolean; groups?: boolean; users?: boolean; services?: boolean };
+export type Wanted = { orgs?: boolean; projects?: boolean; groups?: boolean; users?: boolean; services?: boolean; apps?: boolean };
 export type Directory = {
   orgs: Optional<OrganizationDto[]>;
   projects: Optional<ProjectDto[]>;
   groups: Optional<GroupDto[]>;
   users: Optional<UserDto[]>;
   services: Optional<ServiceIdentityDto[]>;
+  apps: Optional<ApplicationInfo[]>;
   names: Names;
   reload: () => void;
 };
@@ -195,7 +208,9 @@ export function useDirectory(me: WhoAmI | null, onAuth: (m: string) => void, wan
   const [groups, rGroups] = useOptional(!!want.groups && holds(me, "user.view", "group.manage"), () => client.get("groups").then((r) => r.items), onAuth);
   const [users, rUsers] = useOptional(!!want.users && holds(me, "user.view", "user.manage"), () => client.get("users").then((r) => r.items), onAuth);
   const [services, rServices] = useOptional(!!want.services && holdsPlatform(me, "service_identity.manage"), () => client.get("service_identities").then((r) => r.items), onAuth);
-  const names = makeNames({ orgs: dataOf(orgs), projects: dataOf(projects), groups: dataOf(groups), users: dataOf(users), services: dataOf(services) });
-  const reload = () => { rOrgs(); rProjects(); rGroups(); rUsers(); rServices(); };
-  return { orgs, projects, groups, users, services, names, reload };
+  // Archived applications too: their events and grants are still read.
+  const [apps, rApps] = useOptional(!!want.apps && holds(me, "application.view"), () => client.request("applications", { query: { includeArchived: true } }).then((r) => r.items), onAuth);
+  const names = makeNames({ orgs: dataOf(orgs), projects: dataOf(projects), groups: dataOf(groups), users: dataOf(users), services: dataOf(services), apps: dataOf(apps) });
+  const reload = () => { rOrgs(); rProjects(); rGroups(); rUsers(); rServices(); rApps(); };
+  return { orgs, projects, groups, users, services, apps, names, reload };
 }

@@ -402,7 +402,7 @@ export function App() {
                     {current === "servers" && <ServersView tab={route.tab} me={me} onAuth={onAuth} />}
                     {current === "networks" && <NetworksView me={me} onAuth={onAuth} />}
                     {current === "storage" && <StorageView me={me} onAuth={onAuth} />}
-                    {current === "audit" && <AuditView onAuth={onAuth} />}
+                    {current === "audit" && <AuditView me={me} onAuth={onAuth} />}
                     {current === "alerts" && <AlertsView onAuth={onAuth} />}
                     {current === "operations" && (() => {
                       const id = jobRoute(route.hash);
