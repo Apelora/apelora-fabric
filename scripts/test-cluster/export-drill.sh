@@ -6,8 +6,17 @@
 # directory, shown unreadable with another key, decrypted with the drill's key, imported as a new
 # volume in the backup pool and restored into the container's volume, which reads the marker again.
 #
-#   export-drill.sh plan    # default: print every step, change nothing
-#   export-drill.sh run     # do it
+#   export-drill.sh plan [directory|object-store]   # default: print every step, change nothing
+#   export-drill.sh run  [directory|object-store]   # do it
+#
+# With `object-store` the export goes to an S3-compatible object store instead (amendment 1 of
+# ADR 0028; test `a_volume_is_exported_to_an_object_store_write_once_and_restored_from_it`): the
+# drill downloads the version the export recorded, shows that the store refuses to delete it, to
+# shorten its retention and to change it, then decrypts, imports and restores as above. The store
+# is yours: set APELORA_EXPORT_STORE_URL, APELORA_EXPORT_STORE_BUCKET (a bucket made with object
+# lock on), APELORA_EXPORT_STORE_ACCESS_KEY_FILE, APELORA_EXPORT_STORE_SECRET_KEY_FILE and
+# APELORA_EXPORT_RETAIN_DAYS (use 1: the drill's objects cannot be deleted before it ends). Use a
+# disposable store, never one that holds real exports or costs money.
 #
 # Needs: source ~/.config/apelora/test-cluster/env; DATABASE_URL of a scratch PostgreSQL (the
 # test makes a database of its own in it); age and age-keygen on this machine. The drill's age
@@ -18,6 +27,7 @@
 set -euo pipefail
 
 MODE=${1:-plan}
+TARGET=${2:-directory}
 VM=${APELORA_TEST_VM:-apelora-incus}
 PROJECT=${APELORA_DEPLOY_PROJECTS:-apelora}
 PROJECT=${PROJECT%%,*}
@@ -28,27 +38,46 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 case $MODE in
   plan|run) ;;
-  *) echo "usage: $0 plan|run" >&2; exit 2 ;;
+  *) echo "usage: $0 plan|run [directory|object-store]" >&2; exit 2 ;;
+esac
+case $TARGET in
+  directory) TEST=a_volume_is_exported_encrypted_and_restored_from_the_export ;;
+  object-store)
+    TEST=a_volume_is_exported_to_an_object_store_write_once_and_restored_from_it
+    for v in APELORA_EXPORT_STORE_URL APELORA_EXPORT_STORE_BUCKET APELORA_EXPORT_STORE_ACCESS_KEY_FILE \
+             APELORA_EXPORT_STORE_SECRET_KEY_FILE APELORA_EXPORT_RETAIN_DAYS; do
+      [[ -n ${!v:-} ]] || fail "object-store: set $v (see the comment at the top)"
+    done
+    [[ -z ${APELORA_EXPORT_DIR:-} ]] || fail "object-store: unset APELORA_EXPORT_DIR (exports go to one place)"
+    ;;
+  *) echo "usage: $0 plan|run [directory|object-store]" >&2; exit 2 ;;
 esac
 [[ -n ${APELORA_INCUS_URL:-} ]] || fail "source ~/.config/apelora/test-cluster/env first"
 [[ -n ${DATABASE_URL:-} ]] || fail "set DATABASE_URL to a scratch PostgreSQL"
 command -v age >/dev/null && command -v age-keygen >/dev/null || fail "install age (macOS: brew install age)"
 
-echo "Volume export drill ($MODE) on project $PROJECT, backup pool $POOL"
+echo "Volume export drill ($MODE, to a$([[ $TARGET == object-store ]] && echo "n object store" || echo " directory")) on project $PROJECT, backup pool $POOL"
 echo "== instances on the cluster now (left alone; the drill uses apl-ex-* names only)"
 incus list --all-projects -f csv -c ensL
 leftover=$(incus list --all-projects -f csv -c n | grep '^apl-ex-' || true)
 [[ -z $leftover ]] || fail "instances named apl-ex-* exist already: $leftover"
 
+if [[ $TARGET == object-store ]]; then
+  where="object store ${APELORA_EXPORT_STORE_URL}, bucket ${APELORA_EXPORT_STORE_BUCKET} (object lock checked by the worker), retention ${APELORA_EXPORT_RETAIN_DAYS} day(s); credentials from the two files named, never printed"
+  left_in_store="the drill's objects stay in the bucket until their retention ends (that is what is tested)"
+else
+  where="export/ (0700, holding .apelora-export-target)"
+  left_in_store="nothing outside the temporary directory"
+fi
 steps=(
   "backup pool $POOL: $(incus storage show "$POOL" >/dev/null 2>&1 && echo present || echo 'missing: scripts/test-cluster/backup-pool.sh makes it')"
   "project $PROJECT: restricted.backups=allow (now: $(incus project get "$PROJECT" restricted.backups || true))"
-  "local: a temporary directory with export/ (0700, holding .apelora-export-target), import/ (0700) and an age key pair"
-  "cargo test -p apelora-deployment-worker --test real_incus a_volume_is_exported_encrypted_and_restored_from_the_export -- --ignored --nocapture"
-  "afterwards: no apl-ex-* instance or volume left; the temporary directory deleted"
+  "local: a temporary directory with import/ (0700) and an age key pair; exports to $where"
+  "cargo test -p apelora-deployment-worker --test real_incus $TEST -- --ignored --nocapture"
+  "afterwards: no apl-ex-* instance or volume left; the temporary directory deleted; $left_in_store"
 )
 printf '  %s\n' "${steps[@]}"
-[[ $MODE == run ]] || { echo "plan only: nothing changed (run with: $0 run)"; exit 0; }
+[[ $MODE == run ]] || { echo "plan only: nothing changed (run with: $0 run $TARGET)"; exit 0; }
 
 incus storage show "$POOL" >/dev/null 2>&1 || bash "$repo/scripts/test-cluster/backup-pool.sh" "$POOL"
 incus project set "$PROJECT" restricted.backups=allow
@@ -60,14 +89,14 @@ mkdir -m 0700 "$work/export" "$work/import" "$work/keys"
 age-keygen -o "$work/keys/identity" 2>/dev/null
 age-keygen -y "$work/keys/identity" > "$work/keys/recipients"
 
-export APELORA_EXPORT_DIR=$work/export
+[[ $TARGET == object-store ]] || export APELORA_EXPORT_DIR=$work/export
 export APELORA_EXPORT_AGE_RECIPIENTS=$work/keys/recipients
 export APELORA_IMPORT_DIR=$work/import
 export APELORA_TEST_AGE_IDENTITY=$work/keys/identity
 export APELORA_TEST_BACKUP_POOL=$POOL
 start=$(date +%s)
 (cd "$repo" && cargo test -q -p apelora-deployment-worker --test real_incus \
-  a_volume_is_exported_encrypted_and_restored_from_the_export -- --ignored --nocapture --test-threads 1)
+  "$TEST" -- --ignored --nocapture --test-threads 1)
 echo "drill took $(( $(date +%s) - start )) s"
 
 echo "== left behind (expected: nothing)"

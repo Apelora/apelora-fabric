@@ -19,7 +19,7 @@ use super::*;
 
 /// Whether the `age` programs are installed. CI sets `APELORA_REQUIRE_AGE=1`, which turns a
 /// missing program into a failure instead of a skipped test.
-fn age_available() -> bool {
+pub(super) fn age_available() -> bool {
     let ok = ["age", "age-keygen"].iter().all(|p| {
         std::process::Command::new(p)
             .arg("--version")
@@ -37,7 +37,7 @@ fn age_available() -> bool {
 }
 
 /// A fresh directory of its own for one test.
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "apelora-{name}-{}-{}",
         std::process::id(),
@@ -49,7 +49,7 @@ fn scratch(name: &str) -> PathBuf {
 
 /// An age identity (the organisation's private key, kept by the test as an operator would)
 /// and the recipients file made from it, in `dir/keys`.
-fn keys(dir: &Path) -> (PathBuf, PathBuf) {
+pub(super) fn keys(dir: &Path) -> (PathBuf, PathBuf) {
     let keys = dir.join("keys");
     std::fs::create_dir_all(&keys).unwrap();
     let identity = keys.join("identity");
@@ -90,14 +90,16 @@ fn settings(dir: &Path, recipients: &Path, keep: u32) -> ExportSettings {
 }
 
 /// What the volume holds in these tests: recognisable bytes, more than one archive piece.
-fn data() -> Vec<u8> {
+pub(super) fn data() -> Vec<u8> {
     let mut d = b"APELORA-MARKER-the-application's-data\n".repeat(2000);
     d.extend((0..50_000u32).map(|i| (i % 251) as u8));
     d
 }
 
 /// An application with one module and its volume, holding [`data`], backed up once.
-async fn backed_up(pool: &Pool) -> (MockIncus, Provider, apelora_persistence::BackupRecord) {
+pub(super) async fn backed_up(
+    pool: &Pool,
+) -> (MockIncus, Provider, apelora_persistence::BackupRecord) {
     let m = MockIncus::default();
     let provider = Provider::Mock(m.clone());
     ensure_application(pool, "shop").await.unwrap();
@@ -127,7 +129,7 @@ async fn backed_up(pool: &Pool) -> (MockIncus, Provider, apelora_persistence::Ba
 }
 
 /// The import directory as the runbook makes it: only the worker's user can write it.
-fn import_dir(dir: &Path) -> PathBuf {
+pub(super) fn import_dir(dir: &Path) -> PathBuf {
     let import = dir.join("import");
     std::fs::create_dir_all(&import).unwrap();
     std::fs::set_permissions(&import, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -135,14 +137,14 @@ fn import_dir(dir: &Path) -> PathBuf {
 }
 
 /// Puts a decrypted archive in the import directory as the runbook does: mode 0600.
-fn stage(path: &Path, bytes: &[u8]) {
+pub(super) fn stage(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// Queues a job and claims it, as the worker loop would, without running it. Jobs an earlier
 /// step claimed are closed first: they hold the volume, and a claim waits for that.
-async fn claimed(pool: &Pool, kind: &str, payload: serde_json::Value) -> ClaimedJob {
+pub(super) async fn claimed(pool: &Pool, kind: &str, payload: serde_json::Value) -> ClaimedJob {
     sqlx::query("UPDATE jobs SET status = 'succeeded' WHERE status = 'running'")
         .execute(pool)
         .await
@@ -154,12 +156,12 @@ async fn claimed(pool: &Pool, kind: &str, payload: serde_json::Value) -> Claimed
         .unwrap()
 }
 
-fn export_payload(b: &apelora_persistence::BackupRecord) -> serde_json::Value {
+pub(super) fn export_payload(b: &apelora_persistence::BackupRecord) -> serde_json::Value {
     json!({ "application": "shop", "project": "apelora", "module": "db-01",
             "volume": "shop-db-01-data", "backup": b.name })
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     sha2::Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -184,7 +186,7 @@ fn files(dir: &Path) -> Vec<String> {
     out
 }
 
-fn decrypt(identity: &Path, file: &Path) -> std::process::Output {
+pub(super) fn decrypt(identity: &Path, file: &Path) -> std::process::Output {
     std::process::Command::new("age")
         .arg("--decrypt")
         .arg("-i")
@@ -280,7 +282,7 @@ fn settings_need_an_absolute_directory_and_a_recipients_file() {
     ))
     .unwrap()
     .unwrap();
-    assert_eq!(s.dir, PathBuf::from("/srv/exports"));
+    assert_eq!(s.directory(), Some(Path::new("/srv/exports")));
     assert_eq!(s.keep, 0, "keep every export unless told otherwise");
     assert_eq!(s.recipients.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
@@ -332,9 +334,9 @@ async fn an_export_is_encrypted_checked_recorded_and_unreadable_without_the_key(
         r.location,
         format!("shop/shop-db-01-data/{}.{short}.tar.gz.age", b.name)
     );
-    let file = s.dir.join(&r.location);
+    let file = s.directory().unwrap().join(&r.location);
     assert_eq!(
-        files(&s.dir),
+        files(s.directory().unwrap()),
         [
             TARGET_MARKER.to_owned(),
             r.location.clone(),
@@ -428,7 +430,7 @@ async fn an_export_refuses_a_directory_that_is_not_the_mounted_target(pool: Pool
     let dir = scratch("unmounted");
     let (_, recipients) = keys(&dir);
     let s = settings(&dir, &recipients, 0);
-    std::fs::remove_file(s.dir.join(TARGET_MARKER)).unwrap();
+    std::fs::remove_file(s.directory().unwrap().join(TARGET_MARKER)).unwrap();
     let (m, provider, b) = backed_up(&pool).await;
     let job = claimed(&pool, "volume.export", export_payload(&b)).await;
     let Outcome::Failed(why) = run_export_job(&pool, &provider, &job, Some(&s))
@@ -442,7 +444,7 @@ async fn an_export_refuses_a_directory_that_is_not_the_mounted_target(pool: Pool
         "{why}"
     );
     assert!(
-        files(&s.dir).is_empty(),
+        files(s.directory().unwrap()).is_empty(),
         "nothing written to the member's own disk"
     );
     assert!(
@@ -452,10 +454,10 @@ async fn an_export_refuses_a_directory_that_is_not_the_mounted_target(pool: Pool
     assert!(export_record(&pool, job.id).await.unwrap().is_none());
 
     // Marked, but the application's folder is a link out of the target: not followed.
-    std::fs::write(s.dir.join(TARGET_MARKER), b"").unwrap();
+    std::fs::write(s.directory().unwrap().join(TARGET_MARKER), b"").unwrap();
     let outside = dir.join("outside");
     std::fs::create_dir_all(outside.join("shop-db-01-data")).unwrap();
-    std::os::unix::fs::symlink(&outside, s.dir.join("shop")).unwrap();
+    std::os::unix::fs::symlink(&outside, s.directory().unwrap().join("shop")).unwrap();
     let job = claimed(&pool, "volume.export", export_payload(&b)).await;
     let Outcome::Failed(why) = run_export_job(&pool, &provider, &job, Some(&s))
         .await
@@ -492,13 +494,17 @@ async fn a_failed_export_leaves_no_file_and_no_archive_in_incus(pool: Pool) {
         panic!("expected a failure");
     };
     assert!(why.contains("connection was reset"), "{why}");
-    assert_eq!(files(&s.dir), [TARGET_MARKER], "no partial or final file");
+    assert_eq!(
+        files(s.directory().unwrap()),
+        [TARGET_MARKER],
+        "no partial or final file"
+    );
     assert!(m.storage().archives.is_empty());
     assert!(export_record(&pool, job.id).await.unwrap().is_none());
     m.storage().cut_archive.clear();
 
     // The directory cannot be written (as on a read-only or full share).
-    let volume_dir = s.dir.join("shop/shop-db-01-data");
+    let volume_dir = s.directory().unwrap().join("shop/shop-db-01-data");
     std::fs::create_dir_all(&volume_dir).unwrap();
     std::fs::set_permissions(&volume_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     let job = claimed(&pool, "volume.export", export_payload(&b)).await;
@@ -540,7 +546,7 @@ async fn a_failed_export_leaves_no_file_and_no_archive_in_incus(pool: Pool) {
         panic!("expected a refusal");
     };
     assert!(why.contains("not recorded"), "{why}");
-    assert_eq!(files(&s.dir), [TARGET_MARKER]);
+    assert_eq!(files(s.directory().unwrap()), [TARGET_MARKER]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -554,7 +560,8 @@ async fn retention_deletes_only_the_oldest_exports_apelora_recorded(pool: Pool) 
     let s = settings(&dir, &recipients, 1);
     let (_, provider, b) = backed_up(&pool).await;
     let theirs = s
-        .dir
+        .directory()
+        .unwrap()
         .join("shop/shop-db-01-data/kept-by-the-organisation.tar.gz.age");
     let first = claimed(&pool, "volume.export", export_payload(&b)).await;
     assert_eq!(
@@ -580,8 +587,18 @@ async fn retention_deletes_only_the_oldest_exports_apelora_recorded(pool: Pool) 
     let new = all.iter().find(|e| e.id == second.id).unwrap();
     assert!(old.pruned_at.is_some() && new.pruned_at.is_none());
     for suffix in ["", ".sha256", ".json"] {
-        assert!(!s.dir.join(format!("{}{suffix}", old.location)).exists());
-        assert!(s.dir.join(format!("{}{suffix}", new.location)).exists());
+        assert!(
+            !s.directory()
+                .unwrap()
+                .join(format!("{}{suffix}", old.location))
+                .exists()
+        );
+        assert!(
+            s.directory()
+                .unwrap()
+                .join(format!("{}{suffix}", new.location))
+                .exists()
+        );
     }
     assert!(
         theirs.exists(),
@@ -625,7 +642,7 @@ async fn an_export_comes_back_as_a_backup_and_restores_the_data(pool: Pool) {
     // The operator decrypts where the key is and puts the archive in the import directory.
     let import = import_dir(&dir);
     let staged = import.join(apelora_domain::storage::staged_name(&r.location).unwrap());
-    let out = decrypt(&identity, &s.dir.join(&r.location));
+    let out = decrypt(&identity, &s.directory().unwrap().join(&r.location));
     assert!(out.status.success());
     stage(&staged, &out.stdout);
 
@@ -738,7 +755,7 @@ async fn an_import_takes_only_the_archive_apelora_recorded(pool: Pool) {
     );
 
     // A different archive of the same size, encrypted to the same public key by anyone.
-    let mut forged = decrypt(&identity, &s.dir.join(&r.location)).stdout;
+    let mut forged = decrypt(&identity, &s.directory().unwrap().join(&r.location)).stdout;
     let last = forged.len() - 1;
     forged[last] ^= 0xff;
     stage(&staged, &forged);
@@ -753,7 +770,7 @@ async fn an_import_takes_only_the_archive_apelora_recorded(pool: Pool) {
     assert_eq!(imports(), 0, "nothing was imported");
 
     // The right archive, but others could have changed it after the check: refused.
-    let genuine = decrypt(&identity, &s.dir.join(&r.location)).stdout;
+    let genuine = decrypt(&identity, &s.directory().unwrap().join(&r.location)).stdout;
     stage(&staged, &genuine);
     for (file_mode, dir_mode) in [(0o640, 0o700), (0o600, 0o770)] {
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(file_mode)).unwrap();
@@ -788,7 +805,7 @@ async fn an_import_takes_only_the_archive_apelora_recorded(pool: Pool) {
     let elsewhere = dir.join("elsewhere.tar.gz");
     std::fs::write(
         &elsewhere,
-        decrypt(&identity, &s.dir.join(&r.location)).stdout,
+        decrypt(&identity, &s.directory().unwrap().join(&r.location)).stdout,
     )
     .unwrap();
     std::os::unix::fs::symlink(&elsewhere, &staged).unwrap();

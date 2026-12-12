@@ -17,7 +17,7 @@ Incus owns pools and drivers; Apelora asks for volumes through `apelora_incus_ad
 - Deleting an instance keeps its volumes; deleting a volume is explicit and only for its own application.
 - Updating a module with volumes never recreates its instance (a new one would get the volumes only on the same member): it is rebuilt in place (`instance.rebuild`, Incus rebuild keeps devices and volumes; REAL INCUS TESTED). A design that changes a volume's class, content or path is not applied to a running instance.
 - Grow is online and grow-only (`grow_volume`); snapshots (`snapshot_volume`, `volume_snapshots`, `restore_volume`, `delete_snapshot`) need `restricted.snapshots=allow` on the project, and Incus refuses a restore while a running instance uses the volume (the API checks first and says which instance to stop).
-- Backups leave the cluster as encrypted exports (ADR 0028): Provider `archive_volume`, `volume_archive` (a read, streamed in chunks), `delete_volume_archive`, `import_volume`; `MockIncus` models them (`MockStorage.contents`, `archives`, `backups_blocked`, `fail_archive`, `cut_archive`, `imports`). Names come from `apelora_domain::storage::{export_names, staged_name, imported_name}`. See `storage-recovery`.
+- Backups leave the cluster as encrypted exports (ADR 0028): Provider `archive_volume`, `volume_archive` (a read, streamed in chunks), `delete_volume_archive`, `import_volume`; `MockIncus` models them (`MockStorage.contents`, `archives`, `backups_blocked`, `fail_archive`, `cut_archive`, `imports`). Names come from `apelora_domain::storage::{export_names, staged_name, imported_name}`; the same names are the object keys when exports go to an object store with write-once retention. See `storage-recovery`.
 
 ## Model
 

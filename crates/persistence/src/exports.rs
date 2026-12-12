@@ -23,10 +23,16 @@ pub struct ExportRecord {
     pub backup: String,
     pub backup_taken_at: OffsetDateTime,
     pub size_mib: i32,
-    /// `directory`.
+    /// `directory` or `object-store`.
     pub target: String,
-    /// The encrypted file's path under the export directory.
+    /// The encrypted file's path under the export directory, or its object key in the bucket.
     pub location: String,
+    /// The bucket, for an object store.
+    pub bucket: Option<String>,
+    /// The version the object store gave the encrypted object.
+    pub object_version: Option<String>,
+    /// When the object's write-once retention ends, for an object store.
+    pub retain_until: Option<OffsetDateTime>,
     pub archive_bytes: i64,
     pub archive_sha256: String,
     pub encrypted_bytes: i64,
@@ -46,7 +52,12 @@ pub struct NewExport<'a> {
     pub backup: &'a str,
     pub backup_taken_at: OffsetDateTime,
     pub size_mib: u32,
+    /// `directory` or `object-store`.
+    pub target: &'a str,
     pub location: &'a str,
+    pub bucket: Option<&'a str>,
+    pub object_version: Option<&'a str>,
+    pub retain_until: Option<OffsetDateTime>,
     pub archive_bytes: u64,
     pub archive_sha256: &'a str,
     pub encrypted_bytes: u64,
@@ -63,8 +74,10 @@ pub async fn record_export(db: impl sqlx::PgExecutor<'_>, e: &NewExport<'_>) -> 
         "INSERT INTO volume_exports (id, application_id, project, module, source, backup,
                                      backup_taken_at, size_mib, location, archive_bytes,
                                      archive_sha256, encrypted_bytes, encrypted_sha256,
-                                     recipients, scheduled)
-         SELECT $1, a.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+                                     recipients, scheduled, target, bucket, object_version,
+                                     retain_until)
+         SELECT $1, a.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                $18, $19
          FROM applications a WHERE a.name = $2
          ON CONFLICT (id) DO NOTHING",
     )
@@ -83,6 +96,10 @@ pub async fn record_export(db: impl sqlx::PgExecutor<'_>, e: &NewExport<'_>) -> 
     .bind(e.encrypted_sha256)
     .bind(e.recipients)
     .bind(e.scheduled)
+    .bind(e.target)
+    .bind(e.bucket)
+    .bind(e.object_version)
+    .bind(e.retain_until)
     .execute(db)
     .await?
     .rows_affected()
@@ -91,7 +108,8 @@ pub async fn record_export(db: impl sqlx::PgExecutor<'_>, e: &NewExport<'_>) -> 
 
 const COLUMNS: &str = "e.id, a.name AS application, e.project, e.module, e.source, e.backup,
     e.backup_taken_at, e.size_mib, e.target, e.location, e.archive_bytes, e.archive_sha256,
-    e.encrypted_bytes, e.encrypted_sha256, e.recipients, e.scheduled, e.created_at, e.pruned_at";
+    e.encrypted_bytes, e.encrypted_sha256, e.recipients, e.scheduled, e.created_at, e.pruned_at,
+    e.bucket, e.object_version, e.retain_until";
 
 /// The exports of one of the application's volumes, oldest first.
 pub async fn volume_exports(

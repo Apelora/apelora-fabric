@@ -237,19 +237,40 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!(pool = %p, "volume backups go to this pool");
     }
     // Exports of volume backups (ADR 0028): the worker writes them; the control plane only needs
-    // to know they are configured, to queue them.
-    let exports = match std::env::var("APELORA_EXPORT_DIR")
-        .ok()
-        .filter(|d| !d.trim().is_empty())
-    {
-        Some(d) if !std::path::Path::new(d.trim()).is_absolute() => {
+    // to know they are configured, to queue them, and where they go, to say so. One place: a
+    // directory or an object store (amendment 1).
+    let setting = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let (exports, export_retain_days) = match (
+        setting("APELORA_EXPORT_DIR"),
+        setting("APELORA_EXPORT_STORE_URL"),
+    ) {
+        (Some(_), Some(_)) => {
+            return Err("APELORA_EXPORT_DIR and APELORA_EXPORT_STORE_URL are both set: exports go to one place; keep the one you use".into());
+        }
+        (Some(d), None) if !std::path::Path::new(&d).is_absolute() => {
             return Err(format!("APELORA_EXPORT_DIR: give an absolute path, not {d:?}").into());
         }
-        Some(d) => {
-            tracing::info!(dir = %d.trim(), "volume backups can be exported to this directory (written by the worker)");
-            true
+        (Some(d), None) => {
+            tracing::info!(dir = %d, "volume backups can be exported to this directory (written by the worker)");
+            (true, None)
         }
-        None => false,
+        (None, Some(_)) => {
+            let days = setting("APELORA_EXPORT_RETAIN_DAYS")
+                .and_then(|d| d.parse::<u32>().ok())
+                .filter(|d| (1..=36_500).contains(d))
+                .ok_or("APELORA_EXPORT_RETAIN_DAYS: a whole number of days from 1 to 36500, with APELORA_EXPORT_STORE_URL")?;
+            tracing::info!(
+                retain_days = days,
+                "volume backups can be exported to an object store, write-once (written by the worker)"
+            );
+            (true, Some(days))
+        }
+        (None, None) => (false, None),
     };
     let oidc = oidc_from_env(|k| std::env::var(k).ok())?;
     let sign_in = sign_in_from_env(|k| std::env::var(k).ok())?;
@@ -324,6 +345,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         .with_shared_pool(shared_pool)
         .with_backup_pool(backup_pool)
         .with_exports(exports)
+        .with_export_store(export_retain_days)
         .with_rate_limits(rate_limits)
         .with_tls(listening.tls())
         .with_maas(

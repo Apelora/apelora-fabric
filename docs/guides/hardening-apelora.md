@@ -567,6 +567,7 @@ Follow [back up and restore Apelora's own database](../runbooks/apelora-database
 **Exports of application volumes.** If you export volume backups to your own storage ([volumes runbook](../runbooks/volumes.md#export-backups-to-your-organisations-storage)), the same rules apply to them:
 
 - The export directory is on storage that does not depend on the cluster, and holds `.apelora-export-target` only while that storage is mounted.
+- Prefer an object store with object lock where you have one: exports there are write-once until `APELORA_EXPORT_RETAIN_DAYS` ends, so an attacker who takes an Apelora server or the store's account cannot delete or encrypt them. Give Apelora's store account the right to write and read objects in its bucket only, not to delete them or change their retention. Keep its access key in the two files named by `APELORA_EXPORT_STORE_ACCESS_KEY_FILE` and `APELORA_EXPORT_STORE_SECRET_KEY_FILE`, owned by root, group `apelora`, mode `0640`, never in `apelora.env`.
 - `APELORA_EXPORT_AGE_RECIPIENTS` holds public keys only. The worker refuses to start if the file holds a private key. Keep the private key in your secret store, away from every Apelora host, and keep a second key in another place if losing one would lose every export.
 - The worker writes the export and import directories only through a `ReadWritePaths=` drop-in. Both belong to `apelora` with mode `0700`.
 - A decrypted export is not encrypted. Put it only in the import directory, and delete every other copy once it is imported. The worker deletes the one it imported.
@@ -580,6 +581,15 @@ Follow [back up and restore Apelora's own database](../runbooks/apelora-database
    ```
 
    Good: `apelora:apelora 700` for the directory, the marker present, and `0` for the count of private keys.
+
+   With an object store, check the key files instead:
+
+   ```sh
+   sudo stat -c '%U:%G %a %n' /etc/apelora/export-store-access-key /etc/apelora/export-store-secret-key
+   sudo journalctl -u apelora-deployment-worker -b | grep 'volume exports go to'
+   ```
+
+   Good: `root:apelora 640` for both files, and the log line `volume exports go to this object store, encrypted and write-once`. A worker that started also found object lock on the bucket.
 
 ## 10. Metrics and health endpoints
 

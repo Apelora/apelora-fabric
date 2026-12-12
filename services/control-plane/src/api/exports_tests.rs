@@ -45,7 +45,11 @@ async fn recorded_export(l: &Lab, backup: &str) -> uuid::Uuid {
             backup,
             backup_taken_at: time::OffsetDateTime::now_utc(),
             size_mib: 1024,
+            target: "directory",
             location: &location,
+            bucket: None,
+            object_version: None,
+            retain_until: None,
             archive_bytes: 4096,
             archive_sha256: &"a".repeat(64),
             encrypted_bytes: 4300,
@@ -127,7 +131,10 @@ async fn a_backup_is_exported_and_an_export_imported_through_queued_jobs(pool: P
     let (st, list) = l.req("GET", &format!("{VOLUME}/exports"), &o, None).await;
     assert_eq!(st, StatusCode::OK, "{list}");
     assert_eq!(list["configured"], json!(true));
+    assert_eq!(list["target"], json!("directory"));
+    assert_eq!(list.get("retainDays"), None, "a directory has no retention");
     let item = &list["items"][0];
+    assert_eq!(item.get("retainUntil"), None);
     assert_eq!(item["id"], json!(id));
     assert_eq!(item["backup"], json!(name));
     assert_eq!(item["target"], json!("directory"));
@@ -261,4 +268,68 @@ async fn export_routes_check_the_exact_application_and_the_permission(pool: Pool
         let (st, _) = super::tests::send(l.state.clone(), method, path, "", None, None).await;
         assert_eq!(st, StatusCode::UNAUTHORIZED, "{method} {path}");
     }
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn exports_to_an_object_store_are_listed_with_their_bucket_version_and_retention(pool: Pool) {
+    let (mut l, _mock, s) = deployed_shop(pool).await;
+    let o = s.owner.clone();
+    let name = backup(&l, &o).await;
+    l.state = l
+        .state
+        .clone()
+        .with_exports(true)
+        .with_export_store(Some(30));
+    let id = uuid::Uuid::new_v4();
+    let short = &id.simple().to_string()[..8];
+    let key = format!("shop/shop-db-01-data/{name}.{short}.tar.gz.age");
+    let until = time::OffsetDateTime::now_utc() + time::Duration::days(30);
+    apelora_persistence::exports::record_export(
+        &l.pool,
+        &apelora_persistence::exports::NewExport {
+            id,
+            application: "shop",
+            project: "acme-prod-live",
+            module: "db-01",
+            source: "shop-db-01-data",
+            backup: &name,
+            backup_taken_at: time::OffsetDateTime::now_utc(),
+            size_mib: 1024,
+            target: "object-store",
+            location: &key,
+            bucket: Some("apelora-exports"),
+            object_version: Some("v-1"),
+            retain_until: Some(until),
+            archive_bytes: 4096,
+            archive_sha256: &"a".repeat(64),
+            encrypted_bytes: 4300,
+            encrypted_sha256: &"b".repeat(64),
+            recipients: &["age1examplerecipient".to_owned()],
+            scheduled: false,
+        },
+    )
+    .await
+    .expect("record");
+    let (st, list) = l.req("GET", &format!("{VOLUME}/exports"), &o, None).await;
+    assert_eq!(st, StatusCode::OK, "{list}");
+    assert_eq!(list["target"], json!("object-store"));
+    assert_eq!(list["retainDays"], json!(30));
+    let item = &list["items"][0];
+    assert_eq!(item["target"], json!("object-store"));
+    assert_eq!(item["file"], json!(key));
+    assert_eq!(item["bucket"], json!("apelora-exports"));
+    assert_eq!(item["versionId"], json!("v-1"));
+    assert_eq!(item["retainUntil"], json!(super::admin::rfc3339(until)));
+
+    // It is imported the same way as a file from a directory: its name typed.
+    let typed = key.rsplit('/').next().expect("name");
+    let (st, i) = l
+        .req(
+            "POST",
+            &format!("{VOLUME}/exports/{id}/import"),
+            &o,
+            Some(json!({ "confirm": typed })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{i}");
 }

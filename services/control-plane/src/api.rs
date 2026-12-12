@@ -60,9 +60,13 @@ pub struct AppState {
     /// Pool that receives volume backups (`APELORA_BACKUP_POOL`, also read by the worker);
     /// `None`: backups cannot be asked for and restores take no safety backup.
     backup_pool: Option<Arc<str>>,
-    /// Volume backups can be exported out of the cluster (`APELORA_EXPORT_DIR` is set; the
-    /// worker reads the same setting and the recipients, ADR 0028).
+    /// Volume backups can be exported out of the cluster (`APELORA_EXPORT_DIR` or
+    /// `APELORA_EXPORT_STORE_URL` is set; the worker reads the same settings and the
+    /// recipients, ADR 0028).
     exports: bool,
+    /// Exports go to an object store and are kept write-once for this many days
+    /// (`APELORA_EXPORT_RETAIN_DAYS`); `None` for a directory.
+    export_retain_days: Option<u32>,
     /// OIDC token validation; `None`: people cannot sign in with an identity provider yet.
     oidc: Option<Arc<apelora_identity::Verifier>>,
     /// How a browser signs people in with the identity provider (public client, PKCE);
@@ -150,6 +154,7 @@ impl AppState {
             shared_pool: None,
             backup_pool: None,
             exports: false,
+            export_retain_days: None,
             oidc: None,
             sign_in: None,
             auth_runtime: Arc::default(),
@@ -298,6 +303,13 @@ impl AppState {
 
     pub fn with_exports(mut self, configured: bool) -> Self {
         self.exports = configured;
+        self
+    }
+
+    /// Exports go to an object store that keeps each one for `retain_days` (`None`: to a
+    /// directory).
+    pub fn with_export_store(mut self, retain_days: Option<u32>) -> Self {
+        self.export_retain_days = retain_days;
         self
     }
 

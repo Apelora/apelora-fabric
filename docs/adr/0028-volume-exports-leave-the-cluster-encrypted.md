@@ -1,4 +1,4 @@
-# ADR 0028 — Volume backups leave the cluster as encrypted exports: a mounted directory first
+# ADR 0028 — Volume backups leave the cluster as encrypted exports: a mounted directory first, then an object store
 
 Status: **accepted** (2026-12-12, owner's standing instruction: decide by best practice and record it) · Date: 2026-12-12
 
@@ -131,10 +131,10 @@ sets `restricted.backups=allow`.
     project needs an Incus administrator to set it once. Until then an export fails with
     Incus's refusal and the job says which setting is missing.
 
-### Later slice, designed here: an object store with write-once retention
+### Later slice: an object store with write-once retention
 
-Not built. The same archive, encryption, checksums and manifest go to an S3-compatible object
-store instead of a directory:
+Designed here and built in amendment 1 below. The same archive, encryption, checksums and
+manifest go to an S3-compatible object store instead of a directory:
 
 - The worker uploads the encrypted stream itself, in parts, through `apelora_tls::outbound`,
   and the manifest and checksum as objects next to it. Incus never sees the store.
@@ -149,6 +149,78 @@ store instead of a directory:
   worker reads the object's checksum back before it records the export.
 - Restore is the same as for a directory: the operator downloads and decrypts, Apelora checks
   and imports.
+
+## Amendment 1 (2026-12-12): the object store is built
+
+Status: **accepted** (owner's standing instruction: decide by best practice and record it).
+
+1. **The client is our own, over the HTTP stack already in the tree.** The worker needs eight
+   calls: read the bucket's object lock settings, start, send a part of, complete and abandon an
+   upload in parts, write a small object, and read an object's size, checksum and retention
+   back. It signs them itself with signature version 4 (HMAC-SHA256 over a canonical request;
+   the whole client, with its documentation, is about 900 lines in `services/deployment-worker/src/objectstore.rs`) and
+   sends them with
+   `reqwest` built through `apelora_tls::outbound`, like every other outbound client. The
+   signing uses `hmac` and `sha2`, already used by the worker for webhooks, and `base64`, already
+   used by the control plane and the Incus adapter: no new package enters `Cargo.lock` (only the
+   worker's list of dependencies there gains `base64`), and `cargo deny check` passes. Rejected:
+   - *the SDK published for the protocol*: it brings its own HTTP and TLS stack and many crates,
+     so outbound TLS would no longer go through the one trust bundle, and the tree would grow by
+     far more than the eight calls need;
+   - *a general object store crate*: also many crates and features we would not use, and it
+     hides the per-part checksums and the retention headers this design depends on.
+   The signer is checked against signatures another, widely used implementation computed for
+   the same made-up inputs, and the client against a real S3-compatible store with object lock.
+2. **Settings.** `APELORA_EXPORT_STORE_URL` (`https://host[:port]`; `http://` only to a
+   loopback address, for a gateway on the same host; requests name the bucket in the path),
+   `APELORA_EXPORT_STORE_BUCKET`, `APELORA_EXPORT_STORE_REGION` (default `us-east-1`),
+   `APELORA_EXPORT_STORE_ACCESS_KEY_FILE`, `APELORA_EXPORT_STORE_SECRET_KEY_FILE` and
+   `APELORA_EXPORT_RETAIN_DAYS` (1 to 36 500). Exports go to one place: the services refuse to
+   start with both `APELORA_EXPORT_DIR` and `APELORA_EXPORT_STORE_URL`. `APELORA_EXPORT_KEEP`
+   above 0 is refused with a store: retention keeps exports there, and the bucket's own expiry
+   rule removes them afterwards.
+3. **Credentials as files.** Both files are read for each export, so a replaced key is used by
+   the next one. The worker refuses a file that is not a regular file, that every user of the
+   host may read or change, that is empty, or that holds more than one word, and its errors name
+   the setting and the path, never the content. The secret is used only to sign: it is never
+   sent, logged, written to the database or shown, and the client's debug output omits it.
+4. **Object lock, checked twice.** At start the worker asks the bucket for its object lock
+   settings and refuses to start when the bucket says it has none (an unreachable store is only
+   logged). Each export asks again before Incus is asked for the archive, and fails without
+   writing anything when the answer is no.
+5. **Writing.** The object key is the directory layout's path:
+   `<application>/<volume>/<backup>.<id>.tar.gz.age`. The encrypted stream is sent in parts of
+   at least 16 MiB, sized from the archive's length so that it fits in fewer than 10 000 parts
+   (at most 512 MiB each; 64 MiB when Incus gives no length). One part is held in memory at a
+   time. The upload is started with SHA-256 as its checksum algorithm and with compliance-mode
+   retention until *now + `APELORA_EXPORT_RETAIN_DAYS`*, to the second; each part carries its
+   SHA-256, and the completion lists each part's checksum. A failed part or completion abandons
+   the upload, so no parts stay behind.
+6. **Reading back before recording.** After the completion the worker reads the object's
+   size and SHA-256 (the store's checksum of the part checksums) and compares them with what it
+   sent, then reads the object's retention and requires compliance mode until at least the date
+   it asked for. Only then does it write the `.sha256` and `.json` objects, with the same
+   retention, and record the export (`target = object-store`, the bucket, the object's version
+   and the retention date; migration `0044_expand_volume_export_retention`). The manifest gains
+   an `objectStore` part with the bucket, key, version, lock mode, retention date and the
+   checksum of the parts.
+7. **What cannot be undone.** Once an upload completes, nobody can delete the object before its
+   retention ends. If a check after that fails, the job fails and says that the object stays in
+   the bucket, unrecorded, until then. A retried export writes a new version under the same key;
+   the earlier one stays until its retention ends. That is the price of write-once storage.
+8. **Restore.** The operator downloads the version the export recorded (`versionId` in the
+   list of exports and in the manifest), checks it against the `.sha256` object, decrypts it
+   where the private key is, and continues as for a directory (decision 9).
+9. **Evidence (2026-12-12).** MOCK VERIFIED: the worker's jobs against a stand-in store that
+   keeps versions and refuses deletes, with a bucket without object lock, a refused part, a
+   wrong or missing checksum, retention in governance mode, and credentials others may read.
+   CONTRACT VERIFIED: the client against a real S3-compatible store with object lock run
+   locally (two parts, the store's checksum equal to ours, compliance retention read back; the
+   store refused to delete the version and to shorten its retention, and a write to the same
+   name made a new version while the export's version stayed). REAL INCUS TESTED: the lab drill
+   (`scripts/test-cluster/export-drill.sh run object-store`) exported a 40 MiB volume backup to
+   that store in three parts, showed the same refusals, downloaded and decrypted it, imported it
+   and restored the volume with its data.
 
 ## Consequences
 
@@ -197,4 +269,5 @@ store instead of a directory:
 - [ADR 0012](0012-tenancy-on-incus-projects.md): the project's restrictions.
 - [ADR 0024](0024-enterprise-roadmap-decisions.md), decisions 8 and 15.
 - [ADR 0026](0026-jobs-run-side-by-side-recovery-first.md): one job per volume at a time.
-- [Volumes runbook](../runbooks/volumes.md): exporting and restoring from an export.
+- [Volumes runbook](../runbooks/volumes.md): exporting and restoring from an export, to a
+  directory or an object store.

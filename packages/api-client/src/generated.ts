@@ -4902,13 +4902,15 @@ export type VolumeExportItem = {
   backup: string;
   /** When that backup was taken (RFC 3339): the data is as it was then. */
   backupTakenAt: string;
+  /** The bucket, for an export to an object store. */
+  bucket?: string | null;
   /** The encrypted file's size in bytes. */
   encryptedBytes: number;
   /** SHA-256 of the encrypted file, as in its `.sha256` file. */
   encryptedSha256: string;
   /** When the export was written (RFC 3339). */
   exportedAt: string;
-  /** The encrypted file, relative to the export directory; its checksum and manifest are beside it, with `.sha256` and `.json` added. Type this name to import it. */
+  /** The encrypted file, relative to the export directory, or its object key in the bucket; its checksum and manifest are beside it, with `.sha256` and `.json` added. Type its last part to import it. */
   file: string;
   /** The export's id (the job that made it). */
   id: string;
@@ -4916,18 +4918,26 @@ export type VolumeExportItem = {
   prunedAt?: string | null;
   /** The public age recipients it was encrypted to. */
   recipients: string[];
+  /** When the object store's write-once retention of the export ends (RFC 3339); until then nobody can delete or change it. */
+  retainUntil?: string | null;
   /** Exported after a scheduled backup, not on request. */
   scheduled: boolean;
-  /** Where it went: `directory`. */
+  /** Where it went: `directory` or `object-store`. */
   target: string;
+  /** The version the object store gave the encrypted object: download this one. */
+  versionId?: string | null;
 };
 
 /** A volume's exports. */
 export type VolumeExportList = {
-  /** Exports are configured (`APELORA_EXPORT_DIR`); without them backups cannot be exported. */
+  /** Exports are configured (`APELORA_EXPORT_DIR` or `APELORA_EXPORT_STORE_URL`); without them backups cannot be exported. */
   configured: boolean;
   /** Oldest first. */
   items: VolumeExportItem[];
+  /** For an object store: how many days each new export is kept write-once. */
+  retainDays?: number | null;
+  /** Where new exports go when configured: `directory` or `object-store`. */
+  target?: string | null;
 };
 
 /** One of the application's volumes: Apelora's record, with what Incus reports now. */

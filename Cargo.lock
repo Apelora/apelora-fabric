@@ -83,6 +83,7 @@ dependencies = [
  "apelora-tls",
  "aws-lc-rs",
  "axum",
+ "base64 0.23.1",
  "hmac 0.13.0",
  "rcgen",
  "reqwest",

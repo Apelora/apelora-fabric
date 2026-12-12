@@ -157,11 +157,16 @@ A volume whose server is lost cannot be restored in place, because the restore n
 
 ## Export backups to your organisation's storage
 
-A backup in the backup pool still lives in the cluster. An *export* is a copy of a backup that leaves it: one encrypted file in a directory on your organisation's storage, usually a mounted network share. It is encrypted with [age](https://age-encryption.org) to your organisation's public keys. Apelora never holds the private key, so it cannot read an export, and neither can anyone who only has the share.
+A backup in the backup pool still lives in the cluster. An *export* is a copy of a backup that leaves it: one encrypted file on your organisation's storage. It is encrypted with [age](https://age-encryption.org) to your organisation's public keys. Apelora never holds the private key, so it cannot read an export, and neither can anyone who only has the storage.
+
+Exports go to one of two places:
+
+- **A directory**, usually a mounted network share. Set it up with [Set up exports to a directory](#set-up-exports-to-a-directory).
+- **An object store** that speaks the S3 protocol, with *object lock*: each export is kept write-once for a number of days, so nobody can delete or change it before then, not Apelora, not an attacker who takes an Apelora server, and not the store's administrators. Set it up with [Set up exports to an object store](#set-up-exports-to-an-object-store).
 
 The worker writes the export. The Fabric Console does not offer exports yet: use the API, as the steps show. The export and import jobs appear on the **Operations** page as **Export volume backup, encrypted** and **Import volume export as a backup**.
 
-### Set up exports once
+### Set up exports to a directory
 
 You need root on the servers that run the control plane and the worker, and a machine where your organisation keeps its private age key.
 
@@ -236,6 +241,55 @@ You need root on the servers that run the control plane and the worker, and a ma
 
 8. **Restart both services**: `sudo systemctl restart apelora-control-plane apelora-deployment-worker`. The worker's log should say `volume exports go to this directory, encrypted`. If the recipients file is missing, holds a private key, or `age` is not installed, the worker does not start and its log says why.
 
+### Set up exports to an object store
+
+Use this instead of a directory when your organisation has an object store with object lock, on premises or rented. You need root on the servers that run the control plane and the worker, an administrator of the object store, and a machine where your organisation keeps its private age key.
+
+1. **Make the key pair, install `age` and allow Incus backups**: steps 1, 2, 3 and 7 of [Set up exports to a directory](#set-up-exports-to-a-directory). Skip the directory steps.
+
+2. **Create the bucket with object lock on.** In the object store, create a bucket for Apelora's exports, for example `apelora-exports`, and turn object lock on when you create it: most stores cannot add it to an existing bucket. Set no default retention, or one shorter than Apelora's: Apelora gives each export its own.
+
+3. **Add two rules to the bucket**, in the store's lifecycle settings:
+   - delete *noncurrent* and current versions some days after their retention ends, if you want old exports to go;
+   - abandon unfinished multipart uploads after one day, so the parts of an export that stopped half way do not stay.
+
+   Apelora never deletes anything in the bucket.
+
+4. **Make an account for Apelora** with the right to write objects in that bucket and read them back (put, get, head, multipart upload, get retention), and nothing else: not delete, not change retention, not other buckets. Create an access key for it.
+
+5. **Put the access key in two files** on every worker's server, readable by the worker only:
+
+   ```sh
+   sudo install -o root -g apelora -m 0640 /dev/null /etc/apelora/export-store-access-key
+   sudo install -o root -g apelora -m 0640 /dev/null /etc/apelora/export-store-secret-key
+   sudoedit /etc/apelora/export-store-access-key    # the access key id, one line
+   sudoedit /etc/apelora/export-store-secret-key    # the secret access key, one line
+   ```
+
+   Never put the key in `apelora.env`, a command line or a ticket. The worker refuses a file that every user of the server can read, and its messages name the file, never what is in it.
+
+6. **Add the settings** to `/etc/apelora/apelora.env`, which both services read. Leave `APELORA_EXPORT_DIR` out: exports go to one place.
+
+   ```sh
+   APELORA_EXPORT_STORE_URL=https://objects.example.org
+   APELORA_EXPORT_STORE_BUCKET=apelora-exports
+   # Only if your store expects a region other than us-east-1:
+   # APELORA_EXPORT_STORE_REGION=eu-central-1
+   APELORA_EXPORT_STORE_ACCESS_KEY_FILE=/etc/apelora/export-store-access-key
+   APELORA_EXPORT_STORE_SECRET_KEY_FILE=/etc/apelora/export-store-secret-key
+   APELORA_EXPORT_RETAIN_DAYS=90
+   APELORA_EXPORT_AGE_RECIPIENTS=/etc/apelora/export-recipients.txt
+   APELORA_IMPORT_DIR=/srv/apelora-imports
+   # Optional: export every scheduled backup.
+   APELORA_EXPORT_SCHEDULED=1
+   ```
+
+   Choose `APELORA_EXPORT_RETAIN_DAYS` with care: every export, scheduled ones too, stays in the bucket at least that long and cannot be deleted sooner, so it decides the storage you pay for. If the store's certificate is signed by your own authority, add it to `APELORA_CA_BUNDLE`.
+
+7. **Let the worker write the import directory** with the drop-in of step 5 of the directory set-up, with only `/srv/apelora-imports` in `ReadWritePaths=`, and create that directory.
+
+8. **Restart both services**: `sudo systemctl restart apelora-control-plane apelora-deployment-worker`. The worker's log should say `volume exports go to this object store, encrypted and write-once`. If the bucket has no object lock, the worker does not start and its log says so. If the store cannot be reached, the worker starts, logs it, and each export fails until it can be reached.
+
 ### Export a backup
 
 It needs `application.operate`, and an approval where a policy asks for one. Set the variables first. The token is an API token with that permission.
@@ -273,7 +327,9 @@ VOLUME=shop-db-01-data
    curl -sS -H "Authorization: Bearer $TOKEN" "$API/api/v1/applications/$APP/volumes/$VOLUME/exports"
    ```
 
-   Each item has its `file`, relative to the export directory, its checksums and its recipients. In the export directory you should find three files: the export (`.tar.gz.age`), its checksum (`.tar.gz.age.sha256`) and its description (`.tar.gz.age.json`). To check a copy of the file without the key, run `sha256sum -c` on the `.sha256` file in the file's directory.
+   Each item has its `file`, relative to the export directory or the bucket, its checksums and its recipients. In the export directory you should find three files: the export (`.tar.gz.age`), its checksum (`.tar.gz.age.sha256`) and its description (`.tar.gz.age.json`). To check a copy of the file without the key, run `sha256sum -c` on the `.sha256` file in the file's directory.
+
+   With an object store, the item also has its `bucket`, the `versionId` of the export's object and `retainUntil`, the end of its write-once retention. The bucket holds the same three objects. The worker compared the store's size and SHA-256 of the object with what it sent, and read its retention back, before it recorded the export.
 
 With `APELORA_EXPORT_SCHEDULED=1`, every scheduled backup is exported the same way, without a request.
 
@@ -285,7 +341,15 @@ It needs `application.operate`, an approval where a policy asks for one, the pri
 
 1. **Find the export** in the volume's list of exports (step 4 above). Note its `id`, its `file` and its `archiveSha256`.
 
-2. **Decrypt it where the private key is.** The decrypted file is the export's file name without `.age`:
+2. **From an object store, download it first**, on the machine where the private key is, with any S3 client and the organisation's own credentials. Download the version the export recorded (`versionId`), and its `.sha256` object, then check it:
+
+   ```sh
+   sha256sum -c "$FILE.sha256"
+   ```
+
+   The line should end in `OK`. A later version under the same name is not the export: only the recorded version is.
+
+3. **Decrypt it where the private key is.** The decrypted file is the export's file name without `.age`:
 
    ```sh
    FILE=shop-db-01-data-bk-20261212120000.1a2b3c4d.tar.gz.age
@@ -295,7 +359,7 @@ It needs `application.operate`, an approval where a policy asks for one, the pri
 
    The checksum must equal the export's `archiveSha256`.
 
-3. **Put the decrypted file in the import directory** of a worker's server, owned by the worker's user:
+4. **Put the decrypted file in the import directory** of a worker's server, owned by the worker's user:
 
    ```sh
    sudo install -o apelora -g apelora -m 0600 "${FILE%.age}" /srv/apelora-imports/
@@ -303,7 +367,7 @@ It needs `application.operate`, an approval where a policy asks for one, the pri
 
    > **Warning:** this file is not encrypted. Delete every other copy of it once the import is done. The worker deletes the one in the import directory.
 
-4. **Ask for the import.** Type the export's file name to confirm:
+5. **Ask for the import.** Type the export's file name to confirm:
 
    ```sh
    EXPORT=0b4b9d2e-...   # the export's id
@@ -314,9 +378,9 @@ It needs `application.operate`, an approval where a policy asks for one, the pri
 
    You should see `202` with a `jobId`. The worker checks the file's size and SHA-256 against what it recorded when it wrote the export. It takes nothing else.
 
-5. **Wait for the job.** On the **Operations** page, **Import volume export as a backup** should end as succeeded. The volume's backups now hold one named `<volume>-im-<time>`, with `importedFrom` set to the export's id. Its time is the time of the original backup.
+6. **Wait for the job.** On the **Operations** page, **Import volume export as a backup** should end as succeeded. The volume's backups now hold one named `<volume>-im-<time>`, with `importedFrom` set to the export's id. Its time is the time of the original backup.
 
-6. **Restore the volume from that backup**, as in [Restore a volume from a backup](#restore-a-volume-from-a-backup).
+7. **Restore the volume from that backup**, as in [Restore a volume from a backup](#restore-a-volume-from-a-backup).
 
 ### If an export or import fails
 
@@ -334,6 +398,11 @@ It needs `application.operate`, an approval where a policy asks for one, the pri
 | `… is not a directory (links are never followed) …` on an export | A folder in the export directory is a link. | Replace the link with a real folder, or remove it, then retry the job. |
 | `… is not the export's content …` | The file is not the archive Apelora exported: another export, a damaged copy, or a changed file. | Decrypt the right export again. Never import a file you cannot explain. |
 | `409 backup_pool_missing` | `APELORA_BACKUP_POOL` is not set. | An import becomes a backup: set the backup pool. |
+| `bucket … does not have object lock on …` | The bucket was created without object lock. | Create a new bucket with object lock on, point `APELORA_EXPORT_STORE_BUCKET` at it, restart the worker, then retry the job. |
+| `APELORA_EXPORT_STORE_…_KEY_FILE: … can be read or changed by every user of this host …` | The credential file's mode is too open. | `sudo chmod 0640 <file>` with group `apelora`, then retry the job. |
+| `the object store refused …: AccessDenied …` | The account lacks a right the export needs, or the key is wrong. | Check the account's rights (step 4 of the object store set-up) and the two key files. |
+| `the object store could not be reached …` or `did not answer in time …` | The store or the network to it is down. | Fix the connection, then retry the job. |
+| `… returned no SHA-256 …`, `… another SHA-256 …` or `… not write-once (compliance) …`, ending in `… stays in bucket … until its retention ends, unrecorded` | The store did not keep the object as sent, or not under compliance retention. The object exists but is not an export Apelora will import. | Check the store's support for checksums and object lock with its administrator. Retry the job once that is fixed: it writes a new object. |
 
 ## Volumes no application uses
 
@@ -378,13 +447,18 @@ Evacuating a server (moving its instances away for maintenance) **stops** such a
 |---|---|
 | `APELORA_VOLUME_POOL` | The pool behind the `data-local` volume class |
 | `APELORA_BACKUP_POOL` | The pool backups are copied to. Set it for both the control plane and the worker. Without it, backups are off. |
-| `APELORA_EXPORT_DIR` | The directory exports are written to. It must hold `.apelora-export-target`. Set it for both services. Without it, exports are off. |
+| `APELORA_EXPORT_DIR` | The directory exports are written to. It must hold `.apelora-export-target`. Set it for both services. Without it, or an object store, exports are off. |
+| `APELORA_EXPORT_STORE_URL`, `APELORA_EXPORT_STORE_BUCKET`, `APELORA_EXPORT_STORE_REGION` | The object store and the bucket, with object lock on, that exports are written to instead of a directory. Set the address for both services. |
+| `APELORA_EXPORT_STORE_ACCESS_KEY_FILE`, `APELORA_EXPORT_STORE_SECRET_KEY_FILE` | The worker's files holding the store account's key. Readable by the worker only. |
+| `APELORA_EXPORT_RETAIN_DAYS` | How many days each export stays write-once in the object store. Set it for both services. |
 | `APELORA_EXPORT_AGE_RECIPIENTS` | The worker's file of public age keys. Required with `APELORA_EXPORT_DIR`. |
-| `APELORA_EXPORT_KEEP` | Exports kept per volume. `0`, the default, keeps them all. Only files Apelora wrote and recorded are deleted. |
+| `APELORA_EXPORT_KEEP` | Exports kept per volume in a directory. `0`, the default, keeps them all. Only files Apelora wrote and recorded are deleted. Not used with an object store. |
 | `APELORA_EXPORT_SCHEDULED` | `1` exports every scheduled backup. |
 | `APELORA_IMPORT_DIR` | The worker's directory of decrypted exports to import. Without it, imports are off. |
 
 What an export holds: the volume's data at the time of the backup, as an Incus archive of a custom volume (compressed with gzip), encrypted. Snapshots of the volume are not in it. The files are `<application>/<volume>/<backup>.<id>.tar.gz.age`, with `.sha256` and `.json` beside it. Directories are made with mode `0700` and files with `0600`. The file is written under a temporary name and renamed when complete, so a file with the final name is always whole. The archive Incus made for the export is deleted afterwards, whether the export worked or not.
+
+In an object store, the objects have the same names. The export is sent in parts of at least 16 MiB, each with its SHA-256, and every object is retained in compliance mode until the date recorded with the export. If an export fails after its object was complete, the object stays until that date, and the job says so. A retried export writes a new version; the old one stays too.
 
 ## Before you rely on it
 
@@ -392,7 +466,7 @@ What an export holds: the volume's data at the time of the backup, as an Incus a
 - A volume shown **Not found in Incus**, and a server outage with a volume on it, have not been tried yet.
 - Deleting a backup copy, and the restore's dry run and dialog, have been tested with simulated data only. Try a restore on a test volume first.
 - On a test cluster, a backup has been exported to a directory, shown unreadable with another key, decrypted, imported and restored, with the data read back. The API requests and scheduled exports have been tested with simulated data only. Practise a restore from an export before you need one.
-- Exports to object storage with write-once retention are not built yet.
+- On a test cluster, a 40 MiB volume backup has been exported to an S3-compatible object store with object lock, run on the test machine, in three parts. The store refused to delete the export, to shorten its retention and to change it; the export was then downloaded, decrypted, imported and restored, with the data read back. No rented object store has been tried, and the set-up steps for the bucket, its rules and the account were not run as written.
 
 ## Further reading
 

@@ -35729,6 +35729,13 @@
             "format": "date-time",
             "description": "When that backup was taken (RFC 3339): the data is as it was then."
           },
+          "bucket": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bucket, for an export to an object store."
+          },
           "encryptedBytes": {
             "type": "integer",
             "format": "int64",
@@ -35745,7 +35752,7 @@
           },
           "file": {
             "type": "string",
-            "description": "The encrypted file, relative to the export directory; its checksum and manifest are\nbeside it, with `.sha256` and `.json` added. Type this name to import it."
+            "description": "The encrypted file, relative to the export directory, or its object key in the bucket;\nits checksum and manifest are beside it, with `.sha256` and `.json` added. Type its last\npart to import it."
           },
           "id": {
             "type": "string",
@@ -35767,13 +35774,27 @@
             },
             "description": "The public age recipients it was encrypted to."
           },
+          "retainUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the object store's write-once retention of the export ends (RFC 3339); until then\nnobody can delete or change it."
+          },
           "scheduled": {
             "type": "boolean",
             "description": "Exported after a scheduled backup, not on request."
           },
           "target": {
             "type": "string",
-            "description": "Where it went: `directory`."
+            "description": "Where it went: `directory` or `object-store`."
+          },
+          "versionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version the object store gave the encrypted object: download this one."
           }
         }
       },
@@ -35787,7 +35808,7 @@
         "properties": {
           "configured": {
             "type": "boolean",
-            "description": "Exports are configured (`APELORA_EXPORT_DIR`); without them backups cannot be exported."
+            "description": "Exports are configured (`APELORA_EXPORT_DIR` or `APELORA_EXPORT_STORE_URL`); without\nthem backups cannot be exported."
           },
           "items": {
             "type": "array",
@@ -35795,6 +35816,22 @@
               "$ref": "#/components/schemas/VolumeExportItem"
             },
             "description": "Oldest first."
+          },
+          "retainDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For an object store: how many days each new export is kept write-once.",
+            "minimum": 0
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where new exports go when configured: `directory` or `object-store`."
           }
         }
       },

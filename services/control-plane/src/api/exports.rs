@@ -35,11 +35,22 @@ pub struct VolumeExportItem {
     pub backup_taken_at: String,
     /// When the export was written (RFC 3339).
     pub exported_at: String,
-    /// Where it went: `directory`.
+    /// Where it went: `directory` or `object-store`.
     pub target: String,
-    /// The encrypted file, relative to the export directory; its checksum and manifest are
-    /// beside it, with `.sha256` and `.json` added. Type this name to import it.
+    /// The encrypted file, relative to the export directory, or its object key in the bucket;
+    /// its checksum and manifest are beside it, with `.sha256` and `.json` added. Type its last
+    /// part to import it.
     pub file: String,
+    /// The bucket, for an export to an object store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bucket: Option<String>,
+    /// The version the object store gave the encrypted object: download this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_id: Option<String>,
+    /// When the object store's write-once retention of the export ends (RFC 3339); until then
+    /// nobody can delete or change it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retain_until: Option<String>,
     /// The archive's size before encryption, in bytes.
     pub archive_bytes: i64,
     /// SHA-256 of the archive before encryption: an import checks the decrypted file against it.
@@ -60,8 +71,15 @@ pub struct VolumeExportItem {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeExportList {
-    /// Exports are configured (`APELORA_EXPORT_DIR`); without them backups cannot be exported.
+    /// Exports are configured (`APELORA_EXPORT_DIR` or `APELORA_EXPORT_STORE_URL`); without
+    /// them backups cannot be exported.
     pub configured: bool,
+    /// Where new exports go when configured: `directory` or `object-store`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// For an object store: how many days each new export is kept write-once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retain_days: Option<u32>,
     /// Oldest first.
     pub items: Vec<VolumeExportItem>,
 }
@@ -90,7 +108,7 @@ fn not_configured() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
         "export_not_configured",
-        "exports are not configured: an administrator sets APELORA_EXPORT_DIR for the control plane, and APELORA_EXPORT_DIR and APELORA_EXPORT_AGE_RECIPIENTS for the worker",
+        "exports are not configured: an administrator sets APELORA_EXPORT_DIR (or APELORA_EXPORT_STORE_URL) for the control plane, and the same with APELORA_EXPORT_AGE_RECIPIENTS for the worker",
     )
 }
 
@@ -117,6 +135,9 @@ pub(super) async fn list(
             exported_at: rfc3339(e.created_at),
             target: e.target,
             file: e.location,
+            bucket: e.bucket,
+            version_id: e.object_version,
+            retain_until: e.retain_until.map(rfc3339),
             archive_bytes: e.archive_bytes,
             archive_sha256: e.archive_sha256,
             encrypted_bytes: e.encrypted_bytes,
@@ -128,6 +149,14 @@ pub(super) async fn list(
         .collect();
     Ok(Json(VolumeExportList {
         configured: state.exports,
+        target: state.exports.then(|| {
+            if state.export_retain_days.is_some() {
+                "object-store".to_owned()
+            } else {
+                "directory".to_owned()
+            }
+        }),
+        retain_days: state.export_retain_days.filter(|_| state.exports),
         items,
     }))
 }

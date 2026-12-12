@@ -29,6 +29,10 @@ sha2 = "0.11.0"
 # IPMI fencing (bmc/ipmi.rs): HMAC-SHA256/SHA-1, AES-128-CBC and random numbers. Already in the
 # tree as rustls's crypto provider (same version and backend); no new crate. ISC AND Apache-2.0.
 aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys"] }
+# Exports to an object store (objectstore.rs, ADR 0028 amendment 1): the checksum headers are
+# base64. The version the control plane, the identity crate and the Incus adapter use; MIT OR
+# Apache-2.0. The requests are signed with the hmac and sha2 above and sent with reqwest below.
+base64 = "0.23.1"
 # Alert webhooks over HTTPS: the same client, version and features the control plane and the
 # Incus adapter use (rustls, TLS verified against the system trust store).
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }

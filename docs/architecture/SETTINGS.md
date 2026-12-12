@@ -717,15 +717,15 @@ The directory volume backups are exported to, encrypted, usually a mount of the 
 - **Default:** None: backups cannot be exported
 - **Allowed values:** An absolute path the worker's user can write. Use the same value for both services.
 - **Example:** `/srv/apelora-exports`
-- **If it is wrong:** Not absolute: the service refuses to start. Set on the worker without `APELORA_EXPORT_AGE_RECIPIENTS`, or without the `age` program: the worker refuses to start. No marker file, or not writable: each export fails and says why.
-- **Related:** `APELORA_EXPORT_AGE_RECIPIENTS`, `APELORA_EXPORT_KEEP`, `APELORA_BACKUP_POOL`
+- **If it is wrong:** Not absolute, or set together with `APELORA_EXPORT_STORE_URL`: the service refuses to start. Set on the worker without `APELORA_EXPORT_AGE_RECIPIENTS`, or without the `age` program: the worker refuses to start. No marker file, or not writable: each export fails and says why.
+- **Related:** `APELORA_EXPORT_AGE_RECIPIENTS`, `APELORA_EXPORT_KEEP`, `APELORA_EXPORT_STORE_URL`, `APELORA_BACKUP_POOL`
 
 ### `APELORA_EXPORT_AGE_RECIPIENTS`
 
 A file of the public age keys (`age1...`, one per line) every export is encrypted to. The private keys stay with the organisation; Apelora never holds them and cannot read an export.
 
 - **Read by:** worker
-- **Required:** When `APELORA_EXPORT_DIR` is set
+- **Required:** When `APELORA_EXPORT_DIR` or `APELORA_EXPORT_STORE_URL` is set
 - **Default:** None: exports are off
 - **Allowed values:** An absolute path to a file with one `age1...` public key per line; `#` comments and blank lines are ignored.
 - **Example:** `/etc/apelora/export-recipients.txt`
@@ -734,14 +734,14 @@ A file of the public age keys (`age1...`, one per line) every export is encrypte
 
 ### `APELORA_EXPORT_KEEP`
 
-How many exports of each volume stay in the export directory. After an export, the oldest beyond this number are deleted; only files Apelora recorded are touched. `0` keeps every export.
+How many exports of each volume stay in the export directory. After an export, the oldest beyond this number are deleted; only files Apelora recorded are touched. `0` keeps every export. Not used with an object store, where `APELORA_EXPORT_RETAIN_DAYS` keeps them.
 
 - **Read by:** worker
 - **Required:** No
 - **Default:** `0`
 - **Allowed values:** A whole number from 0 to 10000.
 - **Example:** `14`
-- **If it is wrong:** Not a number or out of range: the worker refuses to start.
+- **If it is wrong:** Not a number or out of range, or above 0 with an object store: the worker refuses to start.
 - **Related:** `APELORA_EXPORT_DIR`
 
 ### `APELORA_EXPORT_SCHEDULED`
@@ -755,6 +755,78 @@ Export every scheduled backup as soon as it is taken, so the organisation's stor
 - **Example:** `1`
 - **If it is wrong:** Any other value: the worker refuses to start.
 - **Related:** `APELORA_EXPORT_DIR`
+
+### `APELORA_EXPORT_STORE_URL`
+
+The address of an S3-compatible object store that volume backups are exported to, encrypted and write-once, instead of a directory ([ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md), amendment 1). The worker uploads each export itself; Incus never sees the store. The control plane only offers exports when it is set.
+
+- **Read by:** control plane and worker
+- **Required:** For exports to an object store, on the control plane and every worker
+- **Default:** None: exports go to `APELORA_EXPORT_DIR`, or are off
+- **Allowed values:** `https://host[:port]`, without a path: requests name the bucket in the path. `http://` only to a loopback address (a gateway on the same host).
+- **Example:** `https://objects.example.org`
+- **If it is wrong:** Not https to another host, with a path or a user, or set together with `APELORA_EXPORT_DIR`: the service refuses to start. The bucket has no object lock: the worker refuses to start. The store cannot be reached: the worker logs it at start, and each export fails and says why.
+- **Related:** `APELORA_EXPORT_STORE_BUCKET`, `APELORA_EXPORT_RETAIN_DAYS`, `APELORA_EXPORT_AGE_RECIPIENTS`
+
+### `APELORA_EXPORT_STORE_BUCKET`
+
+The bucket exports are written to. It must have object lock on: each export is retained in compliance mode, so nobody, Apelora included, can delete or change it before its retention ends.
+
+- **Read by:** worker
+- **Required:** With `APELORA_EXPORT_STORE_URL`
+- **Default:** None
+- **Allowed values:** A bucket name: 3 to 63 lowercase letters, digits, dots and hyphens. Create it with object lock enabled.
+- **Example:** `apelora-exports`
+- **If it is wrong:** Missing or not a bucket name: the worker refuses to start. A bucket without object lock: the worker refuses to start, and an export fails without writing anything.
+- **Related:** `APELORA_EXPORT_STORE_URL`
+
+### `APELORA_EXPORT_STORE_REGION`
+
+The region the worker signs its requests to the object store for. Most stores on premises accept the default.
+
+- **Read by:** worker
+- **Required:** No
+- **Default:** `us-east-1`
+- **Allowed values:** Lowercase letters, digits and hyphens.
+- **Example:** `eu-central-1`
+- **If it is wrong:** Not a region name: the worker refuses to start. A region the store does not expect: each request is refused and the export says why.
+- **Related:** `APELORA_EXPORT_STORE_URL`
+
+### `APELORA_EXPORT_STORE_ACCESS_KEY_FILE`
+
+A file holding the access key id of the object store account Apelora writes with. Give that account the right to write objects in the bucket and read them back, nothing else. Read for each export, so a replaced file is used by the next one. The Console never shows its value.
+
+- **Read by:** worker
+- **Required:** With `APELORA_EXPORT_STORE_URL`
+- **Default:** None
+- **Allowed values:** An absolute path to a file with the key id on one line, readable by the worker only (mode `0600`, or `0640` with the worker's group).
+- **Example:** `/etc/apelora/export-store-access-key`
+- **If it is wrong:** Missing, readable by every user, empty or more than one word: each export fails and names the setting and the file, never its contents.
+- **Related:** `APELORA_EXPORT_STORE_SECRET_KEY_FILE`
+
+### `APELORA_EXPORT_STORE_SECRET_KEY_FILE`
+
+A file holding the secret access key of the same account. It never leaves the worker: requests are signed with it, it is not sent, logged or shown. The Console never shows its value.
+
+- **Read by:** worker
+- **Required:** With `APELORA_EXPORT_STORE_URL`
+- **Default:** None
+- **Allowed values:** An absolute path to a file with the secret on one line, readable by the worker only (mode `0600`, or `0640` with the worker's group).
+- **Example:** `/etc/apelora/export-store-secret-key`
+- **If it is wrong:** Missing, readable by every user, empty or more than one word: each export fails and names the setting and the file, never its contents.
+- **Related:** `APELORA_EXPORT_STORE_ACCESS_KEY_FILE`
+
+### `APELORA_EXPORT_RETAIN_DAYS`
+
+How many days each export in the object store is retained write-once (compliance mode). Until then the store refuses to delete it or change it, also to Apelora and to the store's administrators. Apelora deletes nothing in the bucket; a lifecycle rule of the bucket removes exports after their retention.
+
+- **Read by:** control plane and worker
+- **Required:** With `APELORA_EXPORT_STORE_URL`
+- **Default:** None
+- **Allowed values:** A whole number of days from 1 to 36500. Use the same value for both services.
+- **Example:** `90`
+- **If it is wrong:** Missing or out of range: the service refuses to start. Set without `APELORA_EXPORT_STORE_URL`: the worker refuses to start.
+- **Related:** `APELORA_EXPORT_STORE_URL`, `APELORA_EXPORT_KEEP`
 
 ### `APELORA_IMPORT_DIR`
 

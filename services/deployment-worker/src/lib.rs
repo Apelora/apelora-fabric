@@ -15,6 +15,7 @@ pub mod lifecycle;
 pub mod metrics;
 pub mod mobility;
 pub mod network;
+pub mod objectstore;
 pub mod operations;
 pub mod outbox;
 pub mod plane;
@@ -250,12 +251,29 @@ pub async fn serve_plane(
     // APELORA_EXPORT_AGE_RECIPIENTS, APELORA_EXPORT_KEEP, APELORA_EXPORT_SCHEDULED; imports from
     // APELORA_IMPORT_DIR. Checked now, so a wrong setting or a missing `age` stops the start.
     let exports = crate::export::ExportSettings::from_env(|k| std::env::var(k).ok())?;
-    match &exports {
-        Some(s) => {
+    // An object store (ADR 0028 amendment 1) is asked now whether the bucket has object lock:
+    // a bucket that says no stops the start; a store that cannot be reached is only logged,
+    // and every export asks again before it writes.
+    match exports.as_ref().map(|s| (s, &s.target)) {
+        Some((s, crate::export::Target::Directory(dir))) => {
             crate::export::check_age()?;
-            tracing::info!(dir = %s.dir.display(), recipients = s.recipients.len(), keep = s.keep, scheduled = s.scheduled, "volume exports go to this directory, encrypted");
+            tracing::info!(dir = %dir.display(), recipients = s.recipients.len(), keep = s.keep, scheduled = s.scheduled, "volume exports go to this directory, encrypted");
         }
-        None => tracing::info!("volume exports are off (APELORA_EXPORT_DIR is not set)"),
+        Some((s, crate::export::Target::ObjectStore(st))) => {
+            crate::export::check_age()?;
+            match crate::export::open_store(st).await {
+                Ok(_) => {}
+                Err(why) if why.contains("does not have object lock") => return Err(why),
+                Err(why) if why.starts_with("APELORA_EXPORT_STORE_") => return Err(why),
+                Err(why) => {
+                    tracing::warn!(bucket = %st.bucket, reason = %why, "volume exports: the object store could not be checked now; each export checks it again")
+                }
+            }
+            tracing::info!(store = %st.url, bucket = %st.bucket, retain_days = st.retain_days, recipients = s.recipients.len(), scheduled = s.scheduled, "volume exports go to this object store, encrypted and write-once");
+        }
+        None => tracing::info!(
+            "volume exports are off (neither APELORA_EXPORT_DIR nor APELORA_EXPORT_STORE_URL is set)"
+        ),
     }
     if let Some(dir) = crate::export::import_dir_from_env(|k| std::env::var(k).ok())? {
         tracing::info!(dir = %dir.display(), "volume imports read decrypted archives from this directory");

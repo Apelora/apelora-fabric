@@ -1831,12 +1831,42 @@ async fn a_stateful_instance_is_rebuilt_in_place_keeping_its_volume_and_data(poo
 #[ignore = "needs a disposable Incus with a backup pool, restricted.backups=allow and age: scripts/test-cluster/export-drill.sh"]
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn a_volume_is_exported_encrypted_and_restored_from_the_export(pool: Pool) {
+    export_and_restore(pool, None).await;
+}
+
+/// The same with an object store (ADR 0028 amendment 1): the export goes to a bucket with object
+/// lock, in parts with their SHA-256, retained in compliance mode; the test downloads the
+/// version the export recorded, as an operator would, and shows that the store refuses to delete
+/// it, to shorten its retention or to change it before the retention ends. The lab script sets
+/// `APELORA_EXPORT_STORE_*` and `APELORA_EXPORT_RETAIN_DAYS` instead of `APELORA_EXPORT_DIR`.
+#[ignore = "needs a disposable Incus, a backup pool, an S3-compatible store with object lock and age: scripts/test-cluster/export-drill.sh run-store"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_volume_is_exported_to_an_object_store_write_once_and_restored_from_it(pool: Pool) {
+    let settings =
+        apelora_deployment_worker::objectstore::StoreSettings::from_env(|k| std::env::var(k).ok())
+            .expect("object store settings")
+            .expect("APELORA_EXPORT_STORE_URL is not set");
+    export_and_restore(pool, Some(settings)).await;
+}
+
+async fn export_and_restore(
+    pool: Pool,
+    store: Option<apelora_deployment_worker::objectstore::StoreSettings>,
+) {
     let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
-    let (export_dir, import_dir, identity) = (
-        std::path::PathBuf::from(env("APELORA_EXPORT_DIR")),
+    let (import_dir, identity) = (
         std::path::PathBuf::from(env("APELORA_IMPORT_DIR")),
         env("APELORA_TEST_AGE_IDENTITY"),
     );
+    let export_dir = match &store {
+        None => std::path::PathBuf::from(env("APELORA_EXPORT_DIR")),
+        // Where the operator downloads the export to, beside the import directory.
+        Some(_) => {
+            let d = import_dir.with_file_name("download");
+            std::fs::create_dir_all(&d).expect("download directory");
+            d
+        }
+    };
     let provider = real_incus();
     let project = project();
     let backup_pool = std::env::var("APELORA_TEST_BACKUP_POOL").unwrap_or_else(|_| "backup".into());
@@ -1867,6 +1897,19 @@ async fn a_volume_is_exported_encrypted_and_restored_from_the_export(pool: Pool)
         0
     );
     eprintln!("evidence: {name} on {member} wrote {marker} to its volume {volume}");
+    if store.is_some() {
+        // 40 MiB that does not compress, so the archive goes to the store in several parts.
+        assert_eq!(
+            exec_when_ready(
+                &provider,
+                &project,
+                &name,
+                "head -c 41943040 /dev/urandom > /srv/data/fill && sync"
+            )
+            .await,
+            0
+        );
+    }
 
     // 1. Backed up: a copy in the backup pool on another member.
     converge(
@@ -1903,6 +1946,49 @@ async fn a_volume_is_exported_encrypted_and_restored_from_the_export(pool: Pool)
         .expect("read")
         .expect("the export is recorded");
     let file = export_dir.join(&record.location);
+    let opened = match &store {
+        None => None,
+        Some(st) => Some(
+            apelora_deployment_worker::export::open_store(st)
+                .await
+                .expect("the store with object lock"),
+        ),
+    };
+    if let Some(bucket) = &opened {
+        // Downloaded as an operator would: the version the export recorded.
+        assert_eq!(record.target, "object-store");
+        let version = record.object_version.as_deref();
+        let bytes = bucket
+            .get(&record.location, version)
+            .await
+            .expect("download the export");
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("download directory");
+        std::fs::write(&file, &bytes).expect("write the download");
+        for suffix in [".sha256", ".json"] {
+            let beside = bucket
+                .get(&format!("{}{suffix}", record.location), None)
+                .await
+                .expect("the object beside the export");
+            std::fs::write(format!("{}{suffix}", file.display()), beside).expect("write");
+        }
+        let head = bucket.head(&record.location, version).await.expect("head");
+        let kept = bucket
+            .retention(&record.location, version)
+            .await
+            .expect("retention");
+        eprintln!(
+            "evidence: object {} in bucket {:?}, version {:?}, {} bytes, store SHA-256 {:?}, retention {} until {}",
+            record.location,
+            record.bucket,
+            record.object_version,
+            head.length,
+            head.sha256,
+            kept.mode,
+            kept.until
+        );
+        assert_eq!(kept.mode, "COMPLIANCE");
+        assert_eq!(Some(kept.until), record.retain_until);
+    }
     let encrypted = std::fs::read(&file).expect("the encrypted file");
     eprintln!(
         "evidence: export {} ({} bytes encrypted, archive {} bytes, archive SHA-256 {})",
@@ -1946,6 +2032,48 @@ async fn a_volume_is_exported_encrypted_and_restored_from_the_export(pool: Pool)
         wrong.status,
         String::from_utf8_lossy(&wrong.stderr).trim()
     );
+
+    // Write-once: before its retention ends the store refuses to delete the export's version,
+    // to shorten its retention, or to let a write to the same name change it.
+    if let (Some(bucket), Some(version)) = (&opened, record.object_version.as_deref()) {
+        use apelora_deployment_worker::objectstore::StoreError;
+        let refused = |r: Result<(), StoreError>, what: &str| match r {
+            Err(StoreError::Refused(e)) => eprintln!("evidence: {what} refused: {e}"),
+            other => panic!("{what} was not refused: {other:?}"),
+        };
+        refused(
+            bucket.delete_version(&record.location, version).await,
+            "deleting the export's version",
+        );
+        refused(
+            bucket
+                .shorten_retention(
+                    &record.location,
+                    version,
+                    time::OffsetDateTime::now_utc() + time::Duration::minutes(1),
+                )
+                .await,
+            "shortening its retention",
+        );
+        let other = bucket
+            .put_object(
+                &record.location,
+                b"not the export".to_vec(),
+                "application/octet-stream",
+                time::OffsetDateTime::now_utc() + time::Duration::days(1),
+            )
+            .await
+            .expect("a write to the same name");
+        let still = bucket
+            .get(&record.location, Some(version))
+            .await
+            .expect("the export's version");
+        assert_eq!(still, encrypted, "the export's version is unchanged");
+        eprintln!(
+            "evidence: a write to the same name made version {other:?}; version {version} still holds the export, byte for byte ({} bytes)",
+            still.len()
+        );
+    }
 
     // 3. The data changes after the export.
     assert_eq!(
@@ -2057,6 +2185,8 @@ async fn a_volume_is_exported_encrypted_and_restored_from_the_export(pool: Pool)
             "{v}"
         );
     }
+    // The export's files in a directory (or the download of it); objects in the store stay
+    // until their retention ends, which is the point.
     for f in [
         file.clone(),
         format!("{}.sha256", file.display()).into(),
