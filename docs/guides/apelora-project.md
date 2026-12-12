@@ -61,7 +61,7 @@ Apelora can also create a project per environment itself, with the admin identit
 Incus decides which member a new instance goes to. Apelora ships a small placement script that puts replicas of one module on different members: `infra/incus/placement.star`. Install it on any member:
 
 ```sh
-TAG=v0.1.0-alpha.14        # the Apelora release you will install (see install Apelora)
+TAG=v0.1.0-alpha.15        # the Apelora release you will install (see install Apelora)
 curl -fsSLo /root/placement.star "https://raw.githubusercontent.com/Apelora/apelora-fabric/$TAG/infra/incus/placement.star"
 incus config set "instances.placement.scriptlet=$(cat /root/placement.star)"
 incus config get instances.placement.scriptlet | head -3
