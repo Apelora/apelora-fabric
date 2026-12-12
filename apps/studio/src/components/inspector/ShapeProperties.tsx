@@ -1,6 +1,6 @@
 import { LABEL_POSITIONS, SHAPE_KINDS, SHAPE_PALETTE, STROKE_STYLES, formatMemory, shapeContents, zoneTotals, type Shape } from "@apelora/assembly-model";
 import { useStudio, useStudioApi } from "../../features/editor/context";
-import { IconCircle, IconNote, IconRounded, IconSquare, IconTrash, IconTriangle } from "../icons";
+import { IconCircle, IconNote, IconPlus, IconRounded, IconSquare, IconTrash, IconTriangle } from "../icons";
 import { moveChoice, tabStop } from "../chrome/roving";
 
 const KIND_LABEL: Record<Shape["kind"], string> = { rect: "Square", ellipse: "Circle", rounded: "Rounded", triangle: "Triangle", note: "Note" };
@@ -15,10 +15,10 @@ export function Swatches({ value, onPick, label, testId }: { value: string; onPi
     <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-1.5" data-testid={testId} onKeyDown={moveChoice}>
       {SHAPE_PALETTE.map((p, i) => (
         <button key={p.color} type="button" role="radio" aria-checked={value.toLowerCase() === p.color} tabIndex={tabStop(i, SHAPE_PALETTE.findIndex((x) => x.color === value.toLowerCase()))} aria-label={p.name} title={p.name} data-color={p.color}
-          className={`size-6 rounded-full border-2 transition-transform hover:scale-110 ${value.toLowerCase() === p.color ? "border-base-content" : "border-base-100 ring-1 ring-base-300"}`} style={{ background: p.color }} onClick={() => onPick(p.color)} />
+          className={`size-6 rounded-full border-2 ${value.toLowerCase() === p.color ? "border-base-content" : "border-base-100 ring-1 ring-base-300"}`} style={{ background: p.color }} onClick={() => onPick(p.color)} />
       ))}
       <label className="relative size-6 cursor-pointer overflow-hidden rounded-full border border-dashed border-base-content/40" title="Custom colour">
-        <span className="absolute inset-0 flex items-center justify-center text-[10px]">+</span>
+        <span className="absolute inset-0 flex items-center justify-center" aria-hidden="true"><IconPlus size={12} /></span>
         <input type="color" aria-label={`${label}: custom colour`} className="absolute inset-0 size-full cursor-pointer opacity-0" value={value || "#64748b"} onChange={(e) => onPick(e.target.value)} />
       </label>
     </div>

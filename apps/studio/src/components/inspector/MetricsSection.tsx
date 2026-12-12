@@ -48,10 +48,10 @@ export function MetricsSection({ cls, app }: { cls: ModuleClass; app: ModuleInst
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-base-content/60">Source</dt><dd data-testid="metrics-source" data-source={m.source}>{SOURCE[m.source]}</dd>
-        {where && <><dt className="text-base-content/60">Endpoint</dt><dd className="break-all" data-testid="metrics-endpoint"><span className="font-mono">{where}</span>{m.portChosen && <span className="text-base-content/60"> (port set by the class)</span>}</dd></>}
+        {where && <><dt className="text-base-content/60">Endpoint</dt><dd className="break-words" data-testid="metrics-endpoint"><span className="font-mono">{where}</span>{m.portChosen && <span className="text-base-content/60"> (port set by the class)</span>}</dd></>}
         {m.source !== "none" && <><dt className="text-base-content/60">By default</dt><dd data-testid="metrics-default">{m.onByDefault ? (m.localOnly ? "On, inside the instance only" : "On") : "Off"}</dd></>}
         {m.source !== "none" && <><dt className="text-base-content/60">Access</dt><dd data-testid="metrics-auth">{AUTH[m.auth]}</dd></>}
-        {m.health && <><dt className="text-base-content/60">Health</dt><dd className="break-all font-mono" data-testid="metrics-health">{m.health.port ? `port ${m.health.port} · ` : ""}{m.health.path}</dd></>}
+        {m.health && <><dt className="text-base-content/60">Health</dt><dd className="break-words font-mono" data-testid="metrics-health">{m.health.port ? `port ${m.health.port} · ` : ""}{m.health.path}</dd></>}
       </dl>
       {m.enable && <p className="mt-1.5 text-xs text-base-content/70" data-testid="metrics-enable">{m.enable}</p>}
       {m.signals.length > 0 && (

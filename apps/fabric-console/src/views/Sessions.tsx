@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiRequestError, type AuditItem, type SessionInfo, type SessionList, type WhoAmI } from "@apelora/api-client";
 import { KIND_LABEL, remaining, shortDuration } from "@apelora/terminal";
 
-import { Badge, ConfirmDialog, ErrorPanel, Heading, Notice, Section, SectionHeader, TableFrame, type Tone } from "../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, Heading, Ident, Notice, Section, SectionHeader, TableFrame, type Tone } from "../components/ui";
 import { client, useLoad } from "../lib/api";
 import { actorLabel, describeError, fmtTime, holds, useDirectory, useRun, type Names } from "../lib/identity";
 
@@ -140,7 +140,7 @@ function HistoryRow({ item, names }: { item: AuditItem; names: Names }) {
         {f.length > 0 && <span className="block text-xs text-base-content/60">{f.join(" · ")}</span>}
         <span className="block break-words font-mono text-xs sm:hidden">{item.target.replace(/^instance:/, "")}</span>
       </td>
-      <td className="break-all align-top font-mono text-xs max-sm:hidden">{item.target.replace(/^instance:/, "")}</td>
+      <td className="break-words align-top font-mono text-xs max-sm:hidden"><Ident text={item.target.replace(/^instance:/, "")} /></td>
       <td className="align-top"><Badge tone={outcome.tone}>{outcome.label}</Badge></td>
     </tr>
   );

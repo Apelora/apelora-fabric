@@ -284,6 +284,9 @@ test.describe("terminal from the Console", () => {
     await page.goto("/#/instances");
     await page.getByTestId("terminal-open").click();
     await expect(page.getByTestId("session-approval")).toBeVisible();
+    // Scan only once the dialog has finished fading in: mid-transition text measures half transparent.
+    await page.getByTestId("session-dialog").evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
+      .filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
     const results = await new AxeBuilder({ page }).include("[data-testid=session-dialog]").analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
   });

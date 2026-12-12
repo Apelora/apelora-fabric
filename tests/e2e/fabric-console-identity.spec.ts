@@ -1159,7 +1159,9 @@ test.describe("audit history", () => {
     await expect(denied.getByTestId("audit-outcome")).toHaveText("Denied");
     await expect(denied.getByTestId("audit-reason")).toHaveText("Reason: you cannot grant more than you hold: cluster.manage");
     await expect(denied).toContainText("Acme Corp");
-    expect(await denied.evaluate((el) => getComputedStyle(el.querySelector("td")!).borderLeftWidth)).toBe("4px");
+    // Denied in words and with a tinted row, without a coloured left border.
+    expect(await denied.evaluate((el) => getComputedStyle(el.querySelector("td")!).borderLeftWidth)).toBe("0px");
+    expect(await denied.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
     await denied.locator("summary").click();
     await expect(denied.locator("pre")).toContainText('"reason"');
   });

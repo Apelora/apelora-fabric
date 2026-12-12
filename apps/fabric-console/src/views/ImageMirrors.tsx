@@ -67,8 +67,8 @@ export function ImageMirrorsSection({ onAuth }: { onAuth: (m: string) => void })
                   {r.mirrors.map((m) => (
                     <li key={m.mirror} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6" data-testid="mirror-row">
                       <span className="flex min-w-0 flex-col text-sm">
-                        <span className="break-all font-mono font-medium">{m.mirror}</span>
-                        <span className="break-all text-base-content/60">for {m.upstream}</span>
+                        <span className="break-words font-mono font-medium">{m.mirror}</span>
+                        <span className="break-words text-base-content/60">for {m.upstream}</span>
                       </span>
                       <span className="flex flex-col gap-1 text-sm text-base-content/70 sm:items-end sm:text-right">
                         <Badge tone={PROBE[m.probe.state].tone}>{PROBE[m.probe.state].label}</Badge>
@@ -91,12 +91,12 @@ export function ImageMirrorsSection({ onAuth }: { onAuth: (m: string) => void })
                     return (
                       <li key={`${s.protocol} ${s.server}`} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6" data-testid="image-server-row">
                         <span className="flex min-w-0 flex-col text-sm">
-                          <span className="break-all font-mono font-medium">{s.server}</span>
+                          <span className="break-words font-mono font-medium">{s.server}</span>
                           <span className="text-base-content/60">{PROTOCOL[s.protocol]} for {usedBy(s.images)}</span>
                         </span>
                         <span className="flex flex-col gap-1 text-sm text-base-content/70 sm:max-w-[45%] sm:items-end sm:text-right">
                           <Badge tone={c.tone}>{c.label}</Badge>
-                          <span className="break-all">{c.detail}</span>
+                          <span className="break-words">{c.detail}</span>
                         </span>
                       </li>
                     );

@@ -23,7 +23,7 @@ export function ValidationPanel({ diagnostics }: { diagnostics: Diagnostic[] }) 
 
   return (
     <div className="absolute inset-x-3 bottom-3 z-10 flex items-end justify-start gap-2" data-testid="validation-panel">
-      <div className="max-w-full rounded-box border border-base-300 bg-base-100 text-xs shadow-sm" style={{ width: open ? 460 : "auto" }}>
+      <div className={`max-w-full rounded-box border border-base-300 bg-base-100 text-xs shadow-sm ${open ? "w-115" : "w-auto"}`}>
         <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="validation-toggle">
           {diagnostics.length === 0 ? <span className="text-success"><IconCheck size={14} /></span> : <span className={errors ? "text-error" : "text-warning"}><IconAlert size={14} /></span>}
           <span className="font-medium">{diagnostics.length === 0 ? "No issues" : "Validation"}</span>

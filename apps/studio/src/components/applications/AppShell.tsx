@@ -30,7 +30,7 @@ export function AppShell({ route, children, bare = false }: { route: Route; chil
   const [connect, setConnect] = useState(false);
   useEffect(() => { if (status === "detecting") void detect(); }, [status, detect]);
   const link = (href: string, label: string, active: boolean) => (
-    <a href={href} onClick={onLinkClick} className={`rounded-md px-2.5 py-1 text-xs font-medium ${active ? "bg-base-200 text-base-content" : "text-base-content/70 hover:bg-base-200"}`} aria-current={active ? "page" : undefined} data-testid={`nav-${label.toLowerCase().replace(/\s+/g, "-")}`}>{label}</a>
+    <a href={href} onClick={onLinkClick} className={`rounded-md px-2.5 py-1 text-xs font-medium ${active ? "bg-base-200 text-base-content" : "text-base-content/70 hover:bg-base-200/50 hover:text-base-content"}`} aria-current={active ? "page" : undefined} data-testid={`nav-${label.toLowerCase().replace(/\s+/g, "-")}`}>{label}</a>
   );
   // The Designer is the editor with its own header; it only needs the dialogs and the sign-in check.
   if (bare) return <div className="h-full bg-base-100 text-base-content" data-testid="apps-shell">{children}<LifecycleDialogs /></div>;

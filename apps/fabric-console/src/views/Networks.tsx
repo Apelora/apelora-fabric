@@ -72,7 +72,7 @@ function Settings({ onAuth }: { onAuth: (m: string) => void }) {
                   </td>
                   <td className="max-sm:hidden">{!p.found ? "—" : p.ownNetworks ? "Yes" : "No"}</td>
                   <td className="font-mono text-xs max-sm:hidden">{p.uplinks.join(", ") || "—"}</td>
-                  <td className="font-mono text-xs break-all">{p.subnets.join(", ") || "—"}</td>
+                  <td className="font-mono text-xs break-words">{p.subnets.join(", ") || "—"}</td>
                 </tr>
               ))}
             </tbody>

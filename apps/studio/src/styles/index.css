@@ -131,7 +131,9 @@ body[data-menu="open"] .apl-port-tip { display: none; }
 .apl-handle[data-side="output"] .apl-port-tip { left: 16px; }
 
 .apl-resize-grip { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; cursor: nwse-resize; opacity: 0; transition: opacity 120ms ease; color: var(--color-base-content); }
-.apl-node:hover .apl-resize-grip, .apl-node[data-selected="true"] .apl-resize-grip { opacity: 0.55; }
+.apl-node[data-selected="true"] .apl-resize-grip { opacity: 0.55; }
+/* Hover looks only where a pointer can hover: a tap must not leave them stuck on a touch screen. */
+@media (hover: hover) { .apl-node:hover .apl-resize-grip { opacity: 0.55; } }
 .react-flow__resize-control.apl-resize-control { background: transparent; border: 0; width: 16px; height: 16px; transform: translate(-4px, -4px); }
 
 /* ---- category colours ---- */
@@ -167,13 +169,15 @@ body[data-menu="open"] .apl-port-tip { display: none; }
 
 /* ---- cables ---- */
 .react-flow__edge .apl-cable { stroke-linecap: round; fill: none; stroke-width: 1.6; }
-.react-flow__edge.selected .apl-cable, .react-flow__edge:hover .apl-cable { stroke-width: 2.4; }
+.react-flow__edge.selected .apl-cable { stroke-width: 2.4; }
+@media (hover: hover) { .react-flow__edge:hover .apl-cable { stroke-width: 2.4; } }
 .react-flow__edge .apl-cable-outline { stroke-width: 0; }
 /* Optional heavier patch-cable look. */
 .apl-canvas-frame[data-cable="cable"] .react-flow__edge .apl-cable { stroke-width: 2.8; }
 .apl-canvas-frame[data-cable="cable"] .react-flow__edge .apl-cable-outline { stroke-width: 4.6; }
 .apl-canvas-frame[data-cable="cable"] .react-flow__edge.selected .apl-cable-outline { stroke-width: 5.6; }
-.react-flow__edge:hover .apl-cable-outline, .react-flow__edge.selected .apl-cable-outline { filter: drop-shadow(0 0 3px color-mix(in oklab, var(--color-base-content) 35%, transparent)); }
+.react-flow__edge.selected .apl-cable-outline { filter: drop-shadow(0 0 3px color-mix(in oklab, var(--color-base-content) 35%, transparent)); }
+@media (hover: hover) { .react-flow__edge:hover .apl-cable-outline { filter: drop-shadow(0 0 3px color-mix(in oklab, var(--color-base-content) 35%, transparent)); } }
 .react-flow__edge .apl-cable-outline { stroke-linecap: round; transition: filter 120ms ease; }
 .apl-cable-invalid { stroke-dasharray: 0.03 0.02; }
 .react-flow__connection-path { stroke: var(--color-base-content); stroke-width: 2; stroke-dasharray: 4 3; }

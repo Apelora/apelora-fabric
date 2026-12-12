@@ -49,7 +49,7 @@ export function RequestId({ id }: { id: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className="flex flex-wrap items-center gap-x-1 text-xs text-base-content/70" data-testid="job-request">
-      Request <code className="font-mono break-all">{id}</code>
+      Request <code className="font-mono break-words">{id}</code>
       <button type="button" className="btn btn-ghost btn-xs" aria-label={`Copy request id ${id}`} onClick={() => void navigator.clipboard.writeText(id).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy"}</button>
     </span>
   );

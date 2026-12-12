@@ -46,7 +46,7 @@ export function LicenceNoticesSection({ onAuth }: { onAuth: (m: string) => void 
               </div>
               <div className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:justify-between sm:gap-6">
                 <dt className="font-medium">Source code</dt>
-                <dd className="break-all sm:text-right">{n.sourceUrl ? <a className="link" href={n.sourceUrl} data-testid="licence-source">{n.sourceUrl}</a> : <span className="text-base-content/70">Not set at build time (APELORA_SOURCE_URL)</span>}</dd>
+                <dd className="break-words sm:text-right">{n.sourceUrl ? <a className="link" href={n.sourceUrl} data-testid="licence-source">{n.sourceUrl}</a> : <span className="text-base-content/70">Not set at build time (APELORA_SOURCE_URL)</span>}</dd>
               </div>
               <div className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:justify-between sm:gap-6">
                 <dt className="font-medium">Third-party software</dt>

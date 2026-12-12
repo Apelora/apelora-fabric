@@ -515,8 +515,8 @@ function ChannelsPanel({ onAuth }: { onAuth: (m: string) => void }) {
                     const d = deliveryState(c);
                     return (
                       <tr key={c.id} data-testid="channel-row">
-                        <td className="align-top"><span className="font-medium">{c.name}</span><span className="block break-all font-mono text-xs text-base-content/70">{c.host}</span></td>
-                        <td className="break-all align-top font-mono text-xs max-md:hidden">{c.secretRef}</td>
+                        <td className="align-top"><span className="font-medium">{c.name}</span><span className="block break-words font-mono text-xs text-base-content/70">{c.host}</span></td>
+                        <td className="break-words align-top font-mono text-xs max-md:hidden">{c.secretRef}</td>
                         <td className="align-top max-sm:hidden">{c.minSeverity === "critical" ? "Critical only" : c.minSeverity === "warning" ? "Warning and up" : "Every severity"}</td>
                         <td className="align-top" data-testid="channel-delivery">
                           <Badge tone={d.tone}>{d.label}</Badge>

@@ -130,6 +130,44 @@ test.describe("audit log", () => {
     await expect(page.getByTestId("audit-empty")).toHaveText("No events match these filters.");
   });
 
+  test("identifiers wrap only after their dots, slashes and hyphens; a column empty on every row is left out", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 800 });
+    const long = [
+      auditItem(21, "application.deploy.requested", "denied", { actor: "control-plane", actorName: "control-plane", actorType: "system", target: "apelora/commerce-stack-prometheus-01" }),
+      auditItem(20, "identity.directory.saved", "success", { actorName: "ada", target: "directory:corp-ldap" }),
+    ];
+    await stub(page, { ...base(reader), "GET /api/v1/audit": items(long) });
+    await page.goto("/#/audit");
+    const row = page.locator('[data-testid="audit-row"][data-outcome="denied"]');
+    await expect(row).toContainText("application.deploy.requested");
+    // Each line of an identifier ends at a separator or at the end, never inside a word.
+    const lines = await row.evaluate((tr) => {
+      const out: string[] = [];
+      for (const el of tr.querySelectorAll("td, td span")) {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (n.parentElement !== el) continue;
+          const text = n.textContent ?? "";
+          const range = document.createRange();
+          let top = -1, start = 0;
+          for (let i = 0; i < text.length; i++) {
+            range.setStart(n, i); range.setEnd(n, i + 1);
+            const r = range.getClientRects()[0];
+            if (!r) continue;
+            if (top >= 0 && Math.abs(r.top - top) > 2) { out.push(text.slice(start, i)); start = i; }
+            top = r.top;
+          }
+        }
+      }
+      return out;
+    });
+    for (const line of lines) expect(line, `a line break after "${line}"`).toMatch(/[\s./:_-]$/);
+    // A denied row says so in words and with its tint, without a coloured left border.
+    expect(await row.locator("td").first().evaluate((td) => getComputedStyle(td).borderLeftWidth)).toBe("0px");
+    // No event here has a scope: no column of dashes.
+    await expect(page.getByRole("columnheader", { name: "Scope" })).toHaveCount(0);
+  });
+
   test("the Identity & Access history uses the same filters and export", async ({ page }) => {
     const calls = await stub(page, { ...base(reader), "GET /api/v1/identity/audit": items(rows) });
     await page.goto("/#/identity/audit?outcome=denied");

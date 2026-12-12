@@ -15,7 +15,7 @@ const HIDDEN: Record<string, string> = { secret: "Set, not shown: a secret", "lo
 function Value({ s }: { s: EffectiveSetting }) {
   if (s.hidden) return <span className="text-base-content/70" data-testid="setting-hidden">{HIDDEN[s.hidden] ?? "Set, not shown"}</span>;
   if (s.value == null || s.value === "") return <span className="text-base-content/60">Off</span>;
-  return <code className={`break-all text-xs ${s.isDefault ? "text-base-content/60" : "font-semibold"}`}>{s.value}</code>;
+  return <code className={`break-words text-xs ${s.isDefault ? "text-base-content/60" : "font-semibold"}`}>{s.value}</code>;
 }
 
 function Rows({ items }: { items: EffectiveSetting[] }) {
@@ -26,7 +26,7 @@ function Rows({ items }: { items: EffectiveSetting[] }) {
         {items.map((s) => (
           <tr key={s.name} data-testid="setting-row" data-name={s.name} data-default={s.isDefault ? "yes" : "no"}>
             <td className="align-top">
-              <span className="break-all font-mono text-xs">{s.name}</span>
+              <span className="break-words font-mono text-xs">{s.name}</span>
               <span className="block text-xs text-base-content/60">
                 {s.description}
                 {s.readBy.length > 0 && <>; read by the {s.readBy.map((r) => READ_BY[r] ?? r).join(" and ")}</>}

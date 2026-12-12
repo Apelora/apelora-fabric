@@ -102,7 +102,7 @@ function Components({ report, now }: { report: HealthReport; now: number }) {
           <ul className="flex flex-col gap-0.5 text-sm text-base-content/70">
             {workers.items.map((w) => (
               <li key={w.id} className="flex flex-wrap items-baseline justify-between gap-x-4" data-testid="worker-row">
-                <span className="min-w-0 break-all">{w.id} on {w.host}, version {w.version}</span>
+                <span className="min-w-0 break-words">{w.id} on {w.host}, version {w.version}</span>
                 <span className="tabular-nums">{w.state === "running" ? `heartbeat ${ago(w.secondsSinceSeen)} ago` : w.state === "stopped" ? `stopped ${age(w.lastSeen)} ago` : `lost, last heartbeat ${age(w.lastSeen)} ago`}</span>
               </li>
             ))}
@@ -161,7 +161,7 @@ function ServerCard({ server, onDetails }: { server: HealthServer; onDetails: ()
   return (
     <li className="flex flex-col gap-3 rounded-box border border-base-300 p-4" data-testid="server-card" data-state={server.state}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 className="min-w-0 break-all font-medium">{server.name}</h3>
+        <h3 className="min-w-0 break-words font-medium">{server.name}</h3>
         <StateBadge state={server.state} />
       </div>
       <Facts items={[server.status, server.roles.length ? server.roles.join(", ") : "no database role", server.architecture, server.held && "held out of placement", server.resources?.uptimeSecs != null && `up ${ago(server.resources.uptimeSecs)}`]} />

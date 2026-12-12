@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ActionState, Instance, InstanceLogList, InstanceLogText, InstancePage, Job, WhoAmI } from "@apelora/api-client";
 
 import { JobStatus, kindLabel } from "../components/jobs";
-import { Badge, ConfirmDialog, ErrorPanel, SourceNote, TableFrame, sentence } from "../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, Ident, SourceNote, TableFrame, sentence } from "../components/ui";
 import { client, followJob, idempotencyKey, messageOf, useLoad } from "../lib/api";
 import { holds } from "../lib/identity";
 import { jobHref } from "../lib/routes";
@@ -171,7 +171,7 @@ export function InstanceDetailView({ project, name, me, onAuth }: { project: str
           <>
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 flex-col gap-1">
-                <h1 className="text-lg font-semibold font-mono break-all">{i.name}</h1>
+                <h1 className="text-lg font-semibold font-mono break-words"><Ident text={i.name} /></h1>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-base-content/70">
                   <Badge tone={running ? "ok" : i.status === "Stopped" ? "neutral" : "warn"} testId="instance-status">{busy ? `${pending?.label}…` : i.status}</Badge>
                   <span>{KIND_LABEL[i.kind] ?? i.kind}</span>
@@ -203,7 +203,7 @@ export function InstanceDetailView({ project, name, me, onAuth }: { project: str
                 <Fact label="Member">{i.location || "—"}</Fact>
                 <Fact label="Architecture">{i.architecture || "—"}</Fact>
                 <Fact label="Application">{page.data.application ? <a className="link" href="#/applications">{page.data.application}</a> : "—"}{i.owner && <span className="text-base-content/60"> · module {i.owner.module}</span>}</Fact>
-                <Fact label="Image">{i.image.description ?? ([i.image.os, i.image.release].filter(Boolean).join(" ") || "—")}{i.image.fingerprint && <span className="block font-mono text-xs text-base-content/60 break-all">{i.image.fingerprint.slice(0, 12)}</span>}</Fact>
+                <Fact label="Image">{i.image.description ?? ([i.image.os, i.image.release].filter(Boolean).join(" ") || "—")}{i.image.fingerprint && <span className="block font-mono text-xs text-base-content/60 break-words">{i.image.fingerprint.slice(0, 12)}</span>}</Fact>
                 <Fact label="Profiles">{i.profiles.join(", ") || "—"}</Fact>
                 <Fact label="Created">{when(i.createdAt)}</Fact>
                 <Fact label="Running since">{running ? when(i.startedAt) : "Not running"}</Fact>
@@ -225,7 +225,7 @@ export function InstanceDetailView({ project, name, me, onAuth }: { project: str
               {i.addresses.length === 0 ? <p className="text-sm text-base-content/70">{running ? "Incus reports no addresses yet." : "None while it is stopped."}</p> : (
                 <TableFrame>
                   <thead><tr><th>Address</th><th>Interface</th><th className="max-sm:hidden">Scope</th></tr></thead>
-                  <tbody>{i.addresses.map((ad) => <tr key={`${ad.interface}-${ad.address}`}><td className="font-mono text-xs break-all">{ad.address}/{ad.netmask}</td><td>{ad.interface}</td><td className="max-sm:hidden">{ad.scope}</td></tr>)}</tbody>
+                  <tbody>{i.addresses.map((ad) => <tr key={`${ad.interface}-${ad.address}`}><td className="font-mono text-xs break-words">{ad.address}/{ad.netmask}</td><td>{ad.interface}</td><td className="max-sm:hidden">{ad.scope}</td></tr>)}</tbody>
                 </TableFrame>
               )}
             </Block>

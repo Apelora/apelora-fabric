@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiRequestError, type AuditItem, type WhoAmI } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, Heading, TableFrame, type Tone } from "../components/ui";
+import { Badge, ErrorPanel, Heading, Ident, TableFrame, type Tone } from "../components/ui";
 import { client, messageOf } from "../lib/api";
 import { actorLabel, fmtTime, useDebounced, useDirectory, type Names } from "../lib/identity";
 
@@ -62,7 +62,7 @@ function scopeText(scope: AuditItem["scope"], names: Names): string {
   return parts.join(" › ") || "—";
 }
 
-function Row({ item, names, testId }: { item: AuditItem; names: Names; testId: string }) {
+function Row({ item, names, testId, scope }: { item: AuditItem; names: Names; testId: string; scope: boolean }) {
   const outcome = OUTCOME[item.outcome] ?? { tone: "neutral" as Tone, label: item.outcome ?? "—" };
   const denied = item.outcome === "denied";
   const detail = (item.detail ?? {}) as Record<string, unknown>;
@@ -71,15 +71,17 @@ function Row({ item, names, testId }: { item: AuditItem; names: Names; testId: s
   const who = item.actorName || actorLabel(item.actor, names);
   return (
     <tr data-testid={testId} data-outcome={item.outcome} className={denied ? "bg-error/5" : undefined}>
-      <td className={`align-top max-sm:w-24 sm:whitespace-nowrap ${denied ? "border-l-4 border-error" : ""}`}>{fmtTime(item.at)}</td>
+      <td className="align-top max-sm:w-24 sm:whitespace-nowrap">{fmtTime(item.at)}</td>
       <td className="align-top">
-        <span className="font-medium break-all">{who}</span>
+        <span className="font-medium break-words"><Ident text={who} /></span>
         <span className="block text-xs text-base-content/60">{ACTOR_TYPE[item.actorType] ?? item.actorType ?? ""}</span>
       </td>
       <td className="align-top">
+        {/* On a phone the outcome sits here, so identifiers keep room to wrap at their separators. */}
+        <span className="mb-1 block sm:hidden"><Badge tone={outcome.tone}>{outcome.label}</Badge></span>
         {describe(item.action)}
-        <span className="block break-all font-mono text-xs text-base-content/60">{item.action}</span>
-        <span className="block break-all font-mono text-xs md:hidden">{item.target}</span>
+        <span className="block break-words font-mono text-xs text-base-content/70"><Ident text={item.action} /></span>
+        <span className="block break-words font-mono text-xs md:hidden"><Ident text={item.target} /></span>
         {reason && <span className="mt-1 block text-xs" data-testid="audit-reason">Reason: {reason}</span>}
         <details className="mt-1 text-xs">
           <summary className="min-h-6 cursor-pointer py-1 text-base-content/70">Details</summary>
@@ -87,9 +89,9 @@ function Row({ item, names, testId }: { item: AuditItem; names: Names; testId: s
           <pre tabIndex={0} aria-label={`Details of event ${item.id}`} className="mt-1 max-w-[16rem] overflow-x-auto rounded border border-base-300 bg-base-200 p-2 font-mono sm:max-w-md">{JSON.stringify(detail, null, 2)}</pre>
         </details>
       </td>
-      <td className="break-all align-top font-mono text-xs max-md:hidden">{item.target}</td>
-      <td className="align-top"><Badge tone={outcome.tone} testId="audit-outcome">{outcome.label}</Badge></td>
-      <td className="align-top max-lg:hidden">{scopeText(item.scope, names)}</td>
+      <td className="break-words align-top font-mono text-xs max-md:hidden"><Ident text={item.target} /></td>
+      <td className="align-top max-sm:hidden"><Badge tone={outcome.tone} testId="audit-outcome">{outcome.label}</Badge></td>
+      {scope && <td className="align-top max-lg:hidden">{scopeText(item.scope, names)}</td>}
     </tr>
   );
 }
@@ -142,6 +144,8 @@ export function AuditExplorer({ me, onAuth, variant }: { me: WhoAmI | null; onAu
   const menu = useRef<HTMLDetailsElement>(null);
   const id = useId();
   const dir = useDirectory(me, onAuth, { orgs: true, projects: true, users: true, services: true });
+  // A Scope column that would show a dash on every row is left out.
+  const anyScope = items.some((i) => scopeText(i.scope, dir.names) !== "—");
 
   // Typing is debounced; choices apply at once.
   const actor = useDebounced(filters.actor.trim(), 300);
@@ -276,8 +280,8 @@ export function AuditExplorer({ me, onAuth, variant }: { me: WhoAmI | null; onAu
             <p className="text-sm text-base-content/70" data-testid={`${variant.testId}-empty`}>{filtered ? "No events match these filters." : "Nothing recorded yet."}</p>
           ) : (
             <TableFrame>
-              <thead><tr><th>When</th><th>Who</th><th>What</th><th className="max-md:hidden">Target</th><th>Outcome</th><th className="max-lg:hidden">Scope</th></tr></thead>
-              <tbody>{items.map((i) => <Row key={i.id} item={i} names={dir.names} testId={`${variant.testId}-row`} />)}</tbody>
+              <thead><tr><th>When</th><th>Who</th><th>What</th><th className="max-md:hidden">Target</th><th className="max-sm:hidden">Outcome</th>{anyScope && <th className="max-lg:hidden">Scope</th>}</tr></thead>
+              <tbody>{items.map((i) => <Row key={i.id} item={i} names={dir.names} testId={`${variant.testId}-row`} scope={anyScope} />)}</tbody>
             </TableFrame>
           )}
           {more ? (

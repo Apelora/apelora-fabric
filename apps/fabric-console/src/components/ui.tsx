@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { Source } from "@apelora/api-client";
 
@@ -147,6 +147,15 @@ export function SectionHeader({ title, level, count, source, hidden = false, chi
       </div>
     </div>
   );
+}
+
+/**
+ * An identifier ("application.deploy.requested", "apelora/web-01") that may wrap after its dots,
+ * slashes, colons and underscores (hyphens already allow it), never inside a word.
+ */
+export function Ident({ text }: { text: string }) {
+  const parts = text.split(/(?<=[./:_])/);
+  return <>{parts.map((p, i) => <Fragment key={i}>{i > 0 && <wbr />}{p}</Fragment>)}</>;
 }
 
 /** A record's id beside its name, only when it says more than the name does ("Default" and "default" are one). */

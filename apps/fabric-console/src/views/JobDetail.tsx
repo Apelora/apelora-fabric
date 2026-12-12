@@ -3,7 +3,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import type { JobAttempt, JobDetail } from "@apelora/api-client";
 
 import { JobStatus, RequestId, STATUS, isActive, kindLabel, useJobControl } from "../components/jobs";
-import { Badge, ErrorPanel, Notice, TableFrame, sentence, type Tone } from "../components/ui";
+import { Badge, ErrorPanel, Ident, Notice, TableFrame, sentence, type Tone } from "../components/ui";
 import { client, useLoad } from "../lib/api";
 import { instanceHref, jobHref } from "../lib/routes";
 
@@ -80,7 +80,7 @@ export function JobDetailView({ id, onAuth }: { id: string; onAuth: (m: string) 
           <>
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 flex-col gap-1">
-                <h1 className="text-lg font-semibold">{kindLabel(j.kind)} <span className="font-mono text-base font-normal break-all">{d.target}</span></h1>
+                <h1 className="text-lg font-semibold">{kindLabel(j.kind)} <span className="font-mono text-base font-normal break-words"><Ident text={d.target} /></span></h1>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-base-content/70">
                   <JobStatus job={j} />
                   <span>Attempt {j.attempts} of {j.maxAttempts}</span>
@@ -149,7 +149,7 @@ export function JobDetailView({ id, onAuth }: { id: string; onAuth: (m: string) 
                         <td>
                           <Outcome a={a} />
                           {a.error && <span className="mt-1 block text-xs break-words text-base-content/80">{a.error}</span>}
-                          {a.incusOperations.length > 0 && <span className="mt-1 block text-xs text-base-content/60">Incus {a.incusOperations.length === 1 ? "operation" : "operations"} <code className="font-mono break-all">{a.incusOperations.join(", ")}</code></span>}
+                          {a.incusOperations.length > 0 && <span className="mt-1 block text-xs text-base-content/60">Incus {a.incusOperations.length === 1 ? "operation" : "operations"} <code className="font-mono break-words">{a.incusOperations.join(", ")}</code></span>}
                         </td>
                         <td className="sm:whitespace-nowrap">{when(a.startedAt)}</td>
                         <td className="max-sm:hidden">{a.endedAt ? duration(a.startedAt, a.endedAt) : "running"}</td>
@@ -166,7 +166,7 @@ export function JobDetailView({ id, onAuth }: { id: string; onAuth: (m: string) 
               {operations.length === 0 ? <p className="text-sm text-base-content/70">It has not asked Incus to change anything.</p> : (
                 <ul className="flex flex-col gap-1 text-sm" data-testid="job-operations">
                   {operations.map((op) => (
-                    <li key={op}><code className="font-mono text-xs break-all">{op}</code>{op === j.incusOperation && <span className="ml-2 text-xs text-base-content/70">waiting on it now</span>}</li>
+                    <li key={op}><code className="font-mono text-xs break-words">{op}</code>{op === j.incusOperation && <span className="ml-2 text-xs text-base-content/70">waiting on it now</span>}</li>
                   ))}
                 </ul>
               )}

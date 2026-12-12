@@ -40,7 +40,7 @@ function Panel({ items, level, title, pos, onRun, onClose, autoFocus }: {
       aria-label={title}
       data-testid={level === 0 ? "context-menu" : "context-submenu"}
       onKeyDown={onKeyDown}
-      className="menu fixed z-[60] max-h-[70vh] w-56 flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-1 text-xs shadow-sm"
+      className="menu fixed z-60 max-h-[70vh] w-56 flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-1 text-xs shadow-sm"
       style={{ left: placed.x, top: placed.y }}
       onContextMenu={(e) => e.preventDefault()}
     >

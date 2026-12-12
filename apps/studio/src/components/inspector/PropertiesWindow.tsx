@@ -79,7 +79,7 @@ function RunningSection({ moduleId }: { moduleId: string }) {
                 {read === undefined ? <span className="font-sans text-base-content/60">Reading addresses…</span>
                   : "error" in read ? <span className="font-sans text-error">Addresses not read: {read.error}</span>
                   : read.addresses.length === 0 ? <span className="font-sans text-base-content/60">{i.status === "Running" ? "No address yet" : `No address while ${i.status.toLowerCase()}`}</span>
-                  : <span className="select-all break-all">{read.addresses.join(", ")}</span>}
+                  : <span className="select-all break-words">{read.addresses.join(", ")}</span>}
               </p>
             </li>
           );
