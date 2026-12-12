@@ -107,6 +107,25 @@ test.describe("fabric console on a phone", () => {
     const b = (await list.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(0);
     expect(b.x + b.width).toBeLessThanOrEqual(390);
+    // The button shows a person glyph on phones; the open menu names the session.
+    await expect(list.getByTestId("user-menu-name")).toHaveText("bd-review · fabric-admin");
+  });
+
+  test("the header keeps the mock label and every control on the screen", async ({ page }) => {
+    // "Mock · not a real cluster" is wide: the account button used to run 100 px off the right edge,
+    // clipped and out of reach.
+    await console390(page, { ...ADMIN, name: "development", role: "fabric-admin" });
+    await page.goto("/#/overview");
+    await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
+    const header = page.locator("header").first();
+    for (const el of [page.getByTestId("menu-button"), page.getByTestId("mock-badge"), page.getByTestId("user-menu")]) {
+      const b = (await el.boundingBox())!;
+      expect(b.x, await el.textContent() ?? "").toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width, await el.textContent() ?? "").toBeLessThanOrEqual(390);
+    }
+    // The account button says whose session it is, to screen readers as well.
+    await expect(page.getByTestId("user-menu")).toHaveAccessibleName(/development · fabric-admin/);
+    expect(await header.evaluate((h) => h.scrollWidth <= h.clientWidth)).toBe(true);
   });
 
   test("no Console page scrolls sideways, wide tables scroll in their own labelled region, and headings do not skip a level", async ({ page }) => {

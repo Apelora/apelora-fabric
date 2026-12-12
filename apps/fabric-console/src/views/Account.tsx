@@ -123,11 +123,14 @@ export function UserMenu({ me, onSignOut, onAuth }: { me: WhoAmI; onSignOut: () 
         ref={button} type="button" className="btn btn-ghost btn-sm max-w-[14rem] gap-1 px-2 font-normal"
         aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} onClick={() => setOpen((o) => !o)} data-testid="user-menu"
       >
-        <span className="truncate text-xs text-base-content/70" data-testid="whoami">{label}</span>
+        {/* On phones the mock label leaves no room for the name: a person glyph stands in; the name stays for screen readers and heads the open menu. */}
+        <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-base-content/70 sm:hidden" aria-hidden="true"><circle cx="8" cy="5.5" r="2.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M2.75 14c.6-2.6 2.7-4 5.25-4s4.65 1.4 5.25 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+        <span className="truncate text-xs text-base-content/70 max-sm:sr-only" data-testid="whoami">{label}</span>
         <svg viewBox="0 0 16 16" className="size-3 shrink-0 text-base-content/60" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
       </button>
       {open && (
         <ul id={menuId} role="menu" aria-label="Your account" className="menu menu-sm absolute right-0 z-20 mt-1 w-52 rounded-box border border-base-300 bg-base-100 p-1 shadow-sm" data-testid="user-menu-list">
+          <li role="presentation" className="menu-title truncate text-base-content/70 sm:hidden" data-testid="user-menu-name">{label}</li>
           {ACCOUNT_PAGES.map((p) => (
             <li role="none" key={p.id}><a role="menuitem" href={`#/${p.id}`} onClick={() => setOpen(false)} data-testid={`menu-${p.id.replace("account/", "")}`}>{p.label}</a></li>
           ))}
