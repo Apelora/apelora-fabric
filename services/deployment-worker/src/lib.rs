@@ -10,6 +10,7 @@ pub mod export;
 pub mod fencing;
 pub mod health;
 pub mod lease;
+mod leave;
 pub mod lifecycle;
 pub mod metrics;
 pub mod mobility;

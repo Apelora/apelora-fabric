@@ -2195,6 +2195,289 @@ mod tests {
         assert_eq!(backends().await, ["r1", "r2"]);
     }
 
+    /// A12 (2026-12-12, REAL INCUS TESTED): on a busy lab, a backend added to an OVN load
+    /// balancer two or three seconds after its port came up was never sent a request; OVN's
+    /// router reset every connection it chose for that backend until the next change of the load
+    /// balancer. A replica joining a service address that other replicas serve (here: a third)
+    /// joins once its address has been seen for the settle time; meanwhile the sync waits
+    /// without using an attempt and what serves keeps serving unchanged. A service that nothing
+    /// serves yet takes its first replicas at once.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_new_replica_joins_its_service_address_only_once_its_address_has_settled(pool: Pool) {
+        use apelora_domain::network::network_name;
+        use apelora_persistence::Outcome;
+        let settle = Duration::from_millis(400);
+        crate::network::settle_in_tests(settle);
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let backends = || async {
+            let lbs = provider
+                .load_balancers(PROJECT, &network_name("shop"))
+                .await
+                .expect("lbs");
+            let mut names: Vec<String> = lbs
+                .iter()
+                .flat_map(|lb| lb.backends.iter().map(|b| b.name.clone()))
+                .collect();
+            names.sort();
+            names
+        };
+        let mut s = web_sync();
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded,
+            "nothing serves yet: the first replicas join at once"
+        );
+        assert_eq!(backends().await, ["r1", "r2"]);
+        // A third replica: the two keep serving while it settles, then it joins.
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("app");
+        let spec = apelora_domain::plan::deploy_spec(
+            "shop",
+            PROJECT,
+            &desired("web-01", 3, Availability::Stateless),
+            3,
+            None,
+        );
+        enqueue_job(
+            &pool,
+            "instance.create",
+            Some(app.id),
+            &serde_json::to_value(&spec).expect("json"),
+            None,
+        )
+        .await
+        .expect("enqueue");
+        drain(&pool, &provider).await;
+        s.replicas.insert("web-01".into(), 3);
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Waiting(3)
+        );
+        assert_eq!(backends().await, ["r1", "r2"]);
+        tokio::time::sleep(settle).await;
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(backends().await, ["r1", "r2", "r3"]);
+    }
+
+    /// A12 (2026-12-12): scaling back from eight replicas deleted six of them while they were
+    /// still backends of their service address, and the requests OVN sent them in the seconds
+    /// before the next sync failed. A replica now leaves its service address first: the delete
+    /// waits (without using an attempt) until a sync has taken it out, then deletes it. The last
+    /// replica serving is deleted at once: there is nothing to send its requests to instead.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_replica_leaves_its_service_address_before_it_is_deleted(pool: Pool) {
+        use apelora_domain::network::network_name;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &web_sync()).await,
+            Outcome::Succeeded
+        );
+        let backends = || async {
+            let lbs = provider
+                .load_balancers(PROJECT, &network_name("shop"))
+                .await
+                .expect("lbs");
+            let mut names: Vec<String> = lbs[0].backends.iter().map(|b| b.name.clone()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(backends().await, ["r1", "r2"]);
+        // Scaled back to one web replica, connections enforced: r2 is removed.
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("app");
+        let desired = json!([
+            desired("web-01", 1, Availability::Stateless),
+            desired("db-01", 1, Availability::Stateful)
+        ]);
+        let connections =
+            json!([{ "from": "db-01", "to": "web-01", "transport": "tcp", "port": 80 }]);
+        apelora_persistence::record_deployment(
+            &pool,
+            &apelora_persistence::NewDeployment {
+                application_id: app.id,
+                project: PROJECT,
+                revision: 2,
+                desired: &desired,
+                connections: Some(&connections),
+                uplink: Some("incusbr0"),
+                service_range: Some("198.18.100.0/28"),
+                published: None,
+            },
+        )
+        .await
+        .expect("record");
+        let exists = |name: &str| {
+            let mock = mock.clone();
+            let name = name.to_owned();
+            async move {
+                Provider::Mock(mock)
+                    .instance(PROJECT, &name)
+                    .await
+                    .expect("read")
+                    .is_some()
+            }
+        };
+        let remove = |name: &str| {
+            let (pool, name) = (pool.clone(), name.to_owned());
+            async move {
+                enqueue_job(
+                    &pool,
+                    "instance.delete",
+                    Some(app.id),
+                    &json!({ "project": PROJECT, "name": name }),
+                    None,
+                )
+                .await
+                .expect("enqueue")
+                .id()
+            }
+        };
+        let job = remove("shop-web-01-r2").await;
+        assert!(
+            crate::run_once(&pool, &provider, "test-worker")
+                .await
+                .expect("run")
+        );
+        assert!(
+            exists("shop-web-01-r2").await,
+            "not deleted while it is still a backend"
+        );
+        let (status, _, _) = apelora_persistence::job_status(&pool, job)
+            .await
+            .expect("status");
+        assert_eq!(status, "pending", "it waits, without using an attempt");
+        let drains = apelora_persistence::drains::active_drains(&pool)
+            .await
+            .expect("drains");
+        assert_eq!(
+            drains
+                .iter()
+                .map(|d| d.instance.as_str())
+                .collect::<Vec<_>>(),
+            ["shop-web-01-r2"]
+        );
+        // The sync it queued takes the replica out; then it is deleted, and its drain ends.
+        drain(&pool, &provider).await;
+        assert_eq!(backends().await, ["r1"]);
+        sqlx::query("UPDATE jobs SET run_after = now() WHERE id = $1")
+            .bind(job)
+            .execute(&pool)
+            .await
+            .expect("due");
+        drain(&pool, &provider).await;
+        assert!(!exists("shop-web-01-r2").await, "deleted once it left");
+        let (status, _, _) = apelora_persistence::job_status(&pool, job)
+            .await
+            .expect("status");
+        assert_eq!(status, "succeeded");
+        assert!(
+            apelora_persistence::drains::active_drains(&pool)
+                .await
+                .expect("drains")
+                .is_empty()
+        );
+        // The last replica serving goes at once.
+        let last = remove("shop-web-01").await;
+        drain(&pool, &provider).await;
+        assert!(!exists("shop-web-01").await);
+        let (status, _, _) = apelora_persistence::job_status(&pool, last)
+            .await
+            .expect("status");
+        assert_eq!(status, "succeeded");
+    }
+
+    /// Lab, 2026-12-12: removing a whole application made its two replicas wait to leave their
+    /// service address for a minute each, and the sync each delete queued superseded the
+    /// removal's own network sync, so the application's network, ACLs and service address
+    /// stayed behind. An application without a deployment record in the project is going away:
+    /// its replicas are deleted at once, and its removal sync does the rest.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn replicas_of_a_removed_application_are_deleted_without_waiting_to_leave(pool: Pool) {
+        use apelora_domain::network::network_name;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &web_sync()).await,
+            Outcome::Succeeded
+        );
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("app");
+        // The removal: an empty deployment removes the record.
+        apelora_persistence::record_deployment(
+            &pool,
+            &apelora_persistence::NewDeployment {
+                application_id: app.id,
+                project: PROJECT,
+                revision: 2,
+                desired: &json!([]),
+                connections: None,
+                uplink: None,
+                service_range: None,
+                published: None,
+            },
+        )
+        .await
+        .expect("record");
+        let mut jobs = Vec::new();
+        for name in ["shop-web-01", "shop-web-01-r2"] {
+            jobs.push(
+                enqueue_job(
+                    &pool,
+                    "instance.delete",
+                    Some(app.id),
+                    &json!({ "project": PROJECT, "name": name }),
+                    None,
+                )
+                .await
+                .expect("enqueue")
+                .id(),
+            );
+        }
+        drain(&pool, &provider).await;
+        for job in jobs {
+            let (status, _, _) = apelora_persistence::job_status(&pool, job)
+                .await
+                .expect("status");
+            assert_eq!(status, "succeeded", "deleted without waiting to leave");
+        }
+        assert!(
+            apelora_persistence::drains::active_drains(&pool)
+                .await
+                .expect("drains")
+                .is_empty()
+        );
+        let resyncs: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM jobs WHERE kind = 'network.resync'")
+                .fetch_one(&pool)
+                .await
+                .expect("count");
+        assert_eq!(
+            resyncs, 0,
+            "no sync that would supersede the removal's sync"
+        );
+        assert!(
+            !provider
+                .load_balancers(PROJECT, &network_name("shop"))
+                .await
+                .expect("lbs")
+                .is_empty(),
+            "the removal's own sync (not queued here) removes the service address"
+        );
+    }
+
     /// `shop`'s sync with web-01's service address (two replicas, reached by db-01 on port 80).
     fn web_sync() -> apelora_domain::network::SyncRequest {
         use apelora_domain::network::{Connection, SyncRequest};

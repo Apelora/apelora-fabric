@@ -406,7 +406,19 @@ pub async fn run(
     worker: &str,
     goal: Goal,
 ) -> Result<Outcome, StoreError> {
+    // A replica leaves its service addresses before it is stopped and deleted (`leave`).
+    if let Goal::Absent(t) = &goal
+        && let Some(wait) =
+            crate::leave::before_delete(pool, provider, job, &t.project, &t.name).await?
+    {
+        return Ok(wait);
+    }
     match converge(pool, provider, job, worker, &goal).await {
+        Ok(Outcome::Succeeded) if matches!(goal, Goal::Absent(_)) => {
+            let (project, name) = goal.target();
+            apelora_persistence::drains::forget_instance(pool, project, name).await?;
+            Ok(Outcome::Succeeded)
+        }
         Ok(o) => Ok(o),
         Err(Failure::Retry(msg)) => Ok(Outcome::Failed(msg)),
         Err(Failure::Store(e)) => Err(e),

@@ -99,6 +99,38 @@ pub async fn active_drains_by(pool: &PgPool, by: &str) -> Result<Vec<Drain>> {
     .await?)
 }
 
+/// How many seconds ago `by` drained this instance, if its drain still holds (a delete that
+/// waits for its replica to leave its service address, and gives up waiting after a while).
+pub async fn drained_secs_ago(
+    pool: &PgPool,
+    project: &str,
+    instance: &str,
+    by: &str,
+) -> Result<Option<f64>> {
+    Ok(sqlx::query_scalar::<_, f64>(
+        "SELECT extract(epoch FROM now() - requested_at)::float8 FROM instance_drains
+         WHERE project = $1 AND instance = $2 AND requested_by = $3
+           AND requested_at >= now() - make_interval(secs => $4)",
+    )
+    .bind(project)
+    .bind(instance)
+    .bind(by)
+    .bind(DRAIN_LIFETIME_SECS as f64)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Ends every drain of an instance that no longer exists, whoever recorded it: a new instance
+/// of the same name must not inherit it.
+pub async fn forget_instance(pool: &PgPool, project: &str, instance: &str) -> Result<()> {
+    sqlx::query("DELETE FROM instance_drains WHERE project = $1 AND instance = $2")
+        .bind(project)
+        .bind(instance)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

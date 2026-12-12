@@ -42,11 +42,16 @@ pub fn from_payload(payload: &serde_json::Value) -> Result<NetworkSync, String> 
 
 pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome {
     match apply(pool, provider, s).await {
-        Ok(missing) if missing.is_empty() => Outcome::Succeeded,
+        Ok((missing, settling)) if missing.is_empty() && settling.is_empty() => Outcome::Succeeded,
+        // Only replicas settling before they join: a short wait that uses no attempt.
+        Ok((missing, settling)) if missing.is_empty() => {
+            tracing::debug!(application = %s.application, project = %s.project, settling = %settling.join(", "), "network: waiting for new replicas to settle before they join their service address");
+            Outcome::Waiting(SETTLE_LOOK_SECS)
+        }
         // Normal while instances start: a retry that uses an attempt, so the retry limit still
         // ends a sync that can never complete (an instance that never gets an address), but is
         // not logged as a failure until then.
-        Ok(missing) => {
+        Ok((missing, _)) => {
             let waiting = missing.join(", ");
             // A replica whose create is still queued or running will come: the sync waits for
             // it without using an attempt. Since jobs run side by side (ADR 0026) the sync runs
@@ -193,6 +198,74 @@ pub(crate) fn end_rejoin_hold(project: &str, instance: &str, member: &str) {
     }
 }
 
+/// How long a replica's address must have been seen before the replica joins a service address
+/// (A12, 2026-12-12, REAL INCUS TESTED on Incus 7.7 with OVN on a busy lab). A backend added to
+/// an OVN load balancer two or three seconds after its port came up was never sent a request:
+/// OVN's router on the client's member answered every connection it chose for that backend
+/// with a TCP reset, until the next change of the load balancer, 12 s or more later. Backends
+/// added six seconds or more after their port came up served at once. Ten seconds is that
+/// margin; the replica's own address answers meanwhile, only the service address waits.
+#[cfg_attr(
+    test,
+    allow(dead_code, reason = "unit tests set their own settle time")
+)]
+const JOIN_SETTLE: Duration = Duration::from_secs(10);
+/// How often a sync looks again while replicas settle (without using an attempt).
+const SETTLE_LOOK_SECS: u32 = 3;
+
+/// Runs `f` on when each joining replica's address was first seen (per process; per thread in
+/// unit tests, like the rejoin holds), with the settle time to apply.
+fn with_settle<R>(f: impl FnOnce(&mut BTreeMap<String, Instant>, Duration) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        static SEEN: OnceLock<Mutex<BTreeMap<String, Instant>>> = OnceLock::new();
+        let mut map = SEEN
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        f(&mut map, JOIN_SETTLE)
+    }
+    #[cfg(test)]
+    {
+        SETTLE_FOR_TESTS
+            .with(|settle| SETTLE_SEEN.with(|map| f(&mut map.borrow_mut(), settle.get())))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SETTLE_SEEN: std::cell::RefCell<BTreeMap<String, Instant>> = Default::default();
+    /// Unit tests settle at once unless a test asks for [`JOIN_SETTLE`] or another time.
+    static SETTLE_FOR_TESTS: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Sets how long replicas settle in this test's thread.
+#[cfg(test)]
+pub(crate) fn settle_in_tests(settle: Duration) {
+    SETTLE_FOR_TESTS.with(|s| s.set(settle));
+}
+
+/// How long `key` (a replica at an address on a member) still has to settle before it joins;
+/// `None` once it has. The clock starts the first time it is asked about.
+fn still_settling(key: &str) -> Option<Duration> {
+    with_settle(|map, settle| {
+        // Forget replicas not asked about for an hour (deleted, or long since joined).
+        map.retain(|_, first| first.elapsed() < Duration::from_secs(3600));
+        let first = *map.entry(key.to_owned()).or_insert_with(Instant::now);
+        settle.checked_sub(first.elapsed()).filter(|d| !d.is_zero())
+    })
+}
+
+/// A replica's address, as a key for [`still_settling`]: a replica that moves (another member)
+/// or gets another address settles afresh.
+fn settle_key(project: &str, instance: &str, member: &str, address: IpAddr) -> String {
+    format!("{project}/{instance}@{member}/{address}")
+}
+
+fn forget_settle(key: &str) {
+    with_settle(|map, _| map.remove(key));
+}
+
 fn skip_ipv6_wait(provider: &Provider, instance: &str) -> bool {
     match provider {
         Provider::Mock(m) => m.net().ipv6_wait_over.contains(instance),
@@ -200,12 +273,13 @@ fn skip_ipv6_wait(provider: &Provider, instance: &str) -> bool {
     }
 }
 
-/// Returns what is not in place yet (instances without an address, services without one).
+/// Applies the sync; returns what is still missing, and the replicas settling before they join
+/// a service address.
 async fn apply(
     pool: &Pool,
     provider: &Provider,
     s: &NetworkSync,
-) -> Result<Vec<String>, SyncError> {
+) -> Result<(Vec<String>, Vec<String>), SyncError> {
     let (p, app) = (&s.project, s.application.as_str());
     let mut missing = Vec::new();
     if !s.modules.is_empty() {
@@ -282,21 +356,23 @@ async fn apply(
             .set_acl_rules(p, &a.acl, &a.ingress, &a.egress, app)
             .await?;
     }
-    missing.extend(services(pool, provider, s, &inv).await?);
+    let (waiting, settling) = services(pool, provider, s, &inv).await?;
+    missing.extend(waiting);
     remove_stale(provider, s).await?;
-    Ok(missing)
+    Ok((missing, settling))
 }
 
 /// Gives every connected stateless module a service address: an OVN load balancer over its
 /// replicas' IPv4 addresses on the ports it is reached on, with health checks. Removes the
 /// application's load balancers (and frees their addresses) for modules that no longer
-/// get one. Returns the services that could not be set up yet.
+/// get one. Returns the services that could not be set up yet, and the replicas still settling
+/// before they join one.
 async fn services(
     pool: &Pool,
     provider: &Provider,
     s: &NetworkSync,
     inv: &Inventory,
-) -> Result<Vec<String>, SyncError> {
+) -> Result<(Vec<String>, Vec<String>), SyncError> {
     let (p, app) = (&s.project, s.application.as_str());
     let network = network_name(app);
     let application_id = apelora_persistence::ensure_application(pool, app).await?.id;
@@ -318,6 +394,7 @@ async fn services(
         None => Vec::new(),
     };
     let mut waiting = Vec::new();
+    let mut settling = Vec::new();
     let mut kept: Vec<String> = Vec::new();
     let mut names: Vec<(String, String)> = Vec::new();
     // Who serves each service address now: a replica joining one that already serves is first
@@ -411,6 +488,38 @@ async fn services(
                     o.name == b.name && o.target_address.parse::<IpAddr>().ok() == Some(b.address)
                 })
         };
+        // A replica not yet in rotation (new or moved) joins a service address that another
+        // replica serves once its address has settled (`JOIN_SETTLE`): OVN can refuse every
+        // request it would get for a while after a backend joins too soon after its port came
+        // up (A12). A service that nothing serves (its first replicas, or substitutes for
+        // replicas on a failed member) takes them at once: a few refused requests beat none
+        // served.
+        let serving = backends.iter().any(|(b, _)| in_rotation(b));
+        let mut admitted = Vec::new();
+        for (b, instance) in backends {
+            let key = settle_key(
+                p,
+                &instance,
+                &inv.location(p, &instance).unwrap_or_default(),
+                b.address,
+            );
+            if in_rotation(&b) || !serving {
+                forget_settle(&key);
+                admitted.push((b, instance));
+                continue;
+            }
+            match still_settling(&key) {
+                None => admitted.push((b, instance)),
+                Some(left) => {
+                    tracing::debug!(instance = %format!("{p}/{instance}"), left_ms = u64::try_from(left.as_millis()).unwrap_or(u64::MAX), "network: the replica's address is settling before it joins its service address");
+                    settling.push(format!(
+                        "{instance} to settle for {} s before it joins {a}'s service address",
+                        left.as_secs().max(1)
+                    ));
+                }
+            }
+        }
+        let mut backends = admitted;
         if backends.iter().any(|(b, _)| in_rotation(b)) {
             let mut admitted = Vec::new();
             for (b, instance) in backends {
@@ -473,7 +582,7 @@ async fn services(
             )
             .await?;
     }
-    Ok(waiting)
+    Ok((waiting, settling))
 }
 
 /// What to do with the nameservers the application network advertises.
