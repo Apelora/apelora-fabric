@@ -549,7 +549,7 @@ bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora
 Good:
 
 ```text
-Created token 6f1c… (first-admin, role fabric-admin, expires in 30 days). It is shown only once:
+Created token 6f1c… (first-admin, role fabric-admin (legacy), expires in 30 days). It is shown only once:
 apl_…
 ```
 
@@ -624,6 +624,10 @@ If a job fails with an Incus error, the deploy identity cannot use its project o
 3. Admit the server in the Console after its checks pass.
 
 The full procedure: [add a server to the cluster](../runbooks/member-join.md).
+
+## 12. Harden the installation
+
+Before the installation runs anything you depend on, work through [harden an Apelora installation](hardening-apelora.md). It takes you in order through the host firewall, the services' confinement, TLS on every connection, the two database roles, sign-in with a second factor, turning API tokens off, approvals, terminal sessions, the audit trail, backups, metrics, image mirrors and Incus, with a check for each. It also lists what Apelora cannot protect yet.
 
 ## Upgrading Apelora
 

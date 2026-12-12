@@ -297,6 +297,9 @@ Read these first. Most entries below come from one of four causes:
 - **The owner read the published runbooks and said they all needed clean writing** (2026-12-10) → pages chained facts with semicolons and parentheses, mixed internals into the steps and buried limits in the procedure; junior administrators could not follow them. Rewriting them also turned up wrong console paths, labels and audit action names. → Write to [WRITING.md](WRITING.md), and check every reworded fact against the code.
 - **A link to a setting with a placeholder in its name worked on GitHub and not on the website** (2026-12-10) → GitHub turns ``### `APELORA_BMC_SECRET_<NAME>` `` into `#apelora_bmc_secret_name`; the website drops `<NAME>` and gives `#apelora_bmc_secret_`. → Link a setting by its own anchor (`SETTINGS.md#apelora_fence_probe`, underscores kept on both); for a name with `<…>`, link its group (`#fencing-failed-servers`).
 
+- **`/metrics` through the example proxy answered `200`, with the Console's start page** (2026-12-12) → the proxy passes only `/api/`, the control plane serves `/metrics` at its root, and the screens' fallback answers every other path with `index.html`. → Check each endpoint a guide names through the example proxy as well as on loopback, and compare the content type, not only the status.
+- **Two hardening recommendations refused each other** (2026-12-12) → the multi-factor policy's infrastructure option also covers `fabric.metrics.read`, and a service identity never counts as multi-factor, so the Metrics Reader identity got `403 mfa_required`. → Try the settings a guide recommends together, on one installation, before writing them down as a set.
+
 ## Renames and compatibility
 
 - **"an module" left behind after renaming "appliance"** → the article sat before a line break. → Do renames with a regex that crosses line breaks, then grep `.env.example`, `CITATION.cff`, scripts and docs. Keep serde aliases and a migration for stored data.

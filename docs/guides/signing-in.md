@@ -41,7 +41,7 @@ sudo sh -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apel
 Expected result:
 
 ```text
-Created token <id> (<your-name>, role fabric-admin, expires in 90 days). It is shown only once:
+Created token <id> (<your-name>, role fabric-admin (legacy), expires in 90 days). It is shown only once:
 <token>
 ```
 

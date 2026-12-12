@@ -220,7 +220,7 @@ The full procedure, with the PostgreSQL server's side, is in [install Apelora](i
 5. Check from the database that Apelora's sessions are encrypted:
 
    ```sh
-   sudo -u postgres psql -c "select a.application_name, s.ssl, s.version from pg_stat_ssl s join pg_stat_activity a using (pid) where a.usename = 'apelora';"
+   sudo -u postgres psql -c "select a.application_name, s.ssl, s.version from pg_stat_ssl s join pg_stat_activity a using (pid) where a.usename = 'apelora_service';"
    ```
 
    Expected: `t` and `TLSv1.3` (or `TLSv1.2`) on every row.
