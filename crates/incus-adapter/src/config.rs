@@ -4,7 +4,10 @@
 
 use crate::{IncusClient, IncusConfig, MockIncus, Provider, ServerTrust};
 
+/// One or more member addresses, separated by commas, tried in order (ADR 0029).
 pub const URL: &str = "APELORA_INCUS_URL";
+/// `on` (default): also try the members' addresses from Incus's member list; `off`: only `URL`.
+pub const MEMBER_DISCOVERY: &str = "APELORA_INCUS_MEMBER_DISCOVERY";
 /// `upstream=mirror` pairs (ADR 0010); see `apelora_domain::images`.
 pub const IMAGE_MIRRORS: &str = "APELORA_IMAGE_MIRRORS";
 /// `mirrors-only` refuses every image server that is not a configured mirror; `any` (default).
@@ -58,7 +61,16 @@ pub fn provider_from_env(get: impl Fn(&str) -> Option<String>) -> Result<Provide
             }
         };
     };
-    connect(&get, url, CLIENT_CERT, CLIENT_KEY)
+    connect(&get, url, CLIENT_CERT, CLIENT_KEY, "deploy")
+}
+
+/// Whether the members' addresses are learnt from the cluster (`APELORA_INCUS_MEMBER_DISCOVERY`).
+fn member_discovery(get: &impl Fn(&str) -> Option<String>) -> Result<bool, String> {
+    match get(MEMBER_DISCOVERY).as_deref().map(str::trim) {
+        None | Some("") | Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        Some(v) => Err(format!("{MEMBER_DISCOVERY}: expected on or off, got {v:?}")),
+    }
 }
 
 /// The identity for cluster administration (join tokens), which Incus allows only to an
@@ -78,7 +90,7 @@ pub fn admin_provider_from_env(
         (false, false) => Ok(None),
         (true, true) => {
             let url = get(URL).unwrap_or_default();
-            connect(&get, url, ADMIN_CLIENT_CERT, ADMIN_CLIENT_KEY).map(Some)
+            connect(&get, url, ADMIN_CLIENT_CERT, ADMIN_CLIENT_KEY, "admin").map(Some)
         }
         _ => Err(format!(
             "{ADMIN_CLIENT_CERT} and {ADMIN_CLIENT_KEY} must be set together"
@@ -133,8 +145,14 @@ pub fn sector_provider(
             .filter(|n| !n.trim().is_empty()),
         trust,
     };
+    let learn = member_discovery(&get)?;
     IncusClient::mtls(&cfg)
-        .map(Provider::Incus)
+        .map(|c| {
+            Provider::Incus(
+                c.with_member_discovery(learn)
+                    .with_connection_name(&format!("sector-{name}")),
+            )
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -145,6 +163,7 @@ fn connect(
     url: String,
     cert_file_var: &str,
     key_file_var: &str,
+    connection: &str,
 ) -> Result<Provider, String> {
     let read = |k: &str| -> Result<Vec<u8>, String> {
         let path = get(k)
@@ -165,8 +184,14 @@ fn connect(
         tls_server_name: get(TLS_SERVER_NAME).filter(|n| !n.trim().is_empty()),
         trust,
     };
+    let learn = member_discovery(get)?;
     IncusClient::mtls(&cfg)
-        .map(Provider::Incus)
+        .map(|c| {
+            Provider::Incus(
+                c.with_member_discovery(learn)
+                    .with_connection_name(connection),
+            )
+        })
         .map_err(|e| e.to_string())
 }
 

@@ -348,7 +348,7 @@ impl IncusClient {
     /// channels of the session. Verified only against a contract fixture, not a real Incus.
     pub async fn open_shell(&self, req: &ShellRequest) -> Result<ShellSession, AdapterError> {
         req.check()?;
-        let ws = self.ws_target()?;
+        self.ws_target()?;
         match self.instance(&req.project, &req.name).await? {
             None => {
                 return Err(AdapterError::NotFound(format!(
@@ -423,6 +423,7 @@ impl IncusClient {
                 "the exec channels have unexpected secrets".into(),
             ));
         }
+        let ws = self.ws_target()?;
         let socket = |secret: &str| format!("/1.0/operations/{id}/websocket?secret={secret}");
         let connected = tokio::time::timeout(CONNECT_TIMEOUT, async {
             let mut sockets = Vec::with_capacity(secrets.len());
@@ -463,8 +464,10 @@ impl IncusClient {
         }
     }
 
-    fn ws_target(&self) -> Result<&WsTarget, AdapterError> {
-        self.ws.as_ref().ok_or_else(|| {
+    /// How to open websockets at the address in use: the exec call just answered there, and
+    /// its operation's websockets are served (or forwarded) by that member.
+    fn ws_target(&self) -> Result<WsTarget, AdapterError> {
+        self.endpoints.in_use().ws.clone().ok_or_else(|| {
             AdapterError::UnsupportedCapability("interactive sessions need a TLS connection".into())
         })
     }

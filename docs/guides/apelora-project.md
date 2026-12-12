@@ -126,7 +126,7 @@ Good, as on the lab (where the deploy identity is called `apelora-test`):
 
 ## 5. Collect what Apelora needs
 
-1. **A member's address:** `https://10.0.10.11:8443`. Any member works.
+1. **The members' addresses:** `https://10.0.10.11:8443`, `https://10.0.10.12:8443` and `https://10.0.10.13:8443`. Note at least two. Apelora talks to one member at a time and moves to the next one when that member stops answering.
 2. **The cluster certificate**, which Apelora pins: `/var/lib/incus/cluster.crt` on any member (it is the same on all). Copy it to where you made the client certificates. On a member, `cp /var/lib/incus/cluster.crt /root/apelora-incus/cluster.crt` does the same:
 
    ```sh

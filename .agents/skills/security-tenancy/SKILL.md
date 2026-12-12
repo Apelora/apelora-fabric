@@ -13,6 +13,7 @@ Use for authentication, TLS, Incus projects, unprivileged containers and protect
 
 - Distinguish FabricAdmin, Operator, StudioDesigner, Auditor; authorize every endpoint on server and scope by project/tenant.
 - Remote Incus API only on protected management network with verified TLS, short-lived/rotated credentials where feasible, secrets stored outside source.
+- **Every Incus address is verified the same way (ADR 0029).** The client keeps several member addresses (configured, then learnt from Incus's member list); each gets an HTTP client built from the same identity and the same trust (the pinned cluster certificate, which every member serves, or the CA bundle). A member that presents another certificate counts as unreachable and is skipped; never add a fallback that relaxes verification to reach "some member", and never accept `http://` in the list. Learnt addresses come from an authenticated Incus answer. Switching never skips a write fence: each attempt asks every fence again. API error bodies still never name an Incus address (logs and metrics may).
 - Use restricted Incus projects, default unprivileged containers, quotas and namespace isolation; deny nesting, raw LXC, privileged flags, host mount and device access by default.
 - Explicit confirmations and audit for deletion, member removal, storage/network changes, and enabling auto healing.
 - Browser only talks to Apelora API, never raw Incus API/certificates.

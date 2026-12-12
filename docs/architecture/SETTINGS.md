@@ -138,15 +138,27 @@ Apelora reaches Incus only through its REST API, over TLS with client certificat
 
 ### `APELORA_INCUS_URL`
 
-The Incus API address of any cluster member.
+The Incus API addresses of the cluster's members, tried in the order given. Requests go to one address; when it makes no connection, or a read gets no answer, they go to the next, and the address that answers is used from then on (ADR 0029). Give at least two members, so that losing the one in use does not stop Apelora. The members' addresses from Incus's member list are tried after these (`APELORA_INCUS_MEMBER_DISCOVERY`).
 
 - **Read by:** control plane and worker
 - **Required:** Yes, to run on a real cluster
 - **Default:** None: the mock provider
-- **Allowed values:** An `https://` URL with a host. The port defaults to 8443.
-- **Example:** `https://10.0.0.11:8443`
-- **If it is wrong:** Not https or no host: the service refuses to start. Unreachable: the service starts, then health, preflight and jobs report the error.
-- **Related:** `APELORA_INCUS_CLIENT_CERT`, `APELORA_INCUS_CLIENT_KEY`, `APELORA_INCUS_SERVER_CERT`, `APELORA_INCUS_TLS_SERVER_NAME`
+- **Allowed values:** One or more `https://` URLs with a host, separated by commas. The port defaults to 8443. Every address is verified with the same trust: the members of a cluster present one cluster certificate.
+- **Example:** `https://10.0.0.11:8443,https://10.0.0.12:8443,https://10.0.0.13:8443`
+- **If it is wrong:** An address that is not https or has no host: the service refuses to start. Unreachable: the service starts, tries the next address, and when none answers, health, preflight and jobs report the error. An address that presents another certificate is never used.
+- **Related:** `APELORA_INCUS_MEMBER_DISCOVERY`, `APELORA_INCUS_CLIENT_CERT`, `APELORA_INCUS_CLIENT_KEY`, `APELORA_INCUS_SERVER_CERT`, `APELORA_INCUS_TLS_SERVER_NAME`
+
+### `APELORA_INCUS_MEMBER_DISCOVERY`
+
+Whether the members' addresses are read from Incus's member list (`GET /1.0/cluster/members`, every 5 minutes) and tried after the ones in `APELORA_INCUS_URL` when those stop answering. The same applies to the admin identity and to every registered sector. These are the addresses the members use among themselves (`cluster.https_address`).
+
+- **Read by:** control plane and worker
+- **Required:** No
+- **Default:** `on`
+- **Allowed values:** `on` or `off`. Turn it off when the members' cluster addresses are on a network Apelora cannot or must not reach: then only the addresses in `APELORA_INCUS_URL` are used.
+- **Example:** `off`
+- **If it is wrong:** Another value: the service refuses to start. On, with cluster addresses Apelora cannot reach: harmless, but each such address costs up to 5 seconds when every configured one has failed.
+- **Related:** `APELORA_INCUS_URL`
 
 ### `APELORA_INCUS_CLIENT_CERT`
 

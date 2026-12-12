@@ -50,7 +50,7 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 |---|---|---|
 | `TAG` | `v0.1.0-alpha.18` | The release to install: the newest one, as step 3 shows. |
 | `ARCH` | `aarch64` | The host's processor: `uname -m` prints `x86_64` or `aarch64`. |
-| `INCUS_URL` | `https://10.0.10.11:8443` | Any cluster member's API address ([collect what Apelora needs](apelora-project.md#5-collect-what-apelora-needs)). |
+| `INCUS_URL` | `https://10.0.10.11:8443,https://10.0.10.12:8443,https://10.0.10.13:8443` | The API addresses of at least two cluster members, separated by commas ([collect what Apelora needs](apelora-project.md#5-collect-what-apelora-needs)). Apelora talks to one of them at a time and moves to the next when it stops answering. |
 | `CERT_NAME` | `srv1` | The name inside `cluster.crt` (same page). |
 | `PROJECT` | `apelora` | The Incus project you created for Apelora. |
 | `UPLINK` | `uplink` | The OVN uplink network ([OVN](ovn-networking.md#8-the-uplink-network)); `incusbr0` on a trial bridge. |
@@ -341,7 +341,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
 
    ```sh
    DB_HOST=${DB_HOST:-127.0.0.1} DB_NAME=${DB_NAME:-apelora} DB_OWNER=${DB_OWNER:-apelora} DB_USER=${DB_USER:-apelora_service}
-   INCUS_URL=https://10.0.10.11:8443
+   INCUS_URL=https://10.0.10.11:8443,https://10.0.10.12:8443,https://10.0.10.13:8443
    PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.30.0/28
    umask 077
    cat >/etc/apelora/apelora.env <<EOF
@@ -400,9 +400,10 @@ systemd reads the files as root before it starts a service. So they belong to `r
 | `APELORA_DATABASE_ALLOW_PLAINTEXT` | No | `0` | `1` lets both services reach PostgreSQL on another server without a verified certificate, with a warning at every start. Only on a network you trust. |
 | `APELORA_DATABASE_MAX_CONNECTIONS` | No | `10` | The most connections each service opens to PostgreSQL. Keep the total over every service, plus a few for backups and `migrate`, below PostgreSQL's `max_connections`, which is 100 unless you changed it. |
 | `APELORA_DATABASE_STATEMENT_TIMEOUT_SECS` | No | `30` | PostgreSQL cancels a statement of either service that runs longer than this. Schema changes by `migrate` are never cut off. `0` turns the limit off. |
-| `APELORA_INCUS_URL` | **Yes** | none | Any member's API address. Without it, Apelora uses a simulated cluster. |
+| `APELORA_INCUS_URL` | **Yes** | none | The API addresses of the cluster's members, separated by commas, tried in that order. Give at least two: Apelora talks to one member at a time and moves to the next when that member stops answering, so losing it does not stop Apelora. Each member must answer on the address you give (its `core.https_address`). Without the setting, Apelora uses a simulated cluster. |
+| `APELORA_INCUS_MEMBER_DISCOVERY` | No | `on` | `on`: Apelora also reads the members' addresses from Incus and tries them after the ones in `APELORA_INCUS_URL`. Set `off` when those addresses are on a network Apelora must not reach. |
 | `APELORA_INCUS_CLIENT_CERT`, `_KEY` | **Yes** | none | The restricted deploy identity. Both services use it. |
-| `APELORA_INCUS_SERVER_CERT` | **Yes** | none | The cluster's certificate. Apelora accepts that exact certificate and nothing else. |
+| `APELORA_INCUS_SERVER_CERT` | **Yes** | none | The cluster's certificate. Apelora accepts that exact certificate and nothing else. Every member presents it, so the one file is right for every address in `APELORA_INCUS_URL`. |
 | `APELORA_INCUS_TLS_SERVER_NAME` | **Yes** when `APELORA_INCUS_URL` is an address | the URL's host | The name to check inside the cluster's certificate, which names the first member's host, not its address. |
 | `APELORA_DEPLOY_PROJECTS` | Recommended | `apelora` | The Incus projects Apelora may deploy into. Control plane only. |
 | `APELORA_PLANE_PROJECT` | Recommended | the first of `APELORA_DEPLOY_PROJECTS`, else `apelora` | The Incus project that holds this plane's record: its id and epoch, which stop a second copy of Apelora, such as one restored from a backup, from changing the cluster ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)). Both services read it, so it belongs in `apelora.env`; the worker does not load `control-plane.env`. The deploy identity must reach the project. |

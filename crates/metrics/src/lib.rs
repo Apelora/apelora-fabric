@@ -395,6 +395,21 @@ pub static INCUS_LAST_SUCCESS: Gauge = Gauge::new(
     "When an Incus request last succeeded (Unix seconds).",
     &[],
 );
+pub static INCUS_ENDPOINT: Gauge = Gauge::new(
+    "apelora_incus_endpoint_position",
+    "Which Incus API address a connection uses now: its place in the connection's list, 1 for the first address in APELORA_INCUS_URL (the members' addresses learnt from Incus come after the configured ones). connection is deploy, admin or sector-<name>. The address itself is in the log line of each move.",
+    &["connection"],
+);
+pub static INCUS_ENDPOINTS: Gauge = Gauge::new(
+    "apelora_incus_endpoints",
+    "How many Incus API addresses a connection knows: the configured ones and the members' addresses learnt from Incus.",
+    &["connection"],
+);
+pub static INCUS_ENDPOINT_SWITCHES: Counter = Counter::new(
+    "apelora_incus_endpoint_switches",
+    "Times a connection moved to another Incus API address because the one in use made no connection or gave no answer.",
+    &["connection"],
+);
 
 // ---- PostgreSQL pool --------------------------------------------------------------------------
 
@@ -504,6 +519,9 @@ pub static FAMILIES: &[&dyn Family] = &[
     &INCUS_OPERATION_WAIT,
     &INCUS_UP,
     &INCUS_LAST_SUCCESS,
+    &INCUS_ENDPOINT,
+    &INCUS_ENDPOINTS,
+    &INCUS_ENDPOINT_SWITCHES,
     &DB_CONNECTIONS,
     &DB_ACQUIRE,
     &DB_UP,
@@ -600,6 +618,8 @@ mod tests {
             "priority",
             // The clusters a worker's plane checks: `home` and each registered sector, few.
             "cluster",
+            // An Incus connection: deploy, admin and one per registered sector, few.
+            "connection",
         ];
         for f in FAMILIES {
             for l in f.label_names() {

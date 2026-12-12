@@ -375,3 +375,63 @@ async fn building_a_client_does_not_resolve_its_host() {
     .expect("built without a lookup");
     assert!(c.server_info().await.is_err());
 }
+
+/// ADR 0029: the members of an Incus cluster present one cluster certificate, so one pin (and
+/// one TLS name) verifies every address. An address that is down is skipped, and so is one that
+/// presents another certificate: verification is never relaxed to reach a member.
+#[tokio::test]
+async fn every_address_of_a_cluster_is_verified_against_the_one_pinned_certificate() {
+    let cluster = incus_like(&["cluster-host"], false);
+    let impostor = incus_like(&["cluster-host"], false);
+    let client = incus_like(&[], true);
+    let good = tls_server(&cluster, &client).await;
+    let wrong = tls_server(&impostor, &client).await;
+    let down = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        l.local_addr().expect("addr").port()
+    };
+    let urls = |ports: &[u16]| {
+        let mut c = cfg(
+            ports[0],
+            "127.0.0.1",
+            &client,
+            &cluster,
+            Some("cluster-host"),
+        );
+        c.url = ports
+            .iter()
+            .map(|p| format!("https://127.0.0.1:{p}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        c
+    };
+    let c = IncusClient::mtls(&urls(&[down, wrong, good]))
+        .expect("client")
+        .with_member_discovery(false)
+        .with_connection_name("t-tls-cluster");
+    assert_eq!(
+        c.addresses(),
+        [down, wrong, good].map(|p| format!("127.0.0.1:{p}"))
+    );
+    let info = c
+        .server_info()
+        .await
+        .expect("the member with the pinned certificate");
+    assert_eq!(info.server_version.as_deref(), Some("7.0.2"));
+    assert_eq!(c.address_in_use(), Some(format!("127.0.0.1:{good}")));
+
+    // Only a down member and one with another certificate: no connection at all.
+    let c = IncusClient::mtls(&urls(&[down, wrong]))
+        .expect("client")
+        .with_member_discovery(false);
+    let err = c.server_info().await.expect_err("never accepted");
+    assert!(matches!(err, AdapterError::Connectivity(_)), "{err:?}");
+
+    // Plain HTTP anywhere in the list is refused when the client is built.
+    let mut mixed = urls(&[good]);
+    mixed.url = format!("https://127.0.0.1:{good},http://127.0.0.1:{good}");
+    assert!(matches!(
+        IncusClient::mtls(&mixed),
+        Err(AdapterError::InvalidConfig(m)) if m.contains("https://")
+    ));
+}

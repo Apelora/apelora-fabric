@@ -598,6 +598,53 @@ fn transport(what: &str, e: reqwest::Error) -> String {
     chain(&e.without_url())
 }
 
+/// Why one attempt at one address failed, which decides whether the request may be tried at
+/// another address (ADR 0029).
+#[derive(Debug)]
+pub(crate) enum Miss {
+    /// No connection was made (refused, unreachable, no handshake in time, or a certificate
+    /// that failed verification): the request never reached Incus there.
+    NoConnection(AdapterError),
+    /// The request may have reached Incus, but no answer came (in time, or whole).
+    NoAnswer(AdapterError),
+    /// Incus answered, an HTTP error included, or the request was never sent for another
+    /// reason (a fence): never tried elsewhere.
+    Answered(AdapterError),
+}
+
+impl Miss {
+    pub(crate) fn into_error(self) -> AdapterError {
+        match self {
+            Miss::NoConnection(e) | Miss::NoAnswer(e) | Miss::Answered(e) => e,
+        }
+    }
+}
+
+/// A request that got no response: whether it was sent, and the error the caller sees (which
+/// never names Incus's address).
+fn unsent(what: &str, limit: Duration, e: reqwest::Error) -> Miss {
+    if e.is_connect() {
+        // Keep the cause chain: it says whether TLS verification or the network failed.
+        tracing::debug!(request = %what, "incus: no connection");
+        return Miss::NoConnection(AdapterError::Connectivity(format!(
+            "{what}: {}",
+            transport(what, e)
+        )));
+    }
+    if e.is_timeout() {
+        tracing::debug!(request = %what, limit_secs = limit.as_secs(), "incus: no answer in time");
+        return Miss::NoAnswer(AdapterError::Connectivity(format!(
+            "{what}: Incus did not answer within {} s",
+            limit.as_secs()
+        )));
+    }
+    tracing::debug!(request = %what, "incus: request not sent or not answered");
+    Miss::NoAnswer(AdapterError::Connectivity(format!(
+        "{what}: {}",
+        transport(what, e)
+    )))
+}
+
 /// The certificates a client was built with, and the server certificate it trusts, for the
 /// certificate list and the expiry alerts. Never key material.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -662,11 +709,9 @@ impl reqwest::dns::Resolve for ConfiguredHost {
 
 #[derive(Debug, Clone)]
 pub struct IncusClient {
-    base: String,
-    http: reqwest::Client,
+    /// The cluster's API addresses and the one in use, shared by clones (ADR 0029).
+    pub(crate) endpoints: Arc<crate::endpoints::Endpoints>,
     identity: Option<Identity>,
-    /// How to open websockets (exec sessions); absent for plain-HTTP test clients.
-    pub(crate) ws: Option<crate::shell::WsTarget>,
     /// Asked before every request that is not a read ([`crate::Provider::fenced`]).
     fence: crate::Fence,
     /// How long a request may wait for Incus's answer.
@@ -700,112 +745,156 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// image itself is downloaded in the operation, which is waited on separately.
 const IMAGE_ANSWER_LIMIT: Duration = Duration::from_secs(120);
 
+/// How long a connection may sit idle before TCP checks that the member is still there, and
+/// how often it asks then: a member that vanished (powered off, cable pulled) sends nothing, and
+/// without these a request on a connection to it would wait for its whole answer limit.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+const KEEPALIVE_PROBES: u32 = 3;
+
+/// The HTTP client (and websocket target) for one address of the cluster: the configuration's
+/// identity and trust, verified against the configured TLS name or, without one, the address's
+/// own host (pinned: `unspecified` when the certificate names only that).
+fn endpoint_for(
+    cfg: &IncusConfig,
+    url_text: &str,
+) -> Result<crate::endpoints::Endpoint, AdapterError> {
+    let url_text = url_text.trim();
+    if !url_text.starts_with("https://") {
+        return Err(AdapterError::InvalidConfig(
+            "Incus URL must use https://".into(),
+        ));
+    }
+    check_client_certificate(&cfg.client_cert_pem)?;
+    let mut pem = cfg.client_cert_pem.clone();
+    pem.push(b'\n');
+    pem.extend_from_slice(&cfg.client_key_pem);
+    let identity = reqwest::Identity::from_pem(&pem)
+        .map_err(|e| AdapterError::InvalidConfig(format!("client certificate/key: {e}")))?;
+    let mut url = reqwest::Url::parse(url_text)
+        .map_err(|e| AdapterError::InvalidConfig(format!("Incus URL: {e}")))?;
+    let address = crate::endpoints::address_of(url_text)?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| AdapterError::InvalidConfig("Incus URL has no host".into()))?
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_owned();
+    let port = url.port_or_known_default().unwrap_or(8443);
+    let builder = reqwest::Client::builder()
+        .https_only(true)
+        .identity(identity)
+        // The certificate each handshake presents, for the certificate list (CA mode shows
+        // the one Incus serves now, not a file).
+        .tls_info(true)
+        .connect_timeout(Duration::from_secs(5))
+        .tcp_keepalive(KEEPALIVE_IDLE)
+        .tcp_keepalive_interval(KEEPALIVE_INTERVAL)
+        .tcp_keepalive_retries(KEEPALIVE_PROBES)
+        // Each request of `send` sets its own limit; this one covers the rest.
+        .timeout(ANSWER_LIMIT);
+    let (mut builder, roots, name) = match &cfg.trust {
+        ServerTrust::Pinned => {
+            let server = reqwest::Certificate::from_pem(&cfg.server_cert_pem)
+                .map_err(|e| AdapterError::InvalidConfig(format!("server certificate: {e}")))?;
+            // Incus server certificates often name only "unspecified". Verify against the
+            // name the pinned certificate actually carries, while still connecting to the
+            // configured address.
+            let name = tls_name(&cfg.server_cert_pem, &host, cfg.tls_server_name.as_deref())?;
+            (
+                builder.tls_certs_only([server]),
+                pinned_roots(&cfg.server_cert_pem)?,
+                name,
+            )
+        }
+        ServerTrust::Ca(bundle) => {
+            let builder = bundle.only(builder).map_err(AdapterError::InvalidConfig)?;
+            // The name to expect: the explicit one, else the address dialled. No guessing
+            // ("unspecified" is what Incus's own self-signed certificates carry, never an
+            // authority's).
+            let name = match cfg.tls_server_name.as_deref().map(str::trim) {
+                Some(n) if !n.is_empty() => {
+                    rustls_pki_types::ServerName::try_from(n.to_owned()).map_err(|e| {
+                        AdapterError::InvalidConfig(format!("TLS server name {n}: {e}"))
+                    })?;
+                    (n != host).then(|| n.to_owned())
+                }
+                _ => None,
+            };
+            (builder, bundle.root_store(), name)
+        }
+    };
+    let ws = crate::shell::WsTarget::build(
+        &cfg.client_cert_pem,
+        &cfg.client_key_pem,
+        roots,
+        host.clone(),
+        port,
+        name.clone().unwrap_or_else(|| host.clone()),
+    )?;
+    if let Some(name) = name {
+        url.set_host(Some(&name))
+            .map_err(|e| AdapterError::InvalidConfig(format!("TLS server name {name}: {e}")))?;
+        builder = builder.dns_resolver(ConfiguredHost {
+            name,
+            host: host.clone(),
+            port,
+        });
+    }
+    let http = builder
+        .build()
+        .map_err(|e| AdapterError::InvalidConfig(chain(&e)))?;
+    Ok(crate::endpoints::Endpoint {
+        address,
+        base: url.as_str().trim_end_matches('/').to_owned(),
+        http,
+        ws: Some(ws),
+    })
+}
+
 impl IncusClient {
     /// Builds a client that authenticates with a client certificate and trusts only the
     /// pinned server certificate, or in CA mode only certificates that chain to the trust
-    /// bundle and name the expected host. Plain HTTP is refused.
+    /// bundle and name the expected host. Plain HTTP is refused. `cfg.url` may name several
+    /// addresses of one cluster, separated by commas (ADR 0029): each is reached with the same
+    /// identity and verified with the same trust. The members' own addresses are learnt from the
+    /// cluster too, unless [`with_member_discovery`](Self::with_member_discovery) turns it off.
     pub fn mtls(cfg: &IncusConfig) -> Result<Self, AdapterError> {
-        if !cfg.url.starts_with("https://") {
+        if cfg
+            .url
+            .split(',')
+            .map(str::trim)
+            .any(|u| !u.starts_with("https://"))
+        {
             return Err(AdapterError::InvalidConfig(
                 "Incus URL must use https://".into(),
             ));
         }
-        check_client_certificate(&cfg.client_cert_pem)?;
-        let mut pem = cfg.client_cert_pem.clone();
-        pem.push(b'\n');
-        pem.extend_from_slice(&cfg.client_key_pem);
-        let identity = reqwest::Identity::from_pem(&pem)
-            .map_err(|e| AdapterError::InvalidConfig(format!("client certificate/key: {e}")))?;
-        let mut url = reqwest::Url::parse(&cfg.url)
-            .map_err(|e| AdapterError::InvalidConfig(format!("Incus URL: {e}")))?;
-        let host = url
-            .host_str()
-            .ok_or_else(|| AdapterError::InvalidConfig("Incus URL has no host".into()))?
-            .trim_matches(|c| c == '[' || c == ']')
-            .to_owned();
-        let port = url.port_or_known_default().unwrap_or(8443);
-        let builder = reqwest::Client::builder()
-            .https_only(true)
-            .identity(identity)
-            // The certificate each handshake presents, for the certificate list (CA mode shows
-            // the one Incus serves now, not a file).
-            .tls_info(true)
-            .connect_timeout(Duration::from_secs(5))
-            // Each request of `send` sets its own limit; this one covers the rest.
-            .timeout(ANSWER_LIMIT);
-        let (mut builder, roots, name, pinned) = match &cfg.trust {
-            ServerTrust::Pinned => {
-                let server = reqwest::Certificate::from_pem(&cfg.server_cert_pem)
-                    .map_err(|e| AdapterError::InvalidConfig(format!("server certificate: {e}")))?;
-                // Incus server certificates often name only "unspecified". Verify against the
-                // name the pinned certificate actually carries, while still connecting to the
-                // configured address.
-                let name = tls_name(&cfg.server_cert_pem, &host, cfg.tls_server_name.as_deref())?;
-                let pinned = apelora_tls::describe_pem(&cfg.server_cert_pem)
+        let recipe = Arc::new(cfg.clone());
+        let build: crate::endpoints::Build = Arc::new(move |url: &str| endpoint_for(&recipe, url));
+        let endpoints = crate::endpoints::Endpoints::new(&cfg.url, build, true)?;
+        let pinned = match &cfg.trust {
+            ServerTrust::Pinned => Some(
+                apelora_tls::describe_pem(&cfg.server_cert_pem)
                     .map_err(|e| AdapterError::InvalidConfig(format!("server certificate: {e}")))?
-                    .remove(0);
-                (
-                    builder.tls_certs_only([server]),
-                    pinned_roots(&cfg.server_cert_pem)?,
-                    name,
-                    Some(pinned),
-                )
-            }
-            ServerTrust::Ca(bundle) => {
-                let builder = bundle.only(builder).map_err(AdapterError::InvalidConfig)?;
-                // The name to expect: the explicit one, else the address dialled. No guessing
-                // ("unspecified" is what Incus's own self-signed certificates carry, never an
-                // authority's).
-                let name = match cfg.tls_server_name.as_deref().map(str::trim) {
-                    Some(n) if !n.is_empty() => {
-                        rustls_pki_types::ServerName::try_from(n.to_owned()).map_err(|e| {
-                            AdapterError::InvalidConfig(format!("TLS server name {n}: {e}"))
-                        })?;
-                        (n != host).then(|| n.to_owned())
-                    }
-                    _ => None,
-                };
-                (builder, bundle.root_store(), name, None)
-            }
+                    .remove(0),
+            ),
+            ServerTrust::Ca(_) => None,
         };
-        let ws = crate::shell::WsTarget::build(
-            &cfg.client_cert_pem,
-            &cfg.client_key_pem,
-            roots,
-            host.clone(),
-            port,
-            name.clone().unwrap_or_else(|| host.clone()),
-        )?;
-        if let Some(name) = name {
-            url.set_host(Some(&name))
-                .map_err(|e| AdapterError::InvalidConfig(format!("TLS server name {name}: {e}")))?;
-            builder = builder.dns_resolver(ConfiguredHost {
-                name,
-                host: host.clone(),
-                port,
-            });
-        }
-        let http = builder
-            .build()
-            .map_err(|e| AdapterError::InvalidConfig(chain(&e)))?;
         let client = apelora_tls::describe_pem(&cfg.client_cert_pem)
             .map_err(|e| AdapterError::InvalidConfig(format!("client certificate: {e}")))?
             .remove(0);
         Ok(Self {
-            base: url.as_str().trim_end_matches('/').to_owned(),
-            http,
+            endpoints: Arc::new(endpoints),
             identity: Some(Identity {
                 client,
                 pinned,
                 trust: cfg.trust.as_str(),
                 presented: Arc::default(),
             }),
-            ws: Some(ws),
             fence: crate::Fence::default(),
             limits: Limits::default(),
         })
     }
-
     /// This client with `fence` asked before every request that is not a read, after the fences
     /// it already has.
     pub(crate) fn fenced(&self, fence: std::sync::Arc<dyn crate::WriteFence>) -> Self {
@@ -859,15 +948,49 @@ impl IncusClient {
         }
     }
 
-    /// Test-only constructor for contract tests against a local plain-HTTP fixture server.
+    /// Names this connection in logs and in the endpoint metrics: `deploy`, `admin` or
+    /// `sector-<name>`.
+    pub fn with_connection_name(self, name: &str) -> Self {
+        self.endpoints.rename(name);
+        self
+    }
+
+    /// Whether the members' addresses are read from Incus's member list and tried after the
+    /// configured ones (`APELORA_INCUS_MEMBER_DISCOVERY`; on unless turned off).
+    pub fn with_member_discovery(self, on: bool) -> Self {
+        self.endpoints.set_learning(on);
+        self
+    }
+
+    /// `host:port` of the Incus address requests go to now (for logs and the system page).
+    pub fn address_in_use(&self) -> Option<String> {
+        Some(self.endpoints.in_use().address.clone())
+    }
+
+    /// Every Incus address this connection knows, the configured ones first.
+    pub fn addresses(&self) -> Vec<String> {
+        self.endpoints.addresses()
+    }
+
+    /// Test-only constructor for contract tests against local plain-HTTP fixture servers (one
+    /// or several, separated by commas). Members' addresses are not learnt unless
+    /// [`with_member_discovery`](Self::with_member_discovery) turns it on.
     /// Not compiled into release builds (needs `cfg(test)` or the `test-util` feature).
     #[cfg(any(test, feature = "test-util"))]
     pub fn plain_for_tests(base: &str) -> Self {
+        let build: crate::endpoints::Build = Arc::new(|url: &str| {
+            Ok(crate::endpoints::Endpoint {
+                address: crate::endpoints::address_of(url)?,
+                base: url.trim().trim_end_matches('/').to_owned(),
+                http: reqwest::Client::new(),
+                ws: None,
+            })
+        });
         Self {
-            base: base.trim_end_matches('/').to_owned(),
-            http: reqwest::Client::new(),
+            endpoints: Arc::new(
+                crate::endpoints::Endpoints::new(base, build, false).expect("a test URL"),
+            ),
             identity: None,
-            ws: None,
             fence: crate::Fence::default(),
             limits: Limits::default(),
         }
@@ -922,29 +1045,128 @@ impl IncusClient {
         if_match: Option<&str>,
         limit: Duration,
     ) -> Result<(Envelope<T>, Option<String>), AdapterError> {
-        if method != Method::GET {
-            self.fence.confirm().await?;
-        }
         let started = std::time::Instant::now();
         let m = apelora_metrics::method_label(method.as_str());
-        let result = self.send(method, path, body, if_match, limit).await;
-        record_call(path, m, started.elapsed().as_secs_f64(), &result);
+        let read = method == Method::GET;
+        let result = self
+            .across(read, |ep| {
+                let method = method.clone();
+                async move {
+                    // Every attempt asks the fences, at whichever address it goes to.
+                    if !read {
+                        self.fence.confirm().await.map_err(Miss::Answered)?;
+                    }
+                    self.send(&ep, method, path, body, if_match, limit).await
+                }
+            })
+            .await;
+        // A change the fence refused was never sent: it is not an Incus request.
+        if !matches!(result, Err(AdapterError::WriteRefused(_))) {
+            record_call(path, m, started.elapsed().as_secs_f64(), &result);
+        }
         result
+    }
+
+    /// Runs `attempt` at the address in use and, when that address makes no connection (or, for
+    /// a read, gives no answer), at the next one, until one answers or every address was tried
+    /// (ADR 0029). A change that may have reached Incus is never sent again: the caller gets the
+    /// error, and the requests after it go to the next address. The address that answered is
+    /// used from then on; the members' addresses are read from Incus when due.
+    async fn across<T, F, Fut>(&self, read: bool, mut attempt: F) -> Result<T, AdapterError>
+    where
+        F: FnMut(Arc<crate::endpoints::Endpoint>) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Miss>>,
+    {
+        let mut tried: Vec<usize> = Vec::new();
+        loop {
+            let Some(i) = self.endpoints.next(&tried) else {
+                return Err(AdapterError::Connectivity("no Incus address to try".into()));
+            };
+            let Some(ep) = self.endpoints.at(i) else {
+                return Err(AdapterError::Connectivity("no Incus address to try".into()));
+            };
+            tried.push(i);
+            let first = tried[0];
+            let (err, why) = match attempt(ep.clone()).await {
+                Ok(v) => {
+                    self.endpoints.settle(
+                        first,
+                        i,
+                        "no connection or no answer at the address in use",
+                    );
+                    self.learn_members(&ep).await;
+                    return Ok(v);
+                }
+                Err(Miss::Answered(e)) => {
+                    // Incus answered here (an error is an answer); a fence refusal says nothing
+                    // about the address.
+                    if !matches!(e, AdapterError::WriteRefused(_)) {
+                        self.endpoints.settle(
+                            first,
+                            i,
+                            "no connection or no answer at the address in use",
+                        );
+                    }
+                    return Err(e);
+                }
+                Err(Miss::NoConnection(e)) => (e, "no connection"),
+                Err(Miss::NoAnswer(e)) if read => (e, "no answer"),
+                Err(Miss::NoAnswer(e)) => {
+                    self.endpoints.leave(i, "a change got no answer");
+                    return Err(e);
+                }
+            };
+            if self.endpoints.next(&tried).is_none() {
+                return Err(err);
+            }
+            tracing::debug!(
+                connection = %self.endpoints.connection(),
+                address = %ep.address,
+                reason = why,
+                error = %err,
+                "incus: trying the next address"
+            );
+        }
+    }
+
+    /// Reads the members' addresses from Incus's member list when they are due
+    /// ([`crate::endpoints::LEARN_EVERY`]), through the address that just answered. A server that
+    /// is not a cluster has none; any failure here only leaves the list as it was.
+    async fn learn_members(&self, ep: &crate::endpoints::Endpoint) {
+        let Some(_due) = self.endpoints.learning_due() else {
+            return;
+        };
+        let path = "/1.0/cluster/members?recursion=1";
+        let started = std::time::Instant::now();
+        let result = self
+            .send::<Vec<wire::ClusterMember>>(ep, Method::GET, path, None, None, self.limits.answer)
+            .await
+            .map_err(Miss::into_error);
+        record_call(path, "GET", started.elapsed().as_secs_f64(), &result);
+        match result {
+            Ok((env, _)) => self
+                .endpoints
+                .learn(env.metadata.unwrap_or_default().into_iter().map(|m| m.url)),
+            Err(e) => {
+                tracing::debug!(connection = %self.endpoints.connection(), error = %e, "incus: members' addresses not read");
+            }
+        }
     }
 
     async fn send<T: DeserializeOwned>(
         &self,
+        ep: &crate::endpoints::Endpoint,
         method: Method,
         path: &str,
         body: Option<&Value>,
         if_match: Option<&str>,
         limit: Duration,
-    ) -> Result<(Envelope<T>, Option<String>), AdapterError> {
+    ) -> Result<(Envelope<T>, Option<String>), Miss> {
         let what = format!("{method} {}", loggable(path));
         let started = std::time::Instant::now();
-        let mut req = self
+        let mut req = ep
             .http
-            .request(method, format!("{}{}", self.base, path))
+            .request(method, format!("{}{}", ep.base, path))
             .timeout(limit);
         if let Some(b) = body {
             req = req.json(b);
@@ -952,24 +1174,7 @@ impl IncusClient {
         if let Some(tag) = if_match {
             req = req.header(reqwest::header::IF_MATCH, tag);
         }
-        let res = match req.send().await {
-            Ok(r) => r,
-            Err(e) if e.is_timeout() => {
-                tracing::debug!(request = %what, limit_secs = limit.as_secs(), "incus: no answer in time");
-                return Err(AdapterError::Connectivity(format!(
-                    "{what}: Incus did not answer within {} s",
-                    limit.as_secs()
-                )));
-            }
-            Err(e) => {
-                // Keep the cause chain: it says whether TLS verification or the network failed.
-                tracing::debug!(request = %what, "incus: request not sent or not answered");
-                return Err(AdapterError::Connectivity(format!(
-                    "{what}: {}",
-                    transport(&what, e)
-                )));
-            }
-        };
+        let res = req.send().await.map_err(|e| unsent(&what, limit, e))?;
         self.saw(&res);
         let status = res.status().as_u16();
         let etag = res
@@ -980,10 +1185,10 @@ impl IncusClient {
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::debug!(request = %what, status, latency_ms = ms, "incus: response");
         let bytes = res.bytes().await.map_err(|e| {
-            AdapterError::Connectivity(format!(
+            Miss::NoAnswer(AdapterError::Connectivity(format!(
                 "{what}: HTTP {status}, reading the reply: {}",
                 transport(&what, e)
-            ))
+            )))
         })?;
         let env: Envelope<T> = match serde_json::from_slice(&bytes) {
             Ok(env) => env,
@@ -991,15 +1196,19 @@ impl IncusClient {
                 let message = format!(
                     "{what}: HTTP {status} with a reply that is not from the Incus API (a proxy or load balancer in between?)"
                 );
-                return Err(match status {
+                return Err(Miss::Answered(match status {
                     401 | 403 => AdapterError::Authentication(message),
                     _ => {
                         tracing::debug!(request = %what, status, error = %e, "incus: unreadable error reply");
                         AdapterError::Api { status, message }
                     }
-                });
+                }));
             }
-            Err(e) => return Err(AdapterError::Decode(format!("{what}: HTTP {status}: {e}"))),
+            Err(e) => {
+                return Err(Miss::Answered(AdapterError::Decode(format!(
+                    "{what}: HTTP {status}: {e}"
+                ))));
+            }
         };
         if env.kind == "error" || status >= 400 {
             let code = if env.error_code != 0 {
@@ -1007,7 +1216,7 @@ impl IncusClient {
             } else {
                 status
             };
-            return Err(match code {
+            return Err(Miss::Answered(match code {
                 401 | 403 => {
                     AdapterError::Authentication(format!("{what}: HTTP {code}: {}", env.error))
                 }
@@ -1016,7 +1225,7 @@ impl IncusClient {
                     status: code,
                     message: format!("{what}: {}", env.error),
                 },
-            });
+            }));
         }
         Ok((env, etag))
     }
@@ -1501,13 +1710,18 @@ impl IncusClient {
             &format!("{name}/backups/{archive}/export"),
         );
         let what = format!("GET {}", loggable(&path));
+        let (what_ref, path_ref) = (what.as_str(), path.as_str());
+        // A read: an address that makes no connection or gives no answer is left for the next.
         let res = self
-            .http
-            .get(format!("{}{}", self.base, path))
-            .timeout(ARCHIVE_TRANSFER_LIMIT)
-            .send()
-            .await
-            .map_err(|e| AdapterError::Connectivity(format!("{what}: {}", transport(&what, e))))?;
+            .across(true, |ep| async move {
+                ep.http
+                    .get(format!("{}{}", ep.base, path_ref))
+                    .timeout(ARCHIVE_TRANSFER_LIMIT)
+                    .send()
+                    .await
+                    .map_err(|e| unsent(what_ref, ARCHIVE_TRANSFER_LIMIT, e))
+            })
+            .await?;
         self.saw(&res);
         let status = res.status().as_u16();
         if status >= 400 {
@@ -1545,18 +1759,30 @@ impl IncusClient {
             path.push_str(&format!("&target={m}"));
         }
         let what = format!("POST {} (archive)", loggable(&path));
-        let res = self
+        // The archive streams from its file and cannot be sent twice: it goes to the address in
+        // use only. When that address made no connection or gave no answer, the requests after
+        // this one go to the next address, and the job's next attempt sends the archive there.
+        let (at, ep) = self.endpoints.in_use_at();
+        let limit = Duration::from_secs(600 + len / (1024 * 1024));
+        let res = ep
             .http
-            .post(format!("{}{}", self.base, path))
+            .post(format!("{}{}", ep.base, path))
             .header("Content-Type", "application/octet-stream")
             .header("X-Incus-name", name)
             .header(reqwest::header::CONTENT_LENGTH, len)
             // Ten minutes plus one second per MiB: a stalled upload ends instead of hanging.
-            .timeout(Duration::from_secs(600 + len / (1024 * 1024)))
+            .timeout(limit)
             .body(reqwest::Body::from(archive))
             .send()
             .await
-            .map_err(|e| AdapterError::Connectivity(format!("{what}: {}", transport(&what, e))))?;
+            .map_err(|e| match unsent(&what, limit, e) {
+                Miss::Answered(e) => e,
+                Miss::NoConnection(e) | Miss::NoAnswer(e) => {
+                    self.endpoints
+                        .leave(at, "an archive upload got no connection or no answer");
+                    e
+                }
+            })?;
         self.saw(&res);
         let status = res.status().as_u16();
         let body = res.text().await.unwrap_or_default();
@@ -2528,30 +2754,37 @@ impl IncusClient {
     /// more than [`RAW_LIMIT`] in total. Error replies are envelopes and are read as such.
     async fn get_tail(&self, path: &str, max: usize) -> Result<LogTail, AdapterError> {
         let started = std::time::Instant::now();
-        let result = self.send_tail(path, max).await;
+        let result = self
+            .across(
+                true,
+                |ep| async move { self.send_tail(&ep, path, max).await },
+            )
+            .await;
         record_call(path, "GET", started.elapsed().as_secs_f64(), &result);
         result
     }
 
-    async fn send_tail(&self, path: &str, max: usize) -> Result<LogTail, AdapterError> {
+    async fn send_tail(
+        &self,
+        ep: &crate::endpoints::Endpoint,
+        path: &str,
+        max: usize,
+    ) -> Result<LogTail, Miss> {
         let what = format!("GET {}", loggable(path));
-        let mut res = self
+        let mut res = ep
             .http
-            .get(format!("{}{}", self.base, path))
+            .get(format!("{}{}", ep.base, path))
             .send()
             .await
-            .map_err(|e| {
-                tracing::debug!(request = %what, "incus: request not sent or not answered");
-                AdapterError::Connectivity(format!("{what}: {}", transport(&what, e)))
-            })?;
+            .map_err(|e| unsent(&what, ANSWER_LIMIT, e))?;
         self.saw(&res);
         let status = res.status().as_u16();
         tracing::debug!(request = %what, status, "incus: response");
         let read_err = |e: reqwest::Error| {
-            AdapterError::Connectivity(format!(
+            Miss::NoAnswer(AdapterError::Connectivity(format!(
                 "{what}: HTTP {status}, reading the reply: {}",
                 transport(&what, e)
-            ))
+            )))
         };
         if status >= 400 {
             let bytes = res.bytes().await.map_err(read_err)?;
@@ -2560,24 +2793,24 @@ impl IncusClient {
                 || format!("{what}: HTTP {status} with a reply that is not from the Incus API"),
                 |e| format!("{what}: {}", e.error),
             );
-            return Err(match status {
+            return Err(Miss::Answered(match status {
                 401 | 403 => AdapterError::Authentication(message),
                 404 => AdapterError::NotFound(path.to_owned()),
                 _ => AdapterError::Api { status, message },
-            });
+            }));
         }
         let mut kept: Vec<u8> = Vec::new();
         let mut size: u64 = 0;
         while let Some(chunk) = res.chunk().await.map_err(read_err)? {
             size += chunk.len() as u64;
             if size > RAW_LIMIT {
-                return Err(AdapterError::Api {
+                return Err(Miss::Answered(AdapterError::Api {
                     status: 413,
                     message: format!(
                         "{what}: larger than {} MiB; read it on the server",
                         RAW_LIMIT >> 20
                     ),
-                });
+                }));
             }
             kept.extend_from_slice(&chunk);
             if kept.len() > max.saturating_mul(2) {
@@ -2611,20 +2844,29 @@ impl IncusClient {
     ) -> Result<String, AdapterError> {
         self.require_running(project, name).await?;
         let what = format!("GET file {path}");
-        let res = self
-            .http
-            .get(format!(
-                "{}/1.0/instances/{name}/files?{}",
-                self.base,
-                file_query(path, project)
-            ))
-            .send()
-            .await
-            .map_err(|e| AdapterError::Connectivity(format!("{what}: {}", transport(&what, e))))?;
-        let status = res.status().as_u16();
-        let bytes = res.bytes().await.map_err(|e| {
-            AdapterError::Connectivity(format!("{what}: HTTP {status}: {}", transport(&what, e)))
-        })?;
+        let what = what.as_str();
+        let (status, bytes) = self
+            .across(true, |ep| async move {
+                let res = ep
+                    .http
+                    .get(format!(
+                        "{}/1.0/instances/{name}/files?{}",
+                        ep.base,
+                        file_query(path, project)
+                    ))
+                    .send()
+                    .await
+                    .map_err(|e| unsent(what, ANSWER_LIMIT, e))?;
+                let status = res.status().as_u16();
+                let bytes = res.bytes().await.map_err(|e| {
+                    Miss::NoAnswer(AdapterError::Connectivity(format!(
+                        "{what}: HTTP {status}: {}",
+                        transport(what, e)
+                    )))
+                })?;
+                Ok((status, bytes))
+            })
+            .await?;
         if status >= 400 {
             return Err(AdapterError::Api {
                 status,
@@ -2672,25 +2914,31 @@ impl IncusClient {
         bytes: &[u8],
     ) -> Result<(), AdapterError> {
         self.require_running(project, name).await?;
-        self.fence.confirm().await?;
         let what = format!("POST file {path}");
+        let what = what.as_str();
+        // Writing the file again is harmless (it replaces the file), so even a write that got
+        // no answer is not retried here: the caller's job decides, like every other change.
         let res = self
-            .http
-            .post(format!(
-                "{}/1.0/instances/{name}/files?{}",
-                self.base,
-                file_query(path, project)
-            ))
-            .header("X-Incus-uid", "0")
-            .header("X-Incus-gid", "0")
-            .header("X-Incus-mode", format!("{mode:04o}"))
-            .header("X-Incus-type", "file")
-            .header("X-Incus-write", "overwrite")
-            .header("Content-Type", "application/octet-stream")
-            .body(bytes.to_vec())
-            .send()
-            .await
-            .map_err(|e| AdapterError::Connectivity(format!("{what}: {}", transport(&what, e))))?;
+            .across(false, |ep| async move {
+                self.fence.confirm().await.map_err(Miss::Answered)?;
+                ep.http
+                    .post(format!(
+                        "{}/1.0/instances/{name}/files?{}",
+                        ep.base,
+                        file_query(path, project)
+                    ))
+                    .header("X-Incus-uid", "0")
+                    .header("X-Incus-gid", "0")
+                    .header("X-Incus-mode", format!("{mode:04o}"))
+                    .header("X-Incus-type", "file")
+                    .header("X-Incus-write", "overwrite")
+                    .header("Content-Type", "application/octet-stream")
+                    .body(bytes.to_vec())
+                    .send()
+                    .await
+                    .map_err(|e| unsent(what, ANSWER_LIMIT, e))
+            })
+            .await?;
         let status = res.status().as_u16();
         if status >= 400 {
             let body = res.text().await.unwrap_or_default();

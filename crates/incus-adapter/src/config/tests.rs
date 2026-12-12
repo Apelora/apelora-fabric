@@ -254,3 +254,62 @@ async fn each_mocked_sector_is_one_cluster_of_its_own_shared_by_every_clone() {
         4
     );
 }
+
+/// ADR 0029: `APELORA_INCUS_URL` takes several members' addresses, in order; every one must be
+/// https, and `APELORA_INCUS_MEMBER_DISCOVERY` is `on` or `off`.
+#[test]
+fn several_member_addresses_are_kept_in_order_and_each_must_be_https() {
+    let dir = std::env::temp_dir().join(format!("apelora-several-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let key = rcgen::KeyPair::generate().expect("key");
+    let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
+    p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    let client = p.self_signed(&key).expect("client");
+    let mut ca = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
+    ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let ca = ca.self_signed(&key).expect("ca");
+    for (f, text) in [
+        ("client.crt", client.pem()),
+        ("client.key", key.serialize_pem()),
+        ("ca.pem", ca.pem()),
+    ] {
+        std::fs::write(dir.join(f), text).expect("write");
+    }
+    let at = |f: &str| Some(dir.join(f).display().to_string());
+    let env = |url: &'static str, discovery: Option<&'static str>| {
+        move |k: &str| match k {
+            URL => Some(url.into()),
+            MEMBER_DISCOVERY => discovery.map(str::to_owned),
+            TRUST => Some("ca".into()),
+            CLIENT_CERT => at("client.crt"),
+            CLIENT_KEY => at("client.key"),
+            apelora_tls::CA_BUNDLE => at("ca.pem"),
+            _ => None,
+        }
+    };
+    let p = provider_from_env(env(
+        "https://m1.invalid:8443, https://m2.invalid,https://m1.invalid:8443",
+        None,
+    ))
+    .expect("several addresses");
+    let Provider::Incus(c) = p else {
+        panic!("a real client")
+    };
+    assert_eq!(
+        c.addresses(),
+        ["m1.invalid:8443", "m2.invalid:443"],
+        "in order, each once"
+    );
+    assert_eq!(c.address_in_use().as_deref(), Some("m1.invalid:8443"));
+    assert!(provider_from_env(env("https://m1.invalid:8443", Some("off"))).is_ok());
+    let Err(err) = provider_from_env(env("https://m1.invalid:8443,http://m2.invalid:8443", None))
+    else {
+        panic!("plain HTTP accepted")
+    };
+    assert!(err.contains("https://"), "{err}");
+    let Err(err) = provider_from_env(env("https://m1.invalid:8443", Some("yes"))) else {
+        panic!("a bad discovery value accepted")
+    };
+    assert!(err.starts_with("APELORA_INCUS_MEMBER_DISCOVERY: "), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

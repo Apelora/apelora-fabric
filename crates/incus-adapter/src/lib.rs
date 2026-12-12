@@ -12,6 +12,7 @@
 
 mod client;
 pub mod config;
+mod endpoints;
 pub mod plane;
 mod shell;
 mod simplestreams;
@@ -3918,6 +3919,8 @@ fn valid_member(name: &str) -> Result<(), AdapterError> {
     }
 }
 
+#[cfg(test)]
+mod failover_tests;
 #[cfg(test)]
 mod inspect_tests;
 #[cfg(test)]
