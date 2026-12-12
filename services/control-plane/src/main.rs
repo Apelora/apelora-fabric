@@ -592,19 +592,21 @@ fn oidc_from_env(
 /// Connects to PostgreSQL once the URL passes the transport policy: a database on another host
 /// needs a verified TLS connection (`apelora_persistence::transport`). Checked before connecting,
 /// so the password never leaves in clear text. The trust bundle is the authority unless the URL
-/// names its own. Then the schema is checked (`apelora_persistence::schema::prepare`): `on` is
-/// `Check` for the command line tools, and the setting's choice for the service, with the
-/// deprecation warning while the setting is not set.
+/// names its own. The pool's size and statement limit come from their settings
+/// (`apelora_persistence::pool`). Then the schema is checked
+/// (`apelora_persistence::schema::prepare`): `on` is `Check` for the command line tools, and the
+/// setting's choice for the service, with the deprecation warning while the setting is not set.
 async fn connect_database(
     url: &str,
     on: (apelora_persistence::schema::OnConnect, bool),
 ) -> Result<apelora_persistence::Pool, Box<dyn std::error::Error>> {
     let options = database_options(url)?;
+    let pool = apelora_persistence::pool::PoolSettings::from_env(|k| std::env::var(k).ok())?;
     let (on, default) = on;
     if default {
         tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
     }
-    Ok(apelora_persistence::connect_with(options, on).await?)
+    Ok(apelora_persistence::connect_with(options, &pool, on).await?)
 }
 
 /// The transport policy and the connection options, as [`connect_database`] uses them.
@@ -636,7 +638,12 @@ async fn migrate_command(args: &[String], url: &str) -> Result<(), Box<dyn std::
             .into());
         }
     };
-    let pool = apelora_persistence::open_with(database_options(url)?).await?;
+    // Schema changes are never cut off part way: no statement limit here.
+    let pool = apelora_persistence::open_with(
+        database_options(url)?,
+        &apelora_persistence::pool::PoolSettings::MIGRATE,
+    )
+    .await?;
     let done = apelora_persistence::schema::migrate(&pool, role.as_deref()).await?;
     pool.close().await;
     match done.applied.as_slice() {

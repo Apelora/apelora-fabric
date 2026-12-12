@@ -395,6 +395,8 @@ systemd reads the files as root before it starts a service. So they belong to `r
 | `APELORA_DATABASE_MIGRATE_ON_START` | Recommended: `0` | `1` | `0`: only `apelora-control-plane migrate` changes the tables, and a service whose database needs a newer schema stops and says to run it. `1`, the old behaviour, is deprecated: a service that signs in as the owner upgrades the tables when it starts. While it is not set, each start logs a warning. |
 | `APELORA_DATABASE_SERVICE_ROLE` | In `migrate.env` | none | The role `migrate` gives the services' rights to: the user in `apelora.env`'s `DATABASE_URL`. Only `migrate` reads it. |
 | `APELORA_DATABASE_ALLOW_PLAINTEXT` | No | `0` | `1` lets both services reach PostgreSQL on another server without a verified certificate, with a warning at every start. Only on a network you trust. |
+| `APELORA_DATABASE_MAX_CONNECTIONS` | No | `10` | The most connections each service opens to PostgreSQL. Keep the total over every service, plus a few for backups and `migrate`, below PostgreSQL's `max_connections`, which is 100 unless you changed it. |
+| `APELORA_DATABASE_STATEMENT_TIMEOUT_SECS` | No | `30` | PostgreSQL cancels a statement of either service that runs longer than this. Schema changes by `migrate` are never cut off. `0` turns the limit off. |
 | `APELORA_INCUS_URL` | **Yes** | none | Any member's API address. Without it, Apelora uses a simulated cluster. |
 | `APELORA_INCUS_CLIENT_CERT`, `_KEY` | **Yes** | none | The restricted deploy identity. Both services use it. |
 | `APELORA_INCUS_SERVER_CERT` | **Yes** | none | The cluster's certificate. Apelora accepts that exact certificate and nothing else. |

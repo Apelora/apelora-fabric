@@ -34,6 +34,36 @@ fn without_a_database_the_worker_logs_an_error_and_exits_1() {
     );
 }
 
+/// The pool settings are read before the worker connects: a wrong one stops it at start with
+/// the setting's name.
+#[test]
+fn a_wrong_pool_setting_stops_the_worker_before_it_connects() {
+    for (name, value) in [
+        ("APELORA_DATABASE_MAX_CONNECTIONS", "1001"),
+        ("APELORA_DATABASE_STATEMENT_TIMEOUT_SECS", "-1"),
+    ] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_apelora-deployment-worker"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("APELORA_") || k == "RUST_LOG" {
+                c.env_remove(k);
+            }
+        }
+        let out = c
+            .env("DATABASE_URL", "postgres://nobody:none@127.0.0.1:1/apelora")
+            .env("APELORA_WORKER_METRICS_ADDR", "off")
+            .env(name, value)
+            .output()
+            .expect("run the worker");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let line = stdout
+            .lines()
+            .find(|l| l.contains("startup refused"))
+            .unwrap_or_else(|| panic!("no startup line in {stdout:?}"));
+        assert!(line.contains(name), "{line}");
+    }
+}
+
 /// systemd stops a service with SIGTERM: the worker stops claiming jobs, records itself as
 /// stopped (the Health page shows it stopped, not lost) and exits 0.
 #[cfg(unix)]

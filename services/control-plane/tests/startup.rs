@@ -40,6 +40,29 @@ fn a_refused_setting_is_logged_as_json_and_exits_1() {
     );
 }
 
+/// The pool settings are read before the control plane connects: a wrong one stops it at start
+/// with the setting's name, whether or not the database answers.
+#[test]
+fn a_wrong_pool_setting_stops_the_control_plane_before_it_connects() {
+    for (name, value) in [
+        ("APELORA_DATABASE_MAX_CONNECTIONS", "2"),
+        ("APELORA_DATABASE_STATEMENT_TIMEOUT_SECS", "30s"),
+    ] {
+        let out = control_plane()
+            .env("DATABASE_URL", "postgres://nobody:none@127.0.0.1:1/apelora")
+            .env(name, value)
+            .output()
+            .expect("run the control plane");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let line = stdout
+            .lines()
+            .find(|l| l.contains("startup refused"))
+            .unwrap_or_else(|| panic!("no startup line in {stdout:?}"));
+        assert!(line.contains(name), "{line}");
+    }
+}
+
 #[test]
 fn text_lines_carry_no_colour_codes_when_not_on_a_terminal() {
     let out = control_plane()

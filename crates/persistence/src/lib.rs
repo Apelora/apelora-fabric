@@ -26,6 +26,7 @@ mod machines;
 pub mod monitoring;
 pub mod outbox;
 pub mod personal_tokens;
+pub mod pool;
 pub mod recovery;
 pub mod schema;
 pub mod sectors;
@@ -127,29 +128,35 @@ pub async fn commit(tx: Tx) -> Result<()> {
     Ok(tx.commit().await?)
 }
 
-/// Connects, then checks the schema ([`schema::prepare`]): `on` says whether an older schema is
-/// brought up to date or refused. A newer schema is always refused.
+/// Connects with the default pool ([`pool::PoolSettings::DEFAULT`]), then checks the schema
+/// ([`schema::prepare`]): `on` says whether an older schema is brought up to date or refused. A
+/// newer schema is always refused.
 pub async fn connect(database_url: &str, on: schema::OnConnect) -> Result<PgPool> {
-    connect_with(database_url.parse()?, on).await
+    connect_with(database_url.parse()?, &pool::PoolSettings::DEFAULT, on).await
 }
 
 /// [`connect`] with options already read (the services use [`transport::options`], which adds
-/// the trust bundle).
+/// the trust bundle) and the pool they configured ([`pool::PoolSettings::from_env`]).
 pub async fn connect_with(
     options: sqlx::postgres::PgConnectOptions,
+    settings: &pool::PoolSettings,
     on: schema::OnConnect,
 ) -> Result<PgPool> {
-    let pool = open_with(options).await?;
+    let pool = open_with(options, settings).await?;
     schema::prepare(&pool, on).await?;
     Ok(pool)
 }
 
-/// Connects without looking at the schema: for `apelora-control-plane migrate`, which then
-/// calls [`schema::migrate`].
-pub async fn open_with(options: sqlx::postgres::PgConnectOptions) -> Result<PgPool> {
+/// Opens a pool without looking at the schema: `settings` gives its size and the statement
+/// limit on each connection. `apelora-control-plane migrate` opens one with
+/// [`pool::PoolSettings::MIGRATE`], then calls [`schema::migrate`].
+pub async fn open_with(
+    options: sqlx::postgres::PgConnectOptions,
+    settings: &pool::PoolSettings,
+) -> Result<PgPool> {
     Ok(PgPoolOptions::new()
-        .max_connections(10)
-        .connect_with(options)
+        .max_connections(settings.max_connections)
+        .connect_with(settings.connect_options(options))
         .await?)
 }
 
@@ -1184,6 +1191,8 @@ pub async fn audit_outcome<'e>(
 
 #[cfg(test)]
 mod identity_tests;
+#[cfg(test)]
+mod pool_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

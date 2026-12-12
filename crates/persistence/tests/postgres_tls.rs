@@ -215,9 +215,13 @@ async fn verify_full_connects_over_tls_with_a_private_ca() {
         (k == apelora_persistence::transport::CA_BUNDLE).then(|| bundle.clone())
     })
     .expect("options");
-    let pool = apelora_persistence::connect_with(options, MIGRATE)
-        .await
-        .expect("verify-full with the trust bundle");
+    let pool = apelora_persistence::connect_with(
+        options,
+        &apelora_persistence::pool::PoolSettings::DEFAULT,
+        MIGRATE,
+    )
+    .await
+    .expect("verify-full with the trust bundle");
     assert!(ssl_in_use(&pool).await);
     pool.close().await;
 
@@ -290,9 +294,13 @@ async fn a_wrong_ca_or_a_wrong_name_is_refused() {
         (k == apelora_persistence::transport::CA_BUNDLE).then(|| bundle.clone())
     })
     .expect("options");
-    let e = apelora_persistence::connect_with(options, MIGRATE)
-        .await
-        .expect_err("sslrootcert replaces the bundle");
+    let e = apelora_persistence::connect_with(
+        options,
+        &apelora_persistence::pool::PoolSettings::DEFAULT,
+        MIGRATE,
+    )
+    .await
+    .expect_err("sslrootcert replaces the bundle");
     assert!(e.to_string().contains("UnknownIssuer"), "{e}");
 
     // The failures come at once, not after the pool's timeout. (verify-ca is not tried: the

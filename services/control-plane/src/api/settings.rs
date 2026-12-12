@@ -121,7 +121,9 @@ impl Group {
         match self {
             Group::Database => {
                 "Apelora keeps its state in PostgreSQL: designs, deployments, jobs, people, roles and the audit trail. \
-                 Both services connect to the same database and bring its schema up to date at start. \
+                 Both services connect to the same database, each through a few connections of its own, and check at start that its schema is the one they were built for. \
+                 `apelora-control-plane migrate`, run as the database's owner, changes the schema ([ADR 0023](../adr/0023-schema-changes-run-by-the-owner-services-run-least-privilege.md)). \
+                 PostgreSQL cancels a statement of the services that runs longer than a limit, 30 seconds unless changed. \
                  A database on another host must be reached over TLS with a verified certificate, `sslmode=verify-full`, or the services refuse to start ([certificates and names](../guides/certificates-and-names.md)). \
                  Backing up that database is a separate task, done by scripts ([database backup runbook](../runbooks/apelora-database-backup.md))."
             }
@@ -266,6 +268,8 @@ pub const SETTINGS: &[Setting] = &[
         related: &[
             "APELORA_DATABASE_ALLOW_PLAINTEXT",
             "APELORA_DATABASE_MIGRATE_ON_START",
+            "APELORA_DATABASE_MAX_CONNECTIONS",
+            "APELORA_DATABASE_STATEMENT_TIMEOUT_SECS",
             "APELORA_CA_BUNDLE",
             "APELORA_API_ADDR",
             "APELORA_MOCK_WORKER",
@@ -296,6 +300,30 @@ pub const SETTINGS: &[Setting] = &[
         example: "`0`",
         wrong: "Another value: the service refuses to start. `1` with a role that may not change the schema: a pending schema change stops the service at start with the command to run, as with `0`.",
         related: &["DATABASE_URL", "APELORA_DATABASE_SERVICE_ROLE"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DATABASE_MAX_CONNECTIONS",
+        group: Database,
+        reads: Both,
+        default: Some("10"),
+        what: "The most connections one service opens to PostgreSQL at once. Each control plane and each worker has its own connections, opened when needed and closed after ten minutes unused. A request that finds them all busy waits for one to come free, for up to 30 seconds. The worker keeps one open all the time, to hear about new jobs at once.",
+        values: "A whole number from `4` to `1000`. Keep the sum over every service, plus a few for backups, `apelora-control-plane migrate` and administrators, below PostgreSQL's `max_connections` (100 unless changed). More connections rarely make PostgreSQL faster: each busy connection is a process that competes for the same CPU cores and disks.",
+        example: "`20`",
+        wrong: "Not a whole number in that range: the service refuses to start. Too high for the server: PostgreSQL refuses connections beyond its `max_connections` (`too many connections`), and requests that needed one fail with `503 store_unavailable`. Too low: requests wait for a connection, and fail with `503 store_unavailable` after 30 seconds.",
+        related: &["APELORA_DATABASE_STATEMENT_TIMEOUT_SECS", "DATABASE_URL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_DATABASE_STATEMENT_TIMEOUT_SECS",
+        group: Database,
+        reads: Both,
+        default: Some("30"),
+        what: "How long one database statement of a service may run before PostgreSQL cancels it (PostgreSQL's `statement_timeout`). Time spent waiting for a lock counts. Apelora's statements normally take milliseconds, so one that runs this long is stuck, and the limit gives its connection and its locks back. Schema changes are never limited: `apelora-control-plane migrate` runs them without it, and so does a service that applies them at start.",
+        values: "Whole seconds from `0` to `3600`. `0` means no limit, which is not recommended: one stuck statement then holds its connection until PostgreSQL restarts, and a few of them leave none for anyone else. It replaces a `statement_timeout` given in `DATABASE_URL`.",
+        example: "`60`",
+        wrong: "Not a whole number in that range: the service refuses to start. Too short: statements that would have finished are cancelled. The request fails with `500 store_error`, and the log has `canceling statement due to statement timeout`. A worker's job stops at that statement and is tried again later, as after any other database error.",
+        related: &["APELORA_DATABASE_MAX_CONNECTIONS", "DATABASE_URL"],
         ..BASE
     },
     Setting {

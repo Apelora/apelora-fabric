@@ -204,10 +204,28 @@ pub async fn prepare(pool: &PgPool, on: OnConnect) -> Result<()> {
                     ", and this service's database role may not change the schema",
                 ));
             }
-            OnConnect::Migrate => MIGRATOR.run(pool).await?,
+            OnConnect::Migrate => migrate_without_limit(pool).await?,
         },
     }
     check_privileges(pool).await
+}
+
+/// Applies the pending migrations at start on a connection of their own, with the services'
+/// statement limit off: a schema change is never cut off part way (`pool` module). The
+/// connection is closed afterwards, not given back to the pool without its limit.
+async fn migrate_without_limit(pool: &PgPool) -> Result<()> {
+    let mut conn = pool.acquire().await?;
+    let ran = async {
+        sqlx::query("SET statement_timeout = 0")
+            .execute(&mut *conn)
+            .await?;
+        MIGRATOR.run(&mut *conn).await?;
+        Ok::<_, StoreError>(())
+    }
+    .await;
+    let closed = conn.close().await;
+    ran?;
+    Ok(closed?)
 }
 
 /// Refuses a role that cannot read and write every table, naming the tables.
