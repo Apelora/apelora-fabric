@@ -235,16 +235,17 @@ Use this when the control plane's host or its database is lost. In a small insta
 
 - If Incus is running, workloads keep running while the plane is down. Only changes wait.
 - If the cluster itself is down, recover it first ([The cluster loses quorum](quorum-loss.md)). The plane's restore does not depend on the cluster, so you can do it at the same time on a host outside the cluster.
+- The old plane may still be running, or may come back later. Two planes that drive one cluster undo each other's work. This procedure gives the restored plane its own Incus identities, removes the old plane's, and then makes the restored plane the newest copy (steps 8 to 11). From then on, a worker of the old plane changes nothing, even one that still reaches Incus.
 
 1. **Prepare the host.** Any Linux host that can reach the Incus API of the members (port 8443) and the backup storage. Install:
    - PostgreSQL of the same or a newer major version than `server_version` in the backup's manifest;
    - the Apelora control plane and worker at **the same release as the backup, or newer**. The manifest's `migrations.latest` must not be above what the binaries know: an older binary refuses to start on it. A newer release upgrades the restored database with `apelora-control-plane migrate` (step 7).
 2. **Fetch the secrets** from the secret store:
    - the database password;
-   - the Incus deploy and admin client certificates and keys;
    - the pinned Incus server certificate;
    - the API's TLS key;
-   - for an encrypted backup, its private key.
+   - for an encrypted backup, its private key;
+   - the old Incus deploy and admin certificates (the `.crt` files only), to read their fingerprints in step 9. Do not use the old keys: the restored plane gets new identities in step 8.
 3. **Pick the backup and check its checksum.** Use the newest one with a passing drill if you can:
 
    ```sh
@@ -272,6 +273,8 @@ Use this when the control plane's host or its database is lost. In a small insta
    ```
 
    It takes the newest backup unless you give `--backup <file>`. For an encrypted backup, add `--age-identity FILE`, or `--openssl-key FILE --openssl-cert FILE`. It restores, runs the drill's checks, and keeps the database. It writes its result to `restore-new-host-last.json` in the backup directory.
+
+   It also marks the restored plane as waiting. You should see `[ok] plane: the restored plane changes nothing in Incus until plane advance runs`. Its worker changes nothing until step 11. If you see `[--] plane: the backup has no plane table` instead, the backup is from a release before the plane record: use `--take-over` in step 11.
 6. **Check the restored database** the way the drill does:
    - `SELECT count(*), max(version) FROM _sqlx_migrations WHERE success` equals `migrations` in the manifest;
    - the audit trigger is present: `SELECT tgname FROM pg_trigger WHERE tgname = 'audit_events_no_change'` returns one row.
@@ -282,19 +285,65 @@ Use this when the control plane's host or its database is lost. In a small insta
    ```
 
    You should see `Granted the services' privileges to apelora_service …`. With binaries newer than the backup, it also upgrades the tables. Without `migrate.env` (services that sign in as the owner), skip this.
-8. **Start the control plane.** Do not start the worker yet. `GET /api/v1/health` should answer, and the Fabric Console should show the members and instances, read live from Incus.
-9. **Review the jobs the backup recorded as unfinished.** The worker claims them again when it starts, although some may have finished after the backup:
+8. **Make new Incus identities for the restored plane.** Make a new key and certificate for the deploy identity and for the admin identity, on the new host. Trust each on a cluster member with the same restrictions as before. Follow [Rotate Apelora's Incus certificates](certificates.md#rotate-one-certificate), steps 1, 2, 4 and 5, for each identity. Then move the new files to the paths the settings name, as in its step 6, without restarting anything: the services are not running yet.
+   - In every registered sector, its administrator does the same for the sector's identity (`APELORA_SECTOR_<NAME>_CLIENT_CERT` and `_KEY`), restricted to the projects the sector admits ([sectors](../guides/sectors.md)).
+   - You should see `trusted` and `200` in the checks of step 5 of that page.
+9. **Remove the old plane's identities from Incus.** Read the old fingerprints from the old certificates of step 2:
 
-   ```sql
-   SELECT id, kind, status, created_at FROM jobs WHERE status IN ('pending', 'running') ORDER BY created_at;
+   ```sh
+   OLD_DEPLOY_FP=$(openssl x509 -in old-deploy.crt -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+   OLD_ADMIN_FP=$(openssl x509 -in old-admin.crt -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+   echo "$OLD_DEPLOY_FP $OLD_ADMIN_FP"
    ```
 
-   Mark any job that must not run again as `cancelled` (`UPDATE jobs SET status = 'cancelled' WHERE id = '<id>';`), and record why.
-10. **Start the worker.**
-11. **Point clients at the new host:** the DNS name or load balancer, and the API's TLS certificate.
-12. **Reconcile what the backup missed** (section 9).
-13. **Take a new backup and run a drill at once.**
+   Without the old certificates, find the entries in `incus config trust list -c nfrp` on a member: the ones named for Apelora whose fingerprint is not one of the new ones.
 
+   > **Warning:** after these commands, the old plane can no longer reach Incus. Check that the fingerprints are not those of the new certificates.
+
+   On a cluster member:
+
+   ```sh
+   incus config trust remove "$OLD_DEPLOY_FP"
+   incus config trust remove "$OLD_ADMIN_FP"
+   ```
+
+   In every registered sector, its administrator removes the old sector identity the same way.
+10. **Start the control plane.** Do not start the worker yet. `GET /api/v1/health` should answer, and the Fabric Console should show the members and instances, read live from Incus.
+11. **Make the restored plane the newest copy.** It needs the same environment as the worker (the deploy identity and `DATABASE_URL`):
+
+    ```sh
+    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane plane advance'
+    ```
+
+    You should see `Advanced plane <id> from epoch <n> to <n+1>`, and one line per registered sector. A sector whose record was not written is written by the worker when it reaches the sector.
+    - If you see `another Apelora plane (…) is recorded`, the cluster's record names a different installation, or the backup predates the plane record (step 5). Run the command again with `--take-over` only if that plane is stopped for good.
+    - To see the result, run `apelora-control-plane plane show` the same way. Each cluster should say `this plane at epoch <n+1>`.
+12. **Review the jobs the backup recorded as unfinished.** The worker claims them again when it starts, although some may have finished after the backup:
+
+    ```sql
+    SELECT id, kind, status, created_at FROM jobs WHERE status IN ('pending', 'running') ORDER BY created_at;
+    ```
+
+    Mark any job that must not run again as `cancelled` (`UPDATE jobs SET status = 'cancelled' WHERE id = '<id>';`), and record why.
+13. **Start the worker.** Its readiness check should answer `200`: `curl -s http://127.0.0.1:9471/readyz`. If it answers `not_ready` and names the plane, see [A worker says its plane is not the one recorded](#a-worker-says-its-plane-is-not-the-one-recorded).
+14. **Point clients at the new host:** the DNS name or load balancer, and the API's TLS certificate.
+15. **Reconcile what the backup missed** (section 9).
+16. **Take a new backup and run a drill at once.**
+
+If you recovered to a point in time instead (section 6), follow steps 7 to 16 too, and run `plane advance` before the worker starts. The flag of step 5 is set only by `db-restore-new-host.sh`, so nothing stops a worker that starts too early.
+
+## A worker says its plane is not the one recorded
+
+The worker changes nothing in Incus and claims no job. Its `/readyz` answers `not_ready` with the reason, its log has an error line `plane: this worker stops changing anything in Incus`, and the collector's `ApeloraPlaneStopped` alert fires. Find the reason in the table and act on it.
+
+| What you see | Why it happens | What to do |
+|---|---|---|
+| `this plane's database was restored from a backup and its epoch has not been advanced` | The database was restored with `db-restore-new-host.sh`, and `plane advance` has not run. | Finish section 8: revoke the old identities (step 9), then run `plane advance` (step 11). The worker resumes within 15 seconds. |
+| `a newer copy of this plane (epoch N) drives …` | This plane was restored elsewhere, and that copy ran `plane advance`. This worker belongs to the old copy. | Stop this worker and its control plane for good. Remove this host's Incus identities from the trust store if step 9 was skipped. Do not run `plane advance` here: it would stop the newer copy. |
+| `another Apelora plane (<id>) is recorded as driving …` | A different Apelora installation drives this cluster, or this plane's database came from a release before the plane record. | Find out which installation `<id>` is (`apelora-control-plane plane show` on each). If that one is gone for good, run `plane advance --take-over` here. |
+| `could not confirm this plane on …` or `the plane record on … cannot be read` | Incus did not answer, or someone changed the `apelora-plane` profile by hand. Changes on that cluster wait; the plane is not stopped. | Check that Incus answers. Run `plane show`. If the record's keys are damaged, run `plane advance`, which writes them again. |
+
+## 9. What is lost between backups
 ## 9. What is lost between backups
 
 Running workloads are **not** lost: Incus runs them, and they do not depend on the plane. What is lost is Apelora's record of the changes made after the backup:
@@ -405,11 +454,13 @@ Every failure exits with status 1 and a message saying why. A failed backup keep
 - The example units have been started on a test host. The timers have not yet fired on their own schedule on a production host. Check the first scheduled backup and drill yourself: **Administration → Apelora's database backups** shows them.
 - Continuous archiving and point-in-time recovery have been tried on a throwaway PostgreSQL.
 - Restoring onto a new host has been tried with a second PostgreSQL on the same machine, not on a second machine.
-- Starting the control plane and the worker on a restored database has been rehearsed on one machine without a cluster (`scripts/ops/test-db-plane.sh`). The jobs in the backup were picked up, and later ones were absent. Reconciling what the backup missed against a live cluster (section 9) has not been rehearsed.
+- Starting the control plane and the worker on a restored database has been rehearsed on one machine without a cluster (`scripts/ops/test-db-plane.sh`). Before `plane advance` the worker claimed nothing and was not ready; after it, the jobs in the backup were picked up, and later ones were absent. Reconciling what the backup missed against a live cluster (section 9) has not been rehearsed.
+- A worker of an older copy of the plane stopping on a real cluster has been tried on a test cluster. Rotating the identities during a restore (steps 8 and 9) follows the certificate rotation, which has been tried on its own; the whole restore with a second plane still running has not been rehearsed.
 - The Console's backup view has been tested with sample records, not against a real scheduled run.
 - Rehearse the whole path once before you need it.
 
 ## Further reading
 
+- [ADR 0027](../adr/0027-one-plane-drives-a-cluster.md): the plane id and epoch recorded in Incus, and why the restore rotates the identities.
 - [ADR 0011](../adr/0011-one-design-every-size.md), decisions 6 and 7. The database is backed up outside the cluster, and restores are drilled. A small installation may run its plane on the cluster it manages, so the plane must be restorable onto any Linux host.
 - [Storage](../architecture/STORAGE.md): the protection tiers for application data.

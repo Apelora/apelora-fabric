@@ -352,6 +352,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
    APELORA_INCUS_SERVER_CERT=/etc/apelora/cluster.crt
    APELORA_INCUS_TLS_SERVER_NAME=$CERT_NAME
    APELORA_LOG_FORMAT=json
+   APELORA_PLANE_PROJECT=$PROJECT
    EOF
    cat >/etc/apelora/control-plane.env <<EOF
    # Read by the control plane only. The worker's unit does not load this file.
@@ -373,7 +374,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
    grep -c = /etc/apelora/apelora.env /etc/apelora/control-plane.env /etc/apelora/migrate.env
    ```
 
-   Good: `/etc/apelora/apelora.env:8`, `/etc/apelora/control-plane.env:7` and `/etc/apelora/migrate.env:2` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/*.env` prints nothing. Check that no value came out empty: `grep -nE '=$|=""|:@|@:|//:' /etc/apelora/*.env` prints nothing. An empty `DB_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start. The value of `DATABASE_URL` is in double quotes because the TLS settings contain `&`. systemd removes the quotes, and the shell in steps 6 and 8 reads the files correctly too.
+   Good: `/etc/apelora/apelora.env:9`, `/etc/apelora/control-plane.env:7` and `/etc/apelora/migrate.env:2` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/*.env` prints nothing. Check that no value came out empty: `grep -nE '=$|=""|:@|@:|//:' /etc/apelora/*.env` prints nothing. An empty `DB_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start. The value of `DATABASE_URL` is in double quotes because the TLS settings contain `&`. systemd removes the quotes, and the shell in steps 6 and 8 reads the files correctly too.
 
 2. Make sure the control plane's unit loads the second file. Units from `v0.1.0-alpha.12` and earlier load only `apelora.env`. For those, this adds the second file with a drop-in. For newer units it does nothing:
 
@@ -402,6 +403,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
 | `APELORA_INCUS_SERVER_CERT` | **Yes** | none | The cluster's certificate. Apelora accepts that exact certificate and nothing else. |
 | `APELORA_INCUS_TLS_SERVER_NAME` | **Yes** when `APELORA_INCUS_URL` is an address | the URL's host | The name to check inside the cluster's certificate, which names the first member's host, not its address. |
 | `APELORA_DEPLOY_PROJECTS` | Recommended | `apelora` | The Incus projects Apelora may deploy into. Control plane only. |
+| `APELORA_PLANE_PROJECT` | Recommended | the first of `APELORA_DEPLOY_PROJECTS`, else `apelora` | The Incus project that holds this plane's record: its id and epoch, which stop a second copy of Apelora, such as one restored from a backup, from changing the cluster ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)). Both services read it, so it belongs in `apelora.env`; the worker does not load `control-plane.env`. The deploy identity must reach the project. |
 | `APELORA_INCUS_ADMIN_CLIENT_CERT`, `_KEY` | Recommended | none | The unrestricted admin identity, control plane only: join tokens, evacuation, moves, preparing projects. Without it, those actions are refused. The worker never reads these settings. |
 | `APELORA_API_ADDR` | No | `127.0.0.1:8080` | Where the API listens. Keep loopback with the web server on the same host. Any other address needs TLS of its own or a declared proxy (below). |
 | `APELORA_NETWORK_UPLINK` | With OVN | none | The uplink for per-application OVN networks. Without it, applications share their project's network and the connections you draw are not enforced. Control plane only. |
@@ -638,6 +640,8 @@ There are two ways to upgrade. Both replace the two programs and the two screens
 Both routes run `migrate` with the owner's connection from `/etc/apelora/migrate.env`. An installation made before that file existed has none. Its services sign in as the owner, so load `/etc/apelora/apelora.env` in that command instead, and after the upgrade [give the services a role of their own](#give-the-services-a-role-of-their-own).
 
 **Going back without a restore.** From the first release after `v0.1.0-alpha.16`, every change to the tables follows one rule: a release only adds to them, and something is removed only in a later release, once the release before it no longer uses it. A release made with this rule therefore keeps working on tables that the next release upgraded. If you go back to it and it starts, you need no restore, and nothing written since the upgrade is lost. If it stops with `the database's schema is newer than this program`, the newer release removed something it uses, and you restore the backup as the steps below say. Releases up to `v0.1.0-alpha.16` refuse any newer tables, so going back to one of them always needs the restore. The release notes say when an upgrade removes something.
+
+**The plane record.** From the first release after `v0.1.0-alpha.17`, the worker records this installation in Incus at its first start: an id and an epoch in the profile `apelora-plane` of one project ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)). Nothing needs doing when your deploy project is `apelora`. When it is another project, add `APELORA_PLANE_PROJECT=<that project>` to `/etc/apelora/apelora.env` before you start the upgraded services. The worker does not load `control-plane.env`, so it would otherwise look for the record in `apelora`, which the deploy identity cannot reach, and change nothing until the setting is there.
 
 - **With the upgrade bundle.** Releases after `v0.1.0-alpha.12` carry one bundle per architecture, `apelora-bundle-<tag>-<arch>.tar.gz`, with the programs and the screens in one archive. A maintainer signs it after the release is published, and the signature is attached next to it as `apelora-bundle-<tag>-<arch>.sig`. `scripts/ops/upgrade.sh` checks that signature against the release keys you trust before it unpacks anything, installs the files, and keeps the previous ones so you can put them back. The same route works without internet access: [update without internet access](../runbooks/offline-update.md).
 - **By hand from the release archives.** This works for every release, including one whose bundle is not signed yet and releases up to `v0.1.0-alpha.12`, which have no bundle.

@@ -88,6 +88,9 @@ export APELORA_DNS_BINARY
 umask 077
 # Command line tools never change the schema (ADR 0023): bring the database up to date first.
 "$repo/target/debug/apelora-control-plane" migrate >/dev/null || fail "apelora-control-plane migrate failed"
+# Each lab run has a database of its own against one cluster: this run takes the plane over,
+# or its worker would stop on the record an earlier run left (ADR 0027).
+"$repo/target/debug/apelora-control-plane" plane advance --take-over >/dev/null || fail "apelora-control-plane plane advance failed"
 out=$("$repo/target/debug/apelora-control-plane" token create --name dnscheck --role fabric-admin 2>&1)
 echo "$out" | tail -1 | tr -d '[:space:]' > "$run/token"
 echo "$out" | grep -o '^Created token [a-f0-9-]*' | awk '{print $3}' > "$run/token-id"

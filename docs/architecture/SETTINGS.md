@@ -234,15 +234,27 @@ The private key file of the unrestricted admin identity. The Console never shows
 
 ### `APELORA_DEPLOY_PROJECTS`
 
-The Incus projects Apelora may deploy into, besides each environment's own project.
+The Incus projects Apelora may deploy into, besides each environment's own project. The worker reads only the first, as the default of `APELORA_PLANE_PROJECT`.
 
-- **Read by:** control plane
+- **Read by:** control plane and worker
 - **Required:** No
 - **Default:** `apelora`
 - **Allowed values:** Project names separated by commas. A name is 1 to 63 letters, digits and `-`, starting with a letter.
 - **Example:** `apelora,apelora-lab`
 - **If it is wrong:** An invalid name: the control plane refuses to start. A project missing in Incus or not granted to the deploy identity: preflight fails and names it. An empty value allows no project: deployments outside an environment's project are refused.
-- **Related:** `APELORA_INCUS_CLIENT_CERT`
+- **Related:** `APELORA_INCUS_CLIENT_CERT`, `APELORA_PLANE_PROJECT`
+
+### `APELORA_PLANE_PROJECT`
+
+The Incus project that holds this plane's record on the home cluster: the profile `apelora-plane`, which names the Apelora plane that drives the cluster and its epoch ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)). The worker checks it before every change it sends to Incus, and `apelora-control-plane plane advance` writes it. Set it to the same value for the worker and for the command.
+
+- **Read by:** control plane and worker
+- **Required:** No
+- **Default:** The first of `APELORA_DEPLOY_PROJECTS`, or `apelora` when that is empty
+- **Allowed values:** A project name the deploy identity may use: 1 to 63 letters, digits and `-`, starting with a letter.
+- **Example:** `apelora`
+- **If it is wrong:** An invalid name: the worker and the `plane` commands refuse to start. A project the deploy identity cannot use: the worker changes nothing on the home cluster and logs why.
+- **Related:** `APELORA_DEPLOY_PROJECTS`, `APELORA_INCUS_CLIENT_CERT`
 
 ### `APELORA_IMAGE_MIRRORS`
 

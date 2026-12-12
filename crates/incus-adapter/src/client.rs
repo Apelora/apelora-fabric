@@ -772,10 +772,11 @@ impl IncusClient {
         })
     }
 
-    /// This client with `fence` asked before every request that is not a read.
-    pub(crate) fn fenced(&self, fence: crate::Fence) -> Self {
+    /// This client with `fence` asked before every request that is not a read, after the fences
+    /// it already has.
+    pub(crate) fn fenced(&self, fence: std::sync::Arc<dyn crate::WriteFence>) -> Self {
         Self {
-            fence,
+            fence: self.fence.and(fence),
             ..self.clone()
         }
     }
@@ -848,12 +849,27 @@ impl IncusClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Envelope<T>, AdapterError> {
+        self.call_tagged(method, path, body, None)
+            .await
+            .map(|(env, _)| env)
+    }
+
+    /// [`call`](Self::call) with Incus's entity tags: sends `If-Match: <if_match>` when given
+    /// (Incus then refuses a change with 412 when the entity changed since that tag was read),
+    /// and returns the `ETag` the reply carries, if any.
+    pub(crate) async fn call_tagged<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        if_match: Option<&str>,
+    ) -> Result<(Envelope<T>, Option<String>), AdapterError> {
         if method != Method::GET {
             self.fence.confirm().await?;
         }
         let started = std::time::Instant::now();
         let m = apelora_metrics::method_label(method.as_str());
-        let result = self.send(method, path, body).await;
+        let result = self.send(method, path, body, if_match).await;
         record_call(path, m, started.elapsed().as_secs_f64(), &result);
         result
     }
@@ -863,12 +879,16 @@ impl IncusClient {
         method: Method,
         path: &str,
         body: Option<&Value>,
-    ) -> Result<Envelope<T>, AdapterError> {
+        if_match: Option<&str>,
+    ) -> Result<(Envelope<T>, Option<String>), AdapterError> {
         let what = format!("{method} {}", loggable(path));
         let started = std::time::Instant::now();
         let mut req = self.http.request(method, format!("{}{}", self.base, path));
         if let Some(b) = body {
             req = req.json(b);
+        }
+        if let Some(tag) = if_match {
+            req = req.header(reqwest::header::IF_MATCH, tag);
         }
         let res = match req.send().await {
             Ok(r) => r,
@@ -883,6 +903,11 @@ impl IncusClient {
         };
         self.saw(&res);
         let status = res.status().as_u16();
+        let etag = res
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::debug!(request = %what, status, latency_ms = ms, "incus: response");
         let bytes = res.bytes().await.map_err(|e| {
@@ -924,7 +949,7 @@ impl IncusClient {
                 },
             });
         }
-        Ok(env)
+        Ok((env, etag))
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, AdapterError> {

@@ -70,6 +70,9 @@ say "worker-restart drill — run directory $run"
 (cd "$repo" && cargo build -q -p apelora-control-plane -p apelora-deployment-worker)
 # Command line tools never change the schema (ADR 0023): bring the database up to date first.
 "$repo/target/debug/apelora-control-plane" migrate >/dev/null || fail "apelora-control-plane migrate failed"
+# Each lab run has a database of its own against one cluster: this run takes the plane over,
+# or its worker would stop on the record an earlier run left (ADR 0027).
+"$repo/target/debug/apelora-control-plane" plane advance --take-over >/dev/null || fail "apelora-control-plane plane advance failed"
 out=$("$repo/target/debug/apelora-control-plane" token create --name drill --role fabric-admin --expires-days 1 2>&1)
 grep -o 'apl_[0-9a-f]\{64\}' <<<"$out" | tr -d '\n' >"$run/token"
 grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' <<<"$out" | head -1 >"$run/token-id"

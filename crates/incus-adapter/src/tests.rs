@@ -1858,6 +1858,80 @@ async fn a_fenced_mock_refuses_changes_and_keeps_its_cluster() {
     assert_eq!(fence.asked.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
 
+/// Fencing a fenced provider again adds the new fence after the first (ADR 0027: the plane's
+/// fence on the worker's provider, then the job's lease): a change asks both, in that order,
+/// and is not sent when either refuses. The once-fenced provider keeps only its own fence.
+#[tokio::test]
+async fn a_provider_fenced_twice_asks_both_fences_in_order() {
+    let (base, seen) = recording_server(vec![(
+        "PUT /1.0/instances/web-01/state?project=apelora",
+        accepted(),
+    )])
+    .await;
+    let (plane, lease) = (Arc::new(Switch::default()), Arc::new(Switch::default()));
+    let asked = |f: &Arc<Switch>| f.asked.load(std::sync::atomic::Ordering::SeqCst);
+    for p in [
+        Provider::Incus(IncusClient::plain_for_tests(&base)),
+        Provider::Mock(MockIncus::default()),
+    ] {
+        let once = p.fenced(plane.clone());
+        let twice = once.fenced(lease.clone());
+        let (plane_before, lease_before) = (asked(&plane), asked(&lease));
+        // The mock knows no web-01: its answer after both fences agree does not matter here.
+        let _ = twice
+            .change_state("apelora", "web-01", InstanceAction::Stop, false)
+            .await;
+        assert_eq!(asked(&plane), plane_before + 1, "the first fence is asked");
+        assert_eq!(asked(&lease), lease_before + 1, "the second fence is asked");
+
+        plane
+            .refuse
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            twice
+                .change_state("apelora", "web-01", InstanceAction::Stop, false)
+                .await,
+            Err(AdapterError::WriteRefused("the job's lease is gone".into()))
+        );
+        assert_eq!(
+            asked(&lease),
+            lease_before + 1,
+            "a refusal by the first fence ends the check"
+        );
+        plane
+            .refuse
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        lease
+            .refuse
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(
+            twice
+                .change_state("apelora", "web-01", InstanceAction::Stop, false)
+                .await,
+            Err(AdapterError::WriteRefused(_))
+        ));
+        lease
+            .refuse
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        // The provider fenced once is not asked about the lease.
+        let lease_now = asked(&lease);
+        let _ = once
+            .change_state("apelora", "web-01", InstanceAction::Stop, false)
+            .await;
+        assert_eq!(asked(&lease), lease_now);
+    }
+    let sent = seen
+        .lock()
+        .expect("log")
+        .iter()
+        .filter(|(k, _)| k.starts_with("PUT "))
+        .count();
+    assert_eq!(
+        sent, 2,
+        "only the changes both fences allowed reached the server"
+    );
+}
+
 /// Every method of `Provider` is either a read or a change, and every change asks the mock's
 /// fence first (`self.mock_fence().await?`), so a fenced mock refuses what a fenced client
 /// would. A new method fails here until it is put in one of the lists.
@@ -1905,6 +1979,7 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         "tenancy_project_use",
         "tenancy_profile",
         "trust_entry",
+        "plane_record",
         // Set up or ask the fence; not changes themselves.
         "fenced",
         "mock_fence",
@@ -1955,9 +2030,14 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         "delete_tenancy_project",
         "update_tenancy_profile",
         "set_trust_projects",
+        "write_plane_record",
     ];
     let mut seen = Vec::new();
-    for source in [include_str!("lib.rs"), include_str!("tenancy.rs")] {
+    for source in [
+        include_str!("lib.rs"),
+        include_str!("tenancy.rs"),
+        include_str!("plane.rs"),
+    ] {
         let start = source.find("\nimpl Provider {").expect("impl Provider");
         // The block ends at the first line that closes something at column 0.
         let block = &source[start + 1..];

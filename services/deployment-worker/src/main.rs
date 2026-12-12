@@ -133,6 +133,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         "incus"
     });
+    // The plane this worker belongs to (ADR 0027): everything it changes in Incus waits for the
+    // plane's record there, and `/readyz` says when it is stopped.
+    let plane = apelora_deployment_worker::plane::from_env(&pool, &provider, &worker, |k| {
+        std::env::var(k).ok()
+    })?;
     let metrics = match metrics_addr {
         Some(at) => {
             if !at.ip().is_loopback() {
@@ -143,6 +148,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Some(tokio::spawn(apelora_deployment_worker::metrics::serve(
                 l,
                 Some(pool.clone()),
+                Some(plane.clone()),
             )))
         }
         None => None,
@@ -164,7 +170,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
-    let served = apelora_deployment_worker::serve(pool, provider, worker, shutdown).await;
+    let served =
+        apelora_deployment_worker::serve_plane(pool, provider, worker, plane, shutdown).await;
     if let Some(m) = metrics {
         m.abort();
     }

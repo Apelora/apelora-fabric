@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Restores a logical backup onto another PostgreSQL, starts the control plane and then the
-# worker against that database only, and checks two facts from the runbook:
-#   a job that was pending in the backup is claimed;
+# worker against that database only, and checks these facts from the runbook:
+#   the restored worker claims nothing and is not ready until `plane advance` runs (ADR 0027);
+#   then a job that was pending in the backup is claimed;
 #   a job inserted after the backup is not in the restored database.
 # Neither database is the development database. Incus is not contacted: the provider is the mock.
 #
@@ -137,6 +138,29 @@ DATABASE_URL=$target_url APELORA_WORKER_METRICS_ADDR=127.0.0.1:${metrics_port} \
   cargo run -q --locked --manifest-path "$root/Cargo.toml" -p apelora-deployment-worker \
   >"$work/worker.log" 2>&1 &
 worker_pid=$!
+
+# Before `plane advance`, the restored worker claims nothing and says why on /readyz. It may
+# still be building: wait for its listener, then give it a few claim rounds.
+readyz=""
+for _ in $(seq 1 180); do
+  readyz=$(curl -s -m 2 "http://127.0.0.1:${metrics_port}/readyz" || true)
+  if [[ -n $readyz ]] || ! kill -0 "$worker_pid" 2>/dev/null; then break; fi
+  sleep 1
+done
+sleep 5
+waiting=$(pg_psql -c "SELECT status FROM jobs WHERE id = '$in_backup'" || true)
+readyz=$(curl -s -m 2 "http://127.0.0.1:${metrics_port}/readyz" || true)
+if [[ $waiting == pending ]] && [[ $readyz == *"plane advance"* ]]; then
+  pass "before plane advance the restored worker claims nothing and is not ready"
+else
+  flunk "before plane advance the restored worker claims nothing and is not ready (job ${waiting:-missing}; readyz: ${readyz:-no answer})"
+fi
+if DATABASE_URL=$target_url cargo run -q --locked --manifest-path "$root/Cargo.toml" -p apelora-control-plane -- plane advance \
+  >"$work/advance.log" 2>&1 && grep -q 'from epoch 1 to 2' "$work/advance.log"; then
+  pass "plane advance raised the restored plane's epoch"
+else
+  flunk "plane advance raised the restored plane's epoch ($(tr '\n' ' ' <"$work/advance.log"))"
+fi
 
 claimed=""
 for _ in $(seq 1 45); do

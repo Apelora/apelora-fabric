@@ -137,4 +137,20 @@ checks_json+=',{"check":"restore","status":"ok"}'
 note "  [ok] restore: pg_restore finished without errors"
 
 run_restore_checks "$PGDATABASE" "$manifest" || fail "verification failed (see the lines above)"
+
+# The restored plane is a copy of the one in the backup, with the same id and epoch. Its worker
+# changes nothing in Incus until `apelora-control-plane plane advance` clears this flag (ADR
+# 0027). A backup from before migration 0042 has no plane table: `migrate` makes one with a new
+# id, and `plane advance --take-over` is needed instead.
+has_plane=$(pg_psql -c "SELECT to_regclass('public.plane') IS NOT NULL") \
+  || fail "cannot query the restored database"
+if [[ $has_plane == t ]]; then
+  pg_psql -c "UPDATE plane SET advance_required = true" >/dev/null \
+    || fail "cannot mark the restored plane as waiting for plane advance"
+  checks_json+=',{"check":"plane waits for plane advance","status":"ok"}'
+  note "  [ok] plane: the restored plane changes nothing in Incus until plane advance runs"
+else
+  checks_json+=',{"check":"plane waits for plane advance","status":"skipped","detail":"the backup predates the plane table; use plane advance --take-over after migrate"}'
+  note "  [--] plane: the backup has no plane table; after migrate, run plane advance --take-over"
+fi
 verdict=pass

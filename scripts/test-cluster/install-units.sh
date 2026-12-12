@@ -148,6 +148,7 @@ APELORA_INCUS_CLIENT_KEY=/etc/apelora/deploy.key
 APELORA_INCUS_SERVER_CERT=/etc/apelora/cluster.crt
 APELORA_INCUS_TLS_SERVER_NAME=lima-apelora-incus
 APELORA_LOG_FORMAT=json
+APELORA_PLANE_PROJECT=$PROJECT
 ENV
 cat >/etc/apelora/control-plane.env <<ENV
 APELORA_DEPLOY_PROJECTS=$PROJECT
@@ -178,6 +179,15 @@ systemctl enable --now nginx
 systemctl enable apelora-control-plane apelora-deployment-worker
 # 'start' leaves a running unit alone, so an upgrade would keep the old programs: restart.
 systemctl restart apelora-control-plane apelora-deployment-worker
+# This installation has a database of its own against the lab cluster: take the plane over
+# (ADR 0027), or its worker stops on the record another lab run left. Releases before ADR 0027
+# have no plane command; the services migrate at start, so retry while that runs.
+if ! /usr/local/bin/apelora-control-plane plane 2>&1 | grep -q 'unknown arguments'; then
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane plane advance --take-over' && break
+    sleep 3
+  done
+fi
 # apt may have started nginx on :80 before apelora.conf was linked; reload picks up :443.
 systemctl reload nginx
 " | on

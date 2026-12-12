@@ -26,6 +26,7 @@ mod machines;
 pub mod monitoring;
 pub mod outbox;
 pub mod personal_tokens;
+pub mod plane;
 pub mod pool;
 pub mod recovery;
 pub mod schema;

@@ -92,8 +92,21 @@ if [[ ${restored_migrations:-0} -gt 0 ]]; then
 else
   flunk "the other server has the restored migrations"
 fi
+# The restored plane must not drive Incus before `plane advance` (ADR 0027).
+restored_flag=$(pg_psql -c "SELECT advance_required FROM plane") || restored_flag=""
+if [[ $restored_flag == t ]]; then
+  pass "the restored plane waits for plane advance"
+else
+  flunk "the restored plane waits for plane advance (advance_required is '$restored_flag')"
+fi
 for v in "${OPS_PG_VALUE_VARS[@]}"; do unset "$v"; done
 pg_connect_setup "$DATABASE_URL"
+live_flag=$(pg_psql -c "SELECT advance_required FROM plane") || live_flag=""
+if [[ $live_flag == f ]]; then
+  pass "the live plane is not marked"
+else
+  flunk "the live plane is not marked (advance_required is '$live_flag')"
+fi
 after=$(pg_psql -c "SELECT count(*) FROM audit_events") || after=""
 if [[ $before == "$after" && $(pg_endpoint) == "$live" ]]; then
   pass "the live database was not changed ($before audit rows before and after)"

@@ -505,12 +505,25 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         name: "APELORA_DEPLOY_PROJECTS",
         group: Incus,
+        reads: Both,
         default: Some("apelora"),
-        what: "The Incus projects Apelora may deploy into, besides each environment's own project.",
+        what: "The Incus projects Apelora may deploy into, besides each environment's own project. The worker reads only the first, as the default of `APELORA_PLANE_PROJECT`.",
         values: "Project names separated by commas. A name is 1 to 63 letters, digits and `-`, starting with a letter.",
         example: "`apelora,apelora-lab`",
         wrong: "An invalid name: the control plane refuses to start. A project missing in Incus or not granted to the deploy identity: preflight fails and names it. An empty value allows no project: deployments outside an environment's project are refused.",
-        related: &["APELORA_INCUS_CLIENT_CERT"],
+        related: &["APELORA_INCUS_CLIENT_CERT", "APELORA_PLANE_PROJECT"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_PLANE_PROJECT",
+        group: Incus,
+        reads: Both,
+        unset: "The first of `APELORA_DEPLOY_PROJECTS`, or `apelora` when that is empty",
+        what: "The Incus project that holds this plane's record on the home cluster: the profile `apelora-plane`, which names the Apelora plane that drives the cluster and its epoch ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)). The worker checks it before every change it sends to Incus, and `apelora-control-plane plane advance` writes it. Set it to the same value for the worker and for the command.",
+        values: "A project name the deploy identity may use: 1 to 63 letters, digits and `-`, starting with a letter.",
+        example: "`apelora`",
+        wrong: "An invalid name: the worker and the `plane` commands refuse to start. A project the deploy identity cannot use: the worker changes nothing on the home cluster and logs why.",
+        related: &["APELORA_DEPLOY_PROJECTS", "APELORA_INCUS_CLIENT_CERT"],
         ..BASE
     },
     Setting {

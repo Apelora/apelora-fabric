@@ -10,10 +10,14 @@ use apelora_persistence::{Outcome, Pool, StoreError};
 /// The connection for a job in `sector` (`None`: the home sector), or the outcome that ends
 /// this attempt: rejected when the sector is no longer registered (retrying cannot help), failed
 /// (and retried) when this worker cannot build the connection, e.g. a missing identity file.
+///
+/// With `plane`, a sector's connection is fenced by the plane's record in that sector (ADR
+/// 0027): it sends a change only while the record there confirms this plane.
 pub async fn provider_for(
     pool: &Pool,
     home: &Provider,
     sector: Option<&str>,
+    plane: Option<&std::sync::Arc<crate::plane::Plane>>,
 ) -> Result<Result<Provider, Outcome>, StoreError> {
     let Some(name) = sector else {
         return Ok(Ok(home.clone()));
@@ -30,5 +34,9 @@ pub async fn provider_for(
         &row.credentials,
         home,
     )
+    .map(|p| match plane {
+        Some(plane) => p.fenced(plane.sector_fence(&row.name, &p, &row.projects)),
+        None => p,
+    })
     .map_err(|e| Outcome::Failed(format!("sector {name}: this worker cannot connect: {e}"))))
 }

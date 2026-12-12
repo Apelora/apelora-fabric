@@ -260,6 +260,16 @@ pub static WORKER_JOBS_RUNNING: Gauge = Gauge::new(
     "Jobs this worker is running now, by priority (recovery, normal).",
     &["priority"],
 );
+pub static PLANE_STOPPED: Gauge = Gauge::new(
+    "apelora_worker_plane_stopped",
+    "1 while this worker changes nothing in Incus because its plane is not the one recorded there (ADR 0027): a newer copy of this plane or another plane drives a cluster, or the database was restored and `plane advance` has not run; else 0.",
+    &[],
+);
+pub static PLANE_CURRENT: Gauge = Gauge::new(
+    "apelora_worker_plane_current",
+    "1 when the last check of a cluster's plane record found this worker's plane at its epoch, else 0 (stopped, or the record could not be read), by cluster (home or the sector's name).",
+    &["cluster"],
+);
 pub static JOB_QUEUE_WAIT: Histogram = Histogram::new(
     "apelora_worker_job_queue_wait_seconds",
     "Time a job waited to be claimed, from when it was due (queued, or its back-off ended) or its last worker's lease ran out, by priority (recovery, normal).",
@@ -471,6 +481,8 @@ pub static FAMILIES: &[&dyn Family] = &[
     &LEASE_LOST,
     &WORKER_JOB_SLOTS,
     &WORKER_JOBS_RUNNING,
+    &PLANE_STOPPED,
+    &PLANE_CURRENT,
     &JOB_QUEUE_WAIT,
     &SUPERVISOR_ACTIONS,
     &SUPERVISOR_PASS,
@@ -586,6 +598,8 @@ mod tests {
             "severity",
             // Job priority classes: recovery, normal.
             "priority",
+            // The clusters a worker's plane checks: `home` and each registered sector, few.
+            "cluster",
         ];
         for f in FAMILIES {
             for l in f.label_names() {

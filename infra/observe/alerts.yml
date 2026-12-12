@@ -84,6 +84,19 @@ groups:
           description: '{{ $value }} running jobs have an expired lease: their worker stopped without handing them back.'
           runbook: docs/runbooks/alerts.md#running-jobs-lost-their-worker
 
+      - alert: ApeloraPlaneStopped
+        # A worker changes nothing in Incus because its plane is not the one recorded there
+        # (ADR 0027): a newer copy of the plane or another plane drives a cluster, or the
+        # database was restored and `apelora-control-plane plane advance` has not run.
+        expr: max(apelora_worker_plane_stopped) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A worker changes nothing because its plane is not the current one
+          description: A deployment worker found that its Apelora plane is not the one recorded in Incus, so it sends no change and claims no job. Its /readyz and its log say why.
+          runbook: docs/runbooks/apelora-database-backup.md#a-worker-says-its-plane-is-not-the-one-recorded
+
       - alert: ApeloraOutboxBacklog
         # Reported only by the worker holding the outbox-relay lease.
         expr: max(apelora_outbox_oldest_pending_age_seconds) > 600

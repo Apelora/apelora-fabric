@@ -55,6 +55,8 @@ struct Listener {
     database: Arc<apelora_persistence::monitoring::DatabaseProbe>,
     unreachable: Arc<apelora_telemetry::Episode>,
     stopping: &'static AtomicBool,
+    /// This worker's plane (ADR 0027): not ready while it is stopped.
+    plane: Option<Arc<crate::plane::Plane>>,
 }
 
 async fn sample_pool(l: &Listener) {
@@ -123,6 +125,11 @@ async fn ready(State(l): State<Listener>) -> Response {
     if l.stopping.load(Ordering::Acquire) {
         return not_ready("the worker is stopping");
     }
+    if let Some(why) = l.plane.as_ref().and_then(|p| p.stopped()) {
+        return not_ready(&format!(
+            "this worker changes nothing: its plane is not the one recorded in Incus ({why})"
+        ));
+    }
     let Some(pool) = &l.pool else {
         return not_ready("the worker has no database");
     };
@@ -144,13 +151,18 @@ async fn ready(State(l): State<Listener>) -> Response {
     }
 }
 
-/// The listener's routes. `pool` is sampled for the pool families when given.
-pub fn router(pool: Option<Pool>) -> Router {
-    router_with(pool, &STOPPING)
+/// The listener's routes. `pool` is sampled for the pool families when given; with `plane`,
+/// `/readyz` is not ready while the plane is stopped.
+pub fn router(pool: Option<Pool>, plane: Option<Arc<crate::plane::Plane>>) -> Router {
+    router_with(pool, &STOPPING, plane)
 }
 
 /// [`router`] with its own stop flag (tests).
-fn router_with(pool: Option<Pool>, stopping: &'static AtomicBool) -> Router {
+fn router_with(
+    pool: Option<Pool>,
+    stopping: &'static AtomicBool,
+    plane: Option<Arc<crate::plane::Plane>>,
+) -> Router {
     Router::new()
         .route("/metrics", get(metrics))
         .route("/healthz", get(|| async { "ok\n" }))
@@ -161,12 +173,17 @@ fn router_with(pool: Option<Pool>, stopping: &'static AtomicBool) -> Router {
             database: Arc::default(),
             unreachable: Arc::default(),
             stopping,
+            plane,
         })
 }
 
 /// Serves the listener until the task is dropped.
-pub async fn serve(listener: tokio::net::TcpListener, pool: Option<Pool>) {
-    if let Err(e) = axum::serve(listener, router(pool)).await {
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    pool: Option<Pool>,
+    plane: Option<Arc<crate::plane::Plane>>,
+) {
+    if let Err(e) = axum::serve(listener, router(pool, plane)).await {
         tracing::error!(error = %e, "metrics listener stopped");
     }
 }
@@ -212,7 +229,7 @@ mod tests {
             .await
             .expect("bind");
         let addr = listener.local_addr().expect("addr");
-        tokio::spawn(serve(listener, Some(pool.clone())));
+        tokio::spawn(serve(listener, Some(pool.clone()), None));
         // A job through the real loop, so the job families have a sample.
         apelora_persistence::enqueue_job(&pool, "noop", None, &serde_json::json!({}), None)
             .await
@@ -278,7 +295,7 @@ mod tests {
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn readiness_needs_the_database_and_ends_when_the_worker_stops(pool: Pool) {
         let stopping: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
-        let addr = listen(router_with(Some(pool.clone()), stopping)).await;
+        let addr = listen(router_with(Some(pool.clone()), stopping, None)).await;
         let (status, body) = get_text(addr, "/readyz").await;
         assert_eq!(status, 200, "{body}");
         assert!(body.ends_with(r#"{"status":"ready"}"#), "{body}");
@@ -294,7 +311,7 @@ mod tests {
 
         let fresh: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
         pool.close().await;
-        let addr = listen(router_with(Some(pool), fresh)).await;
+        let addr = listen(router_with(Some(pool), fresh, None)).await;
         let (status, body) = get_text(addr, "/readyz").await;
         assert_eq!(status, 503);
         assert!(
@@ -303,5 +320,61 @@ mod tests {
             ),
             "{body}"
         );
+    }
+
+    /// ADR 0027: `/readyz` is not ready while the worker's plane is stopped, and says why; it
+    /// is ready again once the plane is the one recorded.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn readiness_ends_while_the_plane_is_stopped(pool: Pool) {
+        let mock = apelora_incus_adapter::MockIncus::default();
+        let plane = crate::plane::Plane::new(
+            pool.clone(),
+            "w".into(),
+            apelora_incus_adapter::Provider::Mock(mock.clone()),
+            "apelora".into(),
+            crate::plane::TIMING,
+        );
+        let other = std::collections::BTreeMap::from([
+            (
+                apelora_incus_adapter::plane::PLANE_ID_KEY.to_owned(),
+                "8d3f0f53-6a0e-4c43-9f43-3b0f3b6a1b11".to_owned(),
+            ),
+            (
+                apelora_incus_adapter::plane::PLANE_EPOCH_KEY.to_owned(),
+                "1".to_owned(),
+            ),
+        ]);
+        mock.put_plane_config("apelora", other);
+        plane.check_all().await;
+        let stopping: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        let addr = listen(router_with(
+            Some(pool.clone()),
+            stopping,
+            Some(plane.clone()),
+        ))
+        .await;
+        let (status, body) = get_text(addr, "/readyz").await;
+        assert_eq!(status, 503, "{body}");
+        assert!(
+            body.contains("its plane is not the one recorded in Incus (another Apelora plane"),
+            "{body}"
+        );
+        mock.put_plane_config("apelora", std::collections::BTreeMap::new());
+        let me = apelora_persistence::plane::get(&pool).await.expect("plane");
+        mock.put_plane_config(
+            "apelora",
+            std::collections::BTreeMap::from([
+                (
+                    apelora_incus_adapter::plane::PLANE_ID_KEY.to_owned(),
+                    me.id.to_string(),
+                ),
+                (
+                    apelora_incus_adapter::plane::PLANE_EPOCH_KEY.to_owned(),
+                    me.epoch.to_string(),
+                ),
+            ]),
+        );
+        plane.check_all().await;
+        assert_eq!(get_text(addr, "/readyz").await.0, 200);
     }
 }

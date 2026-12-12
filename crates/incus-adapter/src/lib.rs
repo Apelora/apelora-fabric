@@ -12,6 +12,7 @@
 
 mod client;
 pub mod config;
+pub mod plane;
 mod shell;
 mod simplestreams;
 pub mod tenancy;
@@ -21,6 +22,7 @@ pub use client::{
     HEALTH_CHECK_INTERVAL_SECS, IncusCertificates, IncusClient, IncusConfig, ServerTrust,
     certificate_not_after,
 };
+pub use plane::{PlaneRead, PlaneRecord, PlaneWrite, PlaneWritten};
 pub use shell::{MAX_CHUNK, MockShell, ShellInput, ShellRequest, ShellSession};
 pub use tenancy::{IncusProfile, MOCK_DEPLOY_FINGERPRINT, MockTenancy};
 pub use wire::Operation;
@@ -79,27 +81,30 @@ pub trait WriteFence: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>>;
 }
 
-/// The fence of a client or mock: none unless [`Provider::fenced`] set one.
+/// The fences of a client or mock, in the order [`Provider::fenced`] added them: none at first.
 #[derive(Clone, Default)]
-pub(crate) struct Fence(Option<Arc<dyn WriteFence>>);
+pub(crate) struct Fence(Vec<Arc<dyn WriteFence>>);
 
 impl std::fmt::Debug for Fence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.0.is_some() {
-            "Fence(set)"
-        } else {
-            "Fence(none)"
-        })
+        write!(f, "Fence({} set)", self.0.len())
     }
 }
 
 impl Fence {
-    /// Asks the fence, if there is one, before a change.
+    /// This fence with `next` asked after the ones already set.
+    pub(crate) fn and(&self, next: Arc<dyn WriteFence>) -> Fence {
+        let mut all = self.0.clone();
+        all.push(next);
+        Fence(all)
+    }
+
+    /// Asks each fence in turn before a change; the first refusal ends the check.
     pub(crate) async fn confirm(&self) -> Result<(), AdapterError> {
-        match &self.0 {
-            None => Ok(()),
-            Some(f) => f.confirm().await.map_err(AdapterError::WriteRefused),
+        for f in &self.0 {
+            f.confirm().await.map_err(AdapterError::WriteRefused)?;
         }
+        Ok(())
     }
 }
 
@@ -274,15 +279,17 @@ pub enum Provider {
 
 impl Provider {
     /// This provider with `fence` asked before every change it sends to Incus (see
-    /// [`WriteFence`]). Reads are never fenced. Clones of the mock share its state, so the fenced
-    /// mock sees and changes the same cluster.
+    /// [`WriteFence`]), after any fence it already has: the worker fences its provider with the
+    /// plane's fence (ADR 0027) and each job's copy again with the job's lease (A6). Reads are
+    /// never fenced. Clones of the mock share its state, so the fenced mock sees and changes the
+    /// same cluster.
     pub fn fenced(&self, fence: Arc<dyn WriteFence>) -> Provider {
         match self {
             Provider::Mock(m) => Provider::Mock(MockIncus {
-                fence: Fence(Some(fence)),
+                fence: m.fence.and(fence),
                 ..m.clone()
             }),
-            Provider::Incus(c) => Provider::Incus(c.fenced(Fence(Some(fence)))),
+            Provider::Incus(c) => Provider::Incus(c.fenced(fence)),
         }
     }
 
@@ -2594,6 +2601,8 @@ pub struct MockIncus {
     /// create pinned to one of them lands on an Online member of that architecture; any other
     /// fingerprint's architecture is unknown, as when neither Incus nor the image server says.
     pub images: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
+    /// The plane record per project (ADR 0027, `plane.rs`).
+    pub plane: Arc<Mutex<plane::MockPlaneRecords>>,
     next_op: Arc<Mutex<u64>>,
     /// Asked before each change ([`Provider::fenced`]); none by default.
     fence: Fence,
@@ -3446,6 +3455,7 @@ impl Default for MockIncus {
             probes_run: Arc::default(),
             sectors: Arc::default(),
             images: Arc::default(),
+            plane: Arc::default(),
             join_tokens: Arc::new(Mutex::new(Vec::new())),
             network: Arc::default(),
             storage: Arc::default(),

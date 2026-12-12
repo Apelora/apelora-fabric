@@ -24,6 +24,7 @@
 //! `apelora_persistence::transport`.
 
 mod api;
+mod plane_cmd;
 mod serve;
 
 use std::net::SocketAddr;
@@ -96,6 +97,10 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if args.first().map(String::as_str) == Some("token") {
         let url = database_url.ok_or("token commands need DATABASE_URL")?;
         return token_command(&args[1..], &connect_database(&url, check).await?).await;
+    }
+    if args.first().map(String::as_str) == Some("plane") {
+        let url = database_url.ok_or("plane commands need DATABASE_URL")?;
+        return plane_command(&args[1..], &connect_database(&url, check).await?).await;
     }
     if !args.is_empty() {
         return Err(format!("unknown arguments: {}", args.join(" ")).into());
@@ -754,6 +759,55 @@ async fn identity_command(
         }
         _ => Err("usage: identity bootstrap --issuer <iss> --subject <sub> [--username <u>] [--email <e>]".into()),
     }
+}
+
+/// `plane show` and `plane advance [--take-over]` (ADR 0027), with the deploy identity
+/// (`APELORA_INCUS_*`) and the record project the worker uses (`APELORA_PLANE_PROJECT`).
+async fn plane_command(
+    args: &[String],
+    pool: &apelora_persistence::Pool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let usage = "usage: plane show | plane advance [--take-over]";
+    let env = |k: &str| std::env::var(k).ok();
+    let home = apelora_incus_adapter::config::provider_from_env(env)?;
+    let project = apelora_incus_adapter::plane::record_project_from_env(env)?;
+    if home.mode() == apelora_domain::ProviderMode::Mock {
+        eprintln!(
+            "warning: APELORA_INCUS_URL is not set: this reads and writes the mock cluster of this process only"
+        );
+    }
+    match args.first().map(String::as_str) {
+        Some("show") if args.len() == 1 => {
+            let (row, found) = plane_cmd::show(pool, &home, &project, env).await?;
+            print!("{}", plane_cmd::render(&row, &found));
+        }
+        Some("advance") => {
+            let take_over = match &args[1..] {
+                [] => false,
+                [flag] if flag == "--take-over" => true,
+                _ => return Err(usage.into()),
+            };
+            let by = format!(
+                "cli:{}",
+                os_user(env).unwrap_or_else(|| "unknown".to_owned())
+            );
+            let done = plane_cmd::advance(pool, &home, &project, env, take_over, &by).await?;
+            println!(
+                "Advanced plane {} from epoch {} to {}. The record on the home cluster (project {project}) holds epoch {}: workers of an older copy of this plane change nothing from their next check.",
+                done.id, done.from, done.to, done.to
+            );
+            for (sector, result) in &done.sectors {
+                match result {
+                    Ok(()) => println!("Sector {sector}: record written."),
+                    Err(why) => println!(
+                        "Sector {sector}: record not written ({why}); this plane's workers write it when they reach the sector."
+                    ),
+                }
+            }
+        }
+        _ => return Err(usage.into()),
+    }
+    Ok(())
 }
 
 async fn token_command(

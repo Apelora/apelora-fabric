@@ -15,6 +15,7 @@ pub mod mobility;
 pub mod network;
 pub mod operations;
 pub mod outbox;
+pub mod plane;
 pub mod reach;
 pub mod recovery;
 pub mod retention;
@@ -131,11 +132,27 @@ async fn handle(
 
 /// Everything a worker runs besides its metrics listener, configured from the environment: the
 /// job loop, the replica supervisor, scheduled snapshots and backups, the outbox relay and the
-/// alert evaluator. Returns when `shutdown` completes, or at once when a setting is invalid.
+/// alert evaluator, all under the plane's check (ADR 0027; its record project from
+/// `APELORA_PLANE_PROJECT`). Returns when `shutdown` completes, or at once when a setting is
+/// invalid.
 pub async fn serve(
     pool: Pool,
     provider: Provider,
     worker: String,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<(), String> {
+    let plane = plane::from_env(&pool, &provider, &worker, |k| std::env::var(k).ok())?;
+    serve_plane(pool, provider, worker, plane, shutdown).await
+}
+
+/// [`serve`] with a plane made by the caller (the process's `/readyz` reads the same one).
+/// `provider` is the unfenced connection the plane was made with; everything the worker runs
+/// gets it fenced by the plane.
+pub async fn serve_plane(
+    pool: Pool,
+    provider: Provider,
+    worker: String,
+    plane: std::sync::Arc<plane::Plane>,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> Result<(), String> {
     // Jobs at once and the limits on them (ADR 0026): APELORA_WORKER_JOBS,
@@ -179,6 +196,10 @@ pub async fn serve(
         crate::bmc::bmc_from_env(|k| std::env::var(k).ok()).map_err(|e| e.to_string())?;
     tracing::info!(members = ?bmc.members(), after_secs = bmc_after, "BMC fence providers");
     let recovery = crate::recovery::Recovery::new(probe, lockspace).with_bmc(bmc, bmc_after);
+    // From here on every change to Incus asks the plane first (ADR 0027); the plane checks its
+    // record at once and every 15 s.
+    let provider = provider.fenced(plane.home_fence());
+    let watcher = tokio::spawn(plane.clone().watch());
     let supervisor = (every > 0).then(|| {
         tracing::info!(every_secs = every, "replica supervisor started");
         tokio::spawn(crate::supervisor::supervise(
@@ -258,12 +279,14 @@ pub async fn serve(
     // On shutdown the job loop stops claiming at once and drains its jobs, while the leader roles
     // stop and give their leases up, so a peer takes them over without waiting for them to expire.
     let (stop_jobs, jobs_stopped) = watch::channel(false);
-    let jobs = run(
+    let jobs = run_draining(
         pool.clone(),
         provider,
         worker.clone(),
         Duration::from_secs(2),
+        DRAIN,
         slots,
+        Some(plane),
         async move {
             let mut stopped = jobs_stopped;
             // The sender lives until the loop has ended.
@@ -278,7 +301,7 @@ pub async fn serve(
             crate::metrics::begin_stopping();
             stop_jobs.send_replace(true);
             tracing::info!(drain_secs = DRAIN.as_secs(), "worker stopping: no new jobs are claimed; each running job gets the drain time to finish");
-            let tasks = [supervisor, Some(storage), relay, alerts, retention];
+            let tasks = [supervisor, Some(storage), relay, alerts, retention, Some(watcher)];
             for task in tasks.into_iter().flatten() {
                 task.abort();
                 // Aborted on purpose; nothing to report.
@@ -372,9 +395,17 @@ pub async fn run_once(pool: &Pool, provider: &Provider, worker: &str) -> Result<
     let Some((job, claimed_at)) = claim_next(pool, worker, &ClaimFilter::default()).await? else {
         return Ok(false);
     };
-    run_claimed_job(pool, provider, worker, job, &Stop::never(), claimed_at)
-        .await
-        .map(|()| true)
+    run_claimed_job(
+        pool,
+        provider,
+        worker,
+        job,
+        &Stop::never(),
+        claimed_at,
+        None,
+    )
+    .await
+    .map(|()| true)
 }
 
 /// Fails the jobs lost on every attempt, then claims one job `filter` allows. Returns it with
@@ -401,6 +432,7 @@ async fn run_claimed_job(
     job: ClaimedJob,
     stop: &Stop,
     claimed_at: std::time::Instant,
+    plane: Option<&std::sync::Arc<plane::Plane>>,
 ) -> Result<(), StoreError> {
     // Every line logged while the job runs (lifecycle, moves, storage, networks) carries it,
     // with the API request that queued the job ("-" when none did: supervisor, scheduler).
@@ -413,7 +445,7 @@ async fn run_claimed_job(
         request_id = job.request_id.as_deref().unwrap_or("-"),
     );
     async {
-        run_claimed_until(pool, provider, worker, job, stop, claimed_at)
+        run_claimed_until(pool, provider, worker, job, stop, claimed_at, plane)
             .await
             .map(|_| ())
             .inspect_err(|error| {
@@ -467,7 +499,16 @@ async fn run_claimed(
     job: ClaimedJob,
 ) -> Result<bool, StoreError> {
     let claimed_at = std::time::Instant::now();
-    run_claimed_until(pool, provider, worker, job, &Stop::never(), claimed_at).await
+    run_claimed_until(
+        pool,
+        provider,
+        worker,
+        job,
+        &Stop::never(),
+        claimed_at,
+        None,
+    )
+    .await
 }
 
 /// How an attempt's run ended, before its result is recorded.
@@ -499,6 +540,7 @@ async fn run_claimed_until(
     job: ClaimedJob,
     stop: &Stop,
     claimed_at: std::time::Instant,
+    plane: Option<&std::sync::Arc<plane::Plane>>,
 ) -> Result<bool, StoreError> {
     tracing::info!(
         generation = job.generation,
@@ -526,16 +568,20 @@ async fn run_claimed_until(
         )))
     } else {
         let mut task = tokio::spawn({
-            let (pool, provider, job, worker, fence) = (
+            let (pool, provider, job, worker, fence, plane) = (
                 pool.clone(),
                 provider.clone(),
                 job.clone(),
                 worker.to_owned(),
                 lease.clone(),
+                plane.cloned(),
             );
             async move {
-                // A job in another sector works through that sector's own connection (ADR 0018).
-                match sectors::provider_for(&pool, &provider, job.sector.as_deref()).await {
+                // A job in another sector works through that sector's own connection (ADR 0018),
+                // fenced by the plane's record there (ADR 0027); the home provider already is.
+                match sectors::provider_for(&pool, &provider, job.sector.as_deref(), plane.as_ref())
+                    .await
+                {
                     Ok(Ok(p)) => handle(&pool, &p.fenced(fence), &job, &worker).await,
                     Ok(Err(refused)) => Ok(refused),
                     Err(e) => Err(e),
@@ -733,9 +779,14 @@ pub async fn run(
     slots: Slots,
     shutdown: impl std::future::Future<Output = ()>,
 ) {
-    run_draining(pool, provider, worker, idle, DRAIN, slots, shutdown).await;
+    run_draining(pool, provider, worker, idle, DRAIN, slots, None, shutdown).await;
 }
 
+/// [`run`] with the time a stopping job gets, and the plane this worker checks (ADR 0027):
+/// with one, nothing is claimed while the plane is stopped, and a job in a sector changes it
+/// only on a record confirmed there. The home `provider` is expected to carry the plane's fence
+/// already ([`plane::Plane::home_fence`]).
+#[allow(clippy::too_many_arguments)]
 async fn run_draining(
     pool: Pool,
     provider: Provider,
@@ -743,6 +794,7 @@ async fn run_draining(
     idle: Duration,
     drain: Duration,
     slots: Slots,
+    plane: Option<std::sync::Arc<plane::Plane>>,
     shutdown: impl std::future::Future<Output = ()>,
 ) {
     tokio::pin!(shutdown);
@@ -763,7 +815,13 @@ async fn run_draining(
     let mut running: std::collections::HashMap<tokio::task::Id, slots::Running> =
         std::collections::HashMap::new();
     loop {
-        if !stop.is_requested() {
+        // A stopped plane claims nothing (ADR 0027); the plane logs why, and the check before
+        // each claim is how a worker notices first.
+        let plane_stopped = match &plane {
+            Some(p) => p.before_claim().await.is_err(),
+            None => false,
+        };
+        if !stop.is_requested() && !plane_stopped {
             loop {
                 let now: Vec<slots::Running> = running.values().cloned().collect();
                 let Some(filter) = slots.filter(&now) else {
@@ -778,13 +836,25 @@ async fn run_draining(
                         let label = entry.priority.label();
                         apelora_metrics::WORKER_JOBS_RUNNING.add(&[label], 1.0);
                         apelora_metrics::JOB_QUEUE_WAIT.observe(&[label], job.waited_secs);
-                        let (pool, provider, worker, stop) =
-                            (pool.clone(), provider.clone(), worker.clone(), stop.clone());
+                        let (pool, provider, worker, stop, plane) = (
+                            pool.clone(),
+                            provider.clone(),
+                            worker.clone(),
+                            stop.clone(),
+                            plane.clone(),
+                        );
                         let handle = tasks.spawn(async move {
                             // Logged in the job's span; the job is retried once its lease expires.
-                            let _ =
-                                run_claimed_job(&pool, &provider, &worker, job, &stop, claimed_at)
-                                    .await;
+                            let _ = run_claimed_job(
+                                &pool,
+                                &provider,
+                                &worker,
+                                job,
+                                &stop,
+                                claimed_at,
+                                plane.as_ref(),
+                            )
+                            .await;
                         });
                         running.insert(handle.id(), entry);
                     }
@@ -962,7 +1032,7 @@ mod tests {
             .await
             .expect("bind");
         let addr = listener.local_addr().expect("addr");
-        tokio::spawn(crate::metrics::serve(listener, Some(pool.clone())));
+        tokio::spawn(crate::metrics::serve(listener, Some(pool.clone()), None));
         tokio::time::timeout(
             Duration::from_secs(10),
             serve(pool, mock(), "stop-test".into(), async {}),
@@ -1128,6 +1198,7 @@ mod tests {
             Duration::from_millis(50),
             Duration::from_millis(100),
             Slots::default(),
+            None,
             async move {
                 let _ = stopped.await;
             },
@@ -1168,6 +1239,7 @@ mod tests {
             Duration::from_millis(50),
             Duration::from_millis(100),
             Slots::with_jobs(2),
+            None,
             async move {
                 let _ = stopped.await;
             },
@@ -1205,6 +1277,7 @@ mod tests {
             drain,
             // One slot, so what the stop leaves unclaimed is plain to see.
             Slots::one(),
+            None,
             running,
         ));
         tokio::time::timeout(Duration::from_secs(10), handle)
@@ -1439,6 +1512,183 @@ mod tests {
             .await
             .expect("enqueue")
             .id()
+    }
+
+    const PLANE_FAST: plane::Timing = plane::Timing {
+        fresh: Duration::from_millis(100),
+        every: Duration::from_millis(100),
+    };
+
+    fn plane_config(
+        row: &apelora_persistence::plane::PlaneRow,
+        epoch: i64,
+    ) -> std::collections::BTreeMap<String, String> {
+        std::collections::BTreeMap::from([
+            (
+                apelora_incus_adapter::plane::PLANE_ID_KEY.to_owned(),
+                row.id.to_string(),
+            ),
+            (
+                apelora_incus_adapter::plane::PLANE_EPOCH_KEY.to_owned(),
+                epoch.to_string(),
+            ),
+        ])
+    }
+
+    fn web_spec(name: &str) -> serde_json::Value {
+        json!({ "project": "apelora", "name": name, "kind": "container",
+            "source": { "protocol": "oci", "server": "https://registry.example", "alias": "nginx:1.29" },
+            "start": true })
+    }
+
+    /// ADR 0027: a worker whose plane a newer copy has superseded claims no job and changes
+    /// nothing; once its plane is the one recorded again, it claims the job and runs it.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_worker_of_a_superseded_plane_claims_nothing_and_changes_nothing(pool: Pool) {
+        let home = MockIncus::default();
+        let raw = Provider::Mock(home.clone());
+        let me = apelora_persistence::plane::get(&pool).await.expect("plane");
+        home.put_plane_config("apelora", plane_config(&me, me.epoch + 1));
+        let plane = plane::Plane::new(
+            pool.clone(),
+            "w-plane".into(),
+            raw.clone(),
+            "apelora".into(),
+            PLANE_FAST,
+        );
+        let create = job(&pool, "instance.create", web_spec("web-01")).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let worker = tokio::spawn(run_draining(
+            pool.clone(),
+            raw.fenced(plane.home_fence()),
+            "w-plane".into(),
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+            Slots::default(),
+            Some(plane.clone()),
+            async move {
+                let _ = stopped.await;
+            },
+        ));
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let (status, attempts, _) = job_status(&pool, create).await.expect("status");
+        assert_eq!((status.as_str(), attempts), ("pending", 0), "not claimed");
+        assert_eq!(raw.instance("apelora", "web-01").await, Ok(None));
+        assert!(plane.stopped().is_some());
+
+        // The record names this plane again (`plane advance` ran on it).
+        sqlx::query("UPDATE plane SET epoch = epoch + 2")
+            .execute(&pool)
+            .await
+            .expect("advance");
+        plane.check_all().await;
+        wait_for_status(&pool, create, "succeeded").await;
+        assert!(
+            raw.instance("apelora", "web-01")
+                .await
+                .expect("read")
+                .is_some()
+        );
+        drop(stop);
+        tokio::time::timeout(Duration::from_secs(10), worker)
+            .await
+            .expect("stops")
+            .expect("join");
+    }
+
+    /// ADR 0027: a job in a sector changes it only on a record confirmed there. With the
+    /// sector's record unreadable, its change is refused and nothing is created there, while a
+    /// home job runs.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sector_job_changes_the_sector_only_on_its_confirmed_record(pool: Pool) {
+        let home = MockIncus::default();
+        let raw = Provider::Mock(home.clone());
+        let mut tx = apelora_persistence::begin(&pool).await.expect("tx");
+        apelora_persistence::sectors::add(
+            &mut tx,
+            &apelora_domain::sites::SectorRegistration {
+                name: "b".into(),
+                site: "site-b".into(),
+                url: "https://b.invalid:8443".into(),
+                credentials: "B".into(),
+            },
+            "user:test",
+        )
+        .await
+        .expect("sector");
+        sqlx::query("UPDATE sectors SET projects = '{apelora}' WHERE name = 'b'")
+            .execute(&mut *tx)
+            .await
+            .expect("admit");
+        let app = apelora_persistence::ensure_application_tx(&mut tx, "away")
+            .await
+            .expect("app");
+        apelora_persistence::sectors::pin_application_in(&mut tx, app.id, Some("b"))
+            .await
+            .expect("pin");
+        tx.commit().await.expect("commit");
+        let sector = home.sector("b");
+        sector.set_plane_unreachable(true);
+        let plane = plane::Plane::new(
+            pool.clone(),
+            "w-plane".into(),
+            raw.clone(),
+            "apelora".into(),
+            PLANE_FAST,
+        );
+        let away = enqueue_job(
+            &pool,
+            "instance.create",
+            Some(app.id),
+            &web_spec("away-01"),
+            None,
+        )
+        .await
+        .expect("enqueue")
+        .id();
+        sqlx::query("UPDATE jobs SET max_attempts = 1 WHERE id = $1")
+            .bind(away)
+            .execute(&pool)
+            .await
+            .expect("cap");
+        let here = job(&pool, "instance.create", web_spec("home-01")).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let worker = tokio::spawn(run_draining(
+            pool.clone(),
+            raw.fenced(plane.home_fence()),
+            "w-plane".into(),
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+            Slots::default(),
+            Some(plane.clone()),
+            async move {
+                let _ = stopped.await;
+            },
+        ));
+        wait_for_status(&pool, here, "succeeded").await;
+        wait_for_status(&pool, away, "failed").await;
+        let failed = get_job(&pool, away).await.expect("job");
+        assert!(
+            failed
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("could not confirm this plane on sector b")),
+            "{:?}",
+            failed.last_error
+        );
+        assert_eq!(
+            Provider::Mock(sector.clone())
+                .instance("apelora", "away-01")
+                .await,
+            Ok(None),
+            "nothing created in the sector"
+        );
+        assert_eq!(plane.stopped(), None, "the plane itself goes on");
+        drop(stop);
+        tokio::time::timeout(Duration::from_secs(10), worker)
+            .await
+            .expect("stops")
+            .expect("join");
     }
 
     /// ADR 0018: a job of an application that lives in a registered sector creates its instance
