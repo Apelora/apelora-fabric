@@ -4,13 +4,22 @@
 # through the real control plane and worker, then checks, step by step, what the platform
 # promises — replicas apart, a service address, enforced connections, internet access,
 # a replica failing its health check, publishing, recovery from a failed member, evacuation,
-# a rolling update — and removes everything again.
+# a rolling update — and removes everything again. Two deployment workers share the work on one
+# database (enterprise review A12); one of them is killed while it holds jobs and the leader
+# leases, and the other must take both over and finish every job exactly once.
 # Every check prints PASS or FAIL; the first FAIL stops the run (cleanup still happens).
 #
-# Needs: scripts/test-cluster/{up,add-member,ovn,placement}.sh done (at least three members), the dev
-# PostgreSQL (infra/dev/compose.yaml) and jq. Mutates only the test cluster.
+# Needs: scripts/test-cluster/{up,add-member,ovn,placement}.sh done (at least three members), a
+# PostgreSQL in a Docker container (the dev one from infra/dev/compose.yaml, or your own) and jq.
+# Mutates only the test cluster.
 #   bash scripts/test-cluster/demo.sh            # log in a new temporary directory
+#   DEMO_WORKERS=1 bash scripts/test-cluster/demo.sh   # one worker, no takeover step (default 2)
+#   DEMO_DB_CONTAINER=name DATABASE_URL=postgres://…   # your own PostgreSQL container (user and database apelora)
+#   DEMO_METRICS_PORTS="9481 9482"               # the workers' metrics ports on 127.0.0.1 (default 9471 9472)
 #   DEMO_SETTLE_SECS=300 bash scripts/test-cluster/demo.sh   # watch the restored member longer (issue #51)
+#   DEMO_STOP_AFTER=workers bash scripts/test-cluster/demo.sh   # only up to the worker takeover
+#   DEMO_OCI_SERVER=https://public.ecr.aws DEMO_NGINX=docker/library/nginx@sha256:… # the same NGINX from
+#     another registry, when Docker Hub refuses with toomanyrequests (its anonymous pull limit)
 #   DEMO_STOP_AFTER=publish bash scripts/test-cluster/demo.sh   # only up to the publishing check
 #   DEMO_BREAK_PATH=plan bash scripts/test-cluster/demo.sh   # print the path break below, change nothing
 #   DEMO_BREAK_PATH=1 bash scripts/test-cluster/demo.sh      # break the path to the returning replica (issue #51)
@@ -25,12 +34,29 @@ APP=demo
 export APELORA_API_ADDR=${APELORA_API_ADDR:-127.0.0.1:8080}
 API=http://$APELORA_API_ADDR/api/v1
 export DATABASE_URL=${DATABASE_URL:-postgres://apelora:apelora-dev-only@127.0.0.1:15432/apelora}
+# The container that runs the PostgreSQL in DATABASE_URL, for the run's own rows and the cleanup.
+DB=${DEMO_DB_CONTAINER:-apelora-dev-db}
+workers=${DEMO_WORKERS:-2}
+metrics_ports=${DEMO_METRICS_PORTS:-9471 9472}
+[[ $workers == 1 || $workers == 2 ]] || { echo "DEMO_WORKERS must be 1 or 2" >&2; exit 2; }
 # shellcheck disable=SC1091
 source "$HOME/.config/apelora/test-cluster/env"
 
 say() { printf '%s %s\n' "$(date +%T)" "$*" | tee -a "$log"; }
 pass() { say "PASS  $*"; }
 fail() { say "FAIL  $*"; exit 1; }
+sql() { docker exec -i "$DB" psql -U apelora -d apelora -At -c "$1"; }
+# Worker n is $APP-w<n>, with its own metrics port (the n-th of DEMO_METRICS_PORTS) and log.
+metrics_port() { echo "$metrics_ports" | awk -v n="$1" '{print $n}'; }
+start_worker() {
+  APELORA_WORKER_ID=$APP-w$1 APELORA_WORKER_METRICS_ADDR=127.0.0.1:$(metrics_port "$1") \
+    nohup "$repo/target/debug/apelora-deployment-worker" >> "$run/worker-$1.log" 2>&1 &
+  echo $! > "$run/worker-$1.pid"
+}
+# What the workers logged, and what they logged after `mark` (for "only after the fix" checks).
+worker_logs() { cat "$run"/worker-*.log; }
+mark() { for f in "$run"/worker-*.log; do echo "$f $(wc -l < "$f")"; done > "$run/mark"; }
+since_mark() { while read -r f n; do tail -n +$((n + 1)) "$f"; done < "$run/mark"; }
 member() { limactl shell --workdir / "$1" sudo bash -s 2>>"$log"; }   # script on stdin
 incus_() { echo "incus $* </dev/null" | member apelora-incus; }
 # The token reaches curl on its standard input (-H @-), never on its command line, where any
@@ -59,6 +85,7 @@ cleanup() {
   set +e
   say "cleanup"
   touch "$run/stop-watch"
+  [ -s "$run/paused" ] && kill -CONT "$(cat "$run/paused")"   # a worker paused by the takeover step
   [ -n "$stopped_vm" ] && limactl start "$stopped_vm" >/dev/null 2>&1
   # Never leave a member evacuated: its uplink bridge is down until restore (TEST-CLUSTER.md).
   [ -n "$evacuated" ] && [ -s "$run/token" ] && api -X POST -d "{\"confirm\":\"$evacuated\"}" "$API/cluster/members/$evacuated/restore" >/dev/null && sleep 20
@@ -73,8 +100,8 @@ cleanup() {
   if [ -s "$run/token-id" ]; then
     # The token first and on its own: a failing statement must never keep a credential alive.
     # Audit events stay (the audit log is append-only).
-    docker exec -i apelora-dev-db psql -U apelora -d apelora -q -c "DELETE FROM api_tokens WHERE id = '$(cat "$run/token-id")';" >/dev/null
-    docker exec -i apelora-dev-db psql -U apelora -d apelora -q <<SQL >/dev/null
+    docker exec -i "$DB" psql -U apelora -d apelora -q -c "DELETE FROM api_tokens WHERE id = '$(cat "$run/token-id")';" >/dev/null
+    docker exec -i "$DB" psql -U apelora -d apelora -q <<SQL >/dev/null
 DELETE FROM jobs WHERE application_id IN (SELECT id FROM applications WHERE name = '$APP');
 DELETE FROM instance_drains WHERE project = 'apelora' AND instance LIKE '$APP-%';
 DELETE FROM applications WHERE name = '$APP';
@@ -106,7 +133,9 @@ left_network=$(incus_ network list --project apelora -c n --format csv | grep -x
 left_evacuated=$(echo "$members" | grep -i ',EVACUATED' | cut -d, -f1 | tr '\n' ' ' || true)
 if [ -n "$left_instances$left_network$left_evacuated" ]; then
   say "an earlier run left: instances ${left_instances:-none}, network ${left_network:-none}, evacuated ${left_evacuated:-none}; removing them"
-  docker exec -i apelora-dev-db psql -U apelora -d apelora -q -c "DELETE FROM api_tokens WHERE name = '$APP';" >/dev/null
+  # A new database has no tables yet (migrate runs below), and then nothing to delete.
+  fresh=$([ "$(sql "SELECT to_regclass('public.jobs') IS NULL")" = t ] && echo 1 || true)
+  [ -n "$fresh" ] || docker exec -i "$DB" psql -U apelora -d apelora -q -c "DELETE FROM api_tokens WHERE name = '$APP';" >/dev/null
   for m in $left_evacuated; do incus_ cluster restore "$m" --force; done
   for i in $left_instances; do incus_ delete --force "$i" --project apelora; done
   if [ -n "$left_network" ]; then
@@ -114,7 +143,7 @@ if [ -n "$left_instances$left_network$left_evacuated" ]; then
     incus_ network delete "$APP" --project apelora
   fi
   for acl in $(incus_ network acl list --project apelora -c n --format csv | grep "^$APP-" || true); do incus_ network acl delete "$acl" --project apelora; done
-  docker exec -i apelora-dev-db psql -U apelora -d apelora -q <<SQL >/dev/null
+  [ -n "$fresh" ] || docker exec -i "$DB" psql -U apelora -d apelora -q <<SQL >/dev/null
 DELETE FROM jobs WHERE application_id IN (SELECT id FROM applications WHERE name = '$APP');
 DELETE FROM instance_drains WHERE project = 'apelora' AND instance LIKE '$APP-%';
 DELETE FROM applications WHERE name = '$APP';
@@ -137,22 +166,29 @@ export APELORA_NETWORK_UPLINK=incusbr0 APELORA_SERVICE_ADDRESSES=198.18.100.0/28
   APELORA_SUPERVISE_SECS=10 APELORA_RECOVER_AFTER_SECS=30 APELORA_HEALTH_RESTART_AFTER_SECS=30 \
   RUST_LOG=${DEMO_RUST_LOG:-info}
 nohup "$repo/target/debug/apelora-control-plane" > "$run/control-plane.log" 2>&1 &
-nohup "$repo/target/debug/apelora-deployment-worker" > "$run/worker.log" 2>&1 &
-sleep 3
+# The leader leases' generations before this run (the dev database keeps them between runs).
+leases_before=$(sql "SELECT coalesce(string_agg(name || '=' || generation, ' ' ORDER BY name), '') FROM leader_leases")
+for n in $(seq 1 "$workers"); do start_worker "$n"; done
+for _ in $(seq 1 30); do curl -s -m 2 -o /dev/null "$API/health" && break; sleep 1; done
+for n in $(seq 1 "$workers"); do
+  for _ in $(seq 1 30); do curl -s -m 2 -o /dev/null -f "http://127.0.0.1:$(metrics_port "$n")/readyz" && break; sleep 1; done
+  curl -s -m 2 -o /dev/null -f "http://127.0.0.1:$(metrics_port "$n")/readyz" || fail "worker $APP-w$n is not ready (see $run/worker-$n.log)"
+done
 [ "$(curl -s "$API/health" | jq -r .incus.connected)" = true ] || fail "control plane not connected to Incus"
 # The public health check says only "connected"; the version needs signing in (/system).
-pass "control plane and worker running against Incus $(api "$API/system" | jq -r .incus.serverVersion)"
+pass "control plane and $workers worker(s) running against Incus $(api "$API/system" | jq -r .incus.serverVersion)"
 
 # --- Deploy ---------------------------------------------------------------------------
-nginx=library/nginx@sha256:eb1c896deef834f4e056829fd6dadac8305501f16cc71ba65fb252c8d0aa168e
-body=$(jq -n --arg nginx "$nginx" '{
+nginx=${DEMO_NGINX:-library/nginx@sha256:eb1c896deef834f4e056829fd6dadac8305501f16cc71ba65fb252c8d0aa168e}
+oci_server=${DEMO_OCI_SERVER:-https://docker.io}
+body=$(jq -n --arg nginx "$nginx" --arg oci "$oci_server" '{
   project: "apelora", document: {apiVersion: "fabric.apelora/v1alpha1", kind: "ApplicationAssembly"},
   modules: [
     {module: "client-01", internet: "web", spec: {project: "", name: "", kind: "container", start: true,
       source: {protocol: "simplestreams", server: "https://images.linuxcontainers.org", alias: "debian/13"}}},
     {module: "web-01", replicas: 2, availability: "stateless", spec: {project: "", name: "", kind: "container", start: true,
       config: {"environment.DEMO_RELEASE": "1"},
-      source: {protocol: "oci", server: "https://docker.io", alias: $nginx}}}],
+      source: {protocol: "oci", server: $oci, alias: $nginx}}}],
   connections: [{from: "client-01", to: "web-01", transport: "tcp", port: 80}],
   published: [{module: "web-01", transport: "tcp", port: 80}]}')
 res=$(api -X POST -H 'Idempotency-Key: demo-1' -d "$body" "$API/applications/$APP/deployments")
@@ -177,6 +213,105 @@ inet=$(echo "incus exec $APP-client-01 --project apelora -- bash -c \"timeout 6 
 [[ $inet == HTTP/1.1\ 200* ]] && pass "client reaches the internet on port 80 (web access)" || fail "internet access: $inet"
 blocked=$(echo "incus exec $APP-client-01 --project apelora -- bash -c \"timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/22' 2>/dev/null && echo OPEN || echo blocked\" </dev/null" | member apelora-incus)
 [ "$blocked" = blocked ] && pass "other internet ports stay blocked" || fail "port 22 outside is open"
+
+# --- Two workers: shared work, one leader, and a takeover after kill -9 (A12) ------------
+# Both workers claim from one queue (ADR 0026: up to three ordinary jobs each, the fourth slot
+# kept for recovery), and each leader role (supervisor, alerts, outbox, retention) runs in one of
+# them only. Six more replicas are asked for; the worker that holds the supervisor's lease is
+# killed while it runs one of their creates with an Incus operation under way. So that it gets
+# those jobs (creates of one module run one at a time, and the other worker may take them all),
+# the other worker is paused (SIGSTOP) from the request until the kill and resumed right after it.
+# It must then take over the leases (15 s lease) and the jobs (30 s lease), finish each job
+# exactly once, and leave exactly the replicas the design asks for. Times come from the
+# database's clock, from just before the kill.
+app_id=$(sql "SELECT id FROM applications WHERE name = '$APP'")
+shared() { sql "SELECT string_agg(worker || '=' || n, ' ' ORDER BY worker) FROM (SELECT a.worker, count(*) n FROM job_attempts a JOIN jobs j ON j.id = a.job_id WHERE j.application_id = '$app_id' GROUP BY a.worker) s"; }
+leaders() { sql "SELECT string_agg(name || '=' || holder || '/' || generation, ' ' ORDER BY name) FROM leader_leases WHERE expires_at > now()"; }
+if [ "$workers" -eq 2 ]; then
+  say "attempts by worker after the deployment: $(shared)"
+  say "leader leases: $(leaders) (before this run: ${leases_before:-none})"
+  others=$(sql "SELECT count(*) FROM leader_leases WHERE expires_at > now() AND holder NOT IN ('$APP-w1', '$APP-w2')")
+  [ "$others" -eq 0 ] && [ "$(sql "SELECT count(*) FROM leader_leases WHERE expires_at > now()")" -ge 1 ] \
+    && pass "each leader role is held by one of this run's workers: $(leaders)" || fail "leader leases held elsewhere: $(leaders)"
+  t_scale=$(sql "SELECT clock_timestamp()")
+  rm -f "$run/stop-watch"; watch="$run/watch"; : > "$watch"
+  ( while [ ! -f "$run/stop-watch" ]; do echo "$(date +%T) $(probe "$svc")" >> "$watch"; done ) &
+  watcher=$!
+  leader=$(sql "SELECT holder FROM leader_leases WHERE name = 'replica-supervisor' AND expires_at > now()")
+  [ -n "$leader" ] || fail "nobody holds the supervisor's lease"
+  survivor=$APP-w1; [ "$leader" = "$APP-w1" ] && survivor=$APP-w2
+  victim_pid=$(cat "$run/worker-${leader#"$APP"-w}.pid")
+  survivor_pid=$(cat "$run/worker-${survivor#"$APP"-w}.pid")
+  kill -STOP "$survivor_pid"; echo "$survivor_pid" > "$run/paused"; paused_at=$SECONDS
+  scaled=$(echo "$body" | jq '(.modules[] | select(.module == "web-01") | .replicas) = 8')
+  res=$(api -X POST -H 'Idempotency-Key: demo-scale-up' -d "$scaled" "$API/applications/$APP/deployments")
+  [ "$(echo "$res" | jq '[.plan.items[] | select(.action == "create")] | length')" -eq 6 ] || fail "scaling to eight replicas: $res"
+  # The change is the jobs this request queued; the supervisor queues syncs of its own afterwards.
+  req=$(sql "SELECT request_id FROM jobs WHERE id = '$(echo "$res" | jq -r .networkJob)'")
+  [ -n "$req" ] || fail "the scale-up's jobs carry no request id: $res"
+  # Killed as soon as it holds one of the new jobs with an Incus operation under way. Which jobs
+  # it held is read after the kill: a dead worker changes nothing in the database.
+  held=0
+  for _ in $(seq 1 600); do
+    held=$(sql "SELECT count(*) FROM jobs WHERE lease_owner = '$leader' AND status = 'running' AND lease_until > now() AND created_at >= '$t_scale' AND external_operation IS NOT NULL")
+    [ "$held" -ge 1 ] && break
+    sleep 0.2
+  done
+  [ "$held" -ge 1 ] || fail "$leader never held one of the new jobs with an Incus operation under way (attempts: $(shared))"
+  t_kill=$(sql "SELECT extract(epoch FROM clock_timestamp())")
+  kill -9 "$victim_pid"
+  kill -CONT "$survivor_pid"; rm -f "$run/paused"; paused=$((SECONDS - paused_at))
+  held_jobs=$(sql "SELECT string_agg(id::text, ',') FROM jobs WHERE lease_owner = '$leader' AND status = 'running'")
+  in_incus=$(sql "SELECT count(*) FROM jobs WHERE lease_owner = '$leader' AND status = 'running' AND external_operation IS NOT NULL")
+  held_leases=$(sql "SELECT string_agg(name, ',' ORDER BY name) FROM leader_leases WHERE holder = '$leader' AND expires_at > now()")
+  [ -n "$held_jobs" ] || fail "$leader's job finished between the check and the kill; run again"
+  say "killed $leader (kill -9) holding the leases $held_leases and $(echo "$held_jobs" | tr ',' '\n' | grep -c .) running job(s) ($(sql "SELECT string_agg(kind || ' ' || coalesce(payload->>'name', ''), ', ') FROM jobs WHERE id IN ($(echo "$held_jobs" | sed "s/[^,][^,]*/'&'/g"))")), $in_incus with an Incus operation in flight; $survivor, paused for ${paused} s until then, takes over"
+  quoted=$(echo "$held_jobs" | sed "s/[^,][^,]*/'&'/g")
+  leases_list=$(echo "$held_leases" | sed "s/[^,][^,]*/'&'/g")
+  done_ok=""
+  for _ in $(seq 1 300); do
+    left=$(sql "SELECT count(*) FROM jobs WHERE request_id = '$req' AND status IN ('pending', 'running')")
+    taken=$(sql "SELECT count(*) FROM leader_leases WHERE name IN ($leases_list) AND holder = '$survivor' AND expires_at > now()")
+    [ "$left" -eq 0 ] && [ "$taken" -eq "$(echo "$held_leases" | tr ',' '\n' | grep -c .)" ] && done_ok=1 && break
+    sleep 1
+  done
+  [ -n "$done_ok" ] || fail "after the kill: $left job(s) unfinished, $taken of the leases $held_leases taken over; leaders $(leaders)"
+  lease_secs=$(sql "SELECT string_agg(name || ' ' || round((extract(epoch FROM acquired_at) - $t_kill)::numeric, 1) || ' s', ', ' ORDER BY name) FROM leader_leases WHERE name IN ($leases_list)")
+  reclaim=$(sql "SELECT round(max(s)::numeric, 1) FROM (SELECT min(extract(epoch FROM a.started_at)) - $t_kill s FROM job_attempts a WHERE a.job_id IN ($quoted) AND a.worker = '$survivor' GROUP BY a.job_id) x")
+  finished=$(sql "SELECT round((max(extract(epoch FROM updated_at)) - $t_kill)::numeric, 1) FROM jobs WHERE id IN ($quoted)")
+  all_done=$(sql "SELECT round((max(extract(epoch FROM updated_at)) - $t_kill)::numeric, 1) FROM jobs WHERE request_id = '$req'")
+  pass "$survivor took over the leases after: $lease_secs"
+  say "TAKEOVER  leases: $lease_secs; $leader's jobs claimed again by $survivor ${reclaim} s after the kill, finished ${finished} s after it; every job of the change finished ${all_done} s after it"
+  # Exactly once: one successful attempt per job, the dead worker's attempts closed as lost.
+  states=$(sql "SELECT string_agg(status, ' ') FROM (SELECT status FROM jobs WHERE request_id = '$req' ORDER BY created_at) s")
+  [ -z "$(echo "$states" | tr ' ' '\n' | grep -v '^succeeded$')" ] && pass "every job of the change succeeded: $states" || fail "jobs of the change: $states"
+  twice=$(sql "SELECT count(*) FROM (SELECT j.id FROM jobs j LEFT JOIN job_attempts a ON a.job_id = j.id AND a.outcome = 'succeeded' WHERE j.request_id = '$req' GROUP BY j.id HAVING count(a.job_id) <> 1) x")
+  [ "$twice" -eq 0 ] && pass "each job succeeded on exactly one attempt" || fail "$twice job(s) did not succeed exactly once"
+  dead=$(sql "SELECT string_agg(coalesce(outcome, 'open'), ' ') FROM job_attempts WHERE job_id IN ($quoted) AND worker = '$leader'")
+  [ -z "$(echo "$dead" | tr ' ' '\n' | grep -v '^lost$')" ] && pass "$leader's attempts were closed as lost: $dead" || fail "$leader's attempts: $dead"
+  web=$(incus_ list "$APP-web-01" --project apelora -c ns --format csv | sort)
+  [ "$(echo "$web" | grep -c .)" -eq 8 ] && [ "$(echo "$web" | grep -c ',RUNNING$')" -eq 8 ] && [ -z "$(echo "$web" | grep -E -- '-s[0-9]+,' || true)" ] \
+    && pass "exactly eight web replicas, all running: $(echo "$web" | cut -d, -f1 | tr '\n' ' ')" || fail "web replicas after the takeover: $(echo "$web" | tr '\n' ' ')"
+  start_worker "${leader#"$APP"-w}"
+  for _ in $(seq 1 30); do curl -s -m 2 -o /dev/null -f "http://127.0.0.1:$(metrics_port "${leader#"$APP"-w}")/readyz" && break; sleep 1; done
+  pass "$leader started again (as systemd would) and ready; leader leases now: $(leaders)"
+  t_down=$(sql "SELECT clock_timestamp()")
+  res=$(api -X POST -H 'Idempotency-Key: demo-scale-down' -d "$(echo "$body" | jq '.removeMissing = true')" "$API/applications/$APP/deployments")
+  [ "$(echo "$res" | jq '[.plan.items[] | select(.action == "remove")] | length')" -eq 6 ] || fail "scaling back to two replicas: $res"
+  for _ in $(seq 1 60); do
+    [ "$(sql "SELECT count(*) FROM jobs WHERE application_id = '$app_id' AND created_at >= '$t_down' AND status IN ('pending', 'running')")" -eq 0 ] && break
+    sleep 5
+  done
+  touch "$run/stop-watch"; wait "$watcher" || true
+  rm -f "$run/stop-watch"   # the later steps' watchers run until it exists
+  web=$(incus_ list "$APP-web-01" --project apelora -c n --format csv | sort | tr '\n' ' ')
+  [ "$web" = "$APP-web-01 $APP-web-01-r2 " ] && pass "back to two web replicas: $web" || fail "web replicas after scaling back: $web"
+  requests=$(( $(wc -w < "$watch") - $(wc -l < "$watch") )); failed=$({ grep -o FAIL "$watch" || true; } | wc -l | tr -d ' ')
+  f_first=$({ grep FAIL "$watch" || true; } | head -1 | cut -d' ' -f1); f_last=$({ grep FAIL "$watch" || true; } | tail -1 | cut -d' ' -f1)
+  say "TAKEOVER  service while scaling to eight, killing $leader at $(date -r "${t_kill%.*}" +%T 2>/dev/null || date -d "@${t_kill%.*}" +%T) and scaling back: $requests requests, $failed failed${f_first:+ (from $f_first to $f_last)}"
+  say "attempts by worker so far: $(shared)"
+  if [ "${DEMO_STOP_AFTER:-}" = workers ]; then say "stopped after the worker takeover (DEMO_STOP_AFTER=workers)"; exit 0; fi
+fi
 
 # --- A replica fails its health check (running, but its port is closed) ------------------
 sick=$APP-web-01-r2
@@ -256,7 +391,7 @@ else
   for _ in $(seq 1 30); do
     sleep 10
     out=$(probe "$svc")
-    if [[ $out != *FAIL* ]] && incus_ list --project apelora -c n --format csv | grep -q -- '-s1$'; then ok=1; break; fi
+    if [[ $out != *FAIL* ]] && grep -q -- '-s1$' <<<"$(incus_ list --project apelora -c n --format csv)"; then ok=1; break; fi
     stuck=$(api "$API/applications/$APP/status" | jq -r '.trafficBlocked // empty')
     [ -n "$stuck" ] && break
   done
@@ -370,13 +505,13 @@ if [ -n "$break_mode" ]; then
   say "backends while broken: $(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -c '[.backends[] | {(.name): .target_address}] | add') · health $(incus_ query "/1.0/networks/$APP/load-balancers/$svc/state?project=apelora" | jq -c '.backend_health')"
   [ "$held" -ge 45 ] && [ "$(in_lb)" -eq 0 ] && [[ $why == *"$mover"* ]] && pass "$mover kept out of the service address for $held s while the client cannot reach it; the sync says: $why" \
     || fail "$mover joined while the path was broken (after $held s; sync: $why)"
-  seen=$(wc -l < "$run/worker.log")
+  mark
   printf '%s\n' "ovn-nbctl --no-leader-only --type=switch acl-del $break_ls to-lport 32000 '$break_match'" | member apelora-incus
   rm -f "$run/break-acl"
   t0=$(date +%s); joined=""
   for _ in $(seq 1 36); do [ "$(in_lb)" -eq 1 ] && joined=1 && break; sleep 5; done
   # Only what the worker logged after the fix.
-  how=$({ tail -n +$((seen + 1)) "$run/worker.log" | grep -E "apelora/$mover( |$)" | grep -oE 'answers from other members|anyway after the hold' || true; } | tail -1)
+  how=$({ since_mark | grep -E "apelora/$mover( |$)" | grep -oE 'answers from other members|anyway after the hold' || true; } | tail -1)
   [ -n "$joined" ] && [ "$how" = "answers from other members" ] && pass "$mover rejoined $(( $(date +%s) - t0 )) s after the path was fixed, because the client reached it" \
     || fail "$mover after the fix: joined=${joined:-no}, worker: ${how:-nothing}"
 fi
@@ -435,12 +570,12 @@ say "service during the evacuation and the restore: $requests requests, $failed 
 # addresses now, the backends, and its OVN port (addresses it may use, and where it is bound).
 uuid=$(incus_ config get "$mover" volatile.uuid --project apelora)
 say "after the window: $mover in Incus: $(incus_ list "^$mover\$" --project apelora -f csv -c nsL4 | tr '\n' ' ')· backends $(incus_ query "/1.0/networks/$APP/load-balancers/$svc?project=apelora" | jq -c '[.backends[] | {(.name): .target_address}] | add') · OVN port: $(printf '%s\n' "p=\$(ovn-nbctl --no-leader-only --bare --columns=name list logical_switch_port | grep -- '$uuid' | head -1); echo \$p; ovn-nbctl --no-leader-only --columns=dynamic_addresses,port_security list logical_switch_port \$p; echo chassis \$(ovn-sbctl --no-leader-only --bare --columns=chassis find port_binding logical_port=\$p)" | member apelora-incus | tr '\n' ' ')"
-count_log() { { grep -E "$1" "$run/worker.log" || true; } | wc -l | tr -d ' '; }
+count_log() { { worker_logs | grep -E "$1" || true; } | wc -l | tr -d ' '; }
 say "checks before a replica joins its service address (worker log): $(count_log 'answers from other members') passed, $(count_log 'stays out of its service address') held, $(count_log 'joins its service address unchecked') unchecked, $(count_log 'anyway after the hold') joined after the hold; after joining (reach watch): $(count_log 'it leaves its service address until it answers again') taken out, $(count_log 'goes back to its service address') put back"
-{ grep -E 'reach: ' "$run/worker.log" || true; } | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400 >> "$log"
+{ worker_logs | grep -E 'reach: ' || true; } | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-400 >> "$log"
 # The health check is re-applied only as a repair, never after a change (issue #51).
 say "health check repairs (worker log, first per load balancer): $(count_log 'health check was re-applied') made, $(count_log 'health check could not be re-applied') failed"
-say "the worker's checks so far: $({ curl -s -m 3 "http://${APELORA_WORKER_METRICS_ADDR:-127.0.0.1:9471}/metrics" | grep -E '^apelora_supervisor_actions_total\{.*action="(rejoin_check|reach_watch|health_check_repair)"' || true; } | sed -E 's/^apelora_supervisor_actions_total\{.*(action="[a-z_]+",outcome="[a-z_]+")\}/\1/' | tr '\n' ' ')"
+say "the workers' checks so far: $({ for n in $(seq 1 "$workers"); do curl -s -m 3 "http://127.0.0.1:$(metrics_port "$n")/metrics"; done | grep -E '^apelora_supervisor_actions_total\{.*action="(rejoin_check|reach_watch|health_check_repair)"' || true; } | sed -E 's/^apelora_supervisor_actions_total\{.*(action="[a-z_]+",outcome="[a-z_]+")\}/\1/' | tr '\n' ' ')"
 # Draining removes the ten seconds in which a moving replica still got requests (issue #50).
 # What is left on the lab is a rare single request lost while OVN applies a change: allow one
 # in a thousand, and fail on anything more (a replica unreachable after it moved back, issue #51).
@@ -493,4 +628,20 @@ again=$(api -X POST -H 'Idempotency-Key: demo-3' -d "$update_body" "$API/applica
   && pass "deployed again unchanged: nothing is replaced" || fail "a second deployment still changes something: $(echo "$again" | jq -c .plan.items)"
 
 say "audit: $(api "$API/audit?limit=50" | jq -c '[.items[] | select(.actor=="supervisor" or .actor=="demo") | .action] | group_by(.) | map({(.[0]): length}) | add')"
+if [ "$workers" -eq 2 ]; then
+  s=$(shared)
+  [ "$(echo "$s" | tr ' ' '\n' | grep -c "^$APP-w[12]=")" -eq 2 ] && pass "both workers ran the application's jobs over the run: $s" || fail "the work was not shared: $s"
+  # Two workers on one database are one plane (ADR 0027): neither may have stopped on its record.
+  ready=""; for n in 1 2; do ready="$ready $(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(metrics_port "$n")/readyz")"; done
+  [ "$ready" = " 200 200" ] && pass "both workers still ready at the end: one plane, neither stopped on its record" \
+    || fail "worker readiness at the end:$ready ($(worker_logs | sed 's/\x1b\[[0-9;]*m//g' | { grep 'plane:' || true; } | head -2 | cut -c1-200 | tr '\n' ';'))"
+  # Each leader role changed hands only at the takeover: one acquisition at the start, and one
+  # more for each lease the killed worker held. More means a lease lapsed under load.
+  for name in $(sql "SELECT name FROM leader_leases ORDER BY name"); do
+    got=$({ worker_logs | sed 's/\x1b\[[0-9;]*m//g' | grep 'leader: lease acquired' | grep -E "lease=$name( |$)" || true; } | wc -l | tr -d ' ')
+    want=1; [[ ",$held_leases," == *",$name,"* ]] && want=2
+    if [ "$got" -eq "$want" ]; then pass "leader role $name acquired $got time(s): at the start$([ "$want" -eq 2 ] && echo ' and at the takeover')"
+    else say "NOTE  leader role $name acquired $got times (expected $want): $(worker_logs | sed 's/\x1b\[[0-9;]*m//g' | grep -E "leader: lease (acquired|lost).*lease=$name( |$)" | cut -c1-30 | tr '\n' ';')"; fi
+  done
+fi
 say "DEMONSTRATION PASSED"

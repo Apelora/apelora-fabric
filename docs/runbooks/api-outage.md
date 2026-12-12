@@ -63,6 +63,16 @@ While it is down, both services fail every request that needs the database. Incu
 - *A crash or a lost host:* each running job has a lease, renewed by its worker. When the lease is not renewed for 30 seconds, another worker takes the job over. A lost worker counts as a failed attempt. A job whose workers stop without a result on every attempt fails ([troubleshooting](troubleshooting.md#a-job-fails-or-keeps-being-retried)) instead of being taken over for ever.
 - In both cases the new worker carries a higher generation number, so the old one can no longer write. It waits for any Incus operation the earlier attempt started, so nothing is created twice.
 
+**What to expect when one of two workers crashes.** Measured on the test cluster with two workers, the one holding the supervisor's role killed in the middle of creating a replica:
+
+| What | How long after the crash |
+|---|---|
+| The other worker holds the leader roles (supervisor, alerts, outbox, retention) | 11 to 16 seconds |
+| It takes over the jobs the crashed worker was running | 30 to 50 seconds |
+| Every job of the change has finished, each exactly once | about 1 minute |
+
+A crashed worker's job can wait longer than its 30-second lease: the replicas of one module are created one at a time, so a taken-over create may wait for the module's other creates to finish first. The crash itself did not interrupt the application: the workers only make changes. A few requests did fail for 10 to 20 seconds while several new replicas joined the service address at once, which is a cost of the change, not of the crash.
+
 **What happens when the control plane stops cleanly** (releases after `v0.1.0-alpha.13`). Readiness (`/api/v1/ready`) answers 503 at once, so a load balancer stops sending requests. It takes no new connection, ends open terminal and remote-desktop sessions with the reason `server-stopping` (recorded in the audit trail), refuses new ones with "the control plane is stopping; open the session again in a moment", gives requests in progress up to 20 seconds, and exits within the unit's 30-second stop timeout.
 
 **A request sent twice.** A deployment request sent twice queues its jobs once.
@@ -70,5 +80,6 @@ While it is down, both services fail every request that needs the database. Incu
 ## Before you rely on it
 
 - A worker stopped in the middle of a job has been tried on a test cluster: another worker finished the job without creating anything twice.
+- Two workers sharing the work, and one of them killed while it held jobs and the leader roles, has been tried on the test cluster in seven runs, on a heavily loaded workstation. The times above come from those runs.
 - The clean stop of the worker and of the control plane has been tried with the programs on a workstation, against a real PostgreSQL. It has not yet been tried under systemd on the test cluster.
 - A longer outage under load has not been tried.
