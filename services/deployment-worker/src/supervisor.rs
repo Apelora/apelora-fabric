@@ -39,7 +39,7 @@ use apelora_domain::plan::{
 };
 use apelora_incus_adapter::Provider;
 use apelora_persistence::{
-    Leadership, Pool, StoreError, acquire_leadership, begin_fenced, renew_leadership,
+    Leadership, Pool, Priority, StoreError, acquire_leadership, begin_fenced, renew_leadership,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -218,21 +218,33 @@ impl LeaderLease {
     }
 }
 
-/// Queues a job and its audit row in one transaction, fenced by `lease` when one is held.
-/// `detail` gets the new job's id.
+/// Queues a job at `priority` on the caller's transaction: what the supervisor queues to bring
+/// lost or unhealthy replicas and their networks back is recovery work (ADR 0026).
+pub(crate) async fn enqueue_at(
+    conn: &mut apelora_persistence::PgConnection,
+    priority: Priority,
+    (kind, application_id, payload): (&str, Option<Uuid>, &Value),
+) -> Result<apelora_persistence::Enqueued, StoreError> {
+    let origin = apelora_persistence::JobOrigin {
+        priority: Some(priority),
+        ..Default::default()
+    };
+    apelora_persistence::enqueue_job_from(conn, kind, application_id, payload, None, &origin).await
+}
+
+/// Queues a job at `priority` and its audit row in one transaction, fenced by `lease` when one
+/// is held. `detail` gets the new job's id.
 async fn queue_audited(
     pool: &Pool,
     lease: Option<&Leadership>,
-    (kind, application_id, payload): (&str, Option<Uuid>, &Value),
+    priority: Priority,
+    job: (&str, Option<Uuid>, &Value),
     action: &str,
     target: &str,
     detail: impl FnOnce(Uuid) -> Value,
 ) -> Result<Uuid, StoreError> {
     let mut tx = begin_fenced(pool, lease).await?;
-    let job =
-        apelora_persistence::enqueue_job_in(&mut tx, kind, application_id, payload, None, None)
-            .await?
-            .id();
+    let job = enqueue_at(&mut tx, priority, job).await?.id();
     apelora_persistence::audit(&mut *tx, "supervisor", action, target, &detail(job)).await?;
     tx.commit().await?;
     Ok(job)
@@ -247,13 +259,10 @@ async fn queue_network_sync(
 ) -> Result<(), StoreError> {
     let payload = serde_json::to_value(sync).map_err(|e| StoreError::Conflict(e.to_string()))?;
     let mut tx = begin_fenced(pool, lease).await?;
-    apelora_persistence::enqueue_job_in(
+    enqueue_at(
         &mut tx,
-        "network.sync",
-        Some(application_id),
-        &payload,
-        None,
-        None,
+        Priority::Recovery,
+        ("network.sync", Some(application_id), &payload),
     )
     .await?;
     tx.commit().await?;
@@ -572,6 +581,7 @@ impl Supervisor {
                         queue_audited(
                             pool,
                             self.leadership.as_ref(),
+                            Priority::Recovery,
                             ("instance.create", Some(d.application_id), &payload),
                             "application.replica.substitute",
                             &format!("{}/{name}", d.project),
@@ -625,6 +635,7 @@ impl Supervisor {
                             queue_audited(
                                 pool,
                                 self.leadership.as_ref(),
+                                Priority::Normal,
                                 ("instance.delete", Some(d.application_id), &json!({ "project": d.project, "name": other.name })),
                                 "application.replica.retire",
                                 &format!("{}/{}", d.project, other.name),
@@ -742,6 +753,7 @@ impl Supervisor {
                 let job = queue_audited(
                     pool,
                     self.leadership.as_ref(),
+                    Priority::Recovery,
                     (kind, Some(d.application_id), &payload),
                     action,
                     &format!("{}/{}", d.project, item.instance),
@@ -1048,6 +1060,7 @@ async fn spread(
     queue_audited(
         pool,
         lease,
+        Priority::Normal,
         ("instance.move", application_id, &payload),
         "application.replica.rebalance",
         &format!("{}/{}", m.project, m.instance),

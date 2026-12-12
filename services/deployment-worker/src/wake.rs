@@ -121,6 +121,7 @@ mod tests {
             Provider::Mock(MockIncus::default()),
             "test-worker".into(),
             IDLE,
+            crate::Slots::default(),
             async {
                 let _ = stopped.await;
             },

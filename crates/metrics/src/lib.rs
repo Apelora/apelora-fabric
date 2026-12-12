@@ -250,6 +250,22 @@ pub static LEASE_LOST: Counter = Counter::new(
     "Times this worker stopped working on a job because it no longer held the job's lease, by stage: another worker had taken it over (renew, before_change: the check just before an Incus change, handler, complete) or renewals failed until the lease ran out (expired).",
     &["stage"],
 );
+pub static WORKER_JOB_SLOTS: Gauge = Gauge::new(
+    "apelora_worker_job_slots",
+    "Jobs this worker runs at once at most (APELORA_WORKER_JOBS); the last free slot is kept for recovery.",
+    &[],
+);
+pub static WORKER_JOBS_RUNNING: Gauge = Gauge::new(
+    "apelora_worker_jobs_running",
+    "Jobs this worker is running now, by priority (recovery, normal).",
+    &["priority"],
+);
+pub static JOB_QUEUE_WAIT: Histogram = Histogram::new(
+    "apelora_worker_job_queue_wait_seconds",
+    "Time a job waited to be claimed, from when it was due (queued, or its back-off ended) or its last worker's lease ran out, by priority (recovery, normal).",
+    &["priority"],
+    LONG_BUCKETS,
+);
 pub static SUPERVISOR_ACTIONS: Counter = Counter::new(
     "apelora_supervisor_actions",
     "Replica actions the supervisor took, by action (recreate, restart, substitute, retire, health_restart) and outcome (queued, deferred); rejoin_check, the check before a replica joins a serving service address (passed, held, hold_ended, unchecked); reach_watch, the checks from other members after it joined (passed, unchecked, inconclusive, taken_out, kept_out, put_back); and health_check_repair, a load balancer's health check re-applied because OVN stopped checking a backend (repaired, failed).",
@@ -453,6 +469,9 @@ pub static FAMILIES: &[&dyn Family] = &[
     &JOB_DURATION,
     &JOB_ATTEMPTS,
     &LEASE_LOST,
+    &WORKER_JOB_SLOTS,
+    &WORKER_JOBS_RUNNING,
+    &JOB_QUEUE_WAIT,
     &SUPERVISOR_ACTIONS,
     &SUPERVISOR_PASS,
     &SUPERVISOR_LAST_PASS,
@@ -565,6 +584,8 @@ mod tests {
             "topic",
             // Alert severities: critical, warning, info.
             "severity",
+            // Job priority classes: recovery, normal.
+            "priority",
         ];
         for f in FAMILIES {
             for l in f.label_names() {

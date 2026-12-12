@@ -437,7 +437,7 @@ pub async fn create_operation_in(
         &crate::JobOrigin {
             request_id,
             queued_by: Some(requested_by),
-            retry_of: None,
+            ..crate::JobOrigin::default()
         },
     )
     .await?;

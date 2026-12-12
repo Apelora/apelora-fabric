@@ -269,7 +269,7 @@ pub(super) async fn queue(
         &apelora_persistence::JobOrigin {
             request_id: request.as_deref(),
             queued_by: Some(&actor),
-            retry_of: None,
+            ..Default::default()
         },
     )
     .await?;

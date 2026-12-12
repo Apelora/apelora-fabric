@@ -236,3 +236,40 @@ async fn a_worker_runs_on_an_expanded_schema_and_stops_when_a_newer_release_remo
     .expect("row");
     assert!(stopped, "recorded as stopped, as on SIGTERM");
 }
+
+/// A wrong job slot setting (ADR 0026) stops the worker before it runs anything: it exits 1,
+/// names the setting, and never registers a heartbeat.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_wrong_job_slot_setting_stops_the_worker_before_it_runs_anything(pool: sqlx::PgPool) {
+    let base = std::env::var("DATABASE_URL").expect("DATABASE_URL for database tests");
+    let database = pool
+        .connect_options()
+        .get_database()
+        .expect("the test database's name")
+        .to_owned();
+    let (prefix, _) = base.rsplit_once('/').expect("a database URL");
+    let url = format!("{prefix}/{database}");
+    let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_apelora-deployment-worker"));
+    for (k, _) in std::env::vars() {
+        if k.starts_with("APELORA_") || k == "RUST_LOG" {
+            c.env_remove(k);
+        }
+    }
+    let out = c
+        .env("DATABASE_URL", &url)
+        .env("APELORA_WORKER_ID", "slots-test")
+        .env("APELORA_WORKER_METRICS_ADDR", "off")
+        .env("APELORA_WORKER_JOBS", "0")
+        .output()
+        .await
+        .expect("run the worker");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("APELORA_WORKER_JOBS"), "{stdout}");
+    let seen: Option<String> =
+        sqlx::query_scalar("SELECT id FROM worker_heartbeats WHERE id = 'slots-test'")
+            .fetch_optional(&pool)
+            .await
+            .expect("heartbeats");
+    assert_eq!(seen, None, "nothing ran");
+}

@@ -156,10 +156,16 @@ pub async fn retry_job_in(
     if let Some(newer) = newer_for_target(&mut tx, &job).await? {
         return Ok(Retry::Superseded(newer));
     }
+    // The retry is as urgent as the job it repeats (a recovery stays one).
+    let priority: i16 = sqlx::query_scalar("SELECT priority FROM jobs WHERE id = $1")
+        .bind(job.id)
+        .fetch_one(&mut *tx)
+        .await?;
     let origin = JobOrigin {
         request_id: r.request_id,
         queued_by: Some(r.queued_by),
         retry_of: Some(job.id),
+        priority: Some(crate::Priority::of_value(priority)),
     };
     let queued = crate::enqueue_job_from(
         &mut tx,

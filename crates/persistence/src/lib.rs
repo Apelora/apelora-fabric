@@ -670,6 +670,11 @@ pub struct ClaimedJob {
     /// The registered sector the job works in, copied from its application when it was queued
     /// (ADR 0018); `None` for the home sector.
     pub sector: Option<String>,
+    /// Its priority's number (ADR 0026), lowest first: see [`Priority`].
+    pub priority: i16,
+    /// How long it waited to be claimed: since it was due (queued, or its back-off ended), or
+    /// since the lease of the worker that ran it before ran out.
+    pub waited_secs: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -756,6 +761,57 @@ pub struct JobOrigin<'a> {
     pub queued_by: Option<&'a str>,
     /// The failed job this one retries.
     pub retry_of: Option<Uuid>,
+    /// `None`: [`Priority::of_kind`].
+    pub priority: Option<Priority>,
+}
+
+/// How urgently a job runs (ADR 0026). Workers claim recovery work before anything else and keep
+/// a slot free for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Priority {
+    /// Brings back what a failure took away: an instance on a failed member, a lost or unhealthy
+    /// replica, an application's networks after its instances moved.
+    Recovery,
+    /// Everything else: deployments, operations, moves, backups, restores.
+    #[default]
+    Normal,
+}
+
+impl Priority {
+    /// The number stored on the job; lower runs first.
+    pub fn value(self) -> i16 {
+        match self {
+            Priority::Recovery => 0,
+            Priority::Normal => 1,
+        }
+    }
+
+    /// The class of a stored number: 0 is recovery, any other number normal.
+    pub fn of_value(value: i16) -> Self {
+        if value <= 0 {
+            Priority::Recovery
+        } else {
+            Priority::Normal
+        }
+    }
+
+    /// For logs and metrics.
+    pub fn label(self) -> &'static str {
+        match self {
+            Priority::Recovery => "recovery",
+            Priority::Normal => "normal",
+        }
+    }
+
+    /// The priority of a job of `kind` when its origin names none: only a recovery after a
+    /// member failed (`instance.recover`) is recovery by its kind alone.
+    pub fn of_kind(kind: &str) -> Self {
+        if kind == "instance.recover" {
+            Priority::Recovery
+        } else {
+            Priority::Normal
+        }
+    }
 }
 
 /// Queues a job with its origin, on the caller's connection or inside its transaction.
@@ -768,9 +824,10 @@ pub async fn enqueue_job_from(
     origin: &JobOrigin<'_>,
 ) -> Result<Enqueued> {
     let id = Uuid::new_v4();
+    let priority = origin.priority.unwrap_or_else(|| Priority::of_kind(kind));
     let inserted = sqlx::query(
-        "INSERT INTO jobs (id, kind, application_id, payload, idempotency_key, request_id, queued_by, retry_of, sector)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT sector FROM applications WHERE id = $3))
+        "INSERT INTO jobs (id, kind, application_id, payload, idempotency_key, request_id, queued_by, retry_of, sector, priority)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT sector FROM applications WHERE id = $3), $9)
          ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
     )
     .bind(id)
@@ -781,6 +838,7 @@ pub async fn enqueue_job_from(
     .bind(origin.request_id)
     .bind(origin.queued_by)
     .bind(origin.retry_of)
+    .bind(priority.value())
     .fetch_optional(&mut *conn)
     .await?;
     if inserted.is_some() {
@@ -843,27 +901,91 @@ pub async fn fail_lost_jobs(pool: &PgPool) -> Result<Vec<LostJob>> {
     .await?)
 }
 
-/// Claims one runnable job: pending and due, or running with an expired lease (its worker is
-/// presumed dead) and an attempt left ([`fail_lost_jobs`] ends the others). Concurrent workers
-/// never claim the same job (`FOR UPDATE SKIP LOCKED`). The claim uses an attempt, so a lost
-/// lease counts as one. The attempt is recorded in `job_attempts` in the same statement; an
-/// earlier attempt that never finished (its worker stopped renewing the lease) is closed as
-/// `lost`.
+/// [`claim_job_within`] with no limits: any runnable job, the most urgent first.
 pub async fn claim_job(pool: &PgPool, worker: &str, lease_secs: i64) -> Result<Option<ClaimedJob>> {
-    Ok(sqlx::query_as::<_, ClaimedJob>(
-        "WITH claimed AS (
+    claim_job_within(pool, worker, lease_secs, &ClaimFilter::default()).await
+}
+
+/// Which jobs a worker may claim now (ADR 0026). The default claims anything runnable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClaimFilter {
+    /// Only recovery work: the worker's free slot is the one it keeps for recovery.
+    pub recovery_only: bool,
+    /// Kinds the worker runs as many of as it may: ordinary jobs of these kinds are left queued.
+    pub skip_kinds: Vec<String>,
+    /// Registered sectors likewise; the home sector is never limited this way.
+    pub skip_sectors: Vec<String>,
+}
+
+/// What a job works on, as SQL over the row aliased `t`, for one job per target: the instance
+/// (`project`/`name`), the volume (`project`/`module`/`volume`), or the application's networks
+/// for `network.sync` and `network.resync`; each within its sector. NULL for a job with no
+/// single target (an application operation coordinates the jobs it queues).
+fn target_key(t: &str) -> String {
+    format!(
+        "CASE WHEN {t}.kind IN ('network.sync', 'network.resync')
+                  THEN 'n/' || coalesce({t}.application_id::text, {t}.payload->>'application')
+              WHEN {t}.payload ? 'project' AND {t}.payload ? 'name'
+                  THEN 'i/' || coalesce({t}.sector, '') || '/' || ({t}.payload->>'project') || '/' || ({t}.payload->>'name')
+              WHEN {t}.payload ? 'project' AND {t}.payload ? 'volume'
+                  THEN 'v/' || coalesce({t}.sector, '') || '/' || ({t}.payload->>'project') || '/'
+                       || coalesce({t}.payload->>'module', '') || '/' || ({t}.payload->>'volume')
+         END"
+    )
+}
+
+/// Claims one runnable job that `filter` allows: pending and due, or running with an expired
+/// lease (its worker is presumed dead) and an attempt left ([`fail_lost_jobs`] ends the others).
+///
+/// - The lowest priority number first (recovery before anything else, ADR 0026), then the
+///   longest due.
+/// - A job whose target (see [`target_key`]) another job is working on under a live lease waits
+///   for it, so two jobs never change the same instance, volume or application's networks at
+///   once. Strict for the jobs one worker claims, which it claims one after the other; two
+///   workers claiming at the same moment can still both get one.
+/// - Recovery work is never held back by `filter`'s kinds and sectors.
+///
+/// Concurrent workers never claim the same job (`FOR UPDATE SKIP LOCKED`). The claim uses an
+/// attempt, so a lost lease counts as one. The attempt is recorded in `job_attempts` in the same
+/// statement; an earlier attempt that never finished (its worker stopped renewing the lease) is
+/// closed as `lost`.
+pub async fn claim_job_within(
+    pool: &PgPool,
+    worker: &str,
+    lease_secs: i64,
+    filter: &ClaimFilter,
+) -> Result<Option<ClaimedJob>> {
+    let most = if filter.recovery_only {
+        Priority::Recovery
+    } else {
+        Priority::Normal
+    };
+    let sql = format!(
+        "WITH pick AS (
+             SELECT j.id,
+                    CASE WHEN j.status = 'pending' THEN greatest(j.run_after, j.created_at) ELSE j.lease_until END AS due
+             FROM jobs j
+             WHERE ((j.status = 'pending' AND j.run_after <= now())
+                    OR (j.status = 'running' AND j.lease_until < now() AND j.attempts < j.max_attempts))
+               AND j.priority <= $3
+               AND (j.priority = 0 OR (j.kind <> ALL($4) AND (j.sector IS NULL OR j.sector <> ALL($5))))
+               AND NOT EXISTS (
+                   SELECT 1 FROM jobs r
+                   WHERE r.status = 'running' AND r.lease_until >= now() AND r.id <> j.id
+                     AND {running} = {candidate})
+             ORDER BY j.priority, j.run_after, j.created_at
+             FOR UPDATE OF j SKIP LOCKED
+             LIMIT 1
+         ),
+         claimed AS (
              UPDATE jobs SET status = 'running', lease_owner = $1, lease_until = now() + make_interval(secs => $2),
                     attempts = attempts + 1, generation = generation + 1, updated_at = now()
-             WHERE id = (
-                 SELECT id FROM jobs
-                 WHERE (status = 'pending' AND run_after <= now())
-                    OR (status = 'running' AND lease_until < now() AND attempts < max_attempts)
-                 ORDER BY run_after, created_at
-                 FOR UPDATE SKIP LOCKED
-                 LIMIT 1
-             )
-             RETURNING id, kind, application_id, payload, attempts, max_attempts, generation, external_operation,
-                       request_id, cancel_requested_at IS NOT NULL AS cancel_requested, sector
+             FROM pick
+             WHERE jobs.id = pick.id
+             RETURNING jobs.id, jobs.kind, jobs.application_id, jobs.payload, jobs.attempts, jobs.max_attempts,
+                       jobs.generation, jobs.external_operation, jobs.request_id,
+                       jobs.cancel_requested_at IS NOT NULL AS cancel_requested, jobs.sector, jobs.priority,
+                       greatest(0, extract(epoch FROM now() - pick.due))::float8 AS waited_secs
          ),
          lost AS (
              UPDATE job_attempts a SET outcome = 'lost', ended_at = now()
@@ -878,11 +1000,17 @@ pub async fn claim_job(pool: &PgPool, worker: &str, lease_secs: i64) -> Result<O
                      ended_at = NULL, outcome = NULL, error = NULL
          )
          SELECT * FROM claimed",
-    )
-    .bind(worker)
-    .bind(lease_secs as f64)
-    .fetch_optional(pool)
-    .await?)
+        running = target_key("r"),
+        candidate = target_key("j"),
+    );
+    Ok(sqlx::query_as::<_, ClaimedJob>(&sql)
+        .bind(worker)
+        .bind(lease_secs as f64)
+        .bind(most.value())
+        .bind(&filter.skip_kinds)
+        .bind(&filter.skip_sectors)
+        .fetch_optional(pool)
+        .await?)
 }
 
 /// Extends a lease. Fails with `Conflict` if the job was claimed again since (stale generation).
@@ -1189,6 +1317,8 @@ pub async fn audit_outcome<'e>(
     .await
 }
 
+#[cfg(test)]
+mod claim_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]

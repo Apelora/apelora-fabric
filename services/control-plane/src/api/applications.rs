@@ -1050,7 +1050,7 @@ pub(super) async fn deploy(
             &apelora_persistence::JobOrigin {
                 request_id: super::requests::current().as_deref(),
                 queued_by: Some(&p.actor_ref()),
-                retry_of: None,
+                ..Default::default()
             },
         )
         .await?
@@ -1233,7 +1233,7 @@ pub(super) async fn deploy(
             &apelora_persistence::JobOrigin {
                 request_id: super::requests::current().as_deref(),
                 queued_by: Some(&p.actor_ref()),
-                retry_of: None,
+                ..Default::default()
             },
         )
         .await?

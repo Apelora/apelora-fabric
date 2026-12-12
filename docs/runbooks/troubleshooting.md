@@ -136,7 +136,9 @@ Worker lines for a job sit in a `job{job=… kind=… target=…}` span.
 
 | What you see | Why | What to do |
 |---|---|---|
-| `INFO job: claimed attempt=2 max_attempts=5` | A worker started an attempt. | Nothing. |
+| `INFO job: claimed attempt=2 max_attempts=5 priority=normal waited_secs=3` | A worker started an attempt. `priority` is `recovery` or `normal`; `waited_secs` is how long the job waited to be claimed. | Nothing. |
+| `INFO job: running up to this many jobs at once; the last slot is kept for recovery slots=4 sector_jobs=2 kind_jobs=…` | The worker started with these limits ([jobs settings](../architecture/SETTINGS.md#jobs)). | Nothing. |
+| A job stays `pending` while workers are running | Each worker runs at most `APELORA_WORKER_JOBS` jobs and leaves its last free slot to recovery jobs. An ordinary job also waits while the worker runs as many of its kind (`APELORA_WORKER_KIND_JOBS`: one move, backup and restore at a time by default) or of its registered sector (`APELORA_WORKER_SECTOR_JOBS`) as it may, and any job waits while another job works on the same instance, volume or application network. | Look at what the workers run: `apelora_worker_jobs_running` and the running jobs on **Operations** in the Fabric Console, filtered by state. If the queue is long for good, raise `APELORA_WORKER_JOBS` or add a worker. |
 | `WARN job: attempt failed; will be retried attempt=2 max_attempts=5 retry_in_secs=4 error=…` | The attempt failed. The job is retried with exponential back-off, at most 300 s apart. | Read `error`. |
 | `ERROR job: failed; no attempts left`, or `ERROR job: rejected; retrying cannot help` (for example, the instance is not Apelora's) | The job is now `failed`, and `last_error` holds the reason. | Fix the cause, then [retry it](#retrying-and-cancelling-a-job). |
 | Just before that: `WARN incus: operation failed operation=… error=…` | Incus itself reported the failure. | Read Incus's error. |

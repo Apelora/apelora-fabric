@@ -488,13 +488,10 @@ async fn record(
         let payload =
             serde_json::to_value(sync).map_err(|e| StoreError::Conflict(e.to_string()))?;
         let mut tx = begin_fenced(pool, lease).await?;
-        apelora_persistence::enqueue_job_in(
+        crate::supervisor::enqueue_at(
             &mut tx,
-            "network.sync",
-            Some(d.application_id),
-            &payload,
-            None,
-            None,
+            apelora_persistence::Priority::Recovery,
+            ("network.sync", Some(d.application_id), &payload),
         )
         .await?;
         tx.commit().await?;

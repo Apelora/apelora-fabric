@@ -71,6 +71,7 @@ pub enum Group {
     SignIn,
     Networking,
     Storage,
+    Jobs,
     Replicas,
     Fencing,
     Alerts,
@@ -81,7 +82,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 14] = [
+    pub const ALL: [Group; 15] = [
         Group::Database,
         Group::Incus,
         Group::Serving,
@@ -89,6 +90,7 @@ impl Group {
         Group::SignIn,
         Group::Networking,
         Group::Storage,
+        Group::Jobs,
         Group::Replicas,
         Group::Fencing,
         Group::Alerts,
@@ -107,6 +109,7 @@ impl Group {
             Group::SignIn => "Sign-in",
             Group::Networking => "Networking",
             Group::Storage => "Storage and backups",
+            Group::Jobs => "Jobs",
             Group::Replicas => "Replicas, health and updates",
             Group::Fencing => "Fencing failed servers",
             Group::Alerts => "Alerts and audit messages",
@@ -165,6 +168,13 @@ impl Group {
                 "Incus storage pools that hold module volumes and their backups ([storage](STORAGE.md)). \
                  Each volume class in a design maps to one pool. \
                  A design whose volumes have no pool configured cannot be deployed."
+            }
+            Group::Jobs => {
+                "Each worker runs several jobs at once, each in its own *slot* ([ADR 0026](../adr/0026-jobs-run-side-by-side-recovery-first.md)). \
+                 Recovery jobs come first: they bring back instances from a failed server, lost or unhealthy replicas, and an application's networks after its instances moved. \
+                 A worker claims them before anything else and keeps its last free slot for them, so a recovery never waits behind deployments or backups. \
+                 The other limits hold back ordinary jobs only. They count the jobs the worker itself is running, so each worker applies them on its own. \
+                 A worker with an invalid value refuses to start."
             }
             Group::Replicas => {
                 "The worker's replica supervisor checks every replica, restarts unhealthy ones and replaces those on a failed server. \
@@ -245,8 +255,8 @@ const BASE: Setting = Setting {
 };
 
 use Group::{
-    Alerts, Database, Development, Fencing, Incus, Networking, Observability, Replicas, Sectors,
-    Serving, Sessions, SignIn, Storage, Trust,
+    Alerts, Database, Development, Fencing, Incus, Jobs, Networking, Observability, Replicas,
+    Sectors, Serving, Sessions, SignIn, Storage, Trust,
 };
 use Reads::{Both, DevServer, DnsResolver, Worker};
 
@@ -883,6 +893,47 @@ pub const SETTINGS: &[Setting] = &[
         example: "`backup`",
         wrong: "An invalid name: the service refuses to start. A missing pool: each backup fails with Incus's error. Not set: backups answer `409 backup_pool_missing`, and scheduled ones are recorded as not configured.",
         related: &["APELORA_VOLUME_POOL"],
+        ..BASE
+    },
+    // Jobs
+    Setting {
+        name: "APELORA_WORKER_JOBS",
+        group: Jobs,
+        reads: Worker,
+        default: Some("4"),
+        what: "How many jobs this worker runs at once. Ordinary jobs use all but the last free slot, which is kept for recovery jobs. Running jobs share the worker's database connections (`APELORA_DATABASE_MAX_CONNECTIONS`); each holds one only while it reads or writes, not while Incus works, so the default 10 connections serve 16 slots.",
+        values: "A whole number from `1` to `16`. With `1`, the worker runs one job at a time and keeps no slot for recovery.",
+        example: "`8`",
+        wrong: "Not a whole number in that range: the worker refuses to start.",
+        related: &[
+            "APELORA_WORKER_SECTOR_JOBS",
+            "APELORA_WORKER_KIND_JOBS",
+            "APELORA_DATABASE_MAX_CONNECTIONS",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_WORKER_SECTOR_JOBS",
+        group: Jobs,
+        reads: Worker,
+        unset: "Half of `APELORA_WORKER_JOBS`, rounded down, and at least 1: `2` with the default 4 slots",
+        what: "How many jobs this worker runs at once in any one registered sector before it leaves that sector's ordinary jobs queued ([another Incus cluster as a sector](../guides/sectors.md)). A sector that is slow or out of reach then holds only these slots, and the others keep serving the home sector and the other sectors. Jobs of the home sector are limited by the slots only.",
+        values: "A whole number from `1` to `APELORA_WORKER_JOBS`.",
+        example: "`3`",
+        wrong: "Not a whole number in that range: the worker refuses to start.",
+        related: &["APELORA_WORKER_JOBS"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_WORKER_KIND_JOBS",
+        group: Jobs,
+        reads: Worker,
+        unset: "`instance.move=1,volume.backup=1,volume.restore=1`",
+        what: "How many ordinary jobs of a kind this worker runs at once. Moves, backups and restores copy whole instances or volumes, so by default one of each runs at a time. A kind you name replaces its default; the kinds you do not name keep theirs.",
+        values: "A comma-separated list of `kind=number`. The kind is one the worker runs: `application.operation`, `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`, `volume.backup`, `volume.restore`, `network.sync` or `network.resync`. The number is from `1` to `APELORA_WORKER_JOBS`. `instance.recover` cannot be limited.",
+        example: "`volume.backup=2,instance.move=2`",
+        wrong: "Not in that form, an unknown kind, `instance.recover`, or a number out of range: the worker refuses to start.",
+        related: &["APELORA_WORKER_JOBS"],
         ..BASE
     },
     // Replicas, health and updates

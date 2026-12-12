@@ -20,6 +20,7 @@ pub mod recovery;
 pub mod retention;
 pub mod rollout;
 pub mod sectors;
+pub mod slots;
 pub mod storage;
 pub mod supervisor;
 pub mod wake;
@@ -28,7 +29,10 @@ pub mod webhook;
 use std::time::Duration;
 
 use apelora_incus_adapter::Provider;
-use apelora_persistence::{ClaimedJob, Outcome, Pool, StoreError, claim_job, complete_job};
+use apelora_persistence::{
+    ClaimFilter, ClaimedJob, Outcome, Pool, StoreError, claim_job_within, complete_job,
+};
+pub use slots::Slots;
 use tokio::sync::watch;
 use tracing::Instrument;
 
@@ -134,6 +138,10 @@ pub async fn serve(
     worker: String,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> Result<(), String> {
+    // Jobs at once and the limits on them (ADR 0026): APELORA_WORKER_JOBS,
+    // APELORA_WORKER_SECTOR_JOBS, APELORA_WORKER_KIND_JOBS. Read first, so an invalid value
+    // stops the start before anything runs.
+    let slots = Slots::from_env(|k| std::env::var(k).ok())?;
     // The replica supervisor restores lost stateless replicas (0 turns it off).
     // A member must stay offline this long before replicas on it are substituted.
     let recover_after: u64 = std::env::var("APELORA_RECOVER_AFTER_SECS")
@@ -247,7 +255,7 @@ pub async fn serve(
     if retention.is_none() {
         tracing::info!("job retention is off: finished jobs are kept for ever");
     }
-    // On shutdown the job loop stops claiming at once and drains its job, while the leader roles
+    // On shutdown the job loop stops claiming at once and drains its jobs, while the leader roles
     // stop and give their leases up, so a peer takes them over without waiting for them to expire.
     let (stop_jobs, jobs_stopped) = watch::channel(false);
     let jobs = run(
@@ -255,6 +263,7 @@ pub async fn serve(
         provider,
         worker.clone(),
         Duration::from_secs(2),
+        slots,
         async move {
             let mut stopped = jobs_stopped;
             // The sender lives until the loop has ended.
@@ -268,7 +277,7 @@ pub async fn serve(
             // Readiness (`/readyz`) turns 503 as soon as the worker is asked to stop.
             crate::metrics::begin_stopping();
             stop_jobs.send_replace(true);
-            tracing::info!(drain_secs = DRAIN.as_secs(), "worker stopping: no new jobs are claimed; a running job gets the drain time to finish");
+            tracing::info!(drain_secs = DRAIN.as_secs(), "worker stopping: no new jobs are claimed; each running job gets the drain time to finish");
             let tasks = [supervisor, Some(storage), relay, alerts, retention];
             for task in tasks.into_iter().flatten() {
                 task.abort();
@@ -360,41 +369,39 @@ pub fn target_of(job: &ClaimedJob) -> String {
 
 /// Claims and runs at most one job. Returns `Ok(false)` when nothing was runnable.
 pub async fn run_once(pool: &Pool, provider: &Provider, worker: &str) -> Result<bool, StoreError> {
-    run_one(pool, provider, worker, &Stop::never())
+    let Some((job, claimed_at)) = claim_next(pool, worker, &ClaimFilter::default()).await? else {
+        return Ok(false);
+    };
+    run_claimed_job(pool, provider, worker, job, &Stop::never(), claimed_at)
         .await
-        .map_err(|f| f.error)
+        .map(|()| true)
 }
 
-/// A database error in the job loop, and whether a claimed job's run already logged it.
-struct LoopFailure {
-    error: StoreError,
-    logged: bool,
+/// Fails the jobs lost on every attempt, then claims one job `filter` allows. Returns it with
+/// the moment the claim was sent: the lease is counted from then, never later than the
+/// database counts it.
+async fn claim_next(
+    pool: &Pool,
+    worker: &str,
+    filter: &ClaimFilter,
+) -> Result<Option<(ClaimedJob, std::time::Instant)>, StoreError> {
+    fail_lost(pool).await?;
+    let claimed_at = std::time::Instant::now();
+    Ok(claim_job_within(pool, worker, LEASE_SECS, filter)
+        .await?
+        .map(|job| (job, claimed_at)))
 }
 
-/// [`run_once`], saying whether the error was logged: an error while running a claimed job is
-/// logged once, inside the job's span (job, kind, request id); an error claiming one is left to
-/// the loop.
-async fn run_one(
+/// Runs a claimed job in its span. A database error while running it is logged once, there
+/// (job, kind, request id), and returned.
+async fn run_claimed_job(
     pool: &Pool,
     provider: &Provider,
     worker: &str,
+    job: ClaimedJob,
     stop: &Stop,
-) -> Result<bool, LoopFailure> {
-    fail_lost(pool).await.map_err(|error| LoopFailure {
-        error,
-        logged: false,
-    })?;
-    // The lease is counted from before the claim was sent, never later than the database's.
-    let claimed_at = std::time::Instant::now();
-    let claimed = claim_job(pool, worker, LEASE_SECS)
-        .await
-        .map_err(|error| LoopFailure {
-            error,
-            logged: false,
-        })?;
-    let Some(job) = claimed else {
-        return Ok(false);
-    };
+    claimed_at: std::time::Instant,
+) -> Result<(), StoreError> {
     // Every line logged while the job runs (lifecycle, moves, storage, networks) carries it,
     // with the API request that queued the job ("-" when none did: supervisor, scheduler).
     let span = tracing::error_span!(
@@ -408,12 +415,9 @@ async fn run_one(
     async {
         run_claimed_until(pool, provider, worker, job, stop, claimed_at)
             .await
-            .map_err(|error| {
+            .map(|_| ())
+            .inspect_err(|error| {
                 tracing::error!(error = %error, "job: database error while running the job; it is retried once its lease expires");
-                LoopFailure {
-                    error,
-                    logged: true,
-                }
             })
     }
     .instrument(span)
@@ -500,6 +504,8 @@ async fn run_claimed_until(
         generation = job.generation,
         attempt = job.attempts,
         max_attempts = job.max_attempts,
+        priority = apelora_persistence::Priority::of_value(job.priority).label(),
+        waited_secs = job.waited_secs.round(),
         "job: claimed"
     );
     let lease = lease::JobLease::new(
@@ -713,18 +719,21 @@ fn log_outcome(job: &ClaimedJob, outcome: &Outcome) {
     }
 }
 
-/// Processes jobs until `shutdown` resolves. With no work it waits for a job to be queued
-/// (`LISTEN`, see [`wake`]) and checks again every `idle` in any case. Once `shutdown` resolves
-/// it claims nothing more; a job it is running gets [`DRAIN`] to finish and is otherwise handed
-/// back to the queue. Then the worker is recorded as stopped.
+/// Processes jobs until `shutdown` resolves, up to `slots.jobs` at once, each on its own task
+/// (ADR 0026). It claims while a slot is free and something runnable fits the limits, most urgent
+/// first; with nothing to claim it waits for a job to be queued (`LISTEN`, see [`wake`]), for a
+/// running job to end, or `idle`, whichever comes first. Once `shutdown` resolves it claims
+/// nothing more; each running job gets [`DRAIN`] to finish and is otherwise handed back to the
+/// queue. Then the worker is recorded as stopped.
 pub async fn run(
     pool: Pool,
     provider: Provider,
     worker: String,
     idle: Duration,
+    slots: Slots,
     shutdown: impl std::future::Future<Output = ()>,
 ) {
-    run_draining(pool, provider, worker, idle, DRAIN, shutdown).await;
+    run_draining(pool, provider, worker, idle, DRAIN, slots, shutdown).await;
 }
 
 async fn run_draining(
@@ -733,6 +742,7 @@ async fn run_draining(
     worker: String,
     idle: Duration,
     drain: Duration,
+    slots: Slots,
     shutdown: impl std::future::Future<Output = ()>,
 ) {
     tokio::pin!(shutdown);
@@ -742,49 +752,81 @@ async fn run_draining(
     let beats = tokio::spawn(heartbeat(pool.clone(), worker.clone(), HEARTBEAT));
     let mut wake = wake::JobWake::listen(pool.clone()).await;
     let claim_failing = apelora_telemetry::Episode::new();
+    apelora_metrics::WORKER_JOB_SLOTS.set(&[], slots.jobs as f64);
+    tracing::info!(
+        slots = slots.jobs,
+        sector_jobs = slots.sector_jobs,
+        kind_jobs = ?slots.kind_jobs,
+        "job: running up to this many jobs at once; the last slot is kept for recovery"
+    );
+    let mut tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
+    let mut running: std::collections::HashMap<tokio::task::Id, slots::Running> =
+        std::collections::HashMap::new();
     loop {
-        let one = run_one(&pool, &provider, &worker, &stop);
-        tokio::pin!(one);
-        let result = tokio::select! {
-            result = &mut one => result,
-            () = &mut shutdown => {
-                stop_tx.send_replace(true);
-                one.await
-            }
-        };
-        let stopping = stop.is_requested();
-        let worked = match result {
-            Ok(w) => {
-                if claim_failing.ends() {
-                    tracing::info!("job: claiming jobs again");
-                }
-                w
-            }
-            Err(LoopFailure { error: e, logged }) => {
-                apelora_metrics::STORE_ERRORS.inc(&[if e.is_unavailable() {
-                    "store_unavailable"
-                } else {
-                    "store_error"
-                }]);
-                // The database being away lasts: said when it starts, at debug while it goes on.
-                if !logged {
-                    if claim_failing.begins() {
-                        tracing::error!(error = %e, idle_secs = idle.as_secs_f64(), "job: cannot claim jobs; backing off");
-                    } else {
-                        tracing::debug!(error = %e, "job: still cannot claim jobs");
+        if !stop.is_requested() {
+            loop {
+                let now: Vec<slots::Running> = running.values().cloned().collect();
+                let Some(filter) = slots.filter(&now) else {
+                    break;
+                };
+                match claim_next(&pool, &worker, &filter).await {
+                    Ok(Some((job, claimed_at))) => {
+                        if claim_failing.ends() {
+                            tracing::info!("job: claiming jobs again");
+                        }
+                        let entry = slots::Running::of(&job);
+                        let label = entry.priority.label();
+                        apelora_metrics::WORKER_JOBS_RUNNING.add(&[label], 1.0);
+                        apelora_metrics::JOB_QUEUE_WAIT.observe(&[label], job.waited_secs);
+                        let (pool, provider, worker, stop) =
+                            (pool.clone(), provider.clone(), worker.clone(), stop.clone());
+                        let handle = tasks.spawn(async move {
+                            // Logged in the job's span; the job is retried once its lease expires.
+                            let _ =
+                                run_claimed_job(&pool, &provider, &worker, job, &stop, claimed_at)
+                                    .await;
+                        });
+                        running.insert(handle.id(), entry);
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        apelora_metrics::STORE_ERRORS.inc(&[if e.is_unavailable() {
+                            "store_unavailable"
+                        } else {
+                            "store_error"
+                        }]);
+                        // The database being away lasts: said when it starts, at debug while it goes on.
+                        if claim_failing.begins() {
+                            tracing::error!(error = %e, idle_secs = idle.as_secs_f64(), "job: cannot claim jobs; backing off");
+                        } else {
+                            tracing::debug!(error = %e, "job: still cannot claim jobs");
+                        }
+                        break;
                     }
                 }
-                false
             }
-        };
-        if stopping {
+        }
+        if stop.is_requested() && tasks.is_empty() {
             break;
         }
-        if !worked {
-            tokio::select! {
-                _ = &mut shutdown => break,
-                _ = wake.wait(idle) => {}
+        tokio::select! {
+            Some(ended) = tasks.join_next_with_id() => {
+                let id = match ended {
+                    Ok((id, ())) => id,
+                    Err(e) => {
+                        // The job's own task contains panics; this one should never end so.
+                        tracing::error!(error = %e, "job: the task running a job ended unexpectedly; the job is retried once its lease expires");
+                        e.id()
+                    }
+                };
+                if let Some(ended) = running.remove(&id) {
+                    apelora_metrics::WORKER_JOBS_RUNNING.add(&[ended.priority.label()], -1.0);
+                }
             }
+            () = &mut shutdown, if !stop.is_requested() => {
+                stop_tx.send_replace(true);
+            }
+            () = wake.wait(idle), if !stop.is_requested() => {}
         }
     }
     beats.abort();
@@ -848,7 +890,7 @@ pub async fn heartbeat(pool: Pool, worker: String, every: Duration) {
 mod tests {
     use super::*;
     use apelora_incus_adapter::MockIncus;
-    use apelora_persistence::{enqueue_job, get_job, job_status};
+    use apelora_persistence::{claim_job, enqueue_job, get_job, job_status};
     use serde_json::json;
 
     fn mock() -> Provider {
@@ -869,6 +911,8 @@ mod tests {
             request_id: None,
             cancel_requested: false,
             sector: None,
+            priority: 1,
+            waited_secs: 0.0,
         };
         assert_eq!(
             target_of(&job(json!({ "project": "apelora", "name": "web-01" }))),
@@ -957,6 +1001,7 @@ mod tests {
             mock(),
             "test-worker".into(),
             Duration::from_millis(20),
+            Slots::default(),
             registered,
         ));
         tokio::time::timeout(Duration::from_secs(5), handle)
@@ -1058,6 +1103,90 @@ mod tests {
         assert_eq!(get_job(&pool, good).await.expect("job").status, "succeeded");
     }
 
+    /// Polls until `job` is in `status`, for up to a minute (the machine may be busy).
+    async fn wait_for_status(pool: &Pool, job: uuid::Uuid, status: &str) {
+        let reached = async {
+            while job_status(pool, job).await.expect("status").0 != status {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), reached)
+            .await
+            .unwrap_or_else(|_| panic!("job {job} never became {status}"));
+    }
+
+    /// A worker runs several jobs at once: a recovery queued while a slow job runs does not wait
+    /// for it (ADR 0026).
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_recovery_job_runs_while_a_slow_job_is_running(pool: Pool) {
+        let slow = job(&pool, "test.sleep", json!({ "ms": 600_000 })).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let worker = tokio::spawn(run_draining(
+            pool.clone(),
+            mock(),
+            "w-slots".into(),
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+            Slots::default(),
+            async move {
+                let _ = stopped.await;
+            },
+        ));
+        wait_for_status(&pool, slow, "running").await;
+        let recovery = job(&pool, "instance.recover", json!({})).await;
+        // Rejected at once for its missing payload: what matters is that it ran.
+        let ran = async {
+            while job_status(&pool, recovery).await.expect("status").0 == "pending" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let ran = tokio::time::timeout(Duration::from_secs(60), ran).await;
+        assert_eq!(
+            job_status(&pool, slow).await.expect("status").0,
+            "running",
+            "the slow job is still running"
+        );
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(60), worker)
+            .await
+            .expect("stops in time")
+            .expect("join");
+        assert!(ran.is_ok(), "the recovery waited for the slow job");
+    }
+
+    /// Ordinary work never takes a worker's last free slot: with two slots, a second slow job
+    /// waits while one runs, and a recovery queued after it runs at once.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn ordinary_work_leaves_the_last_slot_to_recovery(pool: Pool) {
+        let first = job(&pool, "test.sleep", json!({ "ms": 600_000 })).await;
+        let second = job(&pool, "test.sleep", json!({ "ms": 600_000 })).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let worker = tokio::spawn(run_draining(
+            pool.clone(),
+            mock(),
+            "w-two".into(),
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+            Slots::with_jobs(2),
+            async move {
+                let _ = stopped.await;
+            },
+        ));
+        wait_for_status(&pool, first, "running").await;
+        let recovery = job(&pool, "instance.recover", json!({})).await;
+        wait_for_status(&pool, recovery, "failed").await;
+        assert_eq!(
+            job_status(&pool, second).await.expect("status").0,
+            "pending",
+            "the second ordinary job did not take the slot kept for recovery"
+        );
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(60), worker)
+            .await
+            .expect("stops in time")
+            .expect("join");
+    }
+
     /// Runs a worker with `drain` until `job` is running, then stops it and waits for it.
     async fn stop_while_running(pool: &Pool, job: uuid::Uuid, drain: Duration) {
         let running = {
@@ -1074,6 +1203,8 @@ mod tests {
             "w-stop".into(),
             Duration::from_millis(20),
             drain,
+            // One slot, so what the stop leaves unclaimed is plain to see.
+            Slots::one(),
             running,
         ));
         tokio::time::timeout(Duration::from_secs(10), handle)

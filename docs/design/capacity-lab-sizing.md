@@ -41,7 +41,7 @@ Unchanged ACL rules are no longer written: 15 `network.sync` attempts wrote rule
 
 - **Apelora's own processes** are small: tens of mebibytes, and PostgreSQL grew by a fraction of a mebibyte. They are not the sizing problem on this lab.
 - **Reconcile:** a supervisor pass at 120 instances is 0.2 s of a 30 s interval. One worker's leader pass covers it. The metric to watch is `apelora_supervisor_pass_duration_seconds`.
-- **The bottleneck is Incus writes**, especially ACL rule replacement, once a cluster holds about a hundred objects. Job time is Incus time plus queue wait (one job at a time per worker).
+- **The bottleneck is Incus writes**, especially ACL rule replacement, once a cluster holds about a hundred objects. Job time is Incus time plus queue wait (one job at a time per worker when this was measured; four at once by default since A5, [ADR 0026](../adr/0026-jobs-run-side-by-side-recovery-first.md)).
 - **Per idle Debian system container on a member:** about **40 MiB RAM** as the kernel counts it, about **15 MiB disk**. Incus's own memory column is larger because it includes page cache. A busy module or a VM is a different number; this run does not provide one.
 - **30 idle containers per 8 GiB lab VM** used about 2 GiB extra (~25 % of the VM). That is headroom on this lab, not a promise on hardware.
 

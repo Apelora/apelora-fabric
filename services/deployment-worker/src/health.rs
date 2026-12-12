@@ -201,13 +201,14 @@ impl HealthWatch {
                 let unhealthy_secs = (now - tracker.since).round();
                 // The restart and its audit row in one transaction, under the leader lease.
                 let mut tx = begin_fenced(pool, lease).await?;
-                let job = apelora_persistence::enqueue_job_in(
+                let job = crate::supervisor::enqueue_at(
                     &mut tx,
-                    "instance.restart",
-                    Some(d.application_id),
-                    &json!({ "project": project, "name": name }),
-                    None,
-                    None,
+                    apelora_persistence::Priority::Recovery,
+                    (
+                        "instance.restart",
+                        Some(d.application_id),
+                        &json!({ "project": project, "name": name }),
+                    ),
                 )
                 .await?
                 .id();

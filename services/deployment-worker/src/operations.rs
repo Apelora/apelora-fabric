@@ -211,7 +211,7 @@ pub async fn run(
                 &JobOrigin {
                     request_id: job.request_id.as_deref(),
                     queued_by: Some(&op.requested_by),
-                    retry_of: None,
+                    ..Default::default()
                 },
             )
             .await?

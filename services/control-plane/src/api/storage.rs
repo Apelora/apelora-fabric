@@ -630,7 +630,7 @@ async fn queue(
         &JobOrigin {
             request_id: request.as_deref(),
             queued_by: Some(&actor),
-            retry_of: None,
+            ..Default::default()
         },
     )
     .await?;

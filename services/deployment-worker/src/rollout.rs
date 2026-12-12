@@ -127,7 +127,7 @@ async fn sync(
         &JobOrigin {
             request_id: job.request_id.as_deref(),
             queued_by: Some(&op.requested_by),
-            retry_of: None,
+            ..Default::default()
         },
     )
     .await?
@@ -337,7 +337,7 @@ pub(crate) async fn stopped(
                     &JobOrigin {
                         request_id: job.request_id.as_deref(),
                         queued_by: Some(&op.requested_by),
-                        retry_of: None,
+                        ..Default::default()
                     },
                 )
                 .await?;
@@ -356,7 +356,7 @@ pub(crate) async fn stopped(
                     &JobOrigin {
                         request_id: job.request_id.as_deref(),
                         queued_by: Some(&op.requested_by),
-                        retry_of: None,
+                        ..Default::default()
                     },
                 )
                 .await?;
