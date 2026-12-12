@@ -133,8 +133,8 @@ export function ApplicationsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60">
           <span data-testid="result-count" aria-live="polite">{list.kind === "ready" ? `${filtered.length} of ${items.length} applications` : ""}</span>
           <div className="flex items-center gap-3">
-            <label className="flex min-h-6 items-center gap-1.5"><input type="checkbox" className="checkbox checkbox-xs" checked={archived} onChange={(e) => setArchived(e.target.checked)} data-testid="show-archived" />Show archived</label>
-            <label className="flex items-center gap-1.5">Sort
+            <label className="flex min-h-6 items-center gap-2"><input type="checkbox" className="checkbox checkbox-xs" checked={archived} onChange={(e) => setArchived(e.target.checked)} data-testid="show-archived" />Show archived</label>
+            <label className="flex items-center gap-2">Sort
               <select className="select select-xs" value={prefs.sort} onChange={(e) => set({ sort: e.target.value as SortKey })} aria-label="Sort by" data-testid="sort-by"><option value="name">Name</option><option value="status">Status</option><option value="updated">Last update</option></select>
             </label>
             <button type="button" className="btn btn-ghost btn-xs" aria-pressed={prefs.desc} onClick={() => set({ desc: !prefs.desc })} data-testid="sort-direction">{prefs.desc ? "Descending" : "Ascending"}</button>
@@ -174,7 +174,7 @@ export function ApplicationsPage() {
         </nav>
       )}
       {list.kind === "ready" && filtered.length > 12 && (
-        <label className="flex items-center gap-1.5 self-end text-xs">Per page <select className="select select-xs" value={prefs.pageSize} onChange={(e) => set({ pageSize: Number(e.target.value) })} aria-label="Per page">{[12, 24, 48].map((n) => <option key={n}>{n}</option>)}</select></label>
+        <label className="flex items-center gap-2 self-end text-xs">Per page <select className="select select-xs" value={prefs.pageSize} onChange={(e) => set({ pageSize: Number(e.target.value) })} aria-label="Per page">{[12, 24, 48].map((n) => <option key={n}>{n}</option>)}</select></label>
       )}
       {creating && <NewApplicationDialog onClose={() => setCreating(false)} />}
       {imported && <NewApplicationDialog imported={imported} onClose={() => setImported(null)} />}

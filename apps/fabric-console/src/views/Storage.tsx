@@ -156,12 +156,12 @@ function RestoreStep({ target, backup, onBack, onDone }: { target: Target; backu
         <>
           {plan.blocked.length > 0 && (
             <Notice tone="warn" title="It cannot run now" testId="restore-blocked">
-              <ul className="list-disc pl-5">{plan.blocked.map((b) => <li key={b}>{sentence(b)}</li>)}</ul>
+              <ul className="list-disc pl-6">{plan.blocked.map((b) => <li key={b}>{sentence(b)}</li>)}</ul>
             </Notice>
           )}
           <div className="flex flex-col gap-1">
             <h4 className="text-sm font-semibold">What happens</h4>
-            <ol className="list-decimal pl-5 text-sm" data-testid="restore-steps">{plan.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+            <ol className="list-decimal pl-6 text-sm" data-testid="restore-steps">{plan.steps.map((s) => <li key={s}>{s}</li>)}</ol>
           </div>
           {plan.snapshotsDeleted.length > 0 && (
             <p className="text-sm" data-testid="restore-snapshots">Snapshots deleted: <span className="font-mono">{plan.snapshotsDeleted.join(", ")}</span></p>
@@ -169,7 +169,7 @@ function RestoreStep({ target, backup, onBack, onDone }: { target: Target; backu
         </>
       )}
       <label className="flex min-h-6 items-start gap-2 text-sm">
-        <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={safety} onChange={(e) => setSafety(e.target.checked)} disabled={busy || running} data-testid="restore-safety" />
+        <input type="checkbox" className="checkbox checkbox-sm mt-1" checked={safety} onChange={(e) => setSafety(e.target.checked)} disabled={busy || running} data-testid="restore-safety" />
         <span>Take a safety backup of the current data first</span>
       </label>
       <label className="flex flex-col gap-1 text-sm">

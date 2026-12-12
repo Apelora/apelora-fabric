@@ -67,7 +67,7 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
 
         {phase === "prepare" && (
           <div className="flex flex-col gap-3 text-sm" data-testid="session-prepare">
-            <ul className="list-disc space-y-1 pl-5 text-xs text-base-content/80">
+            <ul className="list-disc space-y-1 pl-6 text-xs text-base-content/80">
               <li>The session runs as an unprivileged user inside the module, through the control plane. Nothing connects to the module directly.</li>
               <li>It ends after a period without typing, and at a time limit.</li>
               <li>Apelora records who opened it, when, and why it ended. It does not record what you type or see.</li>
@@ -109,7 +109,7 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
                 onLeave={leave}
               />
             )}
-            {ticket && phase === "live" && <p className="text-[11px] text-base-content/60">Ends after {Math.round(ticket.idleSecs / 60)} min without typing, and at {Math.round(ticket.maxSecs / 60)} min. Not recorded.</p>}
+            {ticket && phase === "live" && <p className="text-xs text-base-content/60">Ends after {Math.round(ticket.idleSecs / 60)} min without typing, and at {Math.round(ticket.maxSecs / 60)} min. Not recorded.</p>}
             {ended && <p role="status" className="rounded-box border border-base-300 bg-base-200 px-3 py-2 text-xs" data-testid="session-ended">{ended}</p>}
           </>
         )}

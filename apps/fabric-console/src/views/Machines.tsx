@@ -40,9 +40,9 @@ function ApprovedToken({ approved, onDismiss }: { approved: MachineApproved; onD
       <p className="text-sm text-base-content/70">
         Shown only once and valid until {when(approved.expiresAt)}. On the server, run this command and paste the token when it asks:
       </p>
-      <code className="block overflow-x-auto rounded bg-base-200 px-2 py-1.5 text-xs whitespace-nowrap" data-testid="enrol-command">{approved.enrolCommand}</code>
+      <code className="block overflow-x-auto rounded bg-base-200 px-2 py-2 text-xs whitespace-nowrap" data-testid="enrol-command">{approved.enrolCommand}</code>
       <textarea readOnly className="textarea textarea-sm w-full font-mono text-xs" rows={3} value={approved.token} aria-label="Join token" data-testid="issued-token-value" onFocus={(e) => e.currentTarget.select()} />
-      {approved.warnings.map((w) => <p key={w} className="flex items-start gap-2 text-sm" role="note"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{w}</p>)}
+      {approved.warnings.map((w) => <p key={w} className="flex items-start gap-2 text-sm" role="note"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{w}</p>)}
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn btn-sm btn-outline" onClick={() => void copy("token")}>{copied === "token" ? "Token copied" : "Copy token"}</button>
         <button type="button" className="btn btn-sm btn-outline" onClick={() => void copy("command")}>{copied === "command" ? "Command copied" : "Copy command"}</button>
@@ -208,7 +208,7 @@ export function MachinesSection({ onAuth, onChanged }: { onAuth: (m: string) => 
             <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !name || !!nameError} data-testid="register-machine">Add machine</button>
           </form>
           {error && <ErrorPanel message={error} testId="machines-error" />}
-          {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="machines-notice"><span className="status status-success mt-1.5 shrink-0" aria-hidden="true" />{notice}</p>}
+          {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="machines-notice"><span className="status status-success mt-2 shrink-0" aria-hidden="true" />{notice}</p>}
           {approved && <ApprovedToken approved={approved} onDismiss={() => setApproved(null)} />}
           {l.items.length === 0 ? <p className="text-sm text-base-content/70">No machines yet. Add one after installing its operating system and Incus.</p> : (
             <TableFrame>
@@ -220,7 +220,7 @@ export function MachinesSection({ onAuth, onChanged }: { onAuth: (m: string) => 
                     <td className="sm:whitespace-nowrap"><span data-testid="machine-state"><span className={`status ${STATES[m.state].dot} mr-2`} aria-hidden="true" />{STATES[m.state].label}</span><span className="mt-1 block text-xs whitespace-normal text-base-content/70 sm:hidden">{m.nextStep}{m.warnings.map((w) => <span key={w} className="mt-1 block text-warning-content" role="note">{sentence(w)}</span>)}</span>{!wide && <span className="mt-2 flex flex-wrap gap-1">{actions(m)}</span>}</td>
                     <td className="hidden text-sm sm:table-cell">
                       {m.nextStep}
-                      {m.warnings.map((w) => <span key={w} className="mt-1 flex items-start gap-2" role="note"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{sentence(w)}</span>)}
+                      {m.warnings.map((w) => <span key={w} className="mt-1 flex items-start gap-2" role="note"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{sentence(w)}</span>)}
                     </td>
                     {wide && <td><div className="flex justify-end gap-1">{actions(m)}</div></td>}
                   </tr>

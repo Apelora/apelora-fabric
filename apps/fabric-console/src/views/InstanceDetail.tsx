@@ -103,7 +103,7 @@ function Logs({ project, name, allowed, onAuth }: { project: string; name: strin
             {text.data.log.truncated ? `The last ${tail >= 1024 ? `${tail / 1024} MiB` : `${tail} KiB`} of ${bytes(text.data.log.size)}, from the first whole line.` : `All of it: ${bytes(text.data.log.size)}.`}
           </p>
           {text.data.log.content ? (
-            <pre className="max-h-96 overflow-auto rounded-box border border-base-300 bg-base-200 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words" tabIndex={0} aria-label={`${file === "console" ? "Console output" : file} of ${name}`} data-testid="log-text">{text.data.log.content}</pre>
+            <pre className="scroll-cue max-h-96 overflow-auto rounded-box border border-base-300 bg-base-200 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words" tabIndex={0} aria-label={`${file === "console" ? "Console output" : file} of ${name}`} data-testid="log-text">{text.data.log.content}</pre>
           ) : <p className="text-sm text-base-content/70">It is empty.</p>}
         </>
       )}

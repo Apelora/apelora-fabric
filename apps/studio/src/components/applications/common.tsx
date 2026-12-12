@@ -34,7 +34,7 @@ export function RuntimeBadge({ app, className = "" }: { app: AppView; className?
   const when = new Date(app.deployment.observedAt).toLocaleString();
   const note = app.deployment.stale ? "Could not be observed; the last answer is not shown as healthy." : `Observed ${when}${app.deployment.source === "mock" ? " (mock data, not a real cluster)" : ""}`;
   return (
-    <span className={`badge badge-soft badge-sm gap-1.5 whitespace-nowrap ${RUNTIME_TONE[s]} ${s === "unknown" ? "border-dashed" : ""} ${className}`} data-testid="runtime-status" data-status={s} title={note}>
+    <span className={`badge badge-soft badge-sm gap-2 whitespace-nowrap ${RUNTIME_TONE[s]} ${s === "unknown" ? "border-dashed" : ""} ${className}`} data-testid="runtime-status" data-status={s} title={note}>
       <span className={`status ${DOT[s]}`} aria-hidden="true" />
       {RUNTIME_LABEL[s]}
     </span>

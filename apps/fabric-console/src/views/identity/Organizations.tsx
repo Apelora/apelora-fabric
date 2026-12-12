@@ -121,7 +121,7 @@ function Environment({ env }: { env: EnvironmentDto }) {
         <Notice tone="warn" testId="env-not-provisioned" title="Incus project not prepared yet">{env.incusDetail ? `${sentence(env.incusDetail)}.` : "Tenancy & quotas can prepare it."}</Notice>
       )}
       <details className="text-sm" data-testid="env-config">
-        <summary className="min-h-6 cursor-pointer py-0.5 text-base-content/80">Settings of an Incus project Apelora creates ({config.length})</summary>
+        <summary className="min-h-6 cursor-pointer py-1 text-base-content/80">Settings of an Incus project Apelora creates ({config.length})</summary>
         <pre tabIndex={0} aria-label={`Incus project settings for ${env.name}`} className="mt-2 overflow-x-auto rounded-box border border-base-300 bg-base-200 p-3 font-mono text-xs">
           {config.map(([k, v]) => `${k}=${String(v)}`).join("\n")}
         </pre>

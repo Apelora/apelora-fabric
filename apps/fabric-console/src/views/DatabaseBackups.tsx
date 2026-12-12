@@ -29,7 +29,7 @@ export function DatabaseBackupsSection({ onAuth }: { onAuth: (m: string) => void
             <>
               <SectionHeader title="Apelora's database backups" />
               <Notice tone="neutral" testId="backups-not-configured">
-                Not set up here. Set <code className="rounded bg-base-200 px-1 py-0.5 text-xs">APELORA_DB_BACKUP_DIR</code> on the control plane to the directory the backup script writes to, and this shows whether it runs and whether a restore has been proven. Without backups, losing the database loses every application, role and audit record.
+                Not set up here. Set <code className="rounded bg-base-200 px-1 py-1 text-xs">APELORA_DB_BACKUP_DIR</code> on the control plane to the directory the backup script writes to, and this shows whether it runs and whether a restore has been proven. Without backups, losing the database loses every application, role and audit record.
               </Notice>
             </>
           );

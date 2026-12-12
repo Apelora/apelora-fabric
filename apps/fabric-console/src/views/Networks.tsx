@@ -117,7 +117,7 @@ function Module({ m, modules }: { m: NetModule; modules: Map<string, string> }) 
         <Rules title="May be reached" rules={m.ingress} modules={modules} direction="in" />
         <Rules title="May reach" rules={m.egress} modules={modules} direction="out" />
       </div>
-      {m.drift.length > 0 && <ul className="list-disc pl-5 text-sm text-error" data-testid="network-module-drift">{m.drift.map((d) => <li key={d}>{sentence(d)}</li>)}</ul>}
+      {m.drift.length > 0 && <ul className="list-disc pl-6 text-sm text-error" data-testid="network-module-drift">{m.drift.map((d) => <li key={d}>{sentence(d)}</li>)}</ul>}
     </li>
   );
 }
@@ -128,7 +128,7 @@ function Details({ a }: { a: NetApplication }) {
     <div className="flex flex-col gap-4 py-1" data-testid="network-details">
       {a.drift.length > 0 && (
         <Notice tone="warn" title="Differences from the design" testId="network-drift">
-          <ul className="list-disc pl-5">{a.drift.map((d) => <li key={d}>{sentence(d)}</li>)}</ul>
+          <ul className="list-disc pl-6">{a.drift.map((d) => <li key={d}>{sentence(d)}</li>)}</ul>
         </Notice>
       )}
       <div className="flex flex-col gap-2">

@@ -45,7 +45,7 @@ function Form({ catalogue, roles, me, onAuth, onClose, onCreated }: { catalogue:
         <input id={filterId} type="search" className="input input-sm w-full max-w-sm" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="e.g. application" autoComplete="off" data-testid="role-filter" />
       </div>
 
-      <div className="flex max-h-72 flex-col gap-3 overflow-y-auto rounded-box border border-base-300 p-3" tabIndex={0} aria-label="Permissions to include" data-testid="role-permissions">
+      <div className="scroll-cue flex max-h-72 flex-col gap-3 overflow-y-auto rounded-box border border-base-300 p-3" tabIndex={0} aria-label="Permissions to include" data-testid="role-permissions">
         {CLASS_ORDER.map((c) => {
           const items = catalogue.filter((p) => p.class === c && (!q || p.id.includes(q) || p.description.toLowerCase().includes(q)));
           if (items.length === 0) return null;
@@ -55,8 +55,8 @@ function Form({ catalogue, roles, me, onAuth, onClose, onCreated }: { catalogue:
               {items.map((p) => {
                 const held = holdsPlatform(me, p.id);
                 return (
-                  <label key={p.id} className={`flex min-h-6 items-start gap-2 py-0.5 text-sm ${held ? "" : "text-base-content/50"}`}>
-                    <input type="checkbox" className="checkbox checkbox-xs mt-0.5" checked={picked.includes(p.id)} disabled={!held} onChange={(e) => toggle(p.id, e.target.checked)} data-testid={`perm-${p.id}`} />
+                  <label key={p.id} className={`flex min-h-6 items-start gap-2 py-1 text-sm ${held ? "" : "text-base-content/50"}`}>
+                    <input type="checkbox" className="checkbox checkbox-xs mt-1" checked={picked.includes(p.id)} disabled={!held} onChange={(e) => toggle(p.id, e.target.checked)} data-testid={`perm-${p.id}`} />
                     <span>
                       <span className="font-mono text-xs">{p.id}</span> <span className="text-base-content/70">{p.description}</span>
                       {p.needsApproval && <> <Badge tone="warn">Needs approval</Badge></>}

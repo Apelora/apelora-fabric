@@ -70,11 +70,11 @@ export function PreviewPanel({ preview, names, who, scopeLabel, stale }: { previ
       )}
 
       <details open className="flex flex-col gap-2" data-testid="preview-after">
-        <summary className="min-h-6 cursor-pointer py-0.5 text-sm font-medium">What they could do afterwards ({preview.after.length})</summary>
+        <summary className="min-h-6 cursor-pointer py-1 text-sm font-medium">What they could do afterwards ({preview.after.length})</summary>
         <div className="mt-2"><PermissionTable rows={preview.after} added={added} names={names} label="Permissions afterwards" /></div>
       </details>
       <details className="flex flex-col gap-2" data-testid="preview-before">
-        <summary className="min-h-6 cursor-pointer py-0.5 text-sm font-medium">What they can already do ({preview.before.length})</summary>
+        <summary className="min-h-6 cursor-pointer py-1 text-sm font-medium">What they can already do ({preview.before.length})</summary>
         <div className="mt-2"><PermissionTable rows={preview.before} names={names} label="Permissions now" /></div>
       </details>
     </section>

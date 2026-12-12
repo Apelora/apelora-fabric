@@ -360,13 +360,13 @@ export function App() {
                     <h2 className="font-semibold">No cluster connected yet</h2>
                     {api.kind === "down" ? (
                       <p className="text-sm text-base-content/70">
-                        Start the control plane with <code className="rounded bg-base-200 px-1 py-0.5 text-xs">cargo run -p apelora-control-plane</code>, then check again.
+                        Start the control plane with <code className="rounded bg-base-200 px-1 py-1 text-xs">cargo run -p apelora-control-plane</code>, then check again.
                       </p>
                     ) : up?.provider === "incus" ? (
                       <p className="text-sm text-base-content/70">The control plane is configured for Incus but cannot reach it{incusError ? `: ${incusError}` : "."}</p>
                     ) : (
                       <p className="text-sm text-base-content/70">
-                        The tables show mock data. Set <code className="rounded bg-base-200 px-1 py-0.5 text-xs">APELORA_INCUS_URL</code> and the certificate paths for the control plane to read a real cluster.
+                        The tables show mock data. Set <code className="rounded bg-base-200 px-1 py-1 text-xs">APELORA_INCUS_URL</code> and the certificate paths for the control plane to read a real cluster.
                       </p>
                     )}
                     <button type="button" className={`btn btn-sm ${authNeeded ? "btn-outline" : "btn-primary"}`} onClick={check} disabled={api.kind === "checking"}>
@@ -404,7 +404,7 @@ export function App() {
           </div>
 
           {ready && (
-            <div className="drawer-side h-full">
+            <div className="scroll-cue drawer-side h-full">
               <label htmlFor={NAV_TOGGLE} aria-hidden="true" className="drawer-overlay" />
               <nav
                 id={NAV_ID} ref={navRef} aria-label="Console" data-testid="console-nav"

@@ -7,7 +7,7 @@ import { needsDatabase, type Load } from "../lib/api";
 /** A warning triangle, drawn in the text colour; decorative next to words that say the same. */
 export function WarnIcon({ size = 12 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="mt-0.5 shrink-0">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="mt-1 shrink-0">
       <path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18h.01" />
     </svg>
   );
@@ -18,7 +18,7 @@ export function WarnIcon({ size = 12 }: { size?: number }) {
  * reads at AA contrast and does not depend on colour (warning-coloured text on white is under 2:1).
  */
 export function WarningText({ children, testId }: { children: ReactNode; testId?: string }) {
-  return <span className="mt-1 flex w-fit items-start gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-xs text-warning-content" data-testid={testId}><WarnIcon /><span>{children}</span></span>;
+  return <span className="mt-1 flex w-fit items-start gap-1 rounded bg-warning/15 px-2 py-1 text-xs text-warning-content" data-testid={testId}><WarnIcon /><span>{children}</span></span>;
 }
 
 /** The API's messages are clauses; shown on their own they start with a capital. */
@@ -66,7 +66,7 @@ const DOT: Record<Tone, string> = { ok: "status-success", warn: "status-warning"
 /** A short state in words with a coloured dot: the colour never carries the meaning alone. */
 export function Badge({ tone = "neutral", children, title, testId }: { tone?: Tone; children: ReactNode; title?: string; testId?: string }) {
   return (
-    <span className="badge badge-sm badge-ghost gap-1.5 whitespace-nowrap" title={title} data-testid={testId}>
+    <span className="badge badge-sm badge-ghost gap-2 whitespace-nowrap" title={title} data-testid={testId}>
       <span className={`status ${DOT[tone]}`} aria-hidden="true" />
       {children}
     </span>
@@ -79,7 +79,7 @@ const NOTICE_BORDER: Record<Tone, string> = { ok: "border-success/40", warn: "bo
 export function Notice({ tone = "info", children, testId, title }: { tone?: Tone; children: ReactNode; testId?: string; title?: string }) {
   return (
     <div role={tone === "error" || tone === "warn" ? "alert" : "status"} className={`flex items-start gap-2 rounded-box border px-4 py-3 text-sm ${NOTICE_BORDER[tone]}`} data-testid={testId}>
-      <span className={`status mt-1.5 shrink-0 ${DOT[tone]}`} aria-hidden="true" />
+      <span className={`status mt-2 shrink-0 ${DOT[tone]}`} aria-hidden="true" />
       <div className="min-w-0 flex flex-col gap-1">
         {title && <strong className="font-semibold">{title}</strong>}
         <div>{children}</div>

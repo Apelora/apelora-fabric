@@ -50,7 +50,7 @@ export function QuorumPanel({ q }: { q: ClusterQuorum }) {
       {facts.length > 0 && (
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-5">
           {facts.map(([k, v]) => (
-            <div key={k} className="flex flex-col gap-0.5">
+            <div key={k} className="flex flex-col gap-1">
               <dt className="text-base-content/70">{k}</dt>
               <dd className="font-medium tabular-nums">{v}</dd>
             </div>
@@ -60,7 +60,7 @@ export function QuorumPanel({ q }: { q: ClusterQuorum }) {
       {q.nextStep && <p className="text-sm text-base-content/70" data-testid="quorum-next-step">Next step: {stop(q.nextStep)}</p>}
       {q.warnings.length > 0 && (
         <ul className="flex flex-col gap-1 text-sm" aria-label="Cluster database warnings">
-          {q.warnings.map((w) => <li key={w} className="flex items-start gap-2" data-testid="quorum-warning"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{stop(w)}</li>)}
+          {q.warnings.map((w) => <li key={w} className="flex items-start gap-2" data-testid="quorum-warning"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{stop(w)}</li>)}
         </ul>
       )}
     </section>
@@ -71,7 +71,7 @@ function Database({ m }: { m: ClusterMemberDetail }) {
   const extra = [m.eventHub && "event hub", m.ovnChassis && "OVN chassis", m.databaseExcluded && "kept out of the database"].filter(Boolean);
   return (
     <>
-      <span className="flex flex-wrap items-center gap-1.5">
+      <span className="flex flex-wrap items-center gap-2">
         {ROLE[m.databaseRole]}
         {m.leader && <span className="badge badge-sm badge-outline" data-testid="member-leader">Leader</span>}
       </span>
@@ -221,7 +221,7 @@ export function MembersTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: stri
               {(actions.evacuate || actions.remove) && r.items.length > 0 && (
                 <p className="text-sm text-base-content/70">Before maintenance, evacuate a member: its instances move to other members until you restore it.</p>
               )}
-              {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="servers-notice"><span className="status status-info mt-1.5 shrink-0" aria-hidden="true" />{notice}</p>}
+              {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="servers-notice"><span className="status status-info mt-2 shrink-0" aria-hidden="true" />{notice}</p>}
               {error && <ErrorPanel message={error} testId="servers-error" />}
               {r.items.length === 0
                 ? <p className="text-sm text-base-content/70">{r.clustered ? "The cluster reports no members." : "This Incus server is not clustered."}</p>

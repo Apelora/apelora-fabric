@@ -74,7 +74,7 @@ export function CertificatesList({ certificates }: { certificates: CertificateSt
                     )}
                   </div>
                   <span className="flex shrink-0 items-start gap-2 md:justify-end md:whitespace-nowrap md:text-right">
-                    <span className={`status mt-1.5 shrink-0 ${DOT[c.state] ?? "status-neutral"}`} aria-hidden="true" />
+                    <span className={`status mt-2 shrink-0 ${DOT[c.state] ?? "status-neutral"}`} aria-hidden="true" />
                     <span data-testid="certificate-expiry">{expiry(c)}</span>
                   </span>
                 </li>

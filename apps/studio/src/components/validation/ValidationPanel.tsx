@@ -24,7 +24,7 @@ export function ValidationPanel({ diagnostics }: { diagnostics: Diagnostic[] }) 
   return (
     <div className="absolute inset-x-3 bottom-3 z-10 flex items-end justify-start gap-2" data-testid="validation-panel">
       <div className={`max-w-full rounded-box border border-base-300 bg-base-100 text-xs shadow-sm ${open ? "w-115" : "w-auto"}`}>
-        <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="validation-toggle">
+        <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="validation-toggle">
           {diagnostics.length === 0 ? <span className="text-success"><IconCheck size={14} /></span> : <span className={errors ? "text-error" : "text-warning"}><IconAlert size={14} /></span>}
           <span className="font-medium">{diagnostics.length === 0 ? "No issues" : "Validation"}</span>
           {errors > 0 && <span className="badge badge-error badge-soft badge-sm" data-testid="error-count">{errors} error{errors > 1 ? "s" : ""}</span>}
@@ -32,12 +32,12 @@ export function ValidationPanel({ diagnostics }: { diagnostics: Diagnostic[] }) 
           <span className={`ml-auto transition-transform ${open ? "-rotate-90" : "rotate-90"}`}><IconChevron size={14} /></span>
         </button>
         {open && (
-          <ul className="max-h-44 divide-y divide-base-300 overflow-y-auto border-t border-base-300" data-testid="diagnostics">
+          <ul className="scroll-cue max-h-44 divide-y divide-base-300 overflow-y-auto border-t border-base-300" data-testid="diagnostics">
             {diagnostics.length === 0 && <li className="px-3 py-2 text-base-content/60">The assembly is structurally valid. Planning checks against real hosts are not available in this preview.</li>}
             {diagnostics.map((d, i) => (
               <li key={`${d.code}-${i}`}>
-                <button type="button" className="flex w-full flex-col items-start gap-0.5 px-3 py-1.5 text-left hover:bg-base-200 disabled:hover:bg-transparent" onClick={() => focus(d)} disabled={!d.moduleId}>
-                  <span className="flex items-center gap-1.5"><span className={`badge badge-xs ${d.severity === "error" ? "badge-error" : "badge-warning"}`}>{d.severity}</span>{d.message}</span>
+                <button type="button" className="flex w-full flex-col items-start gap-1 px-3 py-2 text-left hover:bg-base-200 disabled:hover:bg-transparent" onClick={() => focus(d)} disabled={!d.moduleId}>
+                  <span className="flex items-center gap-2"><span className={`badge badge-xs ${d.severity === "error" ? "badge-error" : "badge-warning"}`}>{d.severity}</span>{d.message}</span>
                   {d.hint && <span className="pl-1 text-base-content/60">{d.hint}</span>}
                 </button>
               </li>
@@ -46,7 +46,7 @@ export function ValidationPanel({ diagnostics }: { diagnostics: Diagnostic[] }) 
         )}
       </div>
       {totals.modules > 0 && (
-        <button type="button" className="rounded-box border border-base-300 bg-base-100 px-3 py-1.5 text-xs shadow-sm" data-testid="totals-chip" title="Total vCPU and memory requested by every module. Click for details." onClick={() => api.getState().openProps({ kind: "assembly" })}>
+        <button type="button" className="rounded-box border border-base-300 bg-base-100 px-3 py-2 text-xs shadow-sm" data-testid="totals-chip" title="Total vCPU and memory requested by every module. Click for details." onClick={() => api.getState().openProps({ kind: "assembly" })}>
           {totals.modules} module{totals.modules === 1 ? "" : "s"} · {totals.cpu} vCPU · {formatMemory(totals.memoryMiB)}
         </button>
       )}

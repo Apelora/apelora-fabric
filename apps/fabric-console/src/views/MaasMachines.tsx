@@ -95,7 +95,7 @@ export function MaasMachinesSection({ me, onAuth, onChanged }: { me: WhoAmI | nu
           ) : (
             <>
               <p className="text-sm text-base-content/70">What MAAS reports. Register a machine to enrol it in the cluster; its BMC credentials stay in MAAS. Commissioning, hardware tests (burn-in) and installing an operating system are done by MAAS.</p>
-              {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="maas-notice"><span className="status status-success mt-1.5 shrink-0" aria-hidden="true" />{notice}</p>}
+              {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="maas-notice"><span className="status status-success mt-2 shrink-0" aria-hidden="true" />{notice}</p>}
               {l.items.length === 0 ? <p className="text-sm text-base-content/70">MAAS manages no machines yet.</p> : (
                 <TableFrame>
                   <thead><tr><th>Machine</th><th>Status</th><th>Power</th><th className="max-md:hidden">Hardware</th><th><span className="sr-only">Actions</span></th></tr></thead>
@@ -106,7 +106,7 @@ export function MaasMachinesSection({ me, onAuth, onChanged }: { me: WhoAmI | nu
                       return (
                         <tr key={m.systemId} data-testid="maas-row">
                           <td className="font-medium">{m.hostname}<span className="block font-mono text-xs font-normal text-base-content/60">{m.systemId}{m.addresses[0] ? ` · ${m.addresses[0]}` : ""}</span></td>
-                          <td>{m.status}{m.os && <span className="block text-xs text-base-content/60">{m.os}</span>}{t && <span className="block text-xs text-base-content/60" data-testid="maas-testing"><span className={`status ${t.dot} mr-1.5`} aria-hidden="true" />{t.label}</span>}</td>
+                          <td>{m.status}{m.os && <span className="block text-xs text-base-content/60">{m.os}</span>}{t && <span className="block text-xs text-base-content/60" data-testid="maas-testing"><span className={`status ${t.dot} mr-2`} aria-hidden="true" />{t.label}</span>}</td>
                           <td className="sm:whitespace-nowrap"><span className={`status ${p.dot} mr-2`} aria-hidden="true" />{p.label}<span className="block text-xs text-base-content/60">via {m.powerType || "nothing"}</span></td>
                           <td className="text-sm max-md:hidden">{m.architecture}<span className="block text-xs text-base-content/60">{m.cpuCount} CPUs · {memory(m.memoryMib)}{m.zone && ` · ${m.zone}`}</span></td>
                           <td className="text-right">
@@ -228,7 +228,7 @@ function MaasAction({ machine, kind, canErase, onClose, onDone }: { machine: Maa
           <p className="text-sm text-base-content/80">MAAS returns this machine to its pool. The installed system stops. Disks stay unless you ask to erase them. A secure wipe is not offered.</p>
           {canErase && (
             <label className="flex min-h-6 items-start gap-2 text-sm">
-              <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={erase} onChange={(e) => setErase(e.target.checked)} data-testid="maas-erase" />
+              <input type="checkbox" className="checkbox checkbox-sm mt-1" checked={erase} onChange={(e) => setErase(e.target.checked)} data-testid="maas-erase" />
               Erase the disks. This destroys the installed system.
             </label>
           )}

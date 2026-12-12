@@ -12,7 +12,7 @@ type Data = { roles: RoleDto[]; permissions: PermissionDto[] };
 function PermissionLine({ id, catalogue }: { id: string; catalogue: PermissionDto[] }) {
   const def = catalogue.find((p) => p.id === id);
   return (
-    <li className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm" data-testid="role-permission">
+    <li className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm" data-testid="role-permission">
       <span className="font-mono text-xs">{id}</span>
       {def && <span className="text-base-content/60">{def.description}</span>}
       {def?.needsApproval && <Badge tone="warn">Needs approval</Badge>}
@@ -36,14 +36,14 @@ function RoleCard({ role, catalogue, onDelete }: { role: RoleDto; catalogue: Per
       {role.description && <p className="text-sm text-base-content/70">{role.description}</p>}
       <p className="text-sm" data-testid="role-scopes">Can be assigned at: {role.scopes.map((l) => LEVEL_LABEL[l]).join(", ") || "nowhere"}.</p>
       <details className="text-sm">
-        <summary className="min-h-6 cursor-pointer py-0.5">{role.permissions.length} {role.permissions.length === 1 ? "permission" : "permissions"}</summary>
+        <summary className="min-h-6 cursor-pointer py-1">{role.permissions.length} {role.permissions.length === 1 ? "permission" : "permissions"}</summary>
         <div className="mt-2 flex flex-col gap-3">
           {[...CLASS_ORDER, "unknown" as const].map((c) => {
             const ids = byClass.get(c);
             if (!ids) return null;
             return (
               <div key={c} className="flex flex-col gap-1">
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-base-content/60">{c === "unknown" ? "Not in the catalogue" : CLASS_LABEL[c]} ({ids.length})</h4>
+                <h4 className="text-xs font-semibold text-base-content/70">{c === "unknown" ? "Not in the catalogue" : CLASS_LABEL[c]} ({ids.length})</h4>
                 <ul className="flex flex-col gap-1">{ids.map((id) => <PermissionLine key={id} id={id} catalogue={catalogue} />)}</ul>
               </div>
             );

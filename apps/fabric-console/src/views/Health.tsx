@@ -99,7 +99,7 @@ function Components({ report, now }: { report: HealthReport; now: number }) {
       <Row name="Deployment workers" state={workers.state} testId="component-workers" reason={workers.reason} nextStep={workers.nextStep}
         facts={[workers.items.some((w) => w.state === "running") && `${workers.items.filter((w) => w.state === "running").length} running`]}>
         {workers.items.length > 0 && (
-          <ul className="flex flex-col gap-0.5 text-sm text-base-content/70">
+          <ul className="flex flex-col gap-1 text-sm text-base-content/70">
             {workers.items.map((w) => (
               <li key={w.id} className="flex flex-wrap items-baseline justify-between gap-x-4" data-testid="worker-row">
                 <span className="min-w-0 break-words">{w.id} on {w.host}, version {w.version}</span>
@@ -115,11 +115,11 @@ function Components({ report, now }: { report: HealthReport; now: number }) {
         facts={[incus.serverVersion ? `Incus ${incus.serverVersion}` : incus.provider === "mock" ? "mock" : null, incus.clustered != null && (incus.clustered ? "clustered" : "single server"), incus.members && `${incus.members.online} of ${incus.members.total} servers online`, incus.roundTripMs != null && `answers in ${incus.roundTripMs} ms`]} />
       <Row name="Networks" state={networks.state} testId="component-networks" reason={networks.reason} nextStep={networks.nextStep}
         facts={[networks.total != null && `${networks.total} managed`]}>
-        {networks.problems.length > 0 && <ul className="list-disc pl-5 text-sm">{networks.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+        {networks.problems.length > 0 && <ul className="list-disc pl-6 text-sm">{networks.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
       </Row>
       <Row name="Storage pools" state={pools.state} testId="component-storage-pools" reason={pools.reason} nextStep={pools.nextStep}
         facts={[pools.total != null && `${pools.total} ${pools.total === 1 ? "pool" : "pools"}`]}>
-        {pools.problems.length > 0 && <ul className="list-disc pl-5 text-sm">{pools.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+        {pools.problems.length > 0 && <ul className="list-disc pl-6 text-sm">{pools.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
       </Row>
       <Row name="Identity providers" state={idp.state} testId="component-identity" reason={idp.reason} nextStep={idp.nextStep}
         facts={[idp.items.length > 0 && idp.items.map((p) => `${p.name}: ${!p.enabled ? "off" : p.reachable ? "reachable" : "not reachable"}`).join(", "), `API tokens ${idp.apiTokens ? "accepted" : "off"}`]} />
@@ -168,7 +168,7 @@ function ServerCard({ server, onDetails }: { server: HealthServer; onDetails: ()
       <Resources server={server} />
       {server.warnings.length > 0 && (
         <ul className="flex flex-col gap-1 text-sm" aria-label={`Warnings for ${server.name}`} data-testid="server-warnings">
-          {server.warnings.map((w) => <li key={w} className="flex items-start gap-2"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{w}</li>)}
+          {server.warnings.map((w) => <li key={w} className="flex items-start gap-2"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{w}</li>)}
         </ul>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-base-300 pt-3 text-sm">

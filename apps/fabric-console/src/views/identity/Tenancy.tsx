@@ -224,7 +224,7 @@ function Environment({ env, onQuota, onPrepare, busy }: { env: TenancyEnvironmen
       )}
       {restrictions.length > 0 && (
         <details className="text-sm" data-testid="env-restrictions">
-          <summary className="min-h-6 cursor-pointer py-0.5 text-base-content/80">Restrictions and features ({restrictions.length})</summary>
+          <summary className="min-h-6 cursor-pointer py-1 text-base-content/80">Restrictions and features ({restrictions.length})</summary>
           <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 rounded-box border border-base-300 p-3 font-mono text-xs sm:grid-cols-2">
             {restrictions.map(([k, v]) => (
               <div key={k} className="flex min-w-0 items-baseline justify-between gap-3">
@@ -320,7 +320,7 @@ function Baseline({ baseline }: { baseline: Record<string, unknown> }): ReactNod
   const rows = Object.entries(baseline).sort(([a], [b]) => a.localeCompare(b));
   return (
     <details className="text-sm" data-testid="tenancy-baseline">
-      <summary className="min-h-6 cursor-pointer py-0.5 text-base-content/80">What a new environment's Incus project allows ({rows.length} {rows.length === 1 ? "setting" : "settings"})</summary>
+      <summary className="min-h-6 cursor-pointer py-1 text-base-content/80">What a new environment's Incus project allows ({rows.length} {rows.length === 1 ? "setting" : "settings"})</summary>
       <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 rounded-box border border-base-300 p-3 font-mono text-xs sm:grid-cols-2">
         {rows.map(([k, v]) => (
           <div key={k} className="flex min-w-0 items-baseline justify-between gap-3">

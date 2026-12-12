@@ -9,7 +9,7 @@ export function ApplicationRow({ app }: { app: AppView }) {
   return (
     <tr className="hover:bg-base-200/40" data-testid="app-row" data-app={app.name}>
       <td>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-3">
           <AppIcon icon={app.icon} size={30} />
           <div className="min-w-0">
             <a href={paths.application(app.name)} onClick={onLinkClick} className="block truncate text-sm font-semibold hover:underline" data-testid="app-name">{app.name}</a>

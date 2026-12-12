@@ -56,9 +56,9 @@ function Failed({ m, canConfirm, onConfirm }: { m: RecoveryMember; canConfirm: b
         <Badge tone={fenced ? "info" : "warn"} testId="fencing-state">{fenced ? "Fenced" : "Waiting for fencing"}</Badge>
       </div>
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
-        <div className="flex flex-col gap-0.5"><dt className="text-base-content/70">Noticed</dt><dd>{fmtTime(m.detectedAt)}</dd></div>
-        <div className="flex flex-col gap-0.5"><dt className="text-base-content/70">Last heartbeat</dt><dd>{fmtTime(m.lastHeartbeat)}</dd></div>
-        <div className="flex flex-col gap-0.5"><dt className="text-base-content/70">Fenced</dt><dd>{m.fencedAt ? fmtTime(m.fencedAt) : "Not yet"}</dd></div>
+        <div className="flex flex-col gap-1"><dt className="text-base-content/70">Noticed</dt><dd>{fmtTime(m.detectedAt)}</dd></div>
+        <div className="flex flex-col gap-1"><dt className="text-base-content/70">Last heartbeat</dt><dd>{fmtTime(m.lastHeartbeat)}</dd></div>
+        <div className="flex flex-col gap-1"><dt className="text-base-content/70">Fenced</dt><dd>{m.fencedAt ? fmtTime(m.fencedAt) : "Not yet"}</dd></div>
       </dl>
       <p className="text-sm" data-testid="fencing-reason">{fenced && evidence ? stop(evidence.summary) : stop(m.fencing.reason)}</p>
       {!fenced && m.fencing.nextStep && <p className="text-sm text-base-content/70" data-testid="fencing-next-step">Next step: {stop(m.fencing.nextStep)}</p>}
@@ -99,7 +99,7 @@ export function FailedServers({ report, anyOffline, canConfirm, onChanged }: { r
     <div className="flex flex-col gap-3" data-testid="failed-servers">
       <h2 className="font-semibold">Failed servers</h2>
       <p className="text-sm text-base-content/70">A module on shared storage restarts on another server once the failed one is fenced. Everything else waits for its server.</p>
-      {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="recovery-notice"><span className="status status-info mt-1.5 shrink-0" aria-hidden="true" />{notice}</p>}
+      {notice && <p role="status" className="flex items-start gap-2 text-sm" data-testid="recovery-notice"><span className="status status-info mt-2 shrink-0" aria-hidden="true" />{notice}</p>}
       {error && <ErrorPanel message={error} testId="recovery-confirm-error" />}
       {report.data.items.map((m) => <Failed key={m.member} m={m} canConfirm={canConfirm} onConfirm={setToConfirm} />)}
       <ConfirmDialog

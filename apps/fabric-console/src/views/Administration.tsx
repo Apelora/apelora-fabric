@@ -132,8 +132,8 @@ function CreateTokenForm({ onClose, onCreated }: { onClose: () => void; onCreate
           const what = about?.[`builtin:${r.value}`];
           return (
             <label key={r.value} className="flex cursor-pointer items-start gap-3 rounded-box border border-base-300 px-3 py-2 has-checked:border-base-content/40 has-checked:bg-base-200" data-testid="token-role-option">
-              <input type="radio" name={`${id}-role`} className="radio radio-sm mt-0.5" value={r.value} checked={role === r.value} onChange={() => setRole(r.value)} aria-labelledby={`${id}-${r.value}`} aria-describedby={what ? `${id}-${r.value}-what` : undefined} />
-              <span className="flex min-w-0 flex-col gap-0.5">
+              <input type="radio" name={`${id}-role`} className="radio radio-sm mt-1" value={r.value} checked={role === r.value} onChange={() => setRole(r.value)} aria-labelledby={`${id}-${r.value}`} aria-describedby={what ? `${id}-${r.value}-what` : undefined} />
+              <span className="flex min-w-0 flex-col gap-1">
                 <span id={`${id}-${r.value}`} className="font-medium">{r.name}</span>
                 {what && <span id={`${id}-${r.value}-what`} className="text-xs text-base-content/70">{what}</span>}
               </span>

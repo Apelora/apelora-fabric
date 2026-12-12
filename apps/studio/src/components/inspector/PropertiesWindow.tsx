@@ -27,7 +27,7 @@ function targetRect(t: PropsTarget): DOMRect | null {
 function Section({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <section>
-      <div className="mb-1.5 flex items-center justify-between"><h3 className="text-xs font-semibold text-base-content/70">{title}</h3>{right}</div>
+      <div className="mb-2 flex items-center justify-between"><h3 className="text-xs font-semibold text-base-content/70">{title}</h3>{right}</div>
       {children}
     </section>
   );
@@ -69,13 +69,13 @@ function RunningSection({ moduleId }: { moduleId: string }) {
           return (
             <li key={i.instance} data-testid="running-instance" data-instance={i.instance} className="text-xs">
               <div className="flex items-baseline justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-1.5">
+                <span className="flex min-w-0 items-center gap-2">
                   <span className={`status shrink-0 ${i.status !== "Running" ? "status-warning" : failing ? "status-error" : "status-success"}`} aria-hidden="true" />
                   <span className="truncate font-mono">{i.instance}</span>
                 </span>
                 <span className="shrink-0 text-base-content/70">{i.status}{failing ? ", failing its check" : ""} on {i.location || "this server"}</span>
               </div>
-              <p className="mt-0.5 pl-3 font-mono text-[11px]" data-testid="instance-addresses">
+              <p className="mt-1 pl-3 font-mono text-xs" data-testid="instance-addresses">
                 {read === undefined ? <span className="font-sans text-base-content/60">Reading addresses…</span>
                   : "error" in read ? <span className="font-sans text-error">Addresses not read: {read.error}</span>
                   : read.addresses.length === 0 ? <span className="font-sans text-base-content/60">{i.status === "Running" ? "No address yet" : `No address while ${i.status.toLowerCase()}`}</span>
@@ -125,7 +125,7 @@ function VolumesSection({ appId, cls, volumes }: { appId: string; cls: ModuleCla
     ) : undefined}>
       <div data-testid="volumes">
         {volumes.length > 0 && (
-          <label className="mb-1.5 flex flex-col gap-0.5 text-[11px] text-base-content/70">
+          <label className="mb-2 flex flex-col gap-1 text-xs text-base-content/70">
             Where the data lives
             <select className="select select-xs w-full" value={shared ? "data-replicated" : "data-local"} data-testid="volume-class" aria-label="Where the data lives"
               onChange={(e) => setShared(e.currentTarget.value === "data-replicated")}>
@@ -134,11 +134,11 @@ function VolumesSection({ appId, cls, volumes }: { appId: string; cls: ModuleCla
             </select>
           </label>
         )}
-        {shared && <p className="mb-1.5 text-[11px] text-base-content/60" data-testid="volume-shared-note">After its server fails and is fenced, this module restarts on another server with its data. The cluster needs a shared storage pool (<code>APELORA_SHARED_POOL</code>); without one the plan is refused.</p>}
+        {shared && <p className="mb-2 text-xs text-base-content/60" data-testid="volume-shared-note">After its server fails and is fenced, this module restarts on another server with its data. The cluster needs a shared storage pool (<code>APELORA_SHARED_POOL</code>); without one the plan is refused.</p>}
         {volumes.length === 0 ? <p className="text-xs text-base-content/60">None. Add one for data that must survive restarts and redeployments.</p> : (
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-2">
             {volumes.map((v, i) => (
-              <li key={`${i}-${v.name}`} className="rounded-box border border-base-300 p-1.5" data-testid="volume-row">
+              <li key={`${i}-${v.name}`} className="rounded-box border border-base-300 p-2" data-testid="volume-row">
                 <div className="flex items-center gap-1">
                   <input key={v.name} defaultValue={v.name} aria-label={`Name of volume ${i + 1}`} className="input input-xs min-w-0 flex-1 font-mono" data-testid="volume-name"
                     onBlur={(e) => { const n = e.currentTarget.value.trim(); if (n !== v.name && !change(i, { name: n })) e.currentTarget.value = v.name; }}
@@ -149,7 +149,7 @@ function VolumesSection({ appId, cls, volumes }: { appId: string; cls: ModuleCla
                   <input key={v.path} defaultValue={v.path} aria-label={`Mount path of ${v.name}`} className="input input-xs min-w-0 flex-[2] font-mono" data-testid="volume-path"
                     onBlur={(e) => { const p = e.currentTarget.value.trim(); if (p !== v.path && !change(i, { path: p })) e.currentTarget.value = v.path; }}
                     onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
-                  <label className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-base-content/70">
+                  <label className="flex min-w-0 flex-1 items-center gap-1 text-xs text-base-content/70">
                     <input key={v.sizeMiB} type="number" min={1} step={1} defaultValue={v.sizeMiB / 1024} aria-label={`Size of ${v.name} in GiB`} className="input input-xs min-w-0 flex-1 tabular-nums" data-testid="volume-size"
                       onBlur={(e) => { const g = Number(e.currentTarget.value); const mib = Math.round(g * 1024); if (mib !== v.sizeMiB && (!Number.isFinite(g) || !change(i, { sizeMiB: mib }))) e.currentTarget.value = String(v.sizeMiB / 1024); }}
                       onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
@@ -193,7 +193,7 @@ function ReadinessSection({ appId, cls, current, own }: { appId: string; cls: Mo
           <input key={text} defaultValue={text} placeholder="pg_isready -q" aria-label="Readiness command" className="input input-xs min-w-0 flex-[3] font-mono" data-testid="readiness-command"
             onBlur={(e) => { if (e.currentTarget.value.trim() !== text && !save(e.currentTarget.value, current?.timeoutSecs)) e.currentTarget.value = text; }}
             onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
-          <label className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-base-content/70">
+          <label className="flex min-w-0 flex-1 items-center gap-1 text-xs text-base-content/70">
             <input key={current?.timeoutSecs ?? 5} type="number" min={1} max={15} defaultValue={current?.timeoutSecs ?? 5} aria-label="Seconds before the command counts as failing" className="input input-xs min-w-0 flex-1 tabular-nums" data-testid="readiness-timeout" disabled={!current}
               onBlur={(e) => { const n = Number(e.currentTarget.value); if (current && n !== (current.timeoutSecs ?? 5) && !save(text, n)) e.currentTarget.value = String(current.timeoutSecs ?? 5); }}
               onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
@@ -228,10 +228,10 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
   return (
     <div className="flex flex-col gap-4" data-testid="inspector-module">
       <label className="fieldset">
-        <span className="fieldset-legend text-[11px]">Instance name</span>
+        <span className="fieldset-legend text-xs">Instance name</span>
         <input key={app.name} defaultValue={app.name} data-testid="instance-name" className="input input-sm w-full" onBlur={(e) => api.getState().rename(app.id, e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
       </label>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
         <dt className="text-base-content/60">Class</dt><dd className="truncate">{cls?.displayName ?? app.classRef.name} <span className="text-base-content/70">v{app.classRef.version}</span></dd>
         <dt className="text-base-content/60">Id</dt><dd className="truncate font-mono">{app.id}</dd>
         <dt className="text-base-content/60">Network</dt><dd className="truncate" data-testid="nic-status">{nicStatus(assembly, app.id)}</dd>
@@ -292,8 +292,8 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
       {cls?.composition && (
         <Section title={`Contents (${cls.composition.modules.length})`} right={<button className="btn btn-ghost btn-xs" data-testid="ungroup" onClick={() => api.getState().ungroupSelection(app.id)}>Ungroup</button>}>
           <div data-testid="component-contents">
-            <ul className="flex flex-col gap-0.5 text-xs">{cls.composition.modules.map((x) => <li key={x.id} className="truncate">{x.name} <span className="text-base-content/70">· {lookupClass(x.classRef.name, x.classRef.version)?.displayName ?? x.classRef.name}</span></li>)}</ul>
-            <p className="mt-1 text-[10px] text-base-content/70">Its <span className="font-mono">net</span> plugs every inner module into the network.</p>
+            <ul className="flex flex-col gap-1 text-xs">{cls.composition.modules.map((x) => <li key={x.id} className="truncate">{x.name} <span className="text-base-content/70">· {lookupClass(x.classRef.name, x.classRef.version)?.displayName ?? x.classRef.name}</span></li>)}</ul>
+            <p className="mt-1 text-xs text-base-content/70">Its <span className="font-mono">net</span> plugs every inner module into the network.</p>
           </div>
         </Section>
       )}
@@ -317,13 +317,13 @@ function CableBody({ id, api, assembly }: { id: string; api: Api; assembly: Appl
   const custom = cableColorOf(assembly, conn.id);
   return (
     <div className="flex flex-col gap-3 text-xs" data-testid="inspector-connection">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
         <dt className="text-base-content/60">From</dt><dd>{sa?.name} · {sp?.name} <span className="text-base-content/70">({sp?.type})</span></dd>
         <dt className="text-base-content/60">To</dt><dd>{ta?.name} · {tp?.name} <span className="text-base-content/70">({tp?.type})</span></dd>
         <dt className="text-base-content/60">Protocol</dt><dd>{sp?.type}</dd>
         <dt className="text-base-content/60">Id</dt><dd className="font-mono">{conn.id}</dd>
       </dl>
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         <span className="text-base-content/60">Colour</span>
         <Swatches value={custom ?? ""} label="Cable colour" testId="cable-colour" onPick={(c) => api.getState().setCableColorAction(conn.id, c)} />
         <button type="button" className="btn btn-xs btn-ghost self-start" data-testid="cable-colour-reset" disabled={!custom} onClick={() => api.getState().setCableColorAction(conn.id, null)}>
@@ -344,7 +344,7 @@ function TagBody({ name, api, assembly }: { name: string; api: Api; assembly: Ap
   const outs = members.filter((m) => portOf(assembly, m.endpoint)?.direction === "output").length;
   return (
     <div className="flex flex-col gap-3 text-xs" data-testid="inspector-tag">
-      <label className="fieldset"><span className="fieldset-legend text-[11px]">Link tag</span>
+      <label className="fieldset"><span className="fieldset-legend text-xs">Link tag</span>
         <input key={name} defaultValue={name} data-testid="tag-name" className="input input-sm w-full font-mono" maxLength={32}
           onBlur={(e) => { const v = e.currentTarget.value.trim().toLowerCase(); if (v && v !== name && !api.getState().renameTagAction(name, v)) e.currentTarget.value = name; }}
           onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
@@ -372,7 +372,7 @@ function AssemblyBody({ assembly }: { assembly: ApplicationAssembly }) {
   const info = PLATFORM_INFO[platform];
   return (
     <div className="flex flex-col gap-4">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs" data-testid="inspector-assembly">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs" data-testid="inspector-assembly">
         <dt className="text-base-content/60">Assembly</dt><dd className="truncate">{assembly.metadata.name}</dd>
         <dt className="text-base-content/60">Modules</dt><dd>{totals.modules}</dd>
         <dt className="text-base-content/60">Connections</dt><dd>{assembly.spec.connections.length}</dd>
@@ -383,19 +383,19 @@ function AssemblyBody({ assembly }: { assembly: ApplicationAssembly }) {
         <dt className="text-base-content/60">Format</dt><dd className="truncate font-mono">{assembly.apiVersion}</dd>
       </dl>
       <section aria-label="Target platform" className="rounded-box border border-base-300 p-3" data-testid="platform-section">
-        <label className="fieldset"><span className="fieldset-legend text-[11px]">Target platform</span>
+        <label className="fieldset"><span className="fieldset-legend text-xs">Target platform</span>
           <select className="select select-sm w-full" data-testid="platform-select" value={platform} onChange={(e) => api.getState().setTarget(e.target.value as PlatformId)}>
             {PLATFORMS.map((p) => <option key={p} value={p}>{PLATFORM_INFO[p].name}{PLATFORM_INFO[p].status === "planned" ? " (planned)" : ""}</option>)}
           </select>
         </label>
         <p className="mt-2 text-xs text-base-content/70">{info.summary}</p>
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]" data-testid="platform-facts">
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-testid="platform-facts">
           <dt className="text-base-content/60">Guest agent</dt><dd>{info.guestAgent}</dd>
           <dt className="text-base-content/60">Disk formats</dt><dd>{info.diskFormats.join(", ")}</dd>
           <dt className="text-base-content/60">NIC models</dt><dd>{info.nicModels.join(", ")}</dd>
           <dt className="text-base-content/60">Packaging</dt><dd>{info.packaging}</dd>
         </dl>
-        <p className="mt-2 text-[11px] text-base-content/70">The modules, ports and cables in your diagram stay the same whichever platform you pick; only these provider details change.</p>
+        <p className="mt-2 text-xs text-base-content/70">The modules, ports and cables in your diagram stay the same whichever platform you pick; only these provider details change.</p>
       </section>
       <BudgetSection assembly={assembly} />
     </div>
@@ -417,7 +417,7 @@ function BudgetSection({ assembly }: { assembly: ApplicationAssembly }) {
   return (
     <section aria-label="Resource budget" className="rounded-box border border-base-300 p-3" data-testid="budget-section">
       <h3 className="text-xs font-semibold">Resource budget</h3>
-      <p className="mt-1 text-[11px] text-base-content/70">The application asks for {demand.cpu} vCPU and {formatMemory(demand.memoryMiB)}, once per replica. Leave a bound empty for no limit.</p>
+      <p className="mt-1 text-xs text-base-content/70">The application asks for {demand.cpu} vCPU and {formatMemory(demand.memoryMiB)}, once per replica. Leave a bound empty for no limit.</p>
       <div className="mt-2 grid grid-cols-2 gap-2">
         {field("cpuMin", "Minimum vCPU", "budget-cpu-min")}
         {field("cpuMax", "Maximum vCPU", "budget-cpu-max")}
@@ -533,12 +533,12 @@ export function PropertiesWindow() {
       <div className="flex cursor-move select-none items-center gap-2 border-b border-base-300 px-3 py-2" onPointerDown={drag} data-testid="props-header" style={accent ? { boxShadow: `inset 0 3px 0 ${accent}` } : undefined}>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold" data-testid="props-title">{title}</h2>
-          {subtitle && <p className="truncate font-mono text-[10px] text-base-content/70">{subtitle}</p>}
+          {subtitle && <p className="truncate font-mono text-xs text-base-content/70">{subtitle}</p>}
         </div>
         <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Close properties" data-testid="props-close" onClick={() => api.getState().closeProps()}><IconX size={14} /></button>
       </div>
       {tabs}
-      <div className="min-h-0 flex-1 overflow-y-auto p-4" data-testid="props-body">{body}</div>
+      <div className="scroll-cue min-h-0 flex-1 overflow-y-auto p-4" data-testid="props-body">{body}</div>
     </div>
   );
 }

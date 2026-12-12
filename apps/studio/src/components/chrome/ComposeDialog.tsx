@@ -22,11 +22,11 @@ export function ComposeDialog() {
         <span className="text-xs text-base-content/60">or paste the YAML below</span>
       </div>
       <textarea className="textarea textarea-sm h-44 w-full font-mono text-xs" data-testid="compose-text" aria-label="Compose YAML" value={text} placeholder={"services:\n  web:\n    image: nginx\n    depends_on: [db]\n  db:\n    image: postgres:17"} onChange={(e) => analyse(e.target.value)} />
-      {result && !result.ok && <ul className="mt-2 list-disc pl-5 text-xs text-error" data-testid="compose-errors">{result.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+      {result && !result.ok && <ul className="mt-2 list-disc pl-6 text-xs text-error" data-testid="compose-errors">{result.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
       {result?.ok && (
         <div className="mt-2 text-xs" data-testid="compose-summary">
           <p><b>{result.assembly.spec.modules.length}</b> modules, <b>{result.assembly.spec.connections.length}</b> cables.</p>
-          {result.notes.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-5 text-base-content/70" data-testid="compose-notes">{result.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+          {result.notes.length > 0 && <ul className="mt-1 list-disc space-y-1 pl-6 text-base-content/70" data-testid="compose-notes">{result.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
         </div>
       )}
     </Modal>

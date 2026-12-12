@@ -82,11 +82,11 @@ function Form({ existing, catalogue, onAuth, onClose, onSaved }: { existing: Pol
             <label htmlFor={filterId}>Filter actions</label>
             <input id={filterId} type="search" className="input input-sm w-full max-w-sm" value={filter} onChange={(e) => setFilter(e.target.value)} autoComplete="off" data-testid="policy-filter" />
           </div>
-          <div className="flex max-h-56 flex-col gap-1 overflow-y-auto rounded-box border border-base-300 p-3" tabIndex={0} aria-label="Actions that need approval" data-testid="policy-actions">
+          <div className="scroll-cue flex max-h-56 flex-col gap-1 overflow-y-auto rounded-box border border-base-300 p-3" tabIndex={0} aria-label="Actions that need approval" data-testid="policy-actions">
             {candidates.length === 0 && <p className="text-sm text-base-content/60">No actions match.</p>}
             {candidates.map((p) => (
               <label key={p.id} className="flex min-h-6 items-start gap-2 text-sm">
-                <input type="checkbox" className="checkbox checkbox-xs mt-0.5" checked={actions.includes(p.id)} onChange={(e) => setActions(e.target.checked ? [...actions, p.id] : actions.filter((x) => x !== p.id))} data-testid={`policy-action-${p.id}`} />
+                <input type="checkbox" className="checkbox checkbox-xs mt-1" checked={actions.includes(p.id)} onChange={(e) => setActions(e.target.checked ? [...actions, p.id] : actions.filter((x) => x !== p.id))} data-testid={`policy-action-${p.id}`} />
                 <span><span className="font-mono text-xs">{p.id}</span> <span className="text-base-content/70">{p.description}</span></span>
               </label>
             ))}

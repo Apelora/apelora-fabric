@@ -66,6 +66,16 @@
 html, body, #root { height: 100%; }
 body { overflow: hidden; }
 
+/* A list that scrolls inside a box says so: its scrollbar stays visible (also where the system hides
+   scrollbars until you scroll) and keeps its room, so a row cut at the edge reads as "more below". */
+/* daisyUI sets scrollbar-color on the root, and an inherited scrollbar-color turns Chromium's
+   ::-webkit-scrollbar styling off (overlay bars that hide again), so the cue resets it. */
+.scroll-cue { scrollbar-gutter: stable; scrollbar-color: auto; }
+.scroll-cue::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-cue::-webkit-scrollbar-track { background: transparent; }
+.scroll-cue::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--color-base-content) 30%, transparent); border-radius: 4px; }
+@supports not selector(::-webkit-scrollbar) { .scroll-cue { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--color-base-content) 30%, transparent) transparent; } }
+
 /* ---- canvas frame ---- */
 .apl-canvas-frame {
   background: var(--apl-canvas);

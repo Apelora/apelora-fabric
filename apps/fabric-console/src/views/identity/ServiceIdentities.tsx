@@ -128,7 +128,7 @@ export function ServiceIdentitiesView({ onAuth }: { onAuth: (m: string) => void 
                       <td className="max-lg:hidden">
                         {s.operations.length === 0
                           ? <span>{s.apiAccess ? "Calls the Apelora API with its roles" : "None"}</span>
-                          : <details><summary className="min-h-6 cursor-pointer py-0.5">{s.operations.length} operations</summary><ul className="mt-1 font-mono text-xs">{s.operations.map((o) => <li key={o}>{o}</li>)}</ul></details>}
+                          : <details><summary className="min-h-6 cursor-pointer py-1">{s.operations.length} operations</summary><ul className="mt-1 font-mono text-xs">{s.operations.map((o) => <li key={o}>{o}</li>)}</ul></details>}
                       </td>
                       <td className="max-md:hidden">{s.credentialRef ? <span className="font-mono text-xs" data-testid="credential-ref">{s.credentialRef}</span> : s.apiAccess ? "API token (hashed)" : "—"}</td>
                       <td className="whitespace-nowrap max-sm:hidden">{s.expiresAt ? fmtDate(s.expiresAt) : "Never"}</td>

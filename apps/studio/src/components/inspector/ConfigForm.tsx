@@ -43,16 +43,16 @@ function Field({ app, prop, note }: { app: ModuleInstance; prop: Property; note:
     );
   }
   return (
-    <div className="flex flex-col gap-0.5" data-testid="cfg-field" data-prop-id={prop.id} data-modified={modified}>
+    <div className="flex flex-col gap-1" data-testid="cfg-field" data-prop-id={prop.id} data-modified={modified}>
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={uid} className="text-[11px] font-semibold">{prop.label}{prop.required && <span className="text-error" aria-hidden="true"> *</span>}{modified && <span className="ml-1 text-base-content/70" title="Changed from the default">•</span>}</label>
-        {modified && <button type="button" className="link text-[10px]" data-testid={`cfg-reset-${prop.id}`} onClick={() => api.getState().setCfg(app.id, prop.id, undefined)}>reset</button>}
+        <label htmlFor={uid} className="text-xs font-semibold">{prop.label}{prop.required && <span className="text-error" aria-hidden="true"> *</span>}{modified && <span className="ml-1 text-base-content/70" title="Changed from the default">•</span>}</label>
+        {modified && <button type="button" className="link text-xs" data-testid={`cfg-reset-${prop.id}`} onClick={() => api.getState().setCfg(app.id, prop.id, undefined)}>reset</button>}
       </div>
       {prop.type === "bool" ? <div>{control}</div> : control}
-      <p id={`${uid}-d`} className={`text-[10px] leading-snug ${problem ? "text-error" : "text-base-content/70"}`} role={problem ? "alert" : undefined} data-testid={problem ? "cfg-error" : undefined}>
+      <p id={`${uid}-d`} className={`text-xs leading-snug ${problem ? "text-error" : "text-base-content/70"}`} role={problem ? "alert" : undefined} data-testid={problem ? "cfg-error" : undefined}>
         {problem ? `${problem.message} ${problem.hint}` : `${prop.supply === "deploy" ? "Asked when the application is deployed. " : ""}${prop.type === "secret" ? `Reference name only; the secret itself is never stored here.${prop.description ? ` ${prop.description}` : ""}` : prop.description ?? ""}`}
       </p>
-      {note && <p className="flex items-baseline gap-1.5 text-[10px] leading-snug text-base-content/70"><span className="status status-warning shrink-0" aria-hidden="true" /><span data-testid="cfg-not-applied">{note}</span></p>}
+      {note && <p className="flex items-baseline gap-2 text-xs leading-snug text-base-content/70"><span className="status status-warning shrink-0" aria-hidden="true" /><span data-testid="cfg-not-applied">{note}</span></p>}
     </div>
   );
 }
@@ -71,15 +71,15 @@ export function ConfigForm({ app }: { app: ModuleInstance }) {
   return (
     <section aria-label="Configuration" data-testid="config-form">
       <div className="mb-1 flex items-center justify-between">
-        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-base-content/60">Configuration</h4>
+        <h4 className="text-xs font-semibold text-base-content/70">Configuration</h4>
         <button type="button" className="btn btn-ghost btn-xs" data-testid="cfg-reset-all" disabled={overrides === 0} onClick={() => api.getState().resetCfg(app.id)}>Reset all</button>
       </div>
-      {deployable && <p className="mb-2 text-[11px] text-base-content/70" data-testid="cfg-applied-summary">{changing === 0 ? "None of these settings changes the running module yet." : `${changing} of ${props.length} ${props.length === 1 ? "setting changes" : "settings change"} the running module; the others are kept in the design.`}</p>}
+      {deployable && <p className="mb-2 text-xs text-base-content/70" data-testid="cfg-applied-summary">{changing === 0 ? "None of these settings changes the running module yet." : `${changing} of ${props.length} ${props.length === 1 ? "setting changes" : "settings change"} the running module; the others are kept in the design.`}</p>}
       <div className="flex flex-col gap-2">
         {[...groups].map(([name, list], i) => (
           <details key={name} open={i === 0 || list.some((p) => app.config?.[p.id] !== undefined || validateProperty(p, effectiveValue(p, app.config)) !== null)} className="apl-details rounded-box border border-base-300" data-testid="cfg-group" data-group={name}>
-            <summary className="flex cursor-pointer select-none items-center justify-between px-2 py-1 text-[11px] font-medium">{name}<span className="text-base-content/70">{list.length}</span></summary>
-            <div className="flex flex-col gap-2.5 border-t border-base-300 p-2">{list.map((p) => <Field key={p.id} app={app} prop={p} note={notApplied(p, deployable, applied)} />)}</div>
+            <summary className="flex cursor-pointer select-none items-center justify-between px-2 py-1 text-xs font-medium">{name}<span className="text-base-content/70">{list.length}</span></summary>
+            <div className="flex flex-col gap-3 border-t border-base-300 p-2">{list.map((p) => <Field key={p.id} app={app} prop={p} note={notApplied(p, deployable, applied)} />)}</div>
           </details>
         ))}
       </div>

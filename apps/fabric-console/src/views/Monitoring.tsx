@@ -47,7 +47,7 @@ export function MonitoringSection({ onAuth }: { onAuth: (m: string) => void }) {
                     <Badge tone="ok">Can read metrics</Badge>
                   ) : (
                     <span className="flex items-start gap-2 sm:justify-end">
-                      <span className="status status-neutral mt-1.5 shrink-0" aria-hidden="true" />
+                      <span className="status status-neutral mt-2 shrink-0" aria-hidden="true" />
                       <span>Cannot read metrics. A collector needs <code className="text-xs">{m.permission}</code>.</span>
                     </span>
                   )}

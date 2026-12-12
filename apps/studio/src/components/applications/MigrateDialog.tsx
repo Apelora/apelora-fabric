@@ -96,7 +96,7 @@ export function MigrateDialog({ app, onClose }: { app: AppView; onClose: () => v
         {preview.kind === "error" && <p role="alert" className="text-sm text-error" data-testid="migrate-error">{preview.message}</p>}
         {p && (
           <>
-            <div className="max-h-60 overflow-auto rounded-box border border-base-300">
+            <div className="scroll-cue max-h-60 overflow-auto rounded-box border border-base-300">
               <table className="table table-sm" data-testid="migrate-plan">
                 <thead><tr><th>Instance</th><th>Now on</th><th>What happens</th></tr></thead>
                 <tbody>
@@ -118,7 +118,7 @@ export function MigrateDialog({ app, onClose }: { app: AppView; onClose: () => v
             {!p.possible && !p.items.some((i) => i.blocked.length) && <p className="text-sm" role="status" data-testid="migrate-nothing">Every instance already runs on {p.target}.</p>}
             {stops.length > 0 && p.possible && (
               <label className="flex min-h-6 items-start gap-2 text-sm">
-                <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="migrate-agree" />
+                <input type="checkbox" className="checkbox checkbox-sm mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="migrate-agree" />
                 <span>{stops.join(", ")} will stop while {stops.length === 1 ? "it moves" : "they move"}: clients lose service meanwhile.</span>
               </label>
             )}

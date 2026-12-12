@@ -52,7 +52,7 @@ export function EvacuateDialog({ member, onClose, onStarted }: { member: string 
       {plan && (
         <>
           {plan.blocked.map((b) => <p key={b} role="alert" className="text-sm text-error" data-testid="evacuation-blocked">Cannot evacuate: {b}</p>)}
-          {plan.warnings.map((w) => <p key={w} className="flex items-start gap-2 text-sm" role="note" data-testid="evacuation-warning"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{sentence(w)}</p>)}
+          {plan.warnings.map((w) => <p key={w} className="flex items-start gap-2 text-sm" role="note" data-testid="evacuation-warning"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{sentence(w)}</p>)}
           {plan.items.length === 0 ? <p className="text-sm text-base-content/70">No instances run on this member.</p> : (
             <TableFrame>
               <thead><tr><th>Instance</th><th>What Incus does</th><th>Effect</th></tr></thead>
@@ -130,7 +130,7 @@ export function RemoveMemberDialog({ member, onClose, onRemoved }: { member: str
       {plan && (
         <>
           {plan.blocked.map((b) => <p key={b} role="alert" className="text-sm text-error" data-testid="removal-blocked">Cannot remove: {b}</p>)}
-          {!blocked && plan.warnings.map((w) => <p key={w} className="flex items-start gap-2 text-sm" role="note" data-testid="removal-warning"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{sentence(w)}</p>)}
+          {!blocked && plan.warnings.map((w) => <p key={w} className="flex items-start gap-2 text-sm" role="note" data-testid="removal-warning"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{sentence(w)}</p>)}
           {!blocked && (
             <label className="flex flex-col gap-1 text-sm">
               <span>Type <strong className="font-mono">{member}</strong> to confirm</span>

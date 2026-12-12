@@ -30,7 +30,7 @@ function ImportFailed({ errors, onClose }: { errors: string[]; onClose: () => vo
       <div className="modal-box max-w-lg">
         <h3 id="import-title" className="text-base font-semibold">Import failed</h3>
         <p className="py-2 text-sm text-base-content/70">The file was not loaded and your current assembly is unchanged.</p>
-        <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-xs" data-testid="import-errors">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+        <ul className="scroll-cue max-h-48 list-disc space-y-1 overflow-y-auto pl-6 text-xs" data-testid="import-errors">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
         <div className="modal-action"><button className="btn btn-sm" onClick={onClose}>Close</button></div>
       </div>
       <div className="modal-backdrop" onClick={onClose} />

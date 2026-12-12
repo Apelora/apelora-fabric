@@ -35,7 +35,7 @@ function Rows({ items }: { items: EffectiveSetting[] }) {
             </td>
             <td className="align-top">
               <Value s={s} />
-              {!s.known && <span className="mt-1 flex items-start gap-1.5 text-xs text-base-content/70"><span className="status status-warning mt-1 shrink-0" aria-hidden="true" />Not a setting this version reads: check the name</span>}
+              {!s.known && <span className="mt-1 flex items-start gap-2 text-xs text-base-content/70"><span className="status status-warning mt-1 shrink-0" aria-hidden="true" />Not a setting this version reads: check the name</span>}
             </td>
             <td className="align-top whitespace-nowrap max-sm:hidden">{SOURCE[s.source] ?? s.source}</td>
           </tr>

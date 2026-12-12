@@ -186,7 +186,7 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
           <span id={`${id}-ca-hint`} className="text-xs text-base-content/60">Empty: this server's trusted authorities. The host name is always checked.</span>
         </div>
         <details className="rounded-box border border-base-300 px-3 py-2 text-sm" data-testid="directory-advanced">
-          <summary className="min-h-6 cursor-pointer py-0.5 select-none">Finding people and groups</summary>
+          <summary className="min-h-6 cursor-pointer py-1 select-none">Finding people and groups</summary>
           <div className="mt-3 flex flex-col gap-3">
             <div className="grid gap-3 sm:grid-cols-2">
               {field("baseDn", "Search people under", { placeholder: "ou=people,dc=example,dc=org" })}

@@ -124,7 +124,7 @@ function Projects({ s }: { s: SectorInfo }) {
           <span className={`status mr-2 ${p.ready ? "status-success" : "status-warning"}`} aria-hidden="true" />
           <span className="font-mono">{p.name}</span>
           <span className="sr-only">{p.ready ? " ready" : " not ready"}</span>
-          {!p.ready && p.detail && <span className="mt-0.5 block text-xs text-base-content/70">{sentence(p.detail)}</span>}
+          {!p.ready && p.detail && <span className="mt-1 block text-xs text-base-content/70">{sentence(p.detail)}</span>}
         </li>
       ))}
     </ul>

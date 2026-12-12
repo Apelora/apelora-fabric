@@ -287,7 +287,7 @@ export function SignInPage({ reason, health, onToken }: { reason: SignInReason; 
             <span id="token-hint" className={`text-xs ${tokenMissing ? "text-error" : "text-base-content/60"}`}>
               {tokenMissing ? "Paste the API token an administrator gave you." : "An administrator creates it for you. It stays in this browser tab only."}
             </span>
-            <button type="submit" className={`btn btn-sm mt-2 h-9 w-full px-5 sm:w-auto sm:self-center ${tokenFirst ? "btn-primary" : "btn-outline"}`}>Sign in</button>
+            <button type="submit" className={`btn btn-sm mt-2 h-9 w-full px-6 sm:w-auto sm:self-center ${tokenFirst ? "btn-primary" : "btn-outline"}`}>Sign in</button>
           </form>
         )}
 

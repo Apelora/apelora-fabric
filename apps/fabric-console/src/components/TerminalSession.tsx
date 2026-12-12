@@ -161,7 +161,7 @@ function DesktopHandover({ ticket }: { ticket: SessionTicket }) {
   }, [ticket.expiresAt, expired]);
   return (
     <div className="flex flex-col gap-3 text-sm" data-testid="desktop-handover">
-      <ol className="list-decimal space-y-3 pl-5">
+      <ol className="list-decimal space-y-3 pl-6">
         <li className="flex flex-col gap-1">
           <span>On your computer, run:</span>
           <code className="block overflow-x-auto rounded-box bg-base-200 px-3 py-2 font-mono text-xs" data-testid="desktop-command">{command}</code>
@@ -286,7 +286,7 @@ export function TerminalSession({ target, onClose, onAuth }: { target: TerminalT
               </fieldset>
             )}
             {ok?.access.allowed && (
-              <ul className="list-disc space-y-1 pl-5 text-base-content/80">
+              <ul className="list-disc space-y-1 pl-6 text-base-content/80">
                 {kind === "rdp"
                   ? <li>Your own remote desktop client connects through the control plane; the module's RDP port is never published. Apelora relays the encrypted connection without decrypting it; you sign in to Windows yourself.</li>
                   : <li>Runs as an unprivileged user, through the control plane.</li>}

@@ -35,7 +35,7 @@ export function PreflightView({ onAuth, level = 1 }: { onAuth: (m: string) => vo
               <li key={c.id} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6" data-testid="preflight-check">
                 <span className="text-sm font-medium">{c.title}</span>
                 <span className="flex items-start gap-2 text-sm text-base-content/70 sm:max-w-[60%] sm:text-right">
-                  <span className={`status ${STATUS[c.status].dot} mt-1.5 shrink-0`} aria-hidden="true" />
+                  <span className={`status ${STATUS[c.status].dot} mt-2 shrink-0`} aria-hidden="true" />
                   <span><span className="font-medium text-base-content">{STATUS[c.status].label}</span> · {c.detail}</span>
                 </span>
               </li>

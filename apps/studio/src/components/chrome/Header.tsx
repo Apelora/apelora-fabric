@@ -123,7 +123,7 @@ export function Header({ theme, onTheme, saved, designer }: { theme: string; onT
             <li><button data-testid="new-empty" onClick={() => { api.getState().replace(createEmptyAssembly("untitled-assembly")); (document.activeElement as HTMLElement | null)?.blur(); }}>Empty assembly</button></li>
             <li><button data-testid="new-sample-network" onClick={() => { api.getState().replace(sampleNetworkedStack()); (document.activeElement as HTMLElement | null)?.blur(); }}>Commerce stack + network</button></li>
             <li><button data-testid="new-sample" onClick={() => { api.getState().replace(sampleCommerceStack()); (document.activeElement as HTMLElement | null)?.blur(); }}>Sample commerce stack</button></li>
-            <li className="menu-title px-2 pt-1 text-[10px] text-base-content/70">More</li>
+            <li className="menu-title px-2 pt-1 text-xs text-base-content/70">More</li>
             <li><button data-testid="new-template" onClick={() => { api.getState().setDialog("templates"); (document.activeElement as HTMLElement | null)?.blur(); }}>From template…</button></li>
             <li><button data-testid="new-compose" onClick={() => { api.getState().setDialog("compose"); (document.activeElement as HTMLElement | null)?.blur(); }}>From Docker Compose…</button></li>
           </ul>

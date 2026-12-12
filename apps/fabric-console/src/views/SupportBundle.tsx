@@ -48,7 +48,7 @@ export function SupportBundleSection({ onAuth }: { onAuth: (m: string) => void }
         </button>
       </div>
       <p className="max-w-2xl text-sm text-base-content/70">One file for whoever helps you with a problem. It holds:</p>
-      <ul className="list-disc pl-5 text-sm text-base-content/70">
+      <ul className="list-disc pl-6 text-sm text-base-content/70">
         {CONTENTS.map((c) => <li key={c}>{c}</li>)}
       </ul>
       <p className="max-w-2xl text-sm text-base-content/70">Never tokens, passwords, keys or log lines. Each download is audited; nothing is uploaded.</p>

@@ -657,6 +657,8 @@ test.describe("roles and permissions", () => {
     await page.getByTestId("role-open").click();
     const dialog = page.getByRole("dialog", { name: "Create a custom role" });
     await expect(dialog.getByTestId("role-summary")).toContainText("Tick at least one permission");
+    // The permission list scrolls inside the dialog and says so with a scrollbar that stays.
+    expect(await dialog.getByTestId("role-permissions").evaluate((el) => [getComputedStyle(el).scrollbarGutter, getComputedStyle(el).scrollbarColor])).toEqual(["stable", "auto"]);
     await expect(dialog.getByTestId("role-submit")).toBeDisabled();
     await dialog.getByTestId("role-name").fill("Platform Super Admin");
     await expect(dialog.getByText("A role with that name already exists.")).toBeVisible();

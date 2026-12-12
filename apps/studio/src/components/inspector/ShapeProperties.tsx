@@ -12,7 +12,7 @@ const POS_LABEL: Record<Shape["labelPos"], string> = { "top-left": "Top left", t
 /** Palette of colour swatches plus a custom picker. `value` may be empty when no colour is chosen. */
 export function Swatches({ value, onPick, label, testId }: { value: string; onPick: (c: string) => void; label: string; testId: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-1.5" data-testid={testId} onKeyDown={moveChoice}>
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-2" data-testid={testId} onKeyDown={moveChoice}>
       {SHAPE_PALETTE.map((p, i) => (
         <button key={p.color} type="button" role="radio" aria-checked={value.toLowerCase() === p.color} tabIndex={tabStop(i, SHAPE_PALETTE.findIndex((x) => x.color === value.toLowerCase()))} aria-label={p.name} title={p.name} data-color={p.color}
           className={`size-6 rounded-full border-2 ${value.toLowerCase() === p.color ? "border-base-content" : "border-base-100 ring-1 ring-base-300"}`} style={{ background: p.color }} onClick={() => onPick(p.color)} />
@@ -28,7 +28,7 @@ export function Swatches({ value, onPick, label, testId }: { value: string; onPi
 function Slider({ label, value, min, max, step, unit = "", onChange, testId }: { label: string; value: number; min: number; max: number; step: number; unit?: string; onChange: (v: number) => void; testId: string }) {
   return (
     <label className="block">
-      <span className="mb-0.5 flex justify-between text-[11px] font-semibold"><span>{label}</span><span className="font-normal tabular-nums text-base-content/60">{Math.round(value * 100) / 100}{unit}</span></span>
+      <span className="mb-1 flex justify-between text-xs font-semibold"><span>{label}</span><span className="font-normal tabular-nums text-base-content/60">{Math.round(value * 100) / 100}{unit}</span></span>
       <input type="range" className="range range-xs w-full" min={min} max={max} step={step} value={value} data-testid={testId} onChange={(e) => onChange(Number(e.target.value))} />
     </label>
   );
@@ -62,7 +62,7 @@ export function ShapeProperties({ id, tab }: { id: string; tab: "style" | "label
   if (sh.kind === "note" && tab === "label") {
     return (
       <div className="flex flex-col gap-4" data-testid="shape-label-tab">
-        <label className="fieldset"><span className="fieldset-legend text-[11px]">Note text</span>
+        <label className="fieldset"><span className="fieldset-legend text-xs">Note text</span>
           <textarea autoFocus className="textarea textarea-sm h-32 w-full" data-testid="note-text" value={sh.text ?? ""} maxLength={600} placeholder="Type a note, a reminder or a reason for a design choice" onChange={(e) => set({ text: e.target.value })} />
         </label>
         <Slider label="Font size" value={sh.fontSize} min={8} max={28} step={1} unit=" px" onChange={(v) => set({ fontSize: v })} testId="shape-font-size" />
@@ -81,17 +81,17 @@ export function ShapeProperties({ id, tab }: { id: string; tab: "style" | "label
   if (tab === "label") {
     return (
       <div className="flex flex-col gap-4" data-testid="shape-label-tab">
-        <label className="fieldset"><span className="fieldset-legend text-[11px]">Label</span>
+        <label className="fieldset"><span className="fieldset-legend text-xs">Label</span>
           <input className="input input-sm w-full" data-testid="shape-label-input" value={sh.label} maxLength={60} placeholder="e.g. DMZ, Zone A, Production" onChange={(e) => set({ label: e.target.value })} />
         </label>
-        <div><span className="mb-1 block text-[11px] font-semibold">Label position</span><Seg value={sh.labelPos} options={LABEL_POSITIONS} label="Label position" testId="shape-label-pos" onPick={(v) => set({ labelPos: v })} /></div>
+        <div><span className="mb-1 block text-xs font-semibold">Label position</span><Seg value={sh.labelPos} options={LABEL_POSITIONS} label="Label position" testId="shape-label-pos" onPick={(v) => set({ labelPos: v })} /></div>
         <Slider label="Font size" value={sh.fontSize} min={8} max={36} step={1} unit=" px" onChange={(v) => set({ fontSize: v })} testId="shape-font-size" />
       </div>
     );
   }
   if (tab === "layout") {
     const num = (key: "x" | "y" | "width" | "height", label: string, min: number) => (
-      <label className="fieldset min-w-0 flex-1"><span className="fieldset-legend text-[11px]">{label}</span>
+      <label className="fieldset min-w-0 flex-1"><span className="fieldset-legend text-xs">{label}</span>
         <input key={sh[key]} type="number" min={min} defaultValue={sh[key]} className="input input-sm w-full" data-testid={`shape-${key}`}
           onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isFinite(n) && n >= min) { if (key === "width" || key === "height") api.getState().resizeShapeTransient(id, { width: key === "width" ? n : sh.width, height: key === "height" ? n : sh.height }); else set({ [key]: Math.round(n) }); } else e.currentTarget.value = String(sh[key]); }}
           onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
@@ -118,18 +118,18 @@ export function ShapeProperties({ id, tab }: { id: string; tab: "style" | "label
   }
   return (
     <div className="flex flex-col gap-4" data-testid="shape-style-tab">
-      <div><span className="mb-1 block text-[11px] font-semibold">Shape</span>
-        <div role="radiogroup" aria-label="Shape" className="grid grid-cols-4 gap-1.5" data-testid="shape-kind" onKeyDown={moveChoice}>
+      <div><span className="mb-1 block text-xs font-semibold">Shape</span>
+        <div role="radiogroup" aria-label="Shape" className="grid grid-cols-4 gap-2" data-testid="shape-kind" onKeyDown={moveChoice}>
           {ZONE_KINDS.map((k, i) => { const I = KIND_ICON[k]; return (
-            <button key={k} type="button" role="radio" aria-checked={sh.kind === k} tabIndex={tabStop(i, ZONE_KINDS.findIndex((x) => x === sh.kind))} data-kind={k} className={`flex flex-col items-center gap-1 rounded-box border px-1 py-1.5 text-[10px] ${sh.kind === k ? "border-base-content bg-base-200" : "border-base-300 hover:bg-base-200"}`} onClick={() => set({ kind: k, ...(k === "rounded" && sh.radius === 0 ? { radius: 18 } : {}) })}><I size={18} />{KIND_LABEL[k]}</button>
+            <button key={k} type="button" role="radio" aria-checked={sh.kind === k} tabIndex={tabStop(i, ZONE_KINDS.findIndex((x) => x === sh.kind))} data-kind={k} className={`flex flex-col items-center gap-1 rounded-box border px-1 py-2 text-xs ${sh.kind === k ? "border-base-content bg-base-200" : "border-base-300 hover:bg-base-200"}`} onClick={() => set({ kind: k, ...(k === "rounded" && sh.radius === 0 ? { radius: 18 } : {}) })}><I size={18} />{KIND_LABEL[k]}</button>
           ); })}
         </div>
       </div>
-      <div><span className="mb-1 block text-[11px] font-semibold">Fill colour</span><Swatches value={sh.fill} onPick={(c) => set({ fill: c })} label="Fill colour" testId="shape-fill" /></div>
+      <div><span className="mb-1 block text-xs font-semibold">Fill colour</span><Swatches value={sh.fill} onPick={(c) => set({ fill: c })} label="Fill colour" testId="shape-fill" /></div>
       <Slider label="Fill opacity" value={Math.round(sh.fillOpacity * 100)} min={0} max={100} step={1} unit=" %" onChange={(v) => set({ fillOpacity: v / 100 })} testId="shape-fill-opacity" />
-      <div><span className="mb-1 block text-[11px] font-semibold">Border colour</span><Swatches value={sh.stroke} onPick={(c) => set({ stroke: c })} label="Border colour" testId="shape-stroke" /></div>
+      <div><span className="mb-1 block text-xs font-semibold">Border colour</span><Swatches value={sh.stroke} onPick={(c) => set({ stroke: c })} label="Border colour" testId="shape-stroke" /></div>
       <Slider label="Border width" value={sh.strokeWidth} min={0} max={8} step={0.5} unit=" px" onChange={(v) => set({ strokeWidth: v })} testId="shape-stroke-width" />
-      <div><span className="mb-1 block text-[11px] font-semibold">Border style</span><Seg value={sh.strokeStyle} options={STROKE_STYLES} label="Border style" testId="shape-stroke-style" onPick={(v) => set({ strokeStyle: v })} /></div>
+      <div><span className="mb-1 block text-xs font-semibold">Border style</span><Seg value={sh.strokeStyle} options={STROKE_STYLES} label="Border style" testId="shape-stroke-style" onPick={(v) => set({ strokeStyle: v })} /></div>
       {sh.kind === "rounded" && <Slider label="Corner radius" value={sh.radius} min={0} max={80} step={1} unit=" px" onChange={(v) => set({ radius: v })} testId="shape-radius" />}
     </div>
   );

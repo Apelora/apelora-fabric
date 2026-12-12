@@ -75,7 +75,7 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium">Name</span>
             <input className="input input-sm w-full font-mono" value={name} maxLength={40} autoFocus onChange={(e) => setName(e.target.value.toLowerCase())} aria-invalid={!!nameError} aria-describedby="new-app-name-hint" data-testid="new-app-name" placeholder="e.g. customer-portal" />
-            <span id="new-app-name-hint" className={`text-[11px] ${nameError ? "text-error" : "text-base-content/60"}`}>{nameError ?? "Letters, digits and hyphens. Fixed once created."}</span>
+            <span id="new-app-name-hint" className={`text-xs ${nameError ? "text-error" : "text-base-content/60"}`}>{nameError ?? "Letters, digits and hyphens. Fixed once created."}</span>
           </label>
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium">Where it lives</span>
@@ -83,7 +83,7 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
               {envs === null && <option>Loading…</option>}
               {envs?.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
-            {envs && envs.length === 0 && <span className="text-[11px] text-error" data-testid="new-app-no-env">{envError ?? "You have no environment you may create applications in. An administrator can create one under Identity & Access."}</span>}
+            {envs && envs.length === 0 && <span className="text-xs text-error" data-testid="new-app-no-env">{envError ?? "You have no environment you may create applications in. An administrator can create one under Identity & Access."}</span>}
           </label>
         </div>
         <label className="flex flex-col gap-1 text-sm">

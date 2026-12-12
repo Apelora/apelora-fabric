@@ -43,7 +43,7 @@ export function SnapshotsDialog() {
         {[...list].reverse().map((s) => (
           <li key={s.id} className="rounded-box border border-base-300 p-2" data-testid="snapshot-row">
             <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{s.name}</div><div className="text-[11px] text-base-content/60">{new Date(s.at).toLocaleString()}</div></div>
+              <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{s.name}</div><div className="text-xs text-base-content/60">{new Date(s.at).toLocaleString()}</div></div>
               <button type="button" className="btn btn-xs" data-testid="snapshot-compare" aria-pressed={compare === s.id} onClick={() => setCompare(compare === s.id ? null : s.id)}>Compare</button>
               <button type="button" className="btn btn-xs" data-testid="snapshot-restore" onClick={() => restore(s)}>Restore</button>
               <button type="button" className="btn btn-xs btn-ghost" aria-label={`Delete snapshot ${s.name}`} data-testid="snapshot-delete" onClick={() => { setList(removeSnapshot(s.id)); if (compare === s.id) setCompare(null); }}>Delete</button>
@@ -51,7 +51,7 @@ export function SnapshotsDialog() {
             {compare === s.id && diff && (
               <div className="mt-2 rounded-box bg-base-200 p-2 text-xs" data-testid="snapshot-diff">
                 {diff.identical ? <p>Identical to the current diagram.</p> : (
-                  <ul className="list-disc space-y-0.5 pl-4">
+                  <ul className="list-disc space-y-1 pl-4">
                     {diff.addedModules.length > 0 && <li>Added since: {diff.addedModules.join(", ")}</li>}
                     {diff.removedModules.length > 0 && <li>Removed since: {diff.removedModules.join(", ")}</li>}
                     {diff.changedModules.map((c) => <li key={c.name}>{c.name}: {c.changes.join("; ")}</li>)}

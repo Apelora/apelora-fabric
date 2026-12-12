@@ -194,7 +194,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
         {step.kind === "unreachable" && (
           <div className="flex flex-col gap-2 text-sm" data-testid="deploy-unreachable">
             <p>The Apelora control plane is not reachable, so this design stays design-only.</p>
-            <p className="text-base-content/70">Start it with <code className="rounded bg-base-200 px-1 py-0.5 text-xs">cargo run -p apelora-control-plane</code>, then try again.</p>
+            <p className="text-base-content/70">Start it with <code className="rounded bg-base-200 px-1 py-1 text-xs">cargo run -p apelora-control-plane</code>, then try again.</p>
             <div className="modal-action mt-0">
               <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => void connect()}>Try again</button>
@@ -267,7 +267,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             <ul className="divide-y divide-base-300 rounded-box border border-base-300" data-testid="deploy-modules">
               {split.deployable.map((d) => (
                 <li key={d.module} className="flex items-center justify-between gap-3 px-3 py-2" data-testid="deploy-deployable">
-                  <span className="font-medium">{d.name}{d.replicas > 1 && <span className="ml-1.5 text-xs font-normal text-base-content/60" data-testid="deploy-replicas">× {d.replicas} replicas</span>}<span className="ml-1.5 text-xs font-normal text-base-content/60" data-testid="deploy-resources">{d.resources.cpu} CPU · {d.resources.memoryMiB} MiB{d.replicas > 1 ? " each" : ""}</span>{d.liveMigration && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-live-migration">Keeps running when moved</span>}{d.readiness && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-readiness">Ready when <code>{d.readiness.command.join(" ")}</code> exits 0</span>}{d.volumes.length > 0 && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-volumes">Keeps {d.volumes.map((v) => `${v.name} (${v.class === "data-replicated" ? "shared, " : ""}${v.sizeMiB >= 1024 && v.sizeMiB % 1024 === 0 ? `${v.sizeMiB / 1024} GiB` : `${v.sizeMiB} MiB`}) at ${v.path}`).join(", ")}{d.volumes.every((v) => v.class === "data-replicated") ? ". Restarts on another server after its server fails and is fenced." : ""}</span>}</span>
+                  <span className="font-medium">{d.name}{d.replicas > 1 && <span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-replicas">× {d.replicas} replicas</span>}<span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-resources">{d.resources.cpu} CPU · {d.resources.memoryMiB} MiB{d.replicas > 1 ? " each" : ""}</span>{d.liveMigration && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-live-migration">Keeps running when moved</span>}{d.readiness && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-readiness">Ready when <code>{d.readiness.command.join(" ")}</code> exits 0</span>}{d.volumes.length > 0 && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-volumes">Keeps {d.volumes.map((v) => `${v.name} (${v.class === "data-replicated" ? "shared, " : ""}${v.sizeMiB >= 1024 && v.sizeMiB % 1024 === 0 ? `${v.sizeMiB / 1024} GiB` : `${v.sizeMiB} MiB`}) at ${v.path}`).join(", ")}{d.volumes.every((v) => v.class === "data-replicated") ? ". Restarts on another server after its server fails and is fenced." : ""}</span>}</span>
                   <span className="truncate font-mono text-xs text-base-content/60">{d.spec.source.alias}</span>
                 </li>
               ))}
@@ -293,7 +293,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             <p className="text-base-content/70">What deploying <strong className="font-mono">{appName}</strong> to <strong>{project}</strong>{sectorShown && <> in sector <strong data-testid="deploy-review-sector">{sector}</strong></>} changes. Nothing has changed yet.</p>
             <PlanTable plan={step.plan} removeMissing={removeMissing} />
             <NetworkRules plan={compileNetwork(current(), appName, lookupClass)} enforced={!step.plan.warnings.some((w) => w.includes("not enforced"))} published={published()} />
-            {step.plan.warnings.map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-1.5 shrink-0" aria-hidden="true" />{w}</p>)}
+            {step.plan.warnings.map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{w}</p>)}
             {step.plan.items.some((i) => i.action === "remove") && (
               <label className="flex min-h-6 items-center gap-2">
                 <input type="checkbox" className="checkbox checkbox-sm" checked={removeMissing} onChange={(e) => setRemoveMissing(e.target.checked)} data-testid="deploy-remove-missing" />
@@ -302,7 +302,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             )}
             {rebuilt(step.plan).length > 0 && (
               <label className="flex min-h-6 items-start gap-2">
-                <input type="checkbox" className="checkbox checkbox-sm mt-0.5" checked={confirmDisruption} onChange={(e) => setConfirmDisruption(e.target.checked)} data-testid="deploy-confirm-disruption" />
+                <input type="checkbox" className="checkbox checkbox-sm mt-1" checked={confirmDisruption} onChange={(e) => setConfirmDisruption(e.target.checked)} data-testid="deploy-confirm-disruption" />
                 <span>Stop {rebuilt(step.plan).join(", ")} while {rebuilt(step.plan).length === 1 ? "it is" : "they are"} rebuilt. {rebuilt(step.plan).length === 1 ? "Its" : "Their"} clients lose service meanwhile; data on volumes is kept.</span>
               </label>
             )}
@@ -348,7 +348,7 @@ function NetworkRules({ plan, enforced, published }: { plan: NetworkPlan; enforc
   if (!plan.intents.length) return null;
   return (
     <details className="rounded-box border border-base-300 px-3 py-2" data-testid="network-rules">
-      <summary className="min-h-6 cursor-pointer py-0.5">Connections in this design ({plan.intents.length})</summary>
+      <summary className="min-h-6 cursor-pointer py-1">Connections in this design ({plan.intents.length})</summary>
       <p className="mt-2 text-xs text-base-content/60">
         Each consumer finds its provider in the environment variable shown ($APELORA_SERVICE_…).{" "}
         {enforced
@@ -396,7 +396,7 @@ function UpdateProgress({ op, replaced, rebuilt }: { op: OperationDto; replaced:
 
 function PlanTable({ plan, removeMissing }: { plan: Plan; removeMissing: boolean }) {
   return (
-    <div className="max-h-64 overflow-auto rounded-box border border-base-300">
+    <div className="scroll-cue max-h-64 overflow-auto rounded-box border border-base-300">
       <table className="table table-sm">
         <thead><tr><th>Module</th><th>Instance</th><th>Change</th><th>Why</th></tr></thead>
         <tbody>

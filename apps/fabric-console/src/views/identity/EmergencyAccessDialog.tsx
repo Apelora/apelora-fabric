@@ -69,7 +69,7 @@ function EmergencyForm({ onAuth, onClose, onGranted }: { onAuth: (m: string) => 
       </div>
 
       <label className="flex min-h-6 items-start gap-2 text-sm">
-        <input type="checkbox" className="checkbox checkbox-xs mt-0.5" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} data-testid="emergency-ack" />
+        <input type="checkbox" className="checkbox checkbox-xs mt-1" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} data-testid="emergency-ack" />
         I understand this is recorded in the audit history and ends automatically.
       </label>
 

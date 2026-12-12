@@ -29,12 +29,12 @@ export function SettingsTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
           <p className="text-sm text-base-content/70">
             {canChange
               ? "Each change is reviewed first, needs another person's approval, and is audited."
-              : <>Read-only here. Changing them needs the cluster.sensitive_change permission, or <code className="rounded bg-base-200 px-1 py-0.5 text-xs">incus config set</code> on a member.</>}
+              : <>Read-only here. Changing them needs the cluster.sensitive_change permission, or <code className="rounded bg-base-200 px-1 py-1 text-xs">incus config set</code> on a member.</>}
           </p>
           <dl className="divide-y divide-base-300 rounded-box border border-base-300 text-sm">
             {s.items.map((i) => (
               <div key={i.key} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6" data-testid="cluster-setting" data-default={i.usesDefault}>
-                <dt className="flex min-w-0 flex-col gap-0.5">
+                <dt className="flex min-w-0 flex-col gap-1">
                   <span className="font-medium">{i.label}</span>
                   <span className="text-base-content/70">{i.meaning}</span>
                   <code className="text-xs text-base-content/60">{i.key}</code>
@@ -107,9 +107,9 @@ export function UpgradesTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
                   ))}
                 </tbody>
               </TableFrame>
-              {v.ready && <p className="flex items-start gap-2 text-sm" data-testid="upgrade-ready"><span className="status status-success mt-1.5 shrink-0" aria-hidden="true" />Nothing blocks upgrading the next member.</p>}
+              {v.ready && <p className="flex items-start gap-2 text-sm" data-testid="upgrade-ready"><span className="status status-success mt-2 shrink-0" aria-hidden="true" />Nothing blocks upgrading the next member.</p>}
               {v.blockers.map((b) => <Notice key={b} tone="error" testId="upgrade-blocker" title="Wait before upgrading">{stop(b)}</Notice>)}
-              {v.notes.map((n) => <p key={n} className="flex items-start gap-2 text-sm" data-testid="upgrade-note"><span className="status status-info mt-1.5 shrink-0" aria-hidden="true" />{stop(n)}</p>)}
+              {v.notes.map((n) => <p key={n} className="flex items-start gap-2 text-sm" data-testid="upgrade-note"><span className="status status-info mt-2 shrink-0" aria-hidden="true" />{stop(n)}</p>)}
             </div>
 
             {r.upgrade && (holdsPlatform(me, "cluster.evacuate") || !!me?.permissions.includes("manage-infrastructure")) && (
@@ -119,7 +119,7 @@ export function UpgradesTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
             <section className="flex flex-col gap-2" aria-labelledby="rolling-title" data-testid="rolling-procedure">
               <h2 id="rolling-title" className="font-semibold">Rolling upgrade, one member at a time</h2>
               <p className="text-sm text-base-content/70">Apelora does not install Incus. For each member:</p>
-              <ol className="list-decimal space-y-1 pl-5 text-sm">
+              <ol className="list-decimal space-y-1 pl-6 text-sm">
                 <li>Check: nothing above blocks it, and Members shows a voter to spare.</li>
                 <li>Evacuate it from Members, after reading the dry run.</li>
                 <li>Upgrade Incus on that server and restart Incus.</li>
@@ -192,7 +192,7 @@ function UpgradeAssistant({ view, ready, onDone }: { view: UpgradeView; ready: b
       <h2 id="assistant-title" className="font-semibold">Upgrade assistant</h2>
       <p className="text-sm" data-testid="upgrade-assistant-summary">{view.summary}</p>
       {view.order.length > 0 && (
-        <ol className="list-decimal space-y-1 pl-5 text-sm" data-testid="upgrade-order">
+        <ol className="list-decimal space-y-1 pl-6 text-sm" data-testid="upgrade-order">
           {view.order.map((name) => <li key={name} className={name === view.member ? "font-medium" : undefined}>{name}{name === view.member ? " — this member" : ""}</li>)}
         </ol>
       )}

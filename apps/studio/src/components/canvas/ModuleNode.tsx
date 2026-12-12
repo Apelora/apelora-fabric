@@ -86,7 +86,7 @@ function ModuleNodeImpl({ id, data, selected }: NodeProps<ModuleFlowNode>) {
       style={{ width: data.width, height: data.height, ["--apl-node-w" as string]: `${data.width}px`, ["--apl-cat" as string]: categoryColor(data.category) }}
     >
       <div className="apl-node-header flex items-center gap-1 px-2 text-[11px] font-medium leading-none" title={`${data.name} · ${data.className}`}>
-        <span className="min-w-0 flex-1 truncate">{data.name}</span>
+        <span className="min-w-0 flex-1 truncate leading-4">{data.name}</span>
         {data.inner > 0 && <span className="apl-comp-badge" data-testid="component-badge" title={`Component of ${data.inner} modules`}>▣ {data.inner}</span>}
         {data.status !== "ok" && (
           <StatusMark

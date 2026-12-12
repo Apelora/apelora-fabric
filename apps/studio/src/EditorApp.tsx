@@ -139,7 +139,7 @@ export function EditorApp({ initial, binding }: { initial?: ApplicationAssembly;
           <Header theme={theme} onTheme={setTheme} saved={binding ? sync.saved : saved} designer={binding ? { binding, sync } : undefined} />
           <div className="flex min-h-0 flex-1">
             <ModuleCatalog />
-            <main className="flex min-w-0 flex-1 p-3">
+            <main className="flex min-w-0 flex-1 p-4">
               <AssemblyWorkspace renamable={!binding} />
             </main>
           </div>

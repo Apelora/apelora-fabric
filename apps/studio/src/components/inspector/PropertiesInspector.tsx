@@ -6,7 +6,7 @@ import type { ApplicationAssembly } from "@apelora/assembly-model";
 export function NumberField({ label, value, min, max, step, onCommit, testId }: { label: string; value: number; min: number; max?: number; step: number; onCommit: (n: number) => void; testId: string }) {
   return (
     <label className="fieldset min-w-0 flex-1">
-      <span className="fieldset-legend text-[11px]">{label}</span>
+      <span className="fieldset-legend text-xs">{label}</span>
       <input
         key={value}
         type="number" min={min} max={max} step={step} defaultValue={value} data-testid={testId}
@@ -25,7 +25,7 @@ function PortRow({ appId, port, first, last }: { appId: string; port: Port; firs
   const tag = tagOf(assembly, { moduleId: appId, portId: port.id })?.tag ?? "";
   const listId = `tags-${appId}-${port.id}`;
   return (
-    <li className="rounded-box border border-base-300 p-1.5" data-testid="port-row" data-port-id={port.id}>
+    <li className="rounded-box border border-base-300 p-2" data-testid="port-row" data-port-id={port.id}>
       <div className="flex items-center gap-1">
         <input key={port.name} defaultValue={port.name} aria-label={`Name of ${port.id}`} className="input input-xs min-w-0 flex-1"
           onBlur={(e) => { if (e.currentTarget.value.trim() && e.currentTarget.value !== port.name) s().editPort(appId, port.id, { name: e.currentTarget.value }); else e.currentTarget.value = port.name; }}
@@ -44,8 +44,8 @@ function PortRow({ appId, port, first, last }: { appId: string; port: Port; firs
         <select className="select select-xs min-w-0 flex-1" aria-label={`Type of ${port.name}`} value={port.type} onChange={(e) => s().editPort(appId, port.id, { type: e.target.value as Port["type"] })}>
           {PORT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
-        <label className="flex min-h-6 items-center gap-1 text-[11px]" title="Allow several cables to plug into this port"><input type="checkbox" className="checkbox checkbox-xs" data-testid="port-multi" checked={port.multiplicity === "many"} onChange={(e) => s().editPort(appId, port.id, { multiplicity: e.target.checked ? "many" : "one" })} />multi</label>
-        <label className="flex min-h-6 items-center gap-1 text-[11px]"><input type="checkbox" className="checkbox checkbox-xs" checked={!port.optional} onChange={(e) => s().editPort(appId, port.id, { optional: !e.target.checked })} />required</label>
+        <label className="flex min-h-6 items-center gap-1 text-xs" title="Allow several cables to plug into this port"><input type="checkbox" className="checkbox checkbox-xs" data-testid="port-multi" checked={port.multiplicity === "many"} onChange={(e) => s().editPort(appId, port.id, { multiplicity: e.target.checked ? "many" : "one" })} />multi</label>
+        <label className="flex min-h-6 items-center gap-1 text-xs"><input type="checkbox" className="checkbox checkbox-xs" checked={!port.optional} onChange={(e) => s().editPort(appId, port.id, { optional: !e.target.checked })} />required</label>
       </div>
     </li>
   );
@@ -57,10 +57,10 @@ export function PortSection({ appId, ports, direction }: { appId: string; ports:
   return (
     <section aria-label={direction === "input" ? "Input ports" : "Output ports"}>
       <div className="mb-1 flex items-center justify-between">
-        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-base-content/60">{direction === "input" ? "Inputs (left)" : "Outputs (right)"}</h4>
+        <h4 className="text-xs font-semibold text-base-content/70">{direction === "input" ? "Inputs (left)" : "Outputs (right)"}</h4>
         <button className="btn btn-ghost btn-xs" data-testid={`add-${direction}`} onClick={() => api.getState().addPortTo(appId, direction)}><IconPlus size={12} />Add</button>
       </div>
-      <ul className="flex flex-col gap-1.5">
+      <ul className="flex flex-col gap-2">
         {side.map((p, i) => <PortRow key={p.id} appId={appId} port={p} first={i === 0} last={i === side.length - 1} />)}
         {side.length === 0 && <li className="text-xs text-base-content/70">No {direction} ports.</li>}
       </ul>

@@ -23,7 +23,7 @@ function HeaderHint({ id }: { id: string }) {
   const line = `Apelora-Approval: ${id}`;
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="approval-hint">
-      <code className="rounded bg-base-200 px-1.5 py-0.5 text-xs">{line}</code>
+      <code className="rounded bg-base-200 px-2 py-1 text-xs">{line}</code>
       <button type="button" className="btn btn-xs btn-outline" aria-label={`Copy the header for approval ${id}`} onClick={() => void navigator.clipboard.writeText(line).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy header"}</button>
     </div>
   );

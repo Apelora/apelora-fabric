@@ -44,10 +44,10 @@ function Panel({ items, level, title, pos, onRun, onClose, autoFocus }: {
       style={{ left: placed.x, top: placed.y }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {title && level === 0 && <li className="menu-title truncate px-2 py-1 text-[11px] text-base-content/70" role="presentation">{title}</li>}
+      {title && level === 0 && <li className="menu-title truncate px-2 py-1 text-xs text-base-content/70" role="presentation">{title}</li>}
       {items.map((it, i) => {
-        if (it.type === "separator") return <li key={`s${i}`} role="separator" className="my-0.5 h-px bg-base-300 p-0" />;
-        if (it.type === "header") return <li key={`h${i}`} role="presentation" className="menu-title px-2 pb-0.5 pt-1.5 text-[10px] uppercase tracking-wide text-base-content/70">{it.label}</li>;
+        if (it.type === "separator") return <li key={`s${i}`} role="separator" className="my-1 h-px bg-base-300 p-0" />;
+        if (it.type === "header") return <li key={`h${i}`} role="presentation" className="menu-title px-2 pb-1 pt-2 text-xs text-base-content/70">{it.label}</li>;
         const hasSub = !!it.children;
         const open = sub === it.id;
         return (
@@ -70,7 +70,7 @@ function Panel({ items, level, title, pos, onRun, onClose, autoFocus }: {
               <span className="inline-flex w-3 justify-center">{it.checked ? <IconCheck size={12} /> : null}</span>
               <span className="flex min-w-0 flex-1 flex-col text-left">
                 <span className="truncate">{it.label}</span>
-                {it.hint && <span className="whitespace-normal text-[10px] text-base-content/70" data-testid={`menu-${it.id}-hint`}>{it.hint}</span>}
+                {it.hint && <span className="whitespace-normal text-xs text-base-content/70" data-testid={`menu-${it.id}-hint`}>{it.hint}</span>}
               </span>
               {it.shortcut && <kbd className="kbd kbd-xs">{it.shortcut}</kbd>}
               {hasSub && <IconChevron size={12} />}

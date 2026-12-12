@@ -85,14 +85,14 @@ export function CapacityChip() {
 
   return (
     <div className="relative" ref={wrap}>
-      <button ref={button} type="button" className="badge badge-sm badge-ghost min-h-6 gap-1.5 pointer-coarse:min-h-11" aria-expanded={open} aria-controls={panelId} data-testid="capacity-chip" data-verdict={fit?.verdict ?? load.kind}
+      <button ref={button} type="button" className="badge badge-sm badge-ghost min-h-6 gap-2 pointer-coarse:min-h-11" aria-expanded={open} aria-controls={panelId} data-testid="capacity-chip" data-verdict={fit?.verdict ?? load.kind}
         onClick={() => { if (!open) { if (detecting) void detect(); else read(); } setOpen(!open); }}>
         <span className={`status ${load.kind === "ok" ? DOT[verdict] : "status-neutral"}`} aria-hidden="true" />
         {label}
       </button>
       {open && (
         <div id={panelId} role="region" aria-label="Capacity for this design" className="absolute left-0 top-full z-40 mt-1 flex w-80 whitespace-normal max-w-[calc(100vw-1.5rem)] flex-col gap-3 rounded-box border border-base-300 bg-base-100 p-4 text-sm shadow-sm" data-testid="capacity-panel">
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
             <h2 className="font-semibold">Capacity for this design</h2>
             {load.kind === "ok" && (mock
               ? <span className="badge badge-sm badge-ghost self-start whitespace-nowrap">Mock · not a real cluster</span>
@@ -142,7 +142,7 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
       {mixed && (
         <div>
           <h3 className="text-xs font-semibold text-base-content/70">Free by architecture</h3>
-          <ul className="mt-1 flex flex-col gap-0.5" data-testid="capacity-architectures">
+          <ul className="mt-1 flex flex-col gap-1" data-testid="capacity-architectures">
             {report.architectures.map((a) => (
               <li key={a.architecture} className="flex items-baseline justify-between gap-3">
                 <span className="min-w-0 truncate">{a.architecture}</span>
@@ -159,7 +159,7 @@ function Details({ report, fit, demand, designOnly }: { report: CapacityReport; 
       )}
       <div>
         <h3 className="text-xs font-semibold text-base-content/70">Servers ({t.serversAccepting} of {report.servers.length} take new modules)</h3>
-        <ul className="mt-1 flex flex-col gap-0.5" data-testid="capacity-servers">
+        <ul className="mt-1 flex flex-col gap-1" data-testid="capacity-servers">
           {report.servers.map((s) => (
             <li key={s.label} className="flex items-baseline justify-between gap-3">
               <span className="min-w-0 truncate">{s.label}</span>

@@ -20,7 +20,7 @@ export function OperationList({ operations }: { operations: OperationDto[] }) {
               {o.phases.map((p, i) => (
                 <li key={i}>
                   <div className="font-medium capitalize">Phase {i + 1}: {p.action} <span className="font-normal text-base-content/60">({p.state})</span></div>
-                  <ul className="ml-3 mt-1 flex flex-col gap-0.5">
+                  <ul className="ml-3 mt-1 flex flex-col gap-1">
                     {p.steps.map((s) => (
                       <li key={s.instance} className="flex flex-wrap gap-2"><span className="font-mono">{s.instance}</span><span className="text-base-content/60">{s.state}</span>{s.error && <span className="text-error">{s.error}</span>}</li>
                     ))}
@@ -39,7 +39,7 @@ export function Deployments({ detail, onDeploy, canDeploy, deployReason }: { det
   const published = detail.versions.filter((v) => v.published);
   const deployed = detail.application.deployment.deployedVersion;
   return (
-    <div className="flex flex-col gap-5" data-testid="tab-deployments">
+    <div className="flex flex-col gap-6" data-testid="tab-deployments">
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold">Versions to deploy</h2>
@@ -48,7 +48,7 @@ export function Deployments({ detail, onDeploy, canDeploy, deployReason }: { det
         {published.length === 0 ? (
           <p className="rounded-box border border-dashed border-base-300 px-4 py-6 text-center text-xs text-base-content/60" data-testid="deploy-nothing-published">Nothing is published, so there is nothing to deploy. Drafts cannot be started or deployed; publish a version from the Designer first.</p>
         ) : (
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-2">
             {published.map((v) => (
               <li key={v.revision} className="flex flex-wrap items-center gap-2 rounded-box border border-base-300 px-3 py-2 text-sm" data-testid="deployable-version">
                 <span className="font-medium">Version {v.revision}</span>{v.label && <span className="text-base-content/70">{v.label}</span>}

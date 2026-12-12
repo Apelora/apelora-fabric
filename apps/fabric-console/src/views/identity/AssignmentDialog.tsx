@@ -229,7 +229,7 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span>Only in environments of kind:</span>
           {ENV_KINDS.map((k) => (
-            <label key={k} className="flex min-h-6 items-center gap-1.5">
+            <label key={k} className="flex min-h-6 items-center gap-2">
               <input type="checkbox" className="checkbox checkbox-xs" checked={envs.includes(k)} onChange={(e) => setEnvs(e.target.checked ? [...envs, k] : envs.filter((x) => x !== k))} data-testid={`assignment-env-${k}`} />
               {ENV_LABEL[k]}
             </label>

@@ -23,7 +23,7 @@ export function ShareDialog() {
       {state && "error" in state && <p className="text-sm text-error" data-testid="share-error">{state.error}</p>}
       {state && "url" in state && (
         <div className="flex flex-col gap-2">
-          <textarea readOnly className="textarea textarea-sm h-24 w-full font-mono text-[11px]" data-testid="share-url" aria-label="Share link" value={state.url} onFocus={(e) => e.currentTarget.select()} />
+          <textarea readOnly className="textarea textarea-sm h-24 w-full font-mono text-xs" data-testid="share-url" aria-label="Share link" value={state.url} onFocus={(e) => e.currentTarget.select()} />
           <button type="button" className="btn btn-sm btn-primary self-start" data-testid="share-copy" onClick={() => { void navigator.clipboard.writeText(state.url).then(() => api.getState().toast("success", "Link copied."), () => api.getState().toast("warning", "Copy failed; select the link and copy it by hand.")); }}>Copy link</button>
           <p className="text-xs text-base-content/60">{state.url.length.toLocaleString()} characters. Secrets are never stored in a diagram, only references to them.</p>
         </div>

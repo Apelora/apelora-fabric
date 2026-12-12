@@ -90,7 +90,7 @@ function ProviderDialog({ open, editing, onAuth, onClose, onSaved }: { open: boo
           </div>
         </div>
         <details className="rounded-box border border-base-300 px-3 py-2 text-sm" data-testid="provider-advanced">
-          <summary className="min-h-6 cursor-pointer py-0.5 select-none">Claims and multi-factor rules</summary>
+          <summary className="min-h-6 cursor-pointer py-1 select-none">Claims and multi-factor rules</summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1">
               <label htmlFor={ids[4]}>Scopes</label>

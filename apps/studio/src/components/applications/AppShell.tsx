@@ -30,7 +30,7 @@ export function AppShell({ route, children, bare = false }: { route: Route; chil
   const [connect, setConnect] = useState(false);
   useEffect(() => { if (status === "detecting") void detect(); }, [status, detect]);
   const link = (href: string, label: string, active: boolean) => (
-    <a href={href} onClick={onLinkClick} className={`rounded-md px-2.5 py-1 text-xs font-medium ${active ? "bg-base-200 text-base-content" : "text-base-content/70 hover:bg-base-200/50 hover:text-base-content"}`} aria-current={active ? "page" : undefined} data-testid={`nav-${label.toLowerCase().replace(/\s+/g, "-")}`}>{label}</a>
+    <a href={href} onClick={onLinkClick} className={`rounded-md px-3 py-1 text-xs font-medium ${active ? "bg-base-200 text-base-content" : "text-base-content/70 hover:bg-base-200/50 hover:text-base-content"}`} aria-current={active ? "page" : undefined} data-testid={`nav-${label.toLowerCase().replace(/\s+/g, "-")}`}>{label}</a>
   );
   // The Designer is the editor with its own header; it only needs the dialogs and the sign-in check.
   if (bare) return <div className="h-full bg-base-100 text-base-content" data-testid="apps-shell">{children}<LifecycleDialogs /></div>;
@@ -46,7 +46,7 @@ export function AppShell({ route, children, bare = false }: { route: Route; chil
           {link(paths.library(), "Assembly library", false)}
         </nav>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" className="badge badge-ghost badge-sm min-h-6 gap-1.5" onClick={() => setConnect(true)} title={reason ?? (who ? `Signed in as ${who}` : "")} data-testid="source-chip" data-source={backend.kind} data-status={status}>
+          <button type="button" className="badge badge-ghost badge-sm min-h-6 gap-2" onClick={() => setConnect(true)} title={reason ?? (who ? `Signed in as ${who}` : "")} data-testid="source-chip" data-source={backend.kind} data-status={status}>
             <span className={`status ${status === "detecting" ? "status-neutral" : backend.kind === "api" ? "status-success" : "status-warning"}`} aria-hidden="true" />
             {status === "detecting" ? "Looking for the control plane…" : backend.kind === "api" ? `Control plane · ${who ?? ""}` : "This browser · not connected"}
           </button>

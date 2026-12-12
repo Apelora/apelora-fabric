@@ -55,7 +55,7 @@ export function ImageMirrorsSection({ onAuth }: { onAuth: (m: string) => void })
                 <button type="button" className="btn btn-sm btn-ghost" onClick={reload} data-testid="mirrors-recheck">Check again</button>
               </SectionHeader>
               <p className="flex items-start gap-2 text-sm text-base-content/70" data-testid="mirrors-mode">
-                <span className={`status mt-1.5 shrink-0 ${mode.tone === "ok" ? "status-success" : mode.tone === "warn" ? "status-warning" : "status-neutral"}`} aria-hidden="true" />
+                <span className={`status mt-2 shrink-0 ${mode.tone === "ok" ? "status-success" : mode.tone === "warn" ? "status-warning" : "status-neutral"}`} aria-hidden="true" />
                 <span>{mode.text}</span>
               </p>
             </div>

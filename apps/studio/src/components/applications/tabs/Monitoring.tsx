@@ -20,7 +20,7 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
   const d = detail.application.deployment;
   const rows = detail.modules.flatMap((a) => a.instances.map((i) => ({ module: a.module, ...i })));
   return (
-    <div className="flex flex-col gap-5" data-testid="tab-monitoring">
+    <div className="flex flex-col gap-6" data-testid="tab-monitoring">
       <p className="text-xs text-base-content/60" data-testid="observed-at">
         {d.source === "none" ? "This browser cannot observe a cluster; nothing is monitored." : `Observed ${timeAgo(d.observedAt)}${d.source === "mock" ? " from mock data, not a real cluster" : " from the cluster"}.`}
       </p>
@@ -52,7 +52,7 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
                             >
                               {KIND_ACTION[k.kind]}{k.allowed && k.approvalRequired ? " · needs approval" : ""}
                             </button>
-                            {!k.allowed && <span id={`why-${r.instance}-${k.kind}`} className="max-w-48 text-[10px] text-base-content/70" data-testid={`why-${k.kind}`}>{KIND_LABEL[k.kind]}: {k.reason}</span>}
+                            {!k.allowed && <span id={`why-${r.instance}-${k.kind}`} className="max-w-48 text-xs text-base-content/70" data-testid={`why-${k.kind}`}>{KIND_LABEL[k.kind]}: {k.reason}</span>}
                           </span>
                         ))}
                       </div>
