@@ -589,7 +589,7 @@ The example proxy passes `/api/` and exactly `/metrics` to the control plane. A 
    Good: `# HELP apelora_build_info …`, then `401` without a token, then `403`: the identity reads metrics and nothing else. From the collector's machine, `curl -sS -H "Authorization: Bearer $METRICS_TOKEN" "https://$CONSOLE_HOST/metrics" | head -1` gives the same first line. The multi-factor policies of section 6.3 do not cover reading metrics, so they do not change this.
 3. **Keep the listeners without a token on loopback.** The listener list of section 1.2 shows `127.0.0.1:9471`, and `127.0.0.1:9470` if you set it. A non-loopback address there is logged as a warning at start.
 
-`/api/v1/health` and `/api/v1/ready` answer without a token, for people and load balancers. They say whether the process runs and whether its database answers, and `/api/v1/health` gives the Apelora release. They are limited per client address.
+`/api/v1/health` and `/api/v1/ready` answer without a token, for people and load balancers. They say whether the process runs and whether its database answers, and `/api/v1/health` gives the Apelora release. The release is public on purpose: the screens' licence page names it too, as the licence notices require, and the install and upgrade checks read it without a token. The versions of Incus and its members, and Incus's errors, are only on `/api/v1/system`, after sign-in. They are limited per client address.
 
 ## 11. Images and outbound traffic
 

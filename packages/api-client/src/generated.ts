@@ -5305,7 +5305,7 @@ export type Responses = {
   upgrade_cluster: UpgradeView;
   /** Whether Apelora's database is being backed up and a restore has been proven, from the records the scripts leave in `APELORA_DB_BACKUP_DIR`. Needs `cluster.view`. */
   database_backups: DatabaseBackupReport;
-  /** Public. Reports that the service answers, the inventory provider, the authentication mode and whether Incus is reachable. Incus is asked at most every 15 s whatever the request rate; versions and error text are only on `GET /api/v1/system` (signed in). */
+  /** Public. Reports that the service answers, Apelora's release, the inventory provider, the authentication mode and whether Incus is reachable. Incus is asked at most every 15 s whatever the request rate. Apelora's release is public on purpose (the screens' licence page names it too, and install and upgrade checks read it without a token); Incus's and the members' versions and Incus's error text are only on `GET /api/v1/system` (signed in). */
   health: Health;
   /** The state of each part of this installation: control plane, database, deployment workers, job queue, Incus, networks, storage pools and identity providers. Read-only; needs `cluster.view`. */
   health_components: HealthReport;

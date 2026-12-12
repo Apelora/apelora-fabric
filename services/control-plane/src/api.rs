@@ -1625,9 +1625,11 @@ pub struct AuditList {
     pub next: Option<String>,
 }
 
-/// Public. Reports that the service answers, the inventory provider, the authentication mode
-/// and whether Incus is reachable. Incus is asked at most every 15 s whatever the request rate;
-/// versions and error text are only on `GET /api/v1/system` (signed in).
+/// Public. Reports that the service answers, Apelora's release, the inventory provider, the
+/// authentication mode and whether Incus is reachable. Incus is asked at most every 15 s whatever
+/// the request rate. Apelora's release is public on purpose (the screens' licence page names it
+/// too, and install and upgrade checks read it without a token); Incus's and the members'
+/// versions and Incus's error text are only on `GET /api/v1/system` (signed in).
 #[utoipa::path(get, path = "/api/v1/health", tag = "system", security(()),
     responses((status = 200, body = Health), (status = 429, body = ErrorBody)))]
 async fn health(State(state): State<AppState>) -> Json<Health> {

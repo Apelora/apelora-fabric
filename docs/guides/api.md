@@ -552,7 +552,7 @@ When you report a problem, include the `x-request-id` of the failing answer. It 
   - the running control plane serves it without a token at `GET /api/v1/openapi.json`;
   - the program prints it with `apelora-control-plane openapi`;
   - the repository keeps a copy in `packages/api-client/openapi.json`.
-- `GET /api/v1/health` is public and reports `apiVersion` (`v1`). `GET /api/v1/system` also reports the control plane's own version; it is for callers who may read the inventory.
+- `GET /api/v1/health` is public and reports `apiVersion` (`v1`) and Apelora's release (`version`, such as `0.1.0-alpha.16`). `GET /api/v1/system` also reports the version of Incus and of each member, and Incus's errors; it is for callers who may read the inventory.
 
 Apelora is a pre-release. `/api/v1` has changed between pre-releases, for example in paging, confirmations and the names of some paths and error codes. Check your scripts against the OpenAPI document of the version you run, and read the release notes before you upgrade.
 

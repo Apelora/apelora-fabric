@@ -8635,7 +8635,7 @@
         "tags": [
           "system"
         ],
-        "summary": "Public. Reports that the service answers, the inventory provider, the authentication mode\nand whether Incus is reachable. Incus is asked at most every 15 s whatever the request rate;\nversions and error text are only on `GET /api/v1/system` (signed in).",
+        "summary": "Public. Reports that the service answers, Apelora's release, the inventory provider, the\nauthentication mode and whether Incus is reachable. Incus is asked at most every 15 s whatever\nthe request rate. Apelora's release is public on purpose (the screens' licence page names it\ntoo, and install and upgrade checks read it without a token); Incus's and the members'\nversions and Incus's error text are only on `GET /api/v1/system` (signed in).",
         "operationId": "health",
         "responses": {
           "200": {
