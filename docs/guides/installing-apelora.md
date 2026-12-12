@@ -528,7 +528,7 @@ The two screens are static files. NGINX serves them over HTTPS, each on its own 
 What the three files do:
 
 - `apelora.conf`: port 80 only redirects to HTTPS. One `server` block per screen, each with its certificate, serving its directory: files under `/assets/` carry a content hash in their name and are cached for a year; everything else is the application, never cached, so an upgrade takes effect at once. `$apelora_sign_in_origins` lists identity-provider origins the browser may contact (empty until you add one: [signing in](signing-in.md)).
-- `api-proxy.conf`: passes `/api/` to `127.0.0.1:8080`. It sets `Host`, replaces `X-Forwarded-For` with the client's address (a client cannot add its own), passes websocket upgrades for terminal sessions with a timeout above their one-hour limit, never buffers or caches answers, and limits request bodies to 4 MB.
+- `api-proxy.conf`: passes `/api/`, and exactly `/metrics` for a metrics collector (it still needs a token), to `127.0.0.1:8080`. It sets `Host`, replaces `X-Forwarded-For` with the client's address (a client cannot add its own), passes websocket upgrades for terminal sessions with a timeout above their one-hour limit, never buffers or caches answers, and limits request bodies to 4 MB.
 - `web-security-headers.conf`: a content security policy that lets the screens load nothing from anywhere but their own origin (so they work without internet access), plus `nosniff`, no referrer, no framing and HSTS. Keep these headers.
 
 **Check** from any machine whose browser will be used:

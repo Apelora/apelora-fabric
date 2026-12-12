@@ -574,7 +574,7 @@ Apelora serves metrics in three places. Only the first asks for a token.
 | A second listener for the control plane (`APELORA_METRICS_ADDR`) | Anyone who reaches it | `off` (the default), or a loopback address for a collector on the Apelora host |
 | The worker's `/metrics`, `/healthz` and `/readyz` (`APELORA_WORKER_METRICS_ADDR`) | Anyone who reaches it | `127.0.0.1:9471` (the default) |
 
-The example proxy passes only `/api/` to the control plane. A collector on another machine that asks `https://$CONSOLE_HOST/metrics` gets the Console's start page, not metrics. So run a small collector or forwarding agent on the Apelora host, and let it read `http://127.0.0.1:8080/metrics`.
+The example proxy passes `/api/` and exactly `/metrics` to the control plane. A collector on another machine scrapes `https://$CONSOLE_HOST/metrics` with its token, so the token travels inside the proxy's TLS; a collector on the Apelora host can read `http://127.0.0.1:8080/metrics` the same way. Proxy files from `v0.1.0-alpha.16` and earlier pass only `/api/`: there, `/metrics` from another machine answers the Console's start page with `200`. Install the new `api-proxy.conf` ([install Apelora, step 7](installing-apelora.md#7-serve-the-studio-and-the-console)).
 
 1. **Make the collector's identity.** In **Identity & Access → Service identities**, choose **Create identity**, name it `metrics-collector`, and copy its token. Then give it the role **Metrics Reader** at platform scope ([monitoring](../architecture/MONITORING.md#22-the-collectors-identity)).
 2. **Check it on the Apelora host,** with the collector's token:
@@ -586,7 +586,7 @@ The example proxy passes only `/api/` to the control plane. A collector on anoth
    curl -sS -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:8080/api/v1/applications
    ```
 
-   Good: `# HELP apelora_build_info …`, then `401` without a token, then `403`: the identity reads metrics and nothing else. The multi-factor policies of section 6.3 do not cover reading metrics, so they do not change this.
+   Good: `# HELP apelora_build_info …`, then `401` without a token, then `403`: the identity reads metrics and nothing else. From the collector's machine, `curl -sS -H "Authorization: Bearer $METRICS_TOKEN" "https://$CONSOLE_HOST/metrics" | head -1` gives the same first line. The multi-factor policies of section 6.3 do not cover reading metrics, so they do not change this.
 3. **Keep the listeners without a token on loopback.** The listener list of section 1.2 shows `127.0.0.1:9471`, and `127.0.0.1:9470` if you set it. A non-loopback address there is logged as a warning at start.
 
 `/api/v1/health` and `/api/v1/ready` answer without a token, for people and load balancers. They say whether the process runs and whether its database answers, and `/api/v1/health` gives the Apelora release. They are limited per client address.
@@ -684,7 +684,7 @@ Say these plainly to anyone who asks how the installation is protected.
 | The Console refuses with *nothing was changed: … so nobody could sign in* | The change would leave no way in | Set up the provider or local accounts first ([turning API tokens off](signing-in.md#8-turning-api-tokens-off)) |
 | `403` with `"code":"mfa_required"` | An access policy or a role condition needs a sign-in with a second factor, and the caller has none | Sign in through the provider with the second factor. A service identity can never give one: leave its actions out of the policy |
 | Saving a multi-factor policy, or changing or removing a provider, answers `409` with `"code":"mfa_unavailable"` | No identity provider here would report a second factor | Set up the provider of section 5.1 first |
-| `/metrics` from another machine answers the Console's HTML page | The example proxy passes only `/api/` | Scrape from the Apelora host (section 10) |
+| `/metrics` from another machine answers the Console's HTML page | The proxy files are from `v0.1.0-alpha.16` or earlier, which pass only `/api/` | Install the current `api-proxy.conf` and reload NGINX (section 10) |
 | The worker stays `activating`, and its log says `Failed at step NAMESPACE` and `status=226/NAMESPACE` | The drop-in of section 2.2 names a path that does not exist on this host | `ls -l /etc/apelora/admin.key`. Correct the path in `no-admin.conf`, then `systemctl daemon-reload` and `systemctl restart apelora-deployment-worker` |
 | You are locked out of SSH after section 1.2 | `ADMIN_NET` does not include your address | From the host's console, correct `/etc/nftables.conf` and `systemctl restart nftables` |
 | The terminal dialog says **Not available** and *Interactive sessions are turned off on this control plane.* | `APELORA_CONSOLE_ACCESS=disabled`, as section 7 intends | Remove the line and restart the control plane only if your teams need sessions |

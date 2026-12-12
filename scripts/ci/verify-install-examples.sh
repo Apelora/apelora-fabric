@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Checks the example systemd units and the NGINX configuration parse. Run in CI on
+# Checks the example systemd units and the NGINX configuration parse, and that NGINX sends
+# /api/ and /metrics to the control plane (a stand-in on its address). Run in CI on
 # ubuntu-24.04 (scripts/ci/). Does not start the services or talk to a cluster.
 # On macOS (no systemd, no nginx as the example) the checks are skipped unless
 # APELORA_REQUIRE_INSTALL_CHECKS=1, which CI sets.
@@ -90,3 +91,40 @@ EOF
 # this check does too.
 sudo nginx -t -c "$tmp/nginx.conf" -e stderr
 echo "nginx example: ok"
+
+# Which paths reach the control plane: /api/ and exactly /metrics go to it on both host names,
+# everything else is the screens. A stand-in on the control plane's address answers with the
+# path it was asked for. (A scrape of /metrics that got the screens' page with 200 went
+# unnoticed until the hardening guide was written.)
+python3 -c '
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = ("control plane " + self.path).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", 8080), H).serve_forever()
+' &
+stub=$!
+sudo nginx -c "$tmp/nginx.conf" -e stderr
+trap 'sudo nginx -c "$tmp/nginx.conf" -e stderr -s stop 2>/dev/null || true; kill $stub 2>/dev/null || true; if [ -d "$tmp" ]; then sudo rm -rf "$tmp"; fi' EXIT
+sleep 1
+route() { # host path expected
+  local got
+  got=$(curl -sk --max-time 5 --resolve "$1:443:127.0.0.1" "https://$1$2")
+  case "$got" in
+    *"$3"*) ;;
+    *) echo "https://$1$2: expected '$3', got '${got:0:80}'" >&2; exit 1 ;;
+  esac
+}
+for host in studio.example.internal console.example.internal; do
+  route "$host" /metrics "control plane /metrics"
+  route "$host" /api/v1/health "control plane /api/v1/health"
+  route "$host" / "<title>ok</title>"
+  route "$host" /metrics-history "<title>ok</title>"
+done
+echo "nginx routes: ok (/api/ and /metrics to the control plane)"
