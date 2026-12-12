@@ -109,6 +109,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
     }
     let pool = apelora_persistence::connect_with(options, &pool_settings, on_start).await?;
+    // A newer release only expanded the schema (ADR 0025): this worker runs on it, and says so.
+    if let Some(note) = apelora_persistence::schema::newer_note(&pool).await? {
+        tracing::warn!("{note}");
+    }
     let worker = std::env::var("APELORA_WORKER_ID")
         .unwrap_or_else(|_| format!("worker-{}", std::process::id()));
     let provider = apelora_incus_adapter::config::provider_from_env(|k| std::env::var(k).ok())?;
@@ -143,13 +147,36 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => None,
     };
-    let served = apelora_deployment_worker::serve(pool, provider, worker, stop_requested()).await;
+    // A stop request, or a schema this build would refuse at start (ADR 0025): either way the
+    // worker stops as it does on SIGTERM (no new job, the running one finishes or is handed back,
+    // leader leases given up), so it never runs old queries on a schema it cannot use.
+    let schema_unusable = std::sync::Arc::new(std::sync::OnceLock::new());
+    let shutdown = {
+        let pool = pool.clone();
+        let schema_unusable = schema_unusable.clone();
+        async move {
+            tokio::select! {
+                () = stop_requested() => {}
+                e = apelora_persistence::schema::watch(&pool, apelora_persistence::schema::WATCH_EVERY) => {
+                    tracing::error!(error = %e, "stopping: the database's schema changed to one this worker cannot use");
+                    schema_unusable.get_or_init(|| e.to_string());
+                }
+            }
+        }
+    };
+    let served = apelora_deployment_worker::serve(pool, provider, worker, shutdown).await;
     if let Some(m) = metrics {
         m.abort();
     }
     if let Err(e) = served {
         // Not a start-up problem: the worker ran and then stopped on this.
         tracing::error!(error = %e, "worker stopped");
+        std::process::exit(1);
+    }
+    if let Some(why) = schema_unusable.get() {
+        // systemd starts it again, and the start refuses the schema with the same reason until
+        // the worker is upgraded.
+        tracing::error!(error = %why, "worker stopped: the database's schema changed");
         std::process::exit(1);
     }
     Ok(())

@@ -5,20 +5,76 @@
 //! - [`migrate`] applies the pending migrations. Only `apelora-control-plane migrate` calls it,
 //!   connected as the role that owns the database. With a service role named, it then grants
 //!   that role what the services need and nothing more ([`grant_service_role`]).
-//! - [`prepare`] runs when a service or a command line tool connects. A schema newer than this
-//!   build, or one that a migration left half applied, is always refused. A schema older than
-//!   this build is brought up to date only when the caller asks for [`OnConnect::Migrate`]
-//!   (the services while [`MIGRATE_ON_START`] is on) and the role may change the schema;
-//!   otherwise it is refused with the command to run. Then every table must be readable and
-//!   writable by the role, so a forgotten grant stops the service at start, not at its first
-//!   write.
+//! - [`prepare`] runs when a service or a command line tool connects. A schema that a migration
+//!   left half applied is always refused, and so is a schema newer than this build, unless every
+//!   newer migration only expanded it or removed only what this build no longer uses
+//!   ([`Change`], ADR 0025). A schema older than this build is brought up to date only when the
+//!   caller asks for [`OnConnect::Migrate`] (the services while [`MIGRATE_ON_START`] is on) and
+//!   the role may change the schema; otherwise it is refused with the command to run. Then every
+//!   table must be readable and writable by the role, so a forgotten grant stops the service at
+//!   start, not at its first write.
+//! - [`watch`] runs while a service runs, and resolves when the schema has become one
+//!   [`prepare`] would refuse, so the service stops instead of running old queries on it.
+//!
+//! **Expand, then contract (ADR 0025).** Every migration after [`RULE_BASELINE`] says in its
+//! file name what it does to the programs of earlier releases: `<n>_expand_<what>.sql` only adds
+//! (a program built before it runs on the schema unchanged), `<n>_contract_after_<m>_<what>.sql`
+//! removes or narrows what programs built with migration `m` or later no longer use. sqlx keeps
+//! the name in `_sqlx_migrations.description`, so a program that does not know a migration
+//! still reads what it does.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use sqlx::PgPool;
 use sqlx::Row;
 
 use crate::{MIGRATOR, Result, StoreError};
+
+/// Migrations up to this number were written before the expand-then-contract rule (ADR 0025)
+/// and say nothing about it in their names. Every later one does, and every program that can
+/// run on a newer schema knows all of these.
+pub const RULE_BASELINE: i64 = 40;
+
+/// What a migration does to the programs of earlier releases (ADR 0025), declared in its file
+/// name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// `<n>_expand_<what>.sql`: only adds (a table, a column that may be empty or has a default,
+    /// an index, a wider check). A program built before it runs on the schema unchanged.
+    Expand,
+    /// `<n>_contract_after_<m>_<what>.sql`: removes or narrows what programs built with migration
+    /// `after` or later no longer use. Older programs refuse the schema. `after` equal to the
+    /// migration's own number means every earlier program refuses it.
+    Contract { after: i64 },
+}
+
+impl Change {
+    /// What a migration's description declares: sqlx's description is the file name after the
+    /// number, without `.sql`, with `_` as spaces. `None` when it declares nothing, or names no
+    /// change after the kind.
+    pub fn of(description: &str) -> Option<Change> {
+        let words: Vec<&str> = description.split_whitespace().collect();
+        match words.as_slice() {
+            ["expand", _, ..] => Some(Change::Expand),
+            ["contract", "after", n, _, ..] => {
+                n.parse().ok().map(|after| Change::Contract { after })
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a program whose newest migration is `known` may run on a schema with this one.
+    pub fn allows(self, known: i64) -> bool {
+        match self {
+            Change::Expand => true,
+            Change::Contract { after } => after <= known,
+        }
+    }
+}
+
+/// How often a running service looks at the schema again ([`watch`]).
+pub const WATCH_EVERY: Duration = Duration::from_secs(15);
 
 /// `0` stops the services from applying schema changes when they start; `apelora-control-plane
 /// migrate` does it instead. `1` is the default for now (deprecated; see [`on_start`]).
@@ -66,8 +122,17 @@ pub enum Status {
         applied: Option<i64>,
         pending: Vec<i64>,
     },
-    /// The database has migrations this build does not know: a newer release applied them.
-    Ahead { unknown: Vec<i64>, known: i64 },
+    /// The database has migrations this build does not know, and each of them only expanded
+    /// the schema or removed only what this build no longer uses ([`Change`]): a newer release
+    /// applied them, and this program runs on the schema. `version` is this build's newest.
+    Compatible { version: i64, newer: Vec<i64> },
+    /// The database has migrations this build does not know, and `blocking` (some or all of
+    /// them) may change or remove what it uses: a newer release applied them.
+    Ahead {
+        unknown: Vec<i64>,
+        known: i64,
+        blocking: Vec<i64>,
+    },
     /// A migration failed part way, or an applied one differs from this build's copy.
     Damaged(String),
 }
@@ -93,12 +158,15 @@ pub async fn status(pool: &PgPool) -> Result<Status> {
         return Err(not_granted(pool, &["_sqlx_migrations".to_owned()]).await?);
     }
     let rows = if exists {
-        sqlx::query("SELECT version, success, checksum FROM _sqlx_migrations ORDER BY version")
-            .fetch_all(pool)
-            .await?
+        sqlx::query(
+            "SELECT version, description, success, checksum FROM _sqlx_migrations ORDER BY version",
+        )
+        .fetch_all(pool)
+        .await?
     } else {
         Vec::new()
     };
+    // version → (checksum, description)
     let mut applied = BTreeMap::new();
     for row in rows {
         let version: i64 = row.try_get("version")?;
@@ -107,27 +175,40 @@ pub async fn status(pool: &PgPool) -> Result<Status> {
                 "migration {version} failed part way and is recorded as not successful. Restore the backup taken before the upgrade (docs/runbooks/apelora-database-backup.md)"
             )));
         }
-        applied.insert(version, row.try_get::<Vec<u8>, _>("checksum")?);
+        applied.insert(
+            version,
+            (
+                row.try_get::<Vec<u8>, _>("checksum")?,
+                row.try_get::<String, _>("description")?,
+            ),
+        );
     }
     let known: BTreeMap<i64, &[u8]> = MIGRATOR
         .iter()
         .filter(|m| !m.migration_type.is_down_migration())
         .map(|m| (m.version, &*m.checksum))
         .collect();
+    let newest = latest();
     let unknown: Vec<i64> = applied
         .keys()
         .filter(|v| !known.contains_key(v))
         .copied()
         .collect();
-    if !unknown.is_empty() {
+    let blocking: Vec<i64> = unknown
+        .iter()
+        .filter(|v| !Change::of(&applied[*v].1).is_some_and(|c| c.allows(newest)))
+        .copied()
+        .collect();
+    if !blocking.is_empty() {
         return Ok(Status::Ahead {
             unknown,
-            known: latest(),
+            known: newest,
+            blocking,
         });
     }
     if let Some((version, _)) = applied
         .iter()
-        .find(|(v, sum)| known.get(v).is_some_and(|k| k != &sum.as_slice()))
+        .find(|(v, (sum, _))| known.get(v).is_some_and(|k| k != &sum.as_slice()))
     {
         return Ok(Status::Damaged(format!(
             "migration {version} in the database differs from the copy in this program (apelora {}). The database was migrated by a different build of this release: install the build that migrated it, or restore the backup taken before the upgrade",
@@ -139,14 +220,31 @@ pub async fn status(pool: &PgPool) -> Result<Status> {
         .filter(|v| !applied.contains_key(v))
         .copied()
         .collect();
-    if pending.is_empty() {
-        Ok(Status::Current { version: latest() })
-    } else {
-        Ok(Status::Behind {
+    match (pending.is_empty(), unknown.is_empty()) {
+        (true, true) => Ok(Status::Current { version: newest }),
+        (true, false) => Ok(Status::Compatible {
+            version: newest,
+            newer: unknown,
+        }),
+        (false, true) => Ok(Status::Behind {
             applied: applied.keys().next_back().copied(),
             pending,
-        })
+        }),
+        // Newer migrations applied over a gap: never filled in under them.
+        (false, false) => Ok(Status::Damaged(format!(
+            "the database has migration(s) {} from a newer release but lacks migration(s) {} of this program: it was migrated by a build without them. Run the release that migrated it, or restore the backup taken before the upgrade",
+            numbers(&unknown),
+            numbers(&pending)
+        ))),
     }
+}
+
+fn numbers(versions: &[i64]) -> String {
+    versions
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 const RUN_MIGRATE: &str = "Run `apelora-control-plane migrate` as the database owner first (docs/guides/installing-apelora.md, Upgrading Apelora)";
@@ -167,16 +265,30 @@ fn behind(applied: Option<i64>, pending: &[i64], why: &str) -> StoreError {
     StoreError::Schema(format!("{what}{why}. {RUN_MIGRATE}"))
 }
 
-fn ahead(unknown: &[i64], known: i64) -> StoreError {
-    let list = unknown
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
+fn ahead(unknown: &[i64], known: i64, blocking: &[i64]) -> StoreError {
+    let which = if blocking == unknown {
+        String::new()
+    } else {
+        format!(
+            " Of those, {} may change or remove what this program uses; the others only add to the schema (ADR 0025).",
+            numbers(blocking)
+        )
+    };
     StoreError::Schema(format!(
-        "the database's schema is newer than this program: it has migration(s) {list}, and apelora {} knows migrations up to {known}. A newer release upgraded this database. Run that release, or restore the backup taken before the upgrade (docs/guides/installing-apelora.md, Upgrading Apelora)",
+        "the database's schema is newer than this program: it has migration(s) {}, and apelora {} knows migrations up to {known}.{which} A newer release upgraded this database. Run that release, or restore the backup taken before the upgrade (docs/guides/installing-apelora.md, Upgrading Apelora)",
+        numbers(unknown),
         apelora_domain::VERSION
     ))
+}
+
+/// What a service logs at start, and `token` and `identity` print, on a schema that a newer
+/// release only expanded ([`Status::Compatible`]).
+pub fn compatible_note(newer: &[i64], version: i64) -> String {
+    format!(
+        "the database's schema is newer than this program: migration(s) {} from a newer release only add to it or remove what this program no longer uses (ADR 0025), so apelora {} (migrations up to {version}) runs on it. Upgrade this program to the release that applied them",
+        numbers(newer),
+        apelora_domain::VERSION
+    )
 }
 
 /// Whether the connected role may create tables in the schema (the owner may; the services'
@@ -192,8 +304,12 @@ async fn may_change_schema(pool: &PgPool) -> Result<bool> {
 /// What a service or a command line tool does when it connects; see the module documentation.
 pub async fn prepare(pool: &PgPool, on: OnConnect) -> Result<()> {
     match status(pool).await? {
-        Status::Current { .. } => {}
-        Status::Ahead { unknown, known } => return Err(ahead(&unknown, known)),
+        Status::Current { .. } | Status::Compatible { .. } => {}
+        Status::Ahead {
+            unknown,
+            known,
+            blocking,
+        } => return Err(ahead(&unknown, known, &blocking)),
         Status::Damaged(why) => return Err(StoreError::Schema(why)),
         Status::Behind { applied, pending } => match on {
             OnConnect::Check => return Err(behind(applied, &pending, "")),
@@ -208,6 +324,44 @@ pub async fn prepare(pool: &PgPool, on: OnConnect) -> Result<()> {
         },
     }
     check_privileges(pool).await
+}
+
+/// The note a program logs after connecting when a newer release only expanded the schema
+/// ([`Status::Compatible`]); `None` otherwise.
+pub async fn newer_note(pool: &PgPool) -> Result<Option<String>> {
+    Ok(match status(pool).await? {
+        Status::Compatible { newer, version } => Some(compatible_note(&newer, version)),
+        _ => None,
+    })
+}
+
+/// Resolves, with the refusal [`prepare`] would give at start, once the schema has become one
+/// this program cannot use: a newer release changed or removed what it uses, a migration failed
+/// part way, the database was put back to an older schema, or the role lost its right to read
+/// the schema's version. Looks every `every`. A check that fails for another reason (the
+/// database is unreachable for a moment) is not a schema change: the next one decides.
+pub async fn watch(pool: &PgPool, every: Duration) -> StoreError {
+    loop {
+        tokio::time::sleep(every).await;
+        match status(pool).await {
+            Ok(Status::Current { .. } | Status::Compatible { .. }) => {}
+            Ok(Status::Ahead {
+                unknown,
+                known,
+                blocking,
+            }) => return ahead(&unknown, known, &blocking),
+            Ok(Status::Behind { applied, pending }) => {
+                return behind(
+                    applied,
+                    &pending,
+                    " (the database was put back to an older schema while this program ran)",
+                );
+            }
+            Ok(Status::Damaged(why)) => return StoreError::Schema(why),
+            Err(e @ StoreError::Schema(_)) => return e,
+            Err(_) => {}
+        }
+    }
 }
 
 /// Applies the pending migrations at start on a connection of their own, with the services'
@@ -299,7 +453,20 @@ pub async fn migrate(pool: &PgPool, service_role: Option<&str>) -> Result<Migrat
             MIGRATOR.run(pool).await?;
             pending
         }
-        Status::Ahead { unknown, known } => return Err(ahead(&unknown, known)),
+        Status::Ahead {
+            unknown,
+            known,
+            blocking,
+        } => return Err(ahead(&unknown, known, &blocking)),
+        // The services of this release may run on it, but its grants are the newer release's
+        // to make: an older list could give the services more than that release allows.
+        Status::Compatible { newer, version } => {
+            return Err(StoreError::Schema(format!(
+                "the database's schema is newer than this program: it has migration(s) {}, and apelora {} knows migrations up to {version}. This release's services run on it, but its migrate changes nothing there: run migrate from the release that applied them (docs/guides/installing-apelora.md, Upgrading Apelora)",
+                numbers(&newer),
+                apelora_domain::VERSION
+            )));
+        }
         Status::Damaged(why) => return Err(StoreError::Schema(why)),
     };
     if let Some(role) = service_role {

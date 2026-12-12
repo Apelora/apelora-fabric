@@ -287,6 +287,11 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             "APELORA_DRAIN_WAIT_SECS=0: evacuating or restoring a member does not take its replicas out of their service addresses first"
         );
     }
+    // Looked at again while serving: a schema this build would refuse at start stops it (ADR 0025).
+    let schema_pool = match &auth {
+        api::Auth::Tokens(pool) => Some(pool.clone()),
+        api::Auth::DisabledForDevelopment => None,
+    };
     let state = api::AppState::new(provider, auth)
         .with_drain_wait(std::time::Duration::from_secs(drain_wait))
         .with_deploy_fingerprint(deploy_fingerprint)
@@ -348,11 +353,21 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let stopping = state.clone();
     let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
     // SIGTERM (systemd) or Ctrl-C: not ready, sessions told to close, no new connections, and
-    // the requests in progress may finish (axum's graceful shutdown).
+    // the requests in progress may finish (axum's graceful shutdown). A schema this build can
+    // no longer use stops it the same way, and the process then exits 1.
+    let schema_unusable = std::sync::Arc::new(std::sync::OnceLock::new());
     let shutdown = {
         let stopping = stopping.clone();
+        let schema_unusable = schema_unusable.clone();
         async move {
-            let signal = stop_signal().await;
+            let signal = tokio::select! {
+                signal = stop_signal() => signal,
+                e = schema_changed(schema_pool) => {
+                    tracing::error!(error = %e, "stopping: the database's schema changed to one this control plane cannot use");
+                    schema_unusable.get_or_init(|| e.to_string());
+                    "schema change"
+                }
+            };
             tracing::info!(
                 signal,
                 drain_secs = DRAIN.as_secs(),
@@ -423,7 +438,27 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     tracing::info!("control plane stopped");
+    if let Some(why) = schema_unusable.get() {
+        // Not a start-up problem: it ran and then stopped on this. systemd starts it again, and
+        // the start refuses the schema with the same reason until the program is upgraded.
+        tracing::error!(error = %why, "control plane stopped: the database's schema changed");
+        std::process::exit(1);
+    }
     Ok(())
+}
+
+/// Resolves once the schema has become one this build would refuse at start
+/// (`apelora_persistence::schema::watch`); never without a database (development mode).
+async fn schema_changed(
+    pool: Option<apelora_persistence::Pool>,
+) -> apelora_persistence::StoreError {
+    match pool {
+        Some(pool) => {
+            apelora_persistence::schema::watch(&pool, apelora_persistence::schema::WATCH_EVERY)
+                .await
+        }
+        None => std::future::pending().await,
+    }
 }
 
 /// How long requests in progress may run after a stop signal.
@@ -606,7 +641,12 @@ async fn connect_database(
     if default {
         tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
     }
-    Ok(apelora_persistence::connect_with(options, &pool, on).await?)
+    let pool = apelora_persistence::connect_with(options, &pool, on).await?;
+    // A newer release only expanded the schema (ADR 0025): this program runs on it, and says so.
+    if let Some(note) = apelora_persistence::schema::newer_note(&pool).await? {
+        tracing::warn!("{note}");
+    }
+    Ok(pool)
 }
 
 /// The transport policy and the connection options, as [`connect_database`] uses them.

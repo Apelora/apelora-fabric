@@ -1192,6 +1192,8 @@ pub async fn audit_outcome<'e>(
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
+mod migration_rule_tests;
+#[cfg(test)]
 mod pool_tests;
 #[cfg(test)]
 mod schema_tests;

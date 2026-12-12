@@ -84,3 +84,94 @@ fn a_failed_command_says_so_and_exits_1() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown arguments"));
 }
+
+/// Records a migration from a newer release, as its `migrate` would (ADR 0025).
+async fn newer_migration(pool: &sqlx::PgPool, version: i64, description: &str) {
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, $2, true, '\\x00', 0)",
+    )
+    .bind(version)
+    .bind(description)
+    .execute(pool)
+    .await
+    .expect("a newer release's migration");
+}
+
+/// A control plane on a schema that a newer release only expanded serves and says so; once a
+/// newer release removes what it uses, it stops as on SIGTERM and exits 1 (ADR 0025).
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_control_plane_runs_on_an_expanded_schema_and_stops_when_a_newer_release_removes_what_it_uses(
+    pool: sqlx::PgPool,
+) {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    let latest = apelora_persistence::schema::latest();
+    newer_migration(&pool, latest + 1, "expand add job priority").await;
+    let base = std::env::var("DATABASE_URL").expect("DATABASE_URL for database tests");
+    let database = pool
+        .connect_options()
+        .get_database()
+        .expect("the test database's name")
+        .to_owned();
+    let (prefix, _) = base.rsplit_once('/').expect("a database URL");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("a free port")
+        .port();
+    let mut child = control_plane()
+        .env("DATABASE_URL", format!("{prefix}/{database}"))
+        .env("APELORA_API_ADDR", format!("127.0.0.1:{port}"))
+        .env("APELORA_DATABASE_MIGRATE_ON_START", "0")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("start the control plane");
+    let started = Instant::now();
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        if let Some(status) = child.try_wait().expect("wait") {
+            panic!("the control plane stopped at start: {status:?}");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the control plane listens on the expanded schema"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    newer_migration(
+        &pool,
+        latest + 2,
+        &format!("contract after {} drop the old column", latest + 1),
+    )
+    .await;
+    let deadline =
+        Instant::now() + apelora_persistence::schema::WATCH_EVERY * 2 + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break status;
+        }
+        if Instant::now() > deadline {
+            child.kill().expect("kill");
+            panic!("the control plane did not stop on a schema it cannot use");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(status.code(), Some(1), "{status:?}");
+    let mut out = String::new();
+    child
+        .stdout
+        .take()
+        .expect("stdout")
+        .read_to_string(&mut out)
+        .expect("log");
+    assert!(
+        out.contains("only add to it") && out.contains(&(latest + 1).to_string()),
+        "the start notes the newer schema: {out}"
+    );
+    assert!(
+        out.contains("control plane stopped: the database's schema changed")
+            && out.contains(&format!("Of those, {} may change", latest + 2)),
+        "{out}"
+    );
+}

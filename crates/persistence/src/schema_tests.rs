@@ -347,3 +347,173 @@ async fn migrate_refuses_a_service_role_that_could_act_as_the_owner(pool: PgPool
         .expect("revoke");
     r.drop().await;
 }
+
+/// Records a migration from a newer release, as its `migrate` would (ADR 0025): sqlx writes the
+/// file name after the number as the description, with `_` as spaces.
+async fn newer_migration(admin: &PgPool, version: i64, description: &str) {
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, $2, true, '\\x00', 0)",
+    )
+    .bind(version)
+    .bind(description)
+    .execute(admin)
+    .await
+    .expect("a newer release's migration");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_schema_that_a_newer_release_only_expanded_is_used_by_services_and_tools(pool: PgPool) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("migrate");
+    let latest = schema::latest();
+    newer_migration(&r.admin, latest + 1, "expand add job priority").await;
+    // A contract that removes only what programs with this build's newest migration no longer
+    // use: this build is one of them.
+    newer_migration(
+        &r.admin,
+        latest + 2,
+        &format!("contract after {latest} drop the old column"),
+    )
+    .await;
+
+    for (pool, on) in [
+        (&r.service, OnConnect::Check),
+        (&r.service, OnConnect::Migrate),
+        (&r.owner, OnConnect::Migrate),
+    ] {
+        schema::prepare(pool, on)
+            .await
+            .expect("an expanded schema is accepted");
+    }
+    assert_eq!(
+        schema::status(&r.service).await.expect("status"),
+        Status::Compatible {
+            version: latest,
+            newer: vec![latest + 1, latest + 2],
+        }
+    );
+    let note = schema::newer_note(&r.service)
+        .await
+        .expect("note")
+        .expect("a newer schema is noted");
+    assert!(
+        note.contains(&format!("{}, {}", latest + 1, latest + 2)) && note.contains("ADR 0025"),
+        "{note}"
+    );
+
+    // This release's migrate leaves a newer release's schema and grants alone.
+    let e = schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect_err("migrate");
+    assert!(
+        e.to_string().contains("newer than this program")
+            && e.to_string().contains("release that applied them"),
+        "{e}"
+    );
+    r.drop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_newer_schema_that_removed_what_this_build_uses_is_refused_naming_the_migration(
+    pool: PgPool,
+) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("migrate");
+    let latest = schema::latest();
+    newer_migration(&r.admin, latest + 1, "expand add the new column").await;
+    // Removes what programs before migration latest + 1 still use: this build is one of them.
+    newer_migration(
+        &r.admin,
+        latest + 2,
+        &format!("contract after {} drop the old column", latest + 1),
+    )
+    .await;
+    assert_eq!(
+        schema::status(&r.service).await.expect("status"),
+        Status::Ahead {
+            unknown: vec![latest + 1, latest + 2],
+            known: latest,
+            blocking: vec![latest + 2],
+        }
+    );
+    for on in [OnConnect::Check, OnConnect::Migrate] {
+        let text = schema::prepare(&r.service, on)
+            .await
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            text.contains("newer than this program")
+                && text.contains(&format!("Of those, {} may change", latest + 2)),
+            "{text}"
+        );
+    }
+    assert_eq!(schema::newer_note(&r.service).await.expect("note"), None);
+    r.drop().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn newer_migrations_over_a_missing_one_of_this_build_are_refused(pool: PgPool) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("migrate");
+    let latest = schema::latest();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(latest)
+        .execute(&r.admin)
+        .await
+        .expect("forget the newest");
+    newer_migration(&r.admin, latest + 1, "expand add job priority").await;
+    let text = schema::prepare(&r.owner, OnConnect::Migrate)
+        .await
+        .expect_err("a gap is never filled in under newer migrations")
+        .to_string();
+    assert!(
+        text.contains(&format!("lacks migration(s) {latest}")),
+        "{text}"
+    );
+    r.drop().await;
+}
+
+/// A running service looks at the schema again and stops once it may no longer use it, but
+/// carries on while a newer release only expands it.
+#[sqlx::test(migrations = false)]
+async fn a_running_service_notices_when_the_schema_stops_being_one_it_can_use(pool: PgPool) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, Some(&r.service_name))
+        .await
+        .expect("migrate");
+    let latest = schema::latest();
+    let every = std::time::Duration::from_millis(50);
+    let service = r.service.clone();
+    let watching = tokio::spawn(async move { schema::watch(&service, every).await });
+
+    newer_migration(&r.admin, latest + 1, "expand add job priority").await;
+    tokio::time::sleep(every * 6).await;
+    assert!(
+        !watching.is_finished(),
+        "an expanded schema is still usable"
+    );
+
+    newer_migration(
+        &r.admin,
+        latest + 2,
+        &format!("contract after {} drop the old column", latest + 1),
+    )
+    .await;
+    let e = tokio::time::timeout(std::time::Duration::from_secs(5), watching)
+        .await
+        .expect("noticed within a few looks")
+        .expect("watch task");
+    assert!(
+        e.to_string().contains("newer than this program")
+            && e.to_string().contains(&(latest + 2).to_string()),
+        "{e}"
+    );
+    r.drop().await;
+}

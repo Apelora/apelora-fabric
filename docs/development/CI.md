@@ -6,7 +6,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 
 | Workflow | When | What | Typical time |
 |---|---|---|---|
-| `ci.yml` | every pull request and push to main, by hand | the areas the change touches: frontend (typecheck, lint, unit, build, release packing of the screens and the install files, generated files), Rust lint (fmt, clippy) and Rust test (with PostgreSQL and the database backup drill) as separate jobs, dependencies, secrets and workflow files (actionlint), example systemd units and the NGINX configuration (`scripts/ci/verify-install-examples.sh`), the example collector compose file (`scripts/ci/verify-observe-examples.sh`), signing and checking release bundles and the published release keys (`scripts/release/test-sign.sh`, every change), the `@smoke` browser tests, and, on every change, API compatibility ([below](#api-compatibility)); `CI passed` sums them up | a few minutes; the smoke tests take about 35 s locally |
+| `ci.yml` | every pull request and push to main, by hand | the areas the change touches: frontend (typecheck, lint, unit, build, release packing of the screens and the install files, generated files), Rust lint (fmt, clippy) and Rust test (with PostgreSQL and the database backup drill) as separate jobs, the previous release on the new schema ([below](#previous-release-on-the-new-schema)), dependencies, secrets and workflow files (actionlint), example systemd units and the NGINX configuration (`scripts/ci/verify-install-examples.sh`), the example collector compose file (`scripts/ci/verify-observe-examples.sh`), signing and checking release bundles and the published release keys (`scripts/release/test-sign.sh`, every change), the `@smoke` browser tests, and, on every change, API compatibility ([below](#api-compatibility)); `CI passed` sums them up | a few minutes; the smoke tests take about 35 s locally |
 | `e2e-full.yml` | nightly on main, by hand, on a pull request labelled `full-e2e` | the whole Playwright suite, split by test over four runners | about a quarter of the single-runner time |
 | `real-incus.yml` | pull requests that touch the Incus adapter, domain, persistence, worker, lab setup, or the workspace/toolchain files; nightly; by hand | Incus on the runner, from the channel in `upstream.lock.yaml` (`scripts/test-cluster/install-incus.sh`, then `up.sh` with `APELORA_TEST_LOCAL=1`), then the one-member REAL INCUS TESTED tests: container and OCI lifecycle, refused architecture, join tokens, volumes, in-place resize, logs, a cluster setting. The step fails unless those 9 tests actually ran. | about 3 minutes (9 tests in 49 s after a cold compile) |
 | `codeql.yml` | pull requests, main, weekly | CodeQL for Rust, TypeScript and the workflows, shipping code only | |
@@ -94,6 +94,17 @@ How it reads each kind of file:
 `$x`, `${x}`, `$(...)`, `<x>` and `{x}` each stand for one path segment. `GET /api/v1/openapi.json` and the terminal websocket `/api/v1/remote-sessions/connect` are served but are not in the document, and are accepted. A line that names an old path on purpose can carry `api-check: ignore` (in a `#` comment, or `<!-- api-check: ignore -->` in Markdown).
 
 The check does not compare JSON field names with the document: a body or `jq` filter that uses a renamed field still passes.
+
+## Previous release on the new schema
+
+The job `previous-release` runs when Rust code changes. It checks the expand-then-contract rule for schema changes ([ADR 0025](../adr/0025-schema-changes-expand-then-contract.md), [changing the schema](SCHEMA-CHANGES.md)) with the programs administrators actually run:
+
+1. It takes the newest release tag in the history, in the same order as the API compatibility check, and downloads that release's control plane and worker for Linux on x86_64 with `gh release download`.
+2. It checks both archives against the release's `SHA256SUMS-services-x86_64` and verifies their build-provenance attestations (`gh attestation verify`). The job has `attestations: read` for this and nothing else beyond `contents: read`.
+3. It migrates a fresh database with this change's `apelora-control-plane migrate`, as the database's owner, granting a least-privilege service role.
+4. It runs the previous release as the service role, with `APELORA_DATABASE_MIGRATE_ON_START=0`: `token create`, both services until ready, `GET /api/v1/whoami` with the token, `POST /api/v1/instances` (mock provider) until its job has succeeded, and `SIGTERM` to both, which must exit 0.
+
+A released migration that is gone or renumbered fails the job before anything runs. Releases up to v0.1.0-alpha.16 were made before the rule and refuse every newer schema: while one of them is the newest release and the change adds a migration, the job only checks that refusal and reports it as a notice. The script is `scripts/ci/previous-release-schema.sh`; [changing the schema](SCHEMA-CHANGES.md) says how to run it locally.
 
 ## Speed rules
 

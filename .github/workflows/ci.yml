@@ -204,6 +204,53 @@ jobs:
       - name: Staged upgrade plan and file rollback (scripts/ops)
         run: bash scripts/ops/test-upgrade.sh
 
+  # ADR 0025: the previous release still runs on the schema this change migrates to. Its published
+  # archives are downloaded, their checksums and attestations checked, and its control plane and
+  # worker run (mock provider) on a database that this checkout's migrate brought up to date.
+  previous-release:
+    name: Previous release on the new schema (expand-then-contract)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # gh attestation verify reads the release archives' build-provenance attestations.
+      attestations: read
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: apelora
+          POSTGRES_PASSWORD: apelora-ci-only
+          POSTGRES_DB: apelora
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U apelora -d apelora"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    env:
+      DATABASE_URL: postgres://apelora:apelora-ci-only@127.0.0.1:5432/apelora
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The previous release is the newest release tag in the history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --locked -p apelora-control-plane
+      - name: The previous release's control plane and worker run on the schema this checkout migrates to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APELORA_PG_CLIENT_IMAGE: postgres:18-alpine
+        run: bash scripts/ci/previous-release-schema.sh
+
   e2e-smoke:
     name: End-to-end smoke (Playwright, @smoke)
     needs: changes
@@ -236,7 +283,7 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, frontend, dependencies, api-compatibility, rust-lint, rust-test, e2e-smoke]
+    needs: [changes, frontend, dependencies, api-compatibility, rust-lint, rust-test, previous-release, e2e-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

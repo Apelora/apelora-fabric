@@ -121,7 +121,8 @@ impl Group {
         match self {
             Group::Database => {
                 "Apelora keeps its state in PostgreSQL: designs, deployments, jobs, people, roles and the audit trail. \
-                 Both services connect to the same database, each through a few connections of its own, and check at start that its schema is the one they were built for. \
+                 Both services connect to the same database, each through a few connections of its own. \
+                 They check at start, and every 15 seconds while they run, that its schema is one they can use: the one they were built for, or a newer one that a later release only added to ([ADR 0025](../adr/0025-schema-changes-expand-then-contract.md)). \
                  `apelora-control-plane migrate`, run as the database's owner, changes the schema ([ADR 0023](../adr/0023-schema-changes-run-by-the-owner-services-run-least-privilege.md)). \
                  PostgreSQL cancels a statement of the services that runs longer than a limit, 30 seconds unless changed. \
                  A database on another host must be reached over TLS with a verified certificate, `sslmode=verify-full`, or the services refuse to start ([certificates and names](../guides/certificates-and-names.md)). \
@@ -260,7 +261,7 @@ pub const SETTINGS: &[Setting] = &[
         group: Database,
         reads: Both,
         shown: false,
-        what: "The PostgreSQL database that holds Apelora's state. Both services check at start that its schema is the one they were built for. For `apelora-control-plane migrate`, the URL of the role that owns the database.",
+        what: "The PostgreSQL database that holds Apelora's state. Both services check at start, and every 15 seconds while they run, that its schema is one they can use (ADR 0025). For `apelora-control-plane migrate`, the URL of the role that owns the database.",
         required: "Yes, except for development on loopback",
         values: "A PostgreSQL connection URL. It holds a password. On this host (a Unix socket, `localhost`, `127.0.0.1` or `::1`), any `sslmode`. On another host, `sslmode=verify-full`: TLS, with the server's certificate and name checked. For a certificate from a private CA, put that CA in `APELORA_CA_BUNDLE`, or add `sslrootcert=` and the path of the CA's PEM file, readable by the services; `sslrootcert` replaces the bundle for this connection. The standard `PGSSLMODE` and `PGSSLROOTCERT` variables count too.",
         example: "`postgres://apelora:PASSWORD@db.internal:5432/apelora?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt`",
@@ -294,7 +295,7 @@ pub const SETTINGS: &[Setting] = &[
         group: Database,
         reads: Both,
         default: Some("1"),
-        what: "Whether a service applies schema changes when it starts. With `0`, only `apelora-control-plane migrate`, run by the administrator as the database owner, changes the schema; a service whose database is older than it needs refuses to start and says to run it. A schema newer than the service is refused either way. The default `1` is deprecated and becomes `0` in the first beta: while it is not set, each start logs a warning.",
+        what: "Whether a service applies schema changes when it starts. With `0`, only `apelora-control-plane migrate`, run by the administrator as the database owner, changes the schema; a service whose database is older than it needs refuses to start and says to run it. A newer schema is refused either way, unless a later release only added to it (ADR 0025). The default `1` is deprecated and becomes `0` in the first beta: while it is not set, each start logs a warning.",
         required: "Recommended: `0`, with the services connecting as a role that cannot change the schema (ADR 0023)",
         values: "`1`, `true` or `yes`; `0`, `false` or `no`.",
         example: "`0`",
