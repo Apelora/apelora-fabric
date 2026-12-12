@@ -112,3 +112,36 @@ belongs.
   have.
 - **Hold until the check passes, without a limit.** A checker with its own trouble would keep a
   healthy replica out for good.
+
+## Amendment (2026-12-12): which instance a returning member's replica slot keeps
+
+When a failed member returns, a replica slot holds two instances: the original, back on its
+member, and the substitute that served while it was away. The supervisor kept the one that keeps
+replicas on different members, then the original name, and retired the other at once. On the lab
+(S10 drill, Incus 7.7, four members) that retired the substitute that served the service address,
+while the original first had to settle (`JOIN_SETTLE`) and pass the check of point 1 before it
+could join. The service ran on one replica fewer in between, and with a single replica that wait
+would have left nothing serving.
+
+1. **Spreading still decides first.** The slot keeps the instance on the member with the fewest
+   other replicas of its module.
+2. **When spreading does not decide, the slot keeps the instance that serves the service
+   address.** That is usually the substitute. The original is then deleted without ever joining:
+   no load balancer change, no check, no settling, and no exposure to the path fault of issue #51
+   on a member that has just come back. The original name is the last tie-break.
+3. **The other instance is retired only once the one kept serves.** When the kept instance is not
+   a backend yet and the other is, the supervisor waits: the next network sync lets the kept one
+   join (after settling and the check of point 1), and the pass after that retires the other,
+   which leaves the service address before its delete (`leave.rs`). The worker logs
+   `supervisor: duplicate replicas; the one kept joins its service address before the other is
+   retired` while it waits.
+4. Who serves is read from the application's load balancers: each backend's description starts
+   with its instance's name. A module without a service address is decided as before.
+
+Tests: `a_returning_member_keeps_the_substitutes_that_serve_when_spreading_does_not_decide` and
+`a_substitute_is_retired_only_once_the_replica_kept_serves_again` (`supervisor.rs`).
+
+Consequences: a substitute's name (`<replica>-s<n>`) can stay after its member returns. Its slot,
+labels and service address are those of the replica it stands for, so nothing else changes. A kept
+instance that never joins (the reachability watch keeps it out) leaves the other in place, which
+keeps serving; the duplicate costs capacity, not availability.

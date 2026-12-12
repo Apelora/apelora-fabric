@@ -15,7 +15,8 @@
 //! instances: Incus cannot move them, and its healing stays off. A stateless replica whose
 //! every instance is on a failed member gets a *substitute* on another member
 //! (`<replica>-s<n>`, same labels). When the member is back, the slot holds two instances and
-//! the one that keeps replicas apart stays; the other is retired (deleted). Both are audited.
+//! the one that keeps replicas apart stays, else the one that serves the service address; the
+//! other is retired (deleted) once the one kept serves. Both are audited.
 //!
 //! Each pass also observes the health of running service replicas ([`crate::health`]) and
 //! restarts a stateless replica that keeps failing its port check, and re-applies a load
@@ -33,11 +34,11 @@ use std::time::{Duration, Instant};
 
 use apelora_domain::Instance;
 use apelora_domain::health::HealthPolicy;
-use apelora_domain::network::{Connection, discovery_env, with_discovery};
+use apelora_domain::network::{Connection, discovery_env, network_name, with_discovery};
 use apelora_domain::plan::{
     Availability, DesiredModule, PlanAction, deploy_spec, plan, slot_instances, substitute_name,
 };
-use apelora_incus_adapter::Provider;
+use apelora_incus_adapter::{AdapterError, Provider};
 use apelora_persistence::{
     Leadership, Pool, Priority, StoreError, acquire_leadership, begin_fenced, renew_leadership,
 };
@@ -515,6 +516,8 @@ impl Supervisor {
             // Replica slots first: substitutes for replicas stranded on a failed member, and
             // retirement of the extra instance once that member is back.
             let mut handled: Vec<String> = Vec::new();
+            // Who serves the application's service addresses, read once a slot holds two.
+            let mut serving: Option<Vec<String>> = None;
             for da in desired
                 .iter()
                 .filter(|x| x.availability == Availability::Stateless && !updating)
@@ -618,9 +621,29 @@ impl Supervisor {
                             continue;
                         }
                         handled.extend(slot.iter().map(|i| i.name.clone()));
-                        let Some(keep) = keeper(&slot, &observed) else {
+                        if serving.is_none() {
+                            match serving_instances(provider, &d.project, &d.application).await {
+                                Ok(s) => serving = Some(s),
+                                Err(e) => {
+                                    tracing::debug!(application = %d.application, error = %e, "supervisor: cannot read who serves the service addresses; deciding on duplicate replicas later");
+                                    continue;
+                                }
+                            }
+                        }
+                        let serving = serving.as_deref().unwrap_or_default();
+                        let Some(keep) = keeper(&slot, &observed, serving) else {
                             continue;
                         };
+                        // The instance kept joins the service address before the other leaves
+                        // it: a returning replica first settles and is checked from another
+                        // member (`network::JOIN_SETTLE`, ADR 0021), and retiring the one that
+                        // serves meanwhile shrank the service (lab, 2026-12-12, S10).
+                        if !serving.contains(&keep.name)
+                            && slot.iter().any(|i| serving.contains(&i.name))
+                        {
+                            tracing::info!(application = %d.application, kept = %keep.name, "supervisor: duplicate replicas; the one kept joins its service address before the other is retired");
+                            continue;
+                        }
                         for other in slot.iter().filter(|i| i.name != keep.name) {
                             if apelora_persistence::job_in_flight(
                                 pool,
@@ -874,9 +897,37 @@ impl Supervisor {
     }
 }
 
+/// The instances listed as backends of the application's service addresses: each backend's
+/// description starts with its instance's name (`network::services`).
+async fn serving_instances(
+    provider: &Provider,
+    project: &str,
+    application: &str,
+) -> Result<Vec<String>, AdapterError> {
+    match provider
+        .load_balancers(project, &network_name(application))
+        .await
+    {
+        Ok(lbs) => Ok(lbs
+            .iter()
+            .flat_map(|lb| &lb.backends)
+            .filter_map(|b| b.description.split_whitespace().next())
+            .map(str::to_owned)
+            .collect()),
+        Err(AdapterError::NotFound(_)) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Of a slot's instances (all reachable), the one to keep: running, on the member with the
-/// fewest other instances of the same module (replicas apart), then the original name.
-fn keeper<'a>(slot: &[&'a Instance], observed: &[Instance]) -> Option<&'a Instance> {
+/// fewest other instances of the same module (replicas apart), then one that serves its
+/// service address (`serving`: no load balancer change, and no wait to join), then the
+/// original name.
+fn keeper<'a>(
+    slot: &[&'a Instance],
+    observed: &[Instance],
+    serving: &[String],
+) -> Option<&'a Instance> {
     let siblings = |i: &Instance| {
         observed
             .iter()
@@ -895,7 +946,14 @@ fn keeper<'a>(slot: &[&'a Instance], observed: &[Instance]) -> Option<&'a Instan
     };
     slot.iter()
         .filter(|i| i.status == "Running")
-        .min_by_key(|i| (siblings(i), i.name.len(), i.name.clone()))
+        .min_by_key(|i| {
+            (
+                siblings(i),
+                !serving.contains(&i.name),
+                i.name.len(),
+                i.name.clone(),
+            )
+        })
         .copied()
 }
 
@@ -1769,6 +1827,177 @@ mod tests {
         assert!(
             !syncs().await.iter().any(|(_, st)| st == "pending"),
             "nothing new to sync"
+        );
+    }
+
+    /// `deploy`, recorded with its web service (as the API records a design whose database
+    /// connects to the web module), and the service address synced over both replicas.
+    async fn deploy_serving(pool: &Pool, provider: &Provider) {
+        use apelora_persistence::Outcome;
+        deploy(pool, provider).await;
+        let app = apelora_persistence::ensure_application(pool, "shop")
+            .await
+            .expect("app");
+        let desired = json!([
+            desired("web-01", 2, Availability::Stateless),
+            desired("db-01", 1, Availability::Stateful)
+        ]);
+        let connections =
+            json!([{ "from": "db-01", "to": "web-01", "transport": "tcp", "port": 80 }]);
+        apelora_persistence::record_deployment(
+            pool,
+            &apelora_persistence::NewDeployment {
+                application_id: app.id,
+                project: PROJECT,
+                revision: 2,
+                desired: &desired,
+                connections: Some(&connections),
+                uplink: Some("incusbr0"),
+                service_range: Some("198.18.100.0/28"),
+                published: None,
+            },
+        )
+        .await
+        .expect("record");
+        assert_eq!(
+            crate::network::sync(pool, provider, &web_sync()).await,
+            Outcome::Succeeded
+        );
+    }
+
+    /// The backends of `shop`'s web service address, by name (`r1`, `r1-s1`, …).
+    async fn web_backends(provider: &Provider) -> Vec<String> {
+        use apelora_domain::network::network_name;
+        let lbs = provider
+            .load_balancers(PROJECT, &network_name("shop"))
+            .await
+            .expect("lbs");
+        let mut names: Vec<String> = lbs
+            .iter()
+            .flat_map(|lb| lb.backends.iter().map(|b| b.name.clone()))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Lab, 2026-12-12 (S10 drill): when the failed member came back, the supervisor retired the
+    /// substitute that served the service address and kept the returned original, which first
+    /// had to settle and pass the check from another member before it could join; the service
+    /// ran on one replica meanwhile. When neither instance keeps replicas further apart, the
+    /// slot keeps the one that serves, and the returned original goes without ever joining.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_returning_member_keeps_the_substitutes_that_serve_when_spreading_does_not_decide(
+        pool: Pool,
+    ) {
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy_serving(&pool, &provider).await; // both web replicas on mock-member-01
+        assert_eq!(web_backends(&provider).await, ["r1", "r2"]);
+
+        set_member(&mock, "mock-member-01", "Offline");
+        let mut supervisor = Supervisor::new(Duration::ZERO);
+        supervisor.pass(&pool, &provider).await.expect("pass");
+        drain(&pool, &provider).await; // both substitutes on mock-member-02
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &web_sync()).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(web_backends(&provider).await, ["r1-s1", "r2-s1"]);
+
+        // The member returns. Each original shares its member with the other original, as each
+        // substitute does: spreading does not decide, serving does.
+        set_member(&mock, "mock-member-01", "Online");
+        let mut retired = supervisor.pass(&pool, &provider).await.expect("pass");
+        retired.sort();
+        assert_eq!(retired, ["shop-web-01", "shop-web-01-r2"]);
+        drain(&pool, &provider).await;
+        // (A delete that found its replica listed waits for it to leave first.)
+        sqlx::query("UPDATE jobs SET run_after = now() WHERE status = 'pending'")
+            .execute(&pool)
+            .await
+            .expect("due");
+        drain(&pool, &provider).await;
+        let mut names: Vec<String> = provider
+            .instances()
+            .await
+            .expect("list")
+            .into_iter()
+            .filter(|i| i.name.starts_with("shop-web-01"))
+            .map(|i| i.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, ["shop-web-01-r2-s1", "shop-web-01-s1"]);
+        assert_eq!(web_backends(&provider).await, ["r1-s1", "r2-s1"]);
+    }
+
+    /// The same return, when the original keeps replicas apart and the substitute shares a
+    /// member with another replica: the original is kept, but the substitute is retired only
+    /// once the original serves the service address again, so the service never shrinks.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_substitute_is_retired_only_once_the_replica_kept_serves_again(pool: Pool) {
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy_serving(&pool, &provider).await;
+        // Replica 2 runs on mock-member-02, replica 1 stays on mock-member-01.
+        assert!(mock.moved_by_evacuation(PROJECT, "shop-web-01-r2", "mock-member-02"));
+        provider
+            .change_state(
+                PROJECT,
+                "shop-web-01-r2",
+                apelora_domain::InstanceAction::Start,
+                false,
+            )
+            .await
+            .expect("start");
+
+        set_member(&mock, "mock-member-01", "Offline");
+        let mut supervisor = Supervisor::new(Duration::ZERO);
+        assert_eq!(
+            supervisor.pass(&pool, &provider).await.expect("pass"),
+            ["shop-web-01-s1"]
+        );
+        drain(&pool, &provider).await; // the substitute lands beside replica 2
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &web_sync()).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(web_backends(&provider).await, ["r1-s1", "r2"]);
+
+        // The member returns: the original is the one to keep, but it does not serve yet.
+        set_member(&mock, "mock-member-01", "Online");
+        let queued = supervisor.pass(&pool, &provider).await.expect("pass");
+        assert!(
+            queued.is_empty(),
+            "nothing retired before the original serves: {queued:?}"
+        );
+        assert_eq!(web_backends(&provider).await, ["r1-s1", "r2"]);
+
+        // A sync lets the original join; then the substitute is retired, and leaves.
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &web_sync()).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(web_backends(&provider).await, ["r1", "r1-s1", "r2"]);
+        assert_eq!(
+            supervisor.pass(&pool, &provider).await.expect("pass"),
+            ["shop-web-01-s1"]
+        );
+        drain(&pool, &provider).await;
+        sqlx::query("UPDATE jobs SET run_after = now() WHERE status = 'pending'")
+            .execute(&pool)
+            .await
+            .expect("due");
+        drain(&pool, &provider).await;
+        assert_eq!(web_backends(&provider).await, ["r1", "r2"]);
+        assert!(
+            provider
+                .instance(PROJECT, "shop-web-01-s1")
+                .await
+                .expect("read")
+                .is_none(),
+            "the substitute is deleted once it has left"
         );
     }
 
