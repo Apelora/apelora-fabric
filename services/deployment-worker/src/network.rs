@@ -118,9 +118,26 @@ const REJOIN_HOLD: Duration = Duration::from_secs(120);
 /// How long one reachability check may take inside the instance that runs it.
 pub(crate) const REJOIN_PROBE_SECS: u8 = 5;
 
-fn rejoin_held_since() -> &'static Mutex<BTreeMap<String, Instant>> {
-    static HELD: OnceLock<Mutex<BTreeMap<String, Instant>>> = OnceLock::new();
-    HELD.get_or_init(Default::default)
+/// Runs `f` on the holds. One map for the process; in unit tests one per thread, because each
+/// `sqlx::test` runs on its own current-thread runtime and the tests reuse the same project,
+/// instance and member names, so a hold of one test was ended or restarted by another.
+fn with_rejoin_holds<R>(f: impl FnOnce(&mut BTreeMap<String, Instant>) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        static HELD: OnceLock<Mutex<BTreeMap<String, Instant>>> = OnceLock::new();
+        let mut map = HELD
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        f(&mut map)
+    }
+    #[cfg(test)]
+    {
+        thread_local! {
+            static HELD: std::cell::RefCell<BTreeMap<String, Instant>> = Default::default();
+        }
+        HELD.with(|map| f(&mut map.borrow_mut()))
+    }
 }
 
 /// A hold is per instance and member: a replica that moves again is checked afresh.
@@ -130,30 +147,23 @@ fn rejoin_key(project: &str, instance: &str, member: &str) -> String {
 
 /// Whether this hold has lasted [`REJOIN_HOLD`] (it starts now when it is new).
 fn rejoin_hold_over(key: &str) -> bool {
-    let mut map = rejoin_held_since()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    map.entry(key.to_owned())
-        .or_insert_with(Instant::now)
-        .elapsed()
-        >= REJOIN_HOLD
+    with_rejoin_holds(|map| {
+        map.entry(key.to_owned())
+            .or_insert_with(Instant::now)
+            .elapsed()
+            >= REJOIN_HOLD
+    })
 }
 
 fn forget_rejoin_hold(key: &str) {
-    rejoin_held_since()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(key);
+    with_rejoin_holds(|map| map.remove(key));
 }
 
 /// Ends a hold as if [`REJOIN_HOLD`] had passed.
 #[cfg(test)]
 pub(crate) fn end_rejoin_hold(project: &str, instance: &str, member: &str) {
     if let Some(past) = Instant::now().checked_sub(REJOIN_HOLD) {
-        rejoin_held_since()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(rejoin_key(project, instance, member), past);
+        with_rejoin_holds(|map| map.insert(rejoin_key(project, instance, member), past));
     }
 }
 
