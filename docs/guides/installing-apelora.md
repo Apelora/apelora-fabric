@@ -27,6 +27,8 @@ You need all of these. Tick them off first.
 | Disk | 20 GiB, plus room for database backups | Apelora's own records are small. |
 | Address | A static address on the management network | Example `10.0.10.5`. [Install Incus, step 3](install-incus.md#3-prepare-each-server) shows how to set the address, host name and time; do the same here. |
 
+Before you choose the host, read [availability and recovery](../architecture/AVAILABILITY-AND-RECOVERY.md). It says what keeps working when each part fails, how long recovery took on the test cluster, and what you must plan for: a second worker on another host, continuous archiving of the database, and backups outside the cluster.
+
 ### Ports
 
 | Direction | Port | Between | Why |
@@ -865,7 +867,7 @@ Installations made with `v0.1.0-alpha.13` or earlier have one database role, whi
 
 ## Backups
 
-Back up Apelora's own database from the first day: a daily `pg_dump` with the provided scripts and systemd timers, a monthly restore drill, and optional continuous archiving. The runbook has every step: [back up and restore Apelora's own database](../runbooks/apelora-database-backup.md). Your applications' volumes are backed up by Apelora itself into `APELORA_BACKUP_POOL` ([volumes](../runbooks/volumes.md)).
+Back up Apelora's own database from the first day: a daily `pg_dump` with the provided scripts and systemd timers, a weekly restore drill, and optional continuous archiving. The runbook has every step: [back up and restore Apelora's own database](../runbooks/apelora-database-backup.md). Your applications' volumes are backed up by Apelora itself into `APELORA_BACKUP_POOL` ([volumes](../runbooks/volumes.md)).
 
 ## Uninstalling
 

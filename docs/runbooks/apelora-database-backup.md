@@ -360,7 +360,6 @@ The worker changes nothing in Incus and claims no job. Its `/readyz` answers `no
 | `could not confirm this plane on …` or `the plane record on … cannot be read` | Incus did not answer, or someone changed the `apelora-plane` profile by hand. Changes on that cluster wait; the plane is not stopped. | Check that Incus answers. Run `plane show`. If the record's keys are damaged, run `plane advance`, which writes them again. |
 
 ## 9. What is lost between backups
-## 9. What is lost between backups
 
 Running workloads are **not** lost: Incus runs them, and they do not depend on the plane. What is lost is Apelora's record of the changes made after the backup:
 

@@ -4,6 +4,8 @@ Step-by-step procedures for running an Apelora installation. They are written fo
 
 Each page starts with what you need before you begin. It ends with a short list, *Before you rely on it*, that says which parts have been tried in practice and which have not.
 
+For an overview of every failure, what keeps working during it, what Apelora does by itself and how long recovery took on the test cluster, see [availability and recovery](../architecture/AVAILABILITY-AND-RECOVERY.md). It links to the runbook for each case.
+
 Incus runs the instances and owns the cluster: its members, where instances are placed, evacuation and migration. Apelora asks Incus to do these things, shows you a preview first, and records each one in its audit log. It never writes Incus's database. It moves an instance only by asking Incus.
 
 | Situation |

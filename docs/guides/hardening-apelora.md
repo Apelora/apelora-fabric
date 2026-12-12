@@ -668,7 +668,7 @@ Say these plainly to anyone who asks how the installation is protected.
 - **The OVN tunnels between servers are not encrypted.** Keep them on a private network.
 - **No automatic removal of people who leave.** See section 6.1.
 - **No warning before the PostgreSQL server's certificate expires.** Track its date yourself.
-- **One control plane.** It is not highly available yet, and its sessions and rate limits live in its own memory.
+- **One control plane.** It is not highly available yet, and its sessions and rate limits live in its own memory. What Apelora survives, how fast it recovers, and which recovery targets are not met yet: [availability and recovery](../architecture/AVAILABILITY-AND-RECOVERY.md).
 - **Remote desktop and PowerShell** have never reached a Windows guest.
 
 ## If something goes wrong
@@ -730,6 +730,7 @@ Both services read `apelora.env`. Only the control plane reads `control-plane.en
 
 - [ADR 0023: schema changes run by the owner, the services with least privilege](../adr/0023-schema-changes-run-by-the-owner-services-run-least-privilege.md)
 - [ADR 0024: decisions on the enterprise roadmap](../adr/0024-enterprise-roadmap-decisions.md)
+- [Availability and recovery](../architecture/AVAILABILITY-AND-RECOVERY.md): what Apelora survives and how fast it recovers
 - [ADR 0007: sign-in methods](../adr/0007-sign-in-methods.md)
 - [Identity and authorization](../architecture/IDENTITY-AND-AUTHORIZATION.md)
 - [Monitoring](../architecture/MONITORING.md)
