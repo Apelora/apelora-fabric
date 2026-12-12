@@ -45,6 +45,15 @@ const job = (id: string, kind: string, status: string) => ({
   createdAt: now, updatedAt: now, queuedBy: "user:x", retryOf: null, retriedBy: null, cancelRequestedAt: null, cancelRequestedBy: null,
   actions: { retry: { allowed: false, reason: "x" }, cancel: { allowed: false, reason: "x" } },
 });
+const EXPORT_ID = "55555555-5555-4555-8555-555555555555";
+const EXPORT_FILE = `shop/shop-db-01-data/${BACKUP}.55555555.tar.gz.age`;
+const exportItem = (extra: Record<string, unknown> = {}) => ({
+  id: EXPORT_ID, backup: BACKUP, backupTakenAt: now, exportedAt: "2026-10-21T10:05:00Z", target: "object-store", file: EXPORT_FILE,
+  archiveBytes: 4096, archiveSha256: "a".repeat(64), encryptedBytes: 4300, encryptedSha256: "b".repeat(64), recipients: ["age1example"],
+  scheduled: false, bucket: "apelora-exports", versionId: "v-0001", retainUntil: "2027-01-19T10:05:00Z", ...extra,
+});
+const exportList = (extra: Record<string, unknown> = {}) => ({ configured: true, target: "object-store", retainDays: 90, items: [exportItem()], ...extra });
+const APPROVAL = "66666666-6666-4666-8666-666666666666";
 const rule = (source: string, destination: string, port: string, state: string) => ({ action: "allow", source, destination, protocol: "tcp", port, description: "", state });
 
 type Reply = { status?: number; json?: unknown; delay?: number };
@@ -83,6 +92,7 @@ const storageRoutes = (me: unknown, extra: Record<string, Handler> = {}): Record
   "GET /api/v1/applications/shop/volumes/shop-db-01-data/backups": { json: { source: src, backupPool: "backup",
     schedules: { snapshots: schedule(60, 24), backups: schedule(1440, 7) },
     items: [backup("shop-db-01-data-bk-20261020100000", { scheduled: true, takenAt: "2026-10-20T10:00:00Z" }), backup(BACKUP)] } },
+  "GET /api/v1/applications/shop/volumes/shop-db-01-data/exports": { json: exportList() },
   ...extra,
 });
 
@@ -246,6 +256,120 @@ test("back up now follows its job, and schedules are saved as set", async ({ pag
   expect(schedules).toEqual({ snapshots: { everyMinutes: 60, keep: 24 }, backups: { everyMinutes: 1440, keep: 14 } });
 });
 
+test("a backup is exported to the object store once another person approves, and the new export is listed", { tag: "@smoke" }, async ({ page }) => {
+  let polls = 0;
+  let listed = [exportItem()];
+  const sent: { approval?: string; key?: string }[] = [];
+  const J = "77777777-7777-4777-8777-777777777777";
+  await stub(page, storageRoutes(ADMIN, {
+    "GET /api/v1/applications/shop/volumes/shop-db-01-data/exports": () => ({ json: exportList({ items: listed }) }),
+    [`POST /api/v1/applications/shop/volumes/shop-db-01-data/backups/${BACKUP}/export`]: (req) => {
+      const approval = req.headers()["apelora-approval"];
+      sent.push({ approval, key: req.headers()["idempotency-key"] });
+      if (!approval) return { status: 409, json: { error: { code: "approval_required", message: `application.operate on shop/shop-db-01-data/backups/${BACKUP}/export needs another person's approval: create a request (POST /api/v1/approvals), have an approver grant it, then repeat this call with the header Apelora-Approval: <approval id>` } } };
+      return { status: 202, json: { jobId: J, created: true } };
+    },
+    [`GET /api/v1/jobs/${J}`]: () => {
+      polls += 1;
+      if (polls > 1) listed = [exportItem(), exportItem({ id: J, exportedAt: "2026-10-21T11:00:00Z", file: `shop/shop-db-01-data/${BACKUP}.77777777.tar.gz.age` })];
+      return { json: job(J, "volume.export", polls > 1 ? "succeeded" : "running") };
+    },
+  }));
+  await page.goto("/#/storage");
+  await page.getByRole("button", { name: "Backups of shop-db-01-data" }).click();
+  const dialog = page.getByTestId("backups-dialog");
+  const exports = dialog.getByTestId("exports");
+  await expect(exports.getByTestId("export-row")).toHaveCount(1);
+  await expect(exports.getByTestId("exports-intro")).toContainText("kept write-once for 90 days");
+  await expect(exports.getByTestId("export-where")).toContainText("In bucket apelora-exports, write-once until");
+  await expect(dialog.getByTestId("backup-export")).toHaveCount(2);
+
+  await dialog.getByTestId("backup-row").nth(0).getByTestId("backup-export").click();
+  await expect(dialog).toContainText("Export a backup of shop-db-01-data");
+  const step = dialog.getByTestId("export-step");
+  await expect(step).toContainText("It goes to the object store, where nobody can delete or change it until about");
+  await expect(step.locator(".btn-primary")).toHaveCount(1);
+  await expect(step.getByTestId("export-start")).toBeFocused();
+
+  // The server asks for an approval: the Console says which, and asks for its id when pressed without one.
+  await step.getByTestId("export-start").click();
+  const approval = step.getByTestId("export-approval");
+  await expect(approval).toContainText("application.operate");
+  await expect(approval).toContainText(`shop/shop-db-01-data/backups/${BACKUP}/export`);
+  await expect(approval).not.toContainText("POST /api/v1");
+  await expect(approval.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "#/identity/policies");
+  await expect(step.getByTestId("export-approval-id")).toBeFocused();
+  await step.getByTestId("export-start").click();
+  await expect(step.getByTestId("export-missing")).toContainText("Enter the approval id.");
+  expect(sent).toHaveLength(1);
+  await step.getByTestId("export-approval-id").fill(` ${APPROVAL} `);
+  await step.getByTestId("export-start").click();
+  await expect(dialog.getByTestId("backups-notice")).toContainText("exported. It is listed under Exports.");
+  await expect(exports.getByTestId("export-row")).toHaveCount(2);
+  await expect(exports.getByTestId("export-row").nth(0)).toContainText("77777777");
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.approval).toBe(APPROVAL);
+  expect(sent[1]!.key).toBeTruthy();
+});
+
+test("an import says what to do first, needs the file name typed and leaves a new backup to restore from", async ({ page }) => {
+  let polls = 0;
+  const sent: unknown[] = [];
+  const J = "88888888-8888-4888-8888-888888888888";
+  await stub(page, storageRoutes(ADMIN, {
+    [`POST /api/v1/applications/shop/volumes/shop-db-01-data/exports/${EXPORT_ID}/import`]: (req) => {
+      sent.push(req.postDataJSON());
+      return { status: 202, json: { jobId: J, created: true } };
+    },
+    [`GET /api/v1/jobs/${J}`]: () => { polls += 1; return { json: job(J, "volume.import", polls > 1 ? "succeeded" : "running") }; },
+  }));
+  await page.goto("/#/storage");
+  await page.getByRole("button", { name: "Backups of shop-db-01-data" }).click();
+  const dialog = page.getByTestId("backups-dialog");
+  await dialog.getByTestId("export-import").click();
+  const step = dialog.getByTestId("import-step");
+  await expect(step).toContainText("comes back as a new backup of shop-db-01-data");
+  await expect(step.getByTestId("import-confirm-input")).toBeFocused();
+  await step.getByTestId("import-before").locator("summary").click();
+  await expect(step.getByTestId("import-before")).toContainText("Download version v-0001 of the export from bucket apelora-exports");
+  await expect(step.getByTestId("import-before")).toContainText("a".repeat(64));
+  await step.getByTestId("import-start").click();
+  await expect(step.getByTestId("import-missing")).toContainText("Type the file name exactly as shown.");
+  await step.getByTestId("import-confirm-input").fill(`${BACKUP}.tar.gz`);
+  await step.getByTestId("import-start").click();
+  expect(sent).toHaveLength(0);
+  const name = `${BACKUP}.55555555.tar.gz.age`;
+  await step.getByTestId("import-confirm-input").fill(name);
+  await step.getByTestId("import-start").click();
+  await expect(dialog.getByTestId("backups-notice")).toContainText("Restore the volume from it with its Restore… button.");
+  expect(sent).toEqual([{ confirm: name }]);
+});
+
+test("without exports set up, backups offer no export and say who turns them on", async ({ page }) => {
+  await stub(page, storageRoutes(ADMIN, {
+    "GET /api/v1/applications/shop/volumes/shop-db-01-data/exports": { json: { configured: false, items: [] } },
+  }));
+  await page.goto("/#/storage");
+  await page.getByRole("button", { name: "Backups of shop-db-01-data" }).click();
+  const dialog = page.getByTestId("backups-dialog");
+  await expect(dialog.getByTestId("exports-off")).toContainText("Exports are off");
+  await expect(dialog.getByTestId("backup-restore")).toHaveCount(2);
+  await expect(dialog.getByTestId("backup-export")).toHaveCount(0);
+});
+
+test("exports that cannot be read keep their error to themselves; the backups still work", async ({ page }) => {
+  await stub(page, storageRoutes(ADMIN, {
+    "GET /api/v1/applications/shop/volumes/shop-db-01-data/exports": { status: 503, json: { error: { code: "database_unavailable", message: "the database did not answer" } } },
+  }));
+  await page.goto("/#/storage");
+  await page.getByRole("button", { name: "Backups of shop-db-01-data" }).click();
+  const dialog = page.getByTestId("backups-dialog");
+  await expect(dialog.getByTestId("exports-error")).toContainText("The database did not answer");
+  await expect(dialog.getByTestId("backup-row")).toHaveCount(2);
+  await expect(dialog.getByTestId("backup-restore")).toHaveCount(2);
+  await expect(dialog.getByTestId("backups-error")).toHaveCount(0);
+});
+
 test("a viewer of an application sees its volumes and backups, but no restore, backup, schedules, pools or orphans", async ({ page }) => {
   await stub(page, storageRoutes(VIEWER));
   await page.goto("/#/storage");
@@ -259,6 +383,9 @@ test("a viewer of an application sees its volumes and backups, but no restore, b
   await expect(dialog.getByTestId("backup-restore")).toHaveCount(0);
   await expect(dialog.getByTestId("backup-delete")).toHaveCount(0);
   await expect(dialog.getByTestId("backup-now")).toHaveCount(0);
+  await expect(dialog.getByTestId("export-row")).toHaveCount(1);
+  await expect(dialog.getByTestId("backup-export")).toHaveCount(0);
+  await expect(dialog.getByTestId("export-import")).toHaveCount(0);
 });
 
 test("a section that fails keeps its error and retry; the rest of the page works", async ({ page }) => {
@@ -363,6 +490,19 @@ test.describe("phones", () => {
     await page.getByRole("button", { name: "Back to backups" }).click();
     await page.getByTestId("backup-delete").first().click();
     await expect(page.getByTestId("delete-backup-input")).toBeVisible();
+    expect(await fits()).toBe(true);
+    expect(await serious(page)).toEqual([]);
+    await page.getByRole("button", { name: "Back to backups" }).click();
+    await expect(page.getByTestId("export-row")).toBeVisible();
+    expect(await fits()).toBe(true);
+    await page.getByTestId("backup-export").first().tap();
+    await expect(page.getByTestId("export-start")).toBeInViewport();
+    expect(await fits()).toBe(true);
+    expect(await serious(page)).toEqual([]);
+    await page.getByRole("button", { name: "Back to backups" }).click();
+    await page.getByTestId("export-import").tap();
+    await page.getByTestId("import-before").locator("summary").tap();
+    await expect(page.getByTestId("import-confirm-input")).toBeVisible();
     expect(await fits()).toBe(true);
     expect(await serious(page)).toEqual([]);
     await page.goto("/#/networks");

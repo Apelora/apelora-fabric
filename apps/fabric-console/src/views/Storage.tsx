@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type {
-  Job, OrphanList, RestorePlan, ScheduleState, StoragePoolReport, StorageVolume, StorageVolumeList, VolumeBackupItem, VolumeBackupList, WhoAmI,
+  Job, OrphanList, RestorePlan, ScheduleState, StoragePoolReport, StorageVolume, StorageVolumeList, VolumeBackupItem, VolumeBackupList, VolumeExportItem, VolumeExportList, WhoAmI,
 } from "@apelora/api-client";
 
 import { plural } from "@apelora/assembly-model";
@@ -15,6 +15,7 @@ import { can } from "../lib/permissions";
 import { jobHref } from "../lib/routes";
 import { size } from "./Applications";
 import { Meter, bytes } from "./Health";
+import { ExportStep, ExportsList, ImportStep } from "./StorageExports";
 
 /** "every hour", "every 6 hours", "every day", "every 15 minutes". */
 export function every(minutes: number): string {
@@ -249,13 +250,17 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
   const [notice, setNotice] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<VolumeBackupItem | null>(null);
   const [removing, setRemoving] = useState<VolumeBackupItem | null>(null);
+  const [exporting, setExporting] = useState<VolumeBackupItem | null>(null);
+  const [importing, setImporting] = useState<VolumeExportItem | null>(null);
+  const [exports, setExports] = useState<VolumeExportList | null>(null);
+  const [exportsError, setExportsError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const { job, setJob, follow } = useFollow();
   const last = useRef<Target | null>(null);
   if (target) last.current = target;
   const shown = target ?? last.current;
-  useEffect(() => { setNotice(null); setRestoring(null); setRemoving(null); setJob(null); }, [target, setJob]);
+  useEffect(() => { setNotice(null); setRestoring(null); setRemoving(null); setExporting(null); setImporting(null); setJob(null); }, [target, setJob]);
   useEffect(() => {
     if (!target) return;
     let current = true;
@@ -263,6 +268,12 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
     client.request("volume_backups", { params: { name: target.application, volume: target.volume } }).then(
       (l) => { if (current) setList(l); },
       (e: unknown) => { if (current) setError(messageOf(e)); },
+    );
+    // Exports have their own error: a failure to list them does not hide the backups.
+    setExportsError(null);
+    client.request("volume_exports", { params: { name: target.application, volume: target.volume } }).then(
+      (l) => { if (current) setExports(l); },
+      (e: unknown) => { if (current) setExportsError(messageOf(e)); },
     );
     return () => { current = false; };
   }, [target, round]);
@@ -284,9 +295,20 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
     }
   };
   const items = list?.items ?? [];
+  const canExport = canOperate && !!exports?.configured;
+  const finished = (m: string) => { setRestoring(null); setRemoving(null); setExporting(null); setImporting(null); setNotice(m); setRound((r) => r + 1); onChanged(); };
+  const title = restoring ? `Restore ${shown?.volume ?? ""} from a backup`
+    : removing ? `Delete a backup of ${shown?.volume ?? ""}`
+    : exporting ? `Export a backup of ${shown?.volume ?? ""}`
+    : importing ? `Import an export of ${shown?.volume ?? ""}`
+    : `Backups of ${shown?.volume ?? ""}`;
   return (
-    <FormDialog open={!!target} title={restoring ? `Restore ${shown?.volume ?? ""} from a backup` : removing ? `Delete a backup of ${shown?.volume ?? ""}` : `Backups of ${shown?.volume ?? ""}`} onClose={onClose} testId="backups-dialog" wide>
-      {!!target && shown && restoring ? (
+    <FormDialog open={!!target} title={title} onClose={onClose} testId="backups-dialog" wide>
+      {!!target && shown && exporting ? (
+        <ExportStep target={shown} backup={exporting} exports={exports} onBack={() => setExporting(null)} onDone={finished} />
+      ) : !!target && shown && importing ? (
+        <ImportStep target={shown} item={importing} onBack={() => setImporting(null)} onDone={finished} />
+      ) : !!target && shown && restoring ? (
         <RestoreStep target={shown} backup={restoring} onBack={() => setRestoring(null)} onDone={(m) => { setRestoring(null); setNotice(m); setRound((r) => r + 1); onChanged(); }} />
       ) : !!target && shown && removing ? (
         <DeleteStep target={shown} backup={removing} onBack={() => setRemoving(null)} onDone={(m) => { setRemoving(null); setNotice(m); setRound((r) => r + 1); onChanged(); }} />
@@ -319,6 +341,7 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
                       <td className="text-right">
                         <div className="flex flex-wrap justify-end gap-1">
                           {canOperate && <button type="button" className="btn btn-xs btn-ghost" aria-label={`Restore from the backup taken ${fmtTime(b.takenAt)}`} disabled={b.present === false || busy} onClick={() => { setNotice(null); setRestoring(b); }} data-testid="backup-restore">Restore…</button>}
+                          {canExport && <button type="button" className="btn btn-xs btn-ghost" aria-label={`Export the backup taken ${fmtTime(b.takenAt)}`} disabled={b.present === false || busy} onClick={() => { setNotice(null); setExporting(b); }} data-testid="backup-export">Export…</button>}
                           {canDelete && <button type="button" className="btn btn-xs btn-ghost text-error" aria-label={`Delete the backup taken ${fmtTime(b.takenAt)}`} disabled={busy} onClick={() => { setNotice(null); setRemoving(b); }} data-testid="backup-delete">Delete…</button>}
                         </div>
                       </td>
@@ -329,6 +352,7 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
             </TableFrame>
           ))}
           {error && <ErrorPanel message={sentence(error)} testId="backups-error" />}
+          <ExportsList exports={exports} error={exportsError} canOperate={canOperate} onImport={(e) => { setNotice(null); setImporting(e); }} />
           <div className="modal-action mt-0">
             <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Close</button>
             {canOperate && list?.backupPool && (

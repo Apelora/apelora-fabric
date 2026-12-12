@@ -164,7 +164,7 @@ Exports go to one of two places:
 - **A directory**, usually a mounted network share. Set it up with [Set up exports to a directory](#set-up-exports-to-a-directory).
 - **An object store** that speaks the S3 protocol, with *object lock*: each export is kept write-once for a number of days, so nobody can delete or change it before then, not Apelora, not an attacker who takes an Apelora server, and not the store's administrators. Set it up with [Set up exports to an object store](#set-up-exports-to-an-object-store).
 
-The worker writes the export. The Fabric Console does not offer exports yet: use the API, as the steps show. The export and import jobs appear on the **Operations** page as **Export volume backup, encrypted** and **Import volume export as a backup**.
+The worker writes the export. In the Fabric Console, open **Storage** and choose **Backups…** next to the volume: the dialog lists the volume's exports under **Exports**, has **Export…** on each backup and **Import…** on each export. The API steps below do the same. The export and import jobs appear on the **Operations** page as **Export volume backup, encrypted** and **Import volume export as a backup**.
 
 ### Set up exports to a directory
 
@@ -467,6 +467,7 @@ In an object store, the objects have the same names. The export is sent in parts
 - Deleting a backup copy, and the restore's dry run and dialog, have been tested with simulated data only. Try a restore on a test volume first.
 - On a test cluster, a backup has been exported to a directory, shown unreadable with another key, decrypted, imported and restored, with the data read back. The API requests and scheduled exports have been tested with simulated data only. Practise a restore from an export before you need one.
 - On a test cluster, a 40 MiB volume backup has been exported to an S3-compatible object store with object lock, run on the test machine, in three parts. The store refused to delete the export, to shorten its retention and to change it; the export was then downloaded, decrypted, imported and restored, with the data read back. No rented object store has been tried, and the set-up steps for the bucket, its rules and the account were not run as written.
+- The Fabric Console's exports, in the **Backups…** dialog, have been tried in a browser against a control plane on a simulated cluster writing to that local object store: a backup was exported, and the export downloaded, decrypted, imported and listed as a new backup. Asking for an approval has been tested with simulated answers only, because an approval policy cannot yet name `application.operate`.
 
 ## Further reading
 
