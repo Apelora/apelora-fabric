@@ -8,6 +8,7 @@ pub mod bmc;
 pub mod check_repair;
 pub mod fencing;
 pub mod health;
+pub mod lease;
 pub mod lifecycle;
 pub mod metrics;
 pub mod mobility;
@@ -27,9 +28,7 @@ pub mod webhook;
 use std::time::Duration;
 
 use apelora_incus_adapter::Provider;
-use apelora_persistence::{
-    ClaimedJob, Outcome, Pool, StoreError, claim_job, complete_job, renew_lease,
-};
+use apelora_persistence::{ClaimedJob, Outcome, Pool, StoreError, claim_job, complete_job};
 use tokio::sync::watch;
 use tracing::Instrument;
 
@@ -385,6 +384,8 @@ async fn run_one(
         error,
         logged: false,
     })?;
+    // The lease is counted from before the claim was sent, never later than the database's.
+    let claimed_at = std::time::Instant::now();
     let claimed = claim_job(pool, worker, LEASE_SECS)
         .await
         .map_err(|error| LoopFailure {
@@ -405,7 +406,7 @@ async fn run_one(
         request_id = job.request_id.as_deref().unwrap_or("-"),
     );
     async {
-        run_claimed_until(pool, provider, worker, job, stop)
+        run_claimed_until(pool, provider, worker, job, stop, claimed_at)
             .await
             .map_err(|error| {
                 tracing::error!(error = %error, "job: database error while running the job; it is retried once its lease expires");
@@ -461,20 +462,39 @@ async fn run_claimed(
     worker: &str,
     job: ClaimedJob,
 ) -> Result<bool, StoreError> {
-    run_claimed_until(pool, provider, worker, job, &Stop::never()).await
+    let claimed_at = std::time::Instant::now();
+    run_claimed_until(pool, provider, worker, job, &Stop::never(), claimed_at).await
+}
+
+/// How an attempt's run ended, before its result is recorded.
+enum Ended {
+    /// The handler returned (or panicked, which is a failed attempt).
+    Finished(Result<Outcome, StoreError>),
+    /// The worker is stopping and the job did not finish in the drain time.
+    HandedBack,
+    /// This worker no longer holds the job's lease ([`lease::JobLease`]).
+    Lost(lease::Lost),
 }
 
 /// Runs a claimed job on its own task, so a panic fails the attempt instead of ending the worker.
+///
+/// The job's lease is renewed in the background and confirmed again just before each change the
+/// job sends to Incus (its provider is fenced by it, see [`lease`]). Once the lease is lost the
+/// job is stopped at once and nothing more is written about it: another worker holds it, or will
+/// once the lease runs out, and its attempt owns the result.
+///
 /// When `stop` is requested the job gets `stop.drain` to finish; after that its task is aborted
 /// and the job handed back to the queue without using an attempt (as an attempt that waits
 /// does), so another worker takes it at once. An Incus operation the job had started is recorded
-/// on it, and the next attempt waits on that operation first, as after a crash.
+/// on it, and the next attempt waits on that operation first, as after a crash. `claimed_at` is
+/// when the claim was sent, the start of the lease as this worker counts it.
 async fn run_claimed_until(
     pool: &Pool,
     provider: &Provider,
     worker: &str,
     job: ClaimedJob,
     stop: &Stop,
+    claimed_at: std::time::Instant,
 ) -> Result<bool, StoreError> {
     tracing::info!(
         generation = job.generation,
@@ -482,83 +502,95 @@ async fn run_claimed_until(
         max_attempts = job.max_attempts,
         "job: claimed"
     );
-    let renew = {
-        let (pool, job, worker) = (pool.clone(), job.clone(), worker.to_owned());
-        tokio::spawn(
-            async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs((LEASE_SECS / 3) as u64)).await;
-                    if let Err(e) = renew_lease(&pool, &job, &worker, LEASE_SECS).await {
-                        if matches!(e, StoreError::Conflict(_)) {
-                            apelora_metrics::LEASE_LOST.inc(&["renew"]);
-                        }
-                        tracing::warn!(error = %e, "job: lost the lease; stopping renewals");
-                        return;
-                    }
-                }
-            }
-            .in_current_span(),
-        )
-    };
+    let lease = lease::JobLease::new(
+        pool.clone(),
+        job.clone(),
+        worker.to_owned(),
+        lease::TIMING,
+        claimed_at,
+    );
+    let keeper = tokio::spawn(lease.clone().keep().in_current_span());
     let started = std::time::Instant::now();
-    let outcome = if stop.is_requested() {
+    let ended = if stop.is_requested() {
         // Claimed as the stop came: nothing ran, so it goes straight back.
-        None
+        Ended::HandedBack
     } else if cancelled_before_start(&job) {
-        Some(Ok(Outcome::Cancelled(
+        Ended::Finished(Ok(Outcome::Cancelled(
             "cancelled before this attempt changed anything".into(),
         )))
     } else {
         let mut task = tokio::spawn({
-            let (pool, provider, job, worker) = (
+            let (pool, provider, job, worker, fence) = (
                 pool.clone(),
                 provider.clone(),
                 job.clone(),
                 worker.to_owned(),
+                lease.clone(),
             );
             async move {
                 // A job in another sector works through that sector's own connection (ADR 0018).
                 match sectors::provider_for(&pool, &provider, job.sector.as_deref()).await {
-                    Ok(Ok(p)) => handle(&pool, &p, &job, &worker).await,
+                    Ok(Ok(p)) => handle(&pool, &p.fenced(fence), &job, &worker).await,
                     Ok(Err(refused)) => Ok(refused),
                     Err(e) => Err(e),
                 }
             }
             .in_current_span()
         });
+        let finished = |joined: Result<Result<Outcome, StoreError>, tokio::task::JoinError>| {
+            Ended::Finished(match joined {
+                Ok(outcome) => outcome,
+                Err(e) if e.is_panic() => {
+                    let text = panic_text(e.into_panic().as_ref());
+                    tracing::error!(panic = %text, "job: the handler panicked; the attempt counts as failed");
+                    Ok(Outcome::Failed(format!(
+                        "the worker panicked while running this job: {text}"
+                    )))
+                }
+                Err(e) => Ok(Outcome::Failed(format!("the job's task ended: {e}"))),
+            })
+        };
         let mut stop = stop.clone();
-        let joined = tokio::select! {
-            joined = &mut task => Some(joined),
+        let ended = tokio::select! {
+            joined = &mut task => finished(joined),
+            lost = lease.wait_lost() => Ended::Lost(lost),
             () = stop.wait() => {
                 tracing::info!(drain_secs = stop.drain.as_secs(), "job: the worker is stopping; letting the job finish");
-                match tokio::time::timeout(stop.drain, &mut task).await {
-                    Ok(joined) => Some(joined),
-                    Err(_) => {
-                        task.abort();
-                        // Cancelled on purpose: the job goes back to the queue below.
-                        let _ = task.await;
-                        None
-                    }
+                tokio::select! {
+                    joined = &mut task => finished(joined),
+                    lost = lease.wait_lost() => Ended::Lost(lost),
+                    () = tokio::time::sleep(stop.drain) => Ended::HandedBack,
                 }
             }
         };
-        joined.map(|joined| match joined {
-            Ok(outcome) => outcome,
-            Err(e) if e.is_panic() => {
-                let text = panic_text(e.into_panic().as_ref());
-                tracing::error!(panic = %text, "job: the handler panicked; the attempt counts as failed");
-                Ok(Outcome::Failed(format!(
-                    "the worker panicked while running this job: {text}"
-                )))
-            }
-            Err(e) => Ok(Outcome::Failed(format!("the job's task ended: {e}"))),
-        })
+        if !matches!(ended, Ended::Finished(_)) {
+            task.abort();
+            // Stopped on purpose: what happens to the job is decided below.
+            let _ = task.await;
+        }
+        ended
     };
-    renew.abort();
+    keeper.abort();
+    // A handler that returned after its lease was lost (a change refused by the fence) has no
+    // result to record: the job is not this worker's any more.
+    let ended = match (ended, lease.lost()) {
+        (Ended::Finished(_), Some(lost)) => Ended::Lost(lost),
+        (ended, _) => ended,
+    };
     let kind = apelora_metrics::job_kind_label(&job.kind);
     let record = |outcome: &str| {
         apelora_metrics::JOB_ATTEMPTS.inc(&[kind, outcome]);
         apelora_metrics::JOB_DURATION.observe(&[kind, outcome], started.elapsed().as_secs_f64());
+    };
+    let outcome = match ended {
+        Ended::Finished(outcome) => Some(outcome),
+        Ended::HandedBack => None,
+        Ended::Lost(lost) => {
+            record("lost");
+            apelora_metrics::LEASE_LOST.inc(&[lost.stage]);
+            tracing::warn!(stage = lost.stage, reason = %lost.reason, "job: stopped; this worker no longer holds the job's lease, so it sends no further change to Incus and records no result");
+            return Ok(true);
+        }
     };
     let Some(outcome) = outcome else {
         // Handed back: pending again and due now, the attempt not counted (`Waiting`).
@@ -1689,6 +1721,82 @@ mod tests {
                 .contains("not created by Apelora")
         );
         assert_eq!(provider.instances().await.expect("instances"), before);
+    }
+
+    /// Takes `id` over as another worker would once the lease had expired: a new owner and a new
+    /// generation.
+    async fn take_over(pool: &Pool, id: uuid::Uuid, by: &str) {
+        let n = sqlx::query(
+            "UPDATE jobs SET lease_owner = $2, generation = generation + 1,
+                    lease_until = now() + interval '30 seconds'
+             WHERE id = $1 AND status = 'running'",
+        )
+        .bind(id)
+        .bind(by)
+        .execute(pool)
+        .await
+        .expect("take over")
+        .rows_affected();
+        assert_eq!(n, 1, "the job was running");
+    }
+
+    /// A6: a worker whose job was taken over by another sends no further change to Incus. Here
+    /// it lost the job between the claim and its first change: the instance is left as it was,
+    /// and the new owner's claim is untouched.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_worker_that_lost_its_job_sends_no_further_change_to_incus(pool: Pool) {
+        let provider = mock();
+        create_instance(&pool, &provider, "web").await;
+        job(
+            &pool,
+            "instance.stop",
+            json!({ "project": "apelora", "name": "web" }),
+        )
+        .await;
+        let id = claim_then(&pool, &provider, |id| {
+            let pool = pool.clone();
+            async move { take_over(&pool, id, "w-new").await }
+        })
+        .await;
+        assert_eq!(
+            status_of(&provider, "web").await,
+            "Running",
+            "the stale worker did not stop it"
+        );
+        let j = get_job(&pool, id).await.expect("job");
+        assert_eq!(j.status, "running", "still the new owner's");
+        assert!(j.incus_operations.is_empty(), "{:?}", j.incus_operations);
+        let (owner,): (Option<String>,) =
+            sqlx::query_as("SELECT lease_owner FROM jobs WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("owner");
+        assert_eq!(owner.as_deref(), Some("w-new"));
+    }
+
+    /// A6: once the lease cannot be renewed because another worker holds the job, the job is
+    /// stopped at once instead of running on to its end. The handler here would run for two
+    /// minutes; the renewal finds the takeover within a renewal period (10 s).
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_job_whose_lease_is_taken_over_is_stopped_at_the_next_renewal(pool: Pool) {
+        let slow = job(&pool, "test.sleep", json!({ "ms": 120_000 })).await;
+        let claimed = claim_job(&pool, "w", LEASE_SECS)
+            .await
+            .expect("claim")
+            .expect("the job");
+        let run = tokio::spawn({
+            let pool = pool.clone();
+            async move { run_claimed(&pool, &mock(), "w", claimed).await }
+        });
+        take_over(&pool, slow, "w-new").await;
+        let ran = tokio::time::timeout(Duration::from_secs(60), run)
+            .await
+            .expect("stopped well before the handler's two minutes")
+            .expect("join");
+        assert!(ran.expect("run"), "it had a job");
+        let j = get_job(&pool, slow).await.expect("job");
+        assert_eq!(j.status, "running", "the new owner's job is untouched");
     }
 
     /// Claims the next job, lets `between` run (a cancellation arriving mid-attempt), then runs it.

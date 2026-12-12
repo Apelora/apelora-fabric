@@ -1707,3 +1707,296 @@ async fn a_rebuild_sends_the_designs_image_and_settings_change_only_design_keys(
         1
     );
 }
+
+// ---- Write fence (enterprise review A6) -----------------------------------------------------
+
+/// A fence that answers from a switch and counts how often it was asked.
+#[derive(Default)]
+struct Switch {
+    refuse: std::sync::atomic::AtomicBool,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl WriteFence for Switch {
+    fn confirm(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                Err("the job's lease is gone".into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+/// The real client asks its fence before every request that is not a read, once per request,
+/// and sends nothing the fence refuses; reads are never fenced.
+#[tokio::test]
+async fn a_fenced_client_asks_before_each_write_and_sends_none_it_refuses() {
+    let (base, seen) = recording_server(vec![
+        (
+            "GET /1.0/instances/web-01?project=apelora",
+            sync(
+                json!({ "name": "web-01", "status": "Running", "config": { "user.apelora.managed": "true" } }),
+            ),
+        ),
+        ("PUT /1.0/instances/web-01/state?project=apelora", accepted()),
+        ("DELETE /1.0/instances/web-01?project=apelora", accepted()),
+    ])
+    .await;
+    let fence = Arc::new(Switch::default());
+    let p = Provider::Incus(IncusClient::plain_for_tests(&base)).fenced(fence.clone());
+    let asked = || fence.asked.load(std::sync::atomic::Ordering::SeqCst);
+
+    assert!(
+        p.instance("apelora", "web-01")
+            .await
+            .expect("read")
+            .is_some()
+    );
+    assert_eq!(asked(), 0, "a read is not fenced");
+    p.change_state("apelora", "web-01", InstanceAction::Stop, false)
+        .await
+        .expect("allowed");
+    assert_eq!(asked(), 1, "asked once for the one write");
+
+    fence
+        .refuse
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        p.change_state("apelora", "web-01", InstanceAction::Start, false)
+            .await,
+        Err(AdapterError::WriteRefused("the job's lease is gone".into()))
+    );
+    assert_eq!(
+        p.delete_instance("apelora", "web-01").await,
+        Err(AdapterError::WriteRefused("the job's lease is gone".into()))
+    );
+    assert_eq!(
+        p.create_instance(&oci_spec()).await,
+        Err(AdapterError::WriteRefused("the job's lease is gone".into()))
+    );
+    assert!(
+        p.instance("apelora", "web-01")
+            .await
+            .expect("read")
+            .is_some()
+    );
+    let sent: Vec<String> = seen
+        .lock()
+        .expect("log")
+        .iter()
+        .map(|(k, _)| k.clone())
+        .filter(|k| !k.starts_with("GET "))
+        .collect();
+    assert_eq!(
+        sent,
+        ["PUT /1.0/instances/web-01/state?project=apelora"],
+        "only the write the fence allowed reached the server"
+    );
+
+    // The same server through a client without the fence: it is not asked.
+    Provider::Incus(IncusClient::plain_for_tests(&base))
+        .delete_instance("apelora", "web-01")
+        .await
+        .expect("sent");
+    assert_eq!(asked(), 4);
+}
+
+/// The mock asks its fence before every change and keeps its cluster as it was when refused;
+/// an unfenced clone shares the same cluster and is not asked.
+#[tokio::test]
+async fn a_fenced_mock_refuses_changes_and_keeps_its_cluster() {
+    let plain = Provider::Mock(MockIncus::default());
+    plain
+        .create_instance(&InstanceSpec {
+            project: "default".into(),
+            ..oci_spec()
+        })
+        .await
+        .expect("create");
+    let fence = Arc::new(Switch::default());
+    let p = plain.fenced(fence.clone());
+    fence
+        .refuse
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        p.change_state("default", "web-01", InstanceAction::Stop, true)
+            .await,
+        Err(AdapterError::WriteRefused(_))
+    ));
+    assert!(matches!(
+        p.delete_instance("default", "web-01").await,
+        Err(AdapterError::WriteRefused(_))
+    ));
+    assert!(matches!(
+        p.ensure_network("default", "shop-net", "UPLINK", "shop")
+            .await,
+        Err(AdapterError::WriteRefused(_))
+    ));
+    assert_eq!(
+        p.instance("default", "web-01")
+            .await
+            .map(|s| s.map(|s| s.status)),
+        Ok(Some("Running".into())),
+        "reads still answer, and nothing changed"
+    );
+    assert_eq!(fence.asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+    plain
+        .change_state("default", "web-01", InstanceAction::Stop, true)
+        .await
+        .expect("the unfenced clone changes the same cluster");
+    assert_eq!(
+        p.instance("default", "web-01")
+            .await
+            .map(|s| s.map(|s| s.status)),
+        Ok(Some("Stopped".into()))
+    );
+    assert_eq!(fence.asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+/// Every method of `Provider` is either a read or a change, and every change asks the mock's
+/// fence first (`self.mock_fence().await?`), so a fenced mock refuses what a fenced client
+/// would. A new method fails here until it is put in one of the lists.
+#[test]
+fn every_provider_method_is_a_read_or_a_fenced_change() {
+    const READS: &[&str] = &[
+        "certificates",
+        "mode",
+        "server_info",
+        "require_extension",
+        "cluster_members",
+        "cluster_groups",
+        "server_config",
+        "config_defaults",
+        "instances",
+        "projects",
+        "networks",
+        "storage_pools",
+        "instance",
+        "instance_view",
+        "instance_logs",
+        "instance_log",
+        "console_log",
+        "image_architecture",
+        "join_tokens",
+        "read_instance_file",
+        "owned_network_objects",
+        "member_server_info",
+        "server_resources",
+        "instance_uuid",
+        "load_balancer_health",
+        "owned_load_balancers",
+        "instance_addresses",
+        "volume",
+        "volume_snapshots",
+        "custom_volumes",
+        "network_acls",
+        "address_sets",
+        "load_balancers",
+        "network",
+        "project_config",
+        "wait_operation",
+        "mock_deploy_fingerprint",
+        "tenancy_project",
+        "tenancy_project_use",
+        "tenancy_profile",
+        "trust_entry",
+        // Set up or ask the fence; not changes themselves.
+        "fenced",
+        "mock_fence",
+        // Private helpers: `exec_ok` runs through `run_probe`, `finish` waits on an operation,
+        // `owned_volume` reads one.
+        "exec_ok",
+        "finish",
+        "owned_volume",
+    ];
+    const CHANGES: &[&str] = &[
+        "open_shell",
+        "set_server_config",
+        "create_instance",
+        "rebuild_instance",
+        "apply_settings",
+        "set_instance_limits",
+        "change_state",
+        "delete_instance",
+        "create_join_token",
+        "revoke_join_token",
+        "publish_service_dns",
+        "install_dns_resolver",
+        "ensure_network",
+        "ensure_acl",
+        "set_acl_rules",
+        "ensure_address_set",
+        "set_addresses",
+        "delete_network_object",
+        "set_member_held",
+        "member_state",
+        "move_instance",
+        "remove_member",
+        "ensure_load_balancer",
+        "reapply_health_check",
+        "delete_load_balancer",
+        "run_probe",
+        "ensure_volume",
+        "attach_volume",
+        "grow_volume",
+        "snapshot_volume",
+        "restore_volume",
+        "delete_snapshot",
+        "copy_volume",
+        "delete_volume",
+        "refresh_volume",
+        "create_tenancy_project",
+        "update_tenancy_project",
+        "delete_tenancy_project",
+        "update_tenancy_profile",
+        "set_trust_projects",
+    ];
+    let mut seen = Vec::new();
+    for source in [include_str!("lib.rs"), include_str!("tenancy.rs")] {
+        let start = source.find("\nimpl Provider {").expect("impl Provider");
+        // The block ends at the first line that closes something at column 0.
+        let block = &source[start + 1..];
+        let block = &block[..block.find("\n}\n").expect("end of impl Provider")];
+        let mut fns: Vec<(usize, &str)> = Vec::new();
+        for prefix in [
+            "\n    pub async fn ",
+            "\n    async fn ",
+            "\n    pub fn ",
+            "\n    fn ",
+        ] {
+            for (i, _) in block.match_indices(prefix) {
+                let rest = &block[i + prefix.len()..];
+                fns.push((i, &rest[..rest.find(['(', '<']).expect("name")]));
+            }
+        }
+        for (i, name) in &fns {
+            let next = fns
+                .iter()
+                .map(|(j, _)| *j)
+                .filter(|j| j > i)
+                .min()
+                .unwrap_or(block.len());
+            let fenced = block[*i..next].contains("self.mock_fence().await?;");
+            match (READS.contains(name), CHANGES.contains(name)) {
+                (true, false) => assert!(!fenced, "{name} is listed as a read but is fenced"),
+                (false, true) => assert!(
+                    fenced,
+                    "{name} changes Incus: it must call self.mock_fence().await? first"
+                ),
+                _ => panic!("Provider::{name}: add it to READS or CHANGES"),
+            }
+            seen.push(*name);
+        }
+    }
+    for name in CHANGES.iter().chain(READS) {
+        assert!(
+            seen.contains(name),
+            "{name} is listed but is not a Provider method"
+        );
+    }
+}

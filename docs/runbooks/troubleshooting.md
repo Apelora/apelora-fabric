@@ -145,6 +145,9 @@ Worker lines for a job sit in a `job{job=… kind=… target=…}` span.
 | A `network.sync` job ends `failed` with `waiting for …` | An instance never got an address. | Look at that instance. |
 | `ERROR job: database error while running the job` | PostgreSQL was unavailable. | Nothing: another attempt takes the job over once its 30 s lease expires. |
 | `WARN job: stopped working on it (another worker holds it now)` | This worker lost the job's lease, after a pause longer than the lease. | Nothing: the other worker's result counts. |
+| `WARN job: stopped; this worker no longer holds the job's lease, so it sends no further change to Incus and records no result stage=… reason=…` | The worker stopped the job at once. With `stage=renew` or `stage=before_change`, another worker had taken the job over: the renewal, or the check the worker makes just before each change to Incus, found it. With `stage=expired`, the worker could not renew the lease (usually PostgreSQL was unreachable) before it ran out. | Nothing for `renew` or `before_change`: the other worker's result counts. For `expired`, see [The database](#the-database); the job is taken over once its lease has expired. |
+| `WARN job: could not renew the lease; trying again until it runs out` | A renewal failed, usually because PostgreSQL did not answer. The worker tries again every second. Until a renewal succeeds, it sends no change to Incus for this job. | Nothing if `INFO job: the lease is renewed again` follows. Otherwise see the line above. |
+| A job attempt fails with `the change was not sent to Incus: this worker could not confirm that it still holds the job` | The check just before a change to Incus could not reach PostgreSQL, so the change was not sent. The attempt is retried like any failure. | Nothing, unless it repeats: then see [The database](#the-database). |
 | `ERROR job: failed; its workers stopped without a result on every attempt lost=…` | Each attempt's worker stopped without a result: it crashed, was killed or lost the database. A lost worker uses up an attempt, so the job is not claimed again for ever. `last_error` says how many times. | Look in the log of the workers that ran it, around the time of each attempt, for the crash. Fix that, then [retry it](#retrying-and-cancelling-a-job). |
 | `ERROR job: the handler panicked; the attempt counts as failed panic=…` | A bug in the worker. The worker carries on, and the job is retried like any failed attempt. | Report it with the `panic` text and the job id. |
 | `INFO job: the worker is stopping; letting the job finish`, then `INFO job: handed back to the queue; another worker can take it at once` | The worker was stopped (SIGTERM or Ctrl-C) while running the job, and the job did not finish within 20 s. The attempt is not counted. | Nothing: another worker, or this one after its restart, takes the job over. It first waits on any Incus operation the job had started. |
@@ -418,6 +421,8 @@ All settings are listed in the [settings reference](../architecture/SETTINGS.md)
 | What | Value |
 |---|---|
 | A job's lease; a lost worker's job is taken over when it expires | 30 s |
+| A running job's lease is renewed | every 10 s, and again just before each change to Incus |
+| A worker whose renewals fail stops the job | just before its lease would run out |
 | Longest wait between a job's attempts | 300 s |
 | Workers check for queued jobs even without a wake-up | every 2 s |
 | A leader that stops renewing is replaced | 15 s after its last renewal |

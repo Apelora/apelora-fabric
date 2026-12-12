@@ -664,6 +664,8 @@ pub struct IncusClient {
     identity: Option<Identity>,
     /// How to open websockets (exec sessions); absent for plain-HTTP test clients.
     pub(crate) ws: Option<crate::shell::WsTarget>,
+    /// Asked before every request that is not a read ([`crate::Provider::fenced`]).
+    fence: crate::Fence,
 }
 
 impl IncusClient {
@@ -766,7 +768,16 @@ impl IncusClient {
                 presented: Arc::default(),
             }),
             ws: Some(ws),
+            fence: crate::Fence::default(),
         })
+    }
+
+    /// This client with `fence` asked before every request that is not a read.
+    pub(crate) fn fenced(&self, fence: crate::Fence) -> Self {
+        Self {
+            fence,
+            ..self.clone()
+        }
     }
 
     /// The client certificate and the server certificate this client trusts (the one presented
@@ -822,19 +833,24 @@ impl IncusClient {
             http: reqwest::Client::new(),
             identity: None,
             ws: None,
+            fence: crate::Fence::default(),
         }
     }
 
     /// Sends a request and checks the Incus envelope. 404s become [`AdapterError::NotFound`].
     /// Errors name the request (`GET /1.0/...`) and the HTTP status; a reply that is not JSON
     /// (e.g. a proxy's error page) keeps its status. Request bodies are never logged: they can
-    /// carry join secrets or certificates.
+    /// carry join secrets or certificates. Any request but a read asks the client's fence first,
+    /// and is not sent when it refuses.
     pub(crate) async fn call<T: DeserializeOwned>(
         &self,
         method: Method,
         path: &str,
         body: Option<&Value>,
     ) -> Result<Envelope<T>, AdapterError> {
+        if method != Method::GET {
+            self.fence.confirm().await?;
+        }
         let started = std::time::Instant::now();
         let m = apelora_metrics::method_label(method.as_str());
         let result = self.send(method, path, body).await;
@@ -2388,6 +2404,7 @@ impl IncusClient {
         bytes: &[u8],
     ) -> Result<(), AdapterError> {
         self.require_running(project, name).await?;
+        self.fence.confirm().await?;
         let what = format!("POST file {path}");
         let res = self
             .http

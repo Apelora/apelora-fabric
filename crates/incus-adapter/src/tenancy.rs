@@ -477,6 +477,7 @@ impl Provider {
         description: &str,
         config: &BTreeMap<String, String>,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         check_project(name)?;
         check_config(config)?;
         match self {
@@ -526,6 +527,7 @@ impl Provider {
         description: &str,
         config: &BTreeMap<String, String>,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         check_project(name)?;
         check_config(config)?;
         match self {
@@ -579,6 +581,7 @@ impl Provider {
 
     /// Deletes an empty project (admin identity). Used by lab tests to clean up.
     pub async fn delete_tenancy_project(&self, name: &str) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         check_project(name)?;
         match self {
             Provider::Mock(m) => {
@@ -646,6 +649,7 @@ impl Provider {
         name: &str,
         profile: &IncusProfile,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         check_project(project)?;
         if !is_valid_name(name) {
             return Err(AdapterError::InvalidConfig("invalid profile name".into()));
@@ -691,6 +695,7 @@ impl Provider {
         fingerprint: &str,
         projects: &[String],
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         check_fingerprint(fingerprint)?;
         if let Some(bad) = projects.iter().find(|p| !is_valid_name(p)) {
             return Err(AdapterError::InvalidConfig(format!(

@@ -60,6 +60,47 @@ pub enum AdapterError {
     Decode(String),
     #[error("the Incus server does not support the `{0}` API extension")]
     UnsupportedCapability(String),
+    /// The provider's [`WriteFence`] refused the change, so it was not sent.
+    #[error("the change was not sent to Incus: {0}")]
+    WriteRefused(String),
+}
+
+/// Asked just before every change a [`Provider`] sends to Incus: the real client asks before
+/// each request other than a read (`GET`), the mock before each change it makes. A job's worker
+/// sets one on the provider it gives the job's handler ([`Provider::fenced`]) to confirm that it
+/// still holds the job's lease, so a worker that lost the job to another never sends a second,
+/// duplicate change (enterprise review A6). Incus itself takes no fencing token, so this check is
+/// as close to the call as Apelora can put it.
+pub trait WriteFence: Send + Sync {
+    /// `Ok` when the change may be sent; otherwise why not. A refusal becomes
+    /// [`AdapterError::WriteRefused`] and nothing is sent.
+    fn confirm(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>>;
+}
+
+/// The fence of a client or mock: none unless [`Provider::fenced`] set one.
+#[derive(Clone, Default)]
+pub(crate) struct Fence(Option<Arc<dyn WriteFence>>);
+
+impl std::fmt::Debug for Fence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Fence(set)"
+        } else {
+            "Fence(none)"
+        })
+    }
+}
+
+impl Fence {
+    /// Asks the fence, if there is one, before a change.
+    pub(crate) async fn confirm(&self) -> Result<(), AdapterError> {
+        match &self.0 {
+            None => Ok(()),
+            Some(f) => f.confirm().await.map_err(AdapterError::WriteRefused),
+        }
+    }
 }
 
 /// What lifecycle decisions need to know about an existing instance.
@@ -232,6 +273,29 @@ pub enum Provider {
 }
 
 impl Provider {
+    /// This provider with `fence` asked before every change it sends to Incus (see
+    /// [`WriteFence`]). Reads are never fenced. Clones of the mock share its state, so the fenced
+    /// mock sees and changes the same cluster.
+    pub fn fenced(&self, fence: Arc<dyn WriteFence>) -> Provider {
+        match self {
+            Provider::Mock(m) => Provider::Mock(MockIncus {
+                fence: Fence(Some(fence)),
+                ..m.clone()
+            }),
+            Provider::Incus(c) => Provider::Incus(c.fenced(Fence(Some(fence)))),
+        }
+    }
+
+    /// The mock's side of the fence, called first by every method that changes something. The
+    /// real client asks its fence itself before each request it sends, so a method that sends
+    /// several (an address set, then its load balancer) is checked before each of them.
+    async fn mock_fence(&self) -> Result<(), AdapterError> {
+        match self {
+            Provider::Mock(m) => m.fence.confirm().await,
+            Provider::Incus(_) => Ok(()),
+        }
+    }
+
     /// The client certificate and the server certificate this connection trusts, as presented
     /// in the latest handshake (none for the mock).
     pub fn certificates(&self) -> Option<IncusCertificates> {
@@ -244,6 +308,7 @@ impl Provider {
     /// Starts an interactive program in a running instance Apelora owns (the mock answers with
     /// a labelled fake shell). Nothing here decides who may do it: the control plane does.
     pub async fn open_shell(&self, req: &ShellRequest) -> Result<ShellSession, AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => m.open_shell(req),
             Provider::Incus(c) => c.open_shell(req).await,
@@ -329,6 +394,7 @@ impl Provider {
         &self,
         changes: &std::collections::BTreeMap<String, Option<String>>,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 let body = client::settings_body(changes)?;
@@ -586,6 +652,7 @@ impl Provider {
 
     /// Starts creating an instance (validated spec) and returns the Incus operation id.
     pub async fn create_instance(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
+        self.mock_fence().await?;
         spec.validate().map_err(AdapterError::InvalidConfig)?;
         // What it is built from, as designed (before any image mirror): the planner compares it.
         let built_from = apelora_domain::plan::spec_fingerprint(spec);
@@ -603,6 +670,7 @@ impl Provider {
     /// the instance's name, member, config and devices, so its volumes stay attached with their
     /// data (REAL INCUS TESTED, system and OCI images); what was on the root disk is gone.
     pub async fn rebuild_instance(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
+        self.mock_fence().await?;
         spec.validate().map_err(AdapterError::InvalidConfig)?;
         let spec = mirrored(spec)?.into_owned();
         match self {
@@ -641,6 +709,7 @@ impl Provider {
         patch: &std::collections::BTreeMap<String, String>,
         profiles: &[String],
     ) -> Result<Option<String>, AdapterError> {
+        self.mock_fence().await?;
         if let Some(k) = patch
             .keys()
             .find(|k| !apelora_domain::design_setting(k) && k.as_str() != apelora_domain::SPEC_KEY)
@@ -700,6 +769,7 @@ impl Provider {
         name: &str,
         changes: &std::collections::BTreeMap<String, Option<String>>,
     ) -> Result<Option<String>, AdapterError> {
+        self.mock_fence().await?;
         let config = client::limits_body(changes)?;
         match self {
             Provider::Mock(m) => {
@@ -738,6 +808,7 @@ impl Provider {
         action: InstanceAction,
         force: bool,
     ) -> Result<String, AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 if action == InstanceAction::Restart {
@@ -766,6 +837,7 @@ impl Provider {
     }
 
     pub async fn delete_instance(&self, project: &str, name: &str) -> Result<String, AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => m.delete(project, name),
             Provider::Incus(c) => c.delete_instance(project, name).await,
@@ -775,6 +847,7 @@ impl Provider {
     /// Asks Incus for a single-use token letting `member` join the cluster. Needs an
     /// unrestricted identity (see `config::admin_provider_from_env`). The token is a secret.
     pub async fn create_join_token(&self, member: &str) -> Result<JoinToken, AdapterError> {
+        self.mock_fence().await?;
         if !is_valid_name(member) {
             return Err(AdapterError::InvalidConfig(format!(
                 "invalid member name {member:?}"
@@ -800,6 +873,7 @@ impl Provider {
 
     /// Revokes the pending join token for `member`; `false` when there is none.
     pub async fn revoke_join_token(&self, member: &str) -> Result<bool, AdapterError> {
+        self.mock_fence().await?;
         if !is_valid_name(member) {
             return Err(AdapterError::InvalidConfig(format!(
                 "invalid member name {member:?}"
@@ -829,6 +903,7 @@ impl Provider {
         nameservers: Option<&str>,
         upstream: Option<&str>,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         valid_names(&[project, network, application])?;
         match self {
             Provider::Mock(m) => {
@@ -909,6 +984,7 @@ impl Provider {
         upstream: &str,
         binary: Option<&[u8]>,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         valid_names(&[project, name])?;
         match self {
             Provider::Mock(m) => {
@@ -1002,6 +1078,7 @@ impl Provider {
         uplink: &str,
         application: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => m
                 .net()
@@ -1016,6 +1093,7 @@ impl Provider {
         name: &str,
         application: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => m
                 .net()
@@ -1032,6 +1110,7 @@ impl Provider {
         egress: &[AclRule],
         application: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 let mut net = m.net();
@@ -1056,6 +1135,7 @@ impl Provider {
         name: &str,
         application: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 m.net()
@@ -1072,6 +1152,7 @@ impl Provider {
         addresses: &[String],
         application: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 let mut net = m.net();
@@ -1115,6 +1196,7 @@ impl Provider {
         name: &str,
         application: &str,
     ) -> Result<bool, AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => m.net().delete(kind, project, name, application),
             Provider::Incus(c) => {
@@ -1164,6 +1246,7 @@ impl Provider {
     /// Holds a member out of automatic placement, or makes it eligible again (Phase 09).
     /// Needs an unrestricted identity.
     pub async fn set_member_held(&self, member: &str, held: bool) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         valid_member(member)?;
         match self {
             Provider::Mock(m) => {
@@ -1181,6 +1264,7 @@ impl Provider {
 
     /// Evacuates (or restores) a cluster member through Incus; returns the operation.
     pub async fn member_state(&self, member: &str, restore: bool) -> Result<String, AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 let mut members = m.members.lock().unwrap_or_else(|e| e.into_inner());
@@ -1206,6 +1290,7 @@ impl Provider {
         target: &str,
         live: bool,
     ) -> Result<String, AdapterError> {
+        self.mock_fence().await?;
         valid_names(&[project, name])?;
         valid_member(target)?;
         match self {
@@ -1304,6 +1389,7 @@ impl Provider {
     /// Removes a member from the cluster for good. Needs an unrestricted identity. The caller
     /// has checked that nothing is left on it (see `apelora_domain::removal`).
     pub async fn remove_member(&self, member: &str) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         valid_member(member)?;
         let op = match self {
             Provider::Mock(m) => {
@@ -1344,6 +1430,7 @@ impl Provider {
         lb: &LoadBalancer,
         application: &str,
     ) -> Result<bool, AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 let mut net = m.net();
@@ -1437,6 +1524,7 @@ impl Provider {
         address: &str,
         application: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 let mut net = m.net();
@@ -1505,6 +1593,7 @@ impl Provider {
         address: &str,
         application: &str,
     ) -> Result<bool, AdapterError> {
+        self.mock_fence().await?;
         match self {
             Provider::Mock(m) => {
                 let mut net = m.net();
@@ -1536,6 +1625,7 @@ impl Provider {
         uid: u32,
         timeout_secs: u8,
     ) -> Result<ProbeRun, AdapterError> {
+        self.mock_fence().await?;
         if !is_valid_name(project) || !is_valid_name(name) || command.is_empty() {
             return Err(AdapterError::InvalidConfig(
                 "invalid project, instance or command".into(),
@@ -1648,6 +1738,7 @@ impl Provider {
         mount: &VolumeMount,
         owner: &Owner,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         let (pool, name, member) = volume_target(project, member, instance, mount)?;
         match self.volume(project, &pool, member, &name).await? {
             Some(v) if v.managed && v.application.as_deref() == Some(&owner.application) => {
@@ -1681,6 +1772,7 @@ impl Provider {
         instance: &str,
         mount: &VolumeMount,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         let (_, name, _) = volume_target(project, "", instance, mount)?;
         let op = match self {
             Provider::Mock(m) => m.attach_volume(project, instance, &name, mount)?,
@@ -1723,6 +1815,7 @@ impl Provider {
         application: &str,
         size_mib: u32,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         let v = self
             .volume(project, pool, member, name)
             .await?
@@ -1799,6 +1892,7 @@ impl Provider {
         application: &str,
         snapshot: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         self.owned_volume(project, pool, member, name, application)
             .await?;
         valid_names(&[snapshot])?;
@@ -1841,6 +1935,7 @@ impl Provider {
         application: &str,
         snapshot: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         let v = self
             .owned_volume(project, pool, member, name, application)
             .await?;
@@ -1884,6 +1979,7 @@ impl Provider {
         application: &str,
         snapshot: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         self.owned_volume(project, pool, member, name, application)
             .await?;
         valid_names(&[snapshot])?;
@@ -1927,6 +2023,7 @@ impl Provider {
         to: &str,
         backup_of: Option<&str>,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         let v = self
             .owned_volume(project, pool, member, name, application)
             .await?;
@@ -2077,6 +2174,7 @@ impl Provider {
         name: &str,
         application: &str,
     ) -> Result<bool, AdapterError> {
+        self.mock_fence().await?;
         valid_names(&[project, pool, name])?;
         if let Some(m) = member {
             valid_member(m)?;
@@ -2142,6 +2240,7 @@ impl Provider {
         to: &str,
         application: &str,
     ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
         let source = self
             .owned_volume(project, from_pool, from_member, from, application)
             .await?;
@@ -2496,6 +2595,8 @@ pub struct MockIncus {
     /// fingerprint's architecture is unknown, as when neither Incus nor the image server says.
     pub images: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     next_op: Arc<Mutex<u64>>,
+    /// Asked before each change ([`Provider::fenced`]); none by default.
+    fence: Fence,
 }
 
 /// One readiness command the mock ran: the instance, and the argument list.
@@ -3330,6 +3431,7 @@ impl Default for MockIncus {
                 .collect(),
             )),
             next_op: Arc::new(Mutex::new(0)),
+            fence: Fence::default(),
             resources: Arc::default(),
             config: Arc::new(Mutex::new(
                 [("cluster.join_token_expiry", "1H")]

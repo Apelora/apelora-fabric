@@ -941,6 +941,8 @@ impl From<AdapterError> for ApiError {
             AdapterError::UnsupportedCapability(_) => {
                 (StatusCode::BAD_GATEWAY, "incus_unsupported_capability")
             }
+            // Only a job's provider has a write fence; the API's never does.
+            AdapterError::WriteRefused(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         };
         ApiError::new(status, code, e.to_string())
     }

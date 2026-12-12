@@ -124,7 +124,7 @@ No worker is claiming jobs, or all workers are busy. Check the **Health** page (
 ### Running jobs lost their worker
 `job-leases-expired` · subject: `queue`.
 
-A worker stopped renewing a running job's lease, after a crash, a pause or a lost database connection. Another worker takes the job over. If no other worker runs, start one.
+A worker stopped renewing a running job's lease, after a crash, a pause or a lost database connection. Another worker takes the job over. If no other worker runs, start one. A worker that could not renew a lease stops the job itself before the lease runs out, so it sends no further change to Incus for that job (its log says `job: stopped; this worker no longer holds the job's lease`).
 
 ### A worker stopped reporting
 `worker-silent` · subject: the worker id.

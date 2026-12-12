@@ -247,7 +247,7 @@ pub static JOB_ATTEMPTS: Counter = Counter::new(
 );
 pub static LEASE_LOST: Counter = Counter::new(
     "apelora_worker_lease_lost",
-    "Times this worker found that another worker had taken over its job, by stage (renew, handler, complete).",
+    "Times this worker stopped working on a job because it no longer held the job's lease, by stage: another worker had taken it over (renew, before_change: the check just before an Incus change, handler, complete) or renewals failed until the lease ran out (expired).",
     &["stage"],
 );
 pub static SUPERVISOR_ACTIONS: Counter = Counter::new(
