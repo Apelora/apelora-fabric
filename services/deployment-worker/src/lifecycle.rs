@@ -466,6 +466,9 @@ async fn converge(
                 "cancelled by {by} before {what} {project}/{name}"
             )));
         }
+        // A state change Incus may also make on its own (a returning member starts its
+        // instances), checked again when its operation fails.
+        let state_change = matches!(step, Step::Change(..)) && !matches!(goal, Goal::Restarted(_));
         let op = match step {
             Step::Done => return Ok(Outcome::Succeeded),
             Step::Reject(msg) => return Ok(refuse(provider, project, name, created, msg).await),
@@ -632,6 +635,16 @@ async fn converge(
             }
             OperationOutcome::Failed(e) => {
                 record_operation(pool, job, worker, None).await?;
+                // The instance is as the job wants it anyway: Incus made the change itself
+                // between the read and the request ("The instance is already running", lab,
+                // 2026-12-12, S10).
+                if state_change
+                    && next_step(goal, provider.instance(project, name).await?.as_ref())
+                        == Step::Done
+                {
+                    tracing::info!(incus_operation = %op, instance = %format!("{project}/{name}"), error = %e, "lifecycle: Incus's operation failed, but the instance is already as the job wants it");
+                    return Ok(Outcome::Succeeded);
+                }
                 return Err(Failure::Retry(format!("Incus operation {op} failed: {e}")));
             }
             OperationOutcome::StillRunning => {

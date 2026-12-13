@@ -903,6 +903,19 @@ impl Provider {
                         ),
                     });
                 }
+                if action == InstanceAction::Start
+                    && m.started_meanwhile
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(name)
+                {
+                    let op = m.set_status(project, name, "Running")?;
+                    m.failed_operations
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(op.clone(), "The instance is already running".into());
+                    return Ok(op);
+                }
                 m.set_status(project, name, action.target_status())
             }
             Provider::Incus(c) => c.change_state(project, name, action, force).await,
@@ -2872,9 +2885,17 @@ impl Provider {
         id: &str,
         budget: Duration,
     ) -> Result<OperationOutcome, AdapterError> {
-        let Provider::Incus(c) = self else {
-            // Mock operations complete when they are started.
-            return Ok(OperationOutcome::Succeeded);
+        let c = match self {
+            // Mock operations complete when they are started, failed ones too.
+            Provider::Mock(m) => {
+                return Ok(m
+                    .failed_operations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(id)
+                    .map_or(OperationOutcome::Succeeded, OperationOutcome::Failed));
+            }
+            Provider::Incus(c) => c,
         };
         let started = Instant::now();
         loop {
@@ -2941,6 +2962,12 @@ pub struct MockIncus {
     pub probe_results: Arc<Mutex<std::collections::BTreeMap<String, ProbeBehaviour>>>,
     /// Every readiness command run on the mock: (instance, command), oldest first.
     pub probes_run: Arc<Mutex<Vec<ProbeCall>>>,
+    /// Instances (by name) that Incus starts on its own just as Apelora asks it to (tests), as
+    /// on a returning member: the instance runs, and Apelora's start operation fails with
+    /// Incus's "The instance is already running". Once per name.
+    pub started_meanwhile: Arc<Mutex<std::collections::BTreeSet<String>>>,
+    /// Operations that fail, with their error, when waited on (tests); others succeed.
+    pub failed_operations: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     /// The registered sectors' own mock clusters (ADR 0018), by sector name, made on first use
     /// and shared by every clone, so a control plane and a worker in one process see the same.
     pub sectors: Arc<Mutex<std::collections::BTreeMap<String, MockIncus>>>,
@@ -3816,6 +3843,8 @@ impl Default for MockIncus {
             lock_refusals: Arc::default(),
             probe_results: Arc::default(),
             probes_run: Arc::default(),
+            started_meanwhile: Arc::default(),
+            failed_operations: Arc::default(),
             sectors: Arc::default(),
             images: Arc::default(),
             plane: Arc::default(),

@@ -2016,6 +2016,51 @@ mod tests {
         assert_eq!(provider.instance("apelora", "web-01").await, Ok(None));
     }
 
+    /// Lab, 2026-12-12 (S10 drill, Incus 7.7): a returning member's replica read as Stopped, the
+    /// supervisor queued its start, and Incus's own start on the member's return won the race:
+    /// the job's start operation failed with "The instance is already running" and the attempt
+    /// counted as failed. The instance is as the job wants it, so the job is done.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_start_that_incus_made_meanwhile_counts_as_done(pool: Pool) {
+        let Provider::Mock(m) = mock() else {
+            unreachable!()
+        };
+        let provider = Provider::Mock(m.clone());
+        let target = json!({ "project": "apelora", "name": "web-01" });
+        let create = job(
+            &pool,
+            "instance.create",
+            json!({ "project": "apelora", "name": "web-01", "kind": "container",
+                    "source": { "protocol": "oci", "server": "https://registry.example", "alias": "nginx:1.29" },
+                    "start": false }),
+        )
+        .await;
+        drain(&pool, &provider).await;
+        assert_eq!(
+            get_job(&pool, create).await.expect("job").status,
+            "succeeded"
+        );
+
+        m.started_meanwhile
+            .lock()
+            .expect("lock")
+            .insert("web-01".into());
+        let start = job(&pool, "instance.start", target).await;
+        drain(&pool, &provider).await;
+        let j = get_job(&pool, start).await.expect("job");
+        assert_eq!(
+            (j.status.as_str(), j.attempts, j.last_error.as_deref()),
+            ("succeeded", 1, None)
+        );
+        assert_eq!(
+            provider
+                .instance("apelora", "web-01")
+                .await
+                .map(|s| s.map(|s| s.status)),
+            Ok(Some("Running".into()))
+        );
+    }
+
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn volumes_are_created_where_incus_placed_the_instance_and_outlive_it(pool: Pool) {
         let Provider::Mock(m) = mock() else {
