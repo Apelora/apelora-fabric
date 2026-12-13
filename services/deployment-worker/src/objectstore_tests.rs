@@ -324,3 +324,168 @@ fn answers_are_read_for_their_values_and_refusals() {
         Some("Enabled")
     );
 }
+
+// ---- a store over https ----------------------------------------------------------------------
+
+/// A throwaway certificate authority, made for one test, and a server certificate it signed for
+/// `names` (CA:FALSE, serverAuth: rustls refuses a CA:TRUE end entity, LESSONS-LEARNED).
+fn throwaway_authority(names: Vec<rcgen::SanType>) -> (String, rustls::ServerConfig) {
+    use rcgen::{
+        BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
+        KeyPair, KeyUsagePurpose,
+    };
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca.distinguished_name
+        .push(DnType::CommonName, "object store test authority");
+    ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    let ca_cert = ca.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca, ca_key);
+    let key = KeyPair::generate().unwrap();
+    let mut leaf = CertificateParams::new(Vec::<String>::new()).unwrap();
+    leaf.subject_alt_names = names;
+    leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    leaf.is_ca = IsCa::NoCa;
+    let leaf_cert = leaf.signed_by(&key, &issuer).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![leaf_cert.der().clone()],
+        rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
+            key.serialize_der(),
+        )),
+    )
+    .unwrap();
+    (ca_cert.pem(), config)
+}
+
+/// A store on a loopback port behind TLS that answers every request with a bucket that has
+/// object lock on. Returns its address and the authority's certificate (PEM).
+async fn store_over_https(names: Vec<rcgen::SanType>) -> (reqwest::Url, String) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (ca_pem, config) = throwaway_authority(names);
+    let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(mut tls) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match tls.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let body = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>";
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = tls.write_all(answer.as_bytes()).await;
+                let _ = tls.shutdown().await;
+            });
+        }
+    });
+    (
+        reqwest::Url::parse(&format!("https://{addr}")).unwrap(),
+        ca_pem,
+    )
+}
+
+fn store_at(url: reqwest::Url) -> StoreSettings {
+    StoreSettings {
+        url,
+        bucket: "apelora-exports".into(),
+        region: "us-east-1".into(),
+        access_key_path: "/unused".into(),
+        secret_key_path: "/unused".into(),
+        retain_days: 1,
+    }
+}
+
+/// The authority's certificate as `APELORA_CA_BUNDLE` gives it to the worker: a PEM file read
+/// at start.
+fn bundle_file(ca_pem: &str) -> apelora_tls::Bundle {
+    let path = std::env::temp_dir().join(format!(
+        "apelora-store-ca-{}.pem",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::write(&path, ca_pem).unwrap();
+    let shown = path.to_string_lossy().into_owned();
+    let bundle =
+        apelora_tls::Bundle::from_env(|k| (k == apelora_tls::CA_BUNDLE).then(|| shown.clone()))
+            .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    bundle
+}
+
+fn loopback() -> Vec<rcgen::SanType> {
+    vec![rcgen::SanType::IpAddress(std::net::IpAddr::V4(
+        std::net::Ipv4Addr::LOCALHOST,
+    ))]
+}
+
+#[tokio::test]
+async fn a_store_certificate_from_a_private_authority_is_trusted_once_the_bundle_holds_it() {
+    let (url, ca_pem) = store_over_https(loopback()).await;
+    let s = store_at(url);
+    let credentials = || Credentials::new("AKIDEXAMPLE", "not-a-real-secret");
+
+    // Without the authority: refused, and the message says which setting gives it, instead of
+    // the TLS library's own words.
+    let e = Store::with_trust(&s, credentials(), &apelora_tls::Bundle::default())
+        .unwrap()
+        .check_object_lock()
+        .await
+        .unwrap_err();
+    assert!(e.contains("APELORA_CA_BUNDLE"), "{e}");
+    assert!(e.contains("not signed by an authority"), "{e}");
+    for raw in [
+        "UnknownIssuer",
+        "invalid peer certificate",
+        "error trying to connect",
+    ] {
+        assert!(!e.contains(raw), "{e}");
+    }
+
+    // With the authority in the bundle file: the bucket's object lock is read.
+    let bundle = bundle_file(&ca_pem);
+    Store::with_trust(&s, credentials(), &bundle)
+        .unwrap()
+        .check_object_lock()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_store_certificate_for_another_name_is_refused_although_its_authority_is_trusted() {
+    let (url, ca_pem) = store_over_https(vec![rcgen::SanType::DnsName(
+        "objects.example.org".try_into().unwrap(),
+    )])
+    .await;
+    let e = Store::with_trust(
+        &store_at(url),
+        Credentials::new("AKIDEXAMPLE", "not-a-real-secret"),
+        &bundle_file(&ca_pem),
+    )
+    .unwrap()
+    .check_object_lock()
+    .await
+    .unwrap_err();
+    assert!(e.contains("does not name 127.0.0.1"), "{e}");
+    assert!(e.contains("APELORA_EXPORT_STORE_URL"), "{e}");
+    for raw in ["NotValidForName", "invalid peer certificate"] {
+        assert!(!e.contains(raw), "{e}");
+    }
+}

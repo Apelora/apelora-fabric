@@ -268,7 +268,27 @@ Use this instead of a directory when your organisation has an object store with 
 
    Never put the key in `apelora.env`, a command line or a ticket. The worker refuses a file that every user of the server can read, and its messages name the file, never what is in it.
 
-6. **Add the settings** to `/etc/apelora/apelora.env`, which both services read. Leave `APELORA_EXPORT_DIR` out: exports go to one place.
+6. **If your own authority signed the store's certificate, give it to Apelora.** Skip this step when the certificate comes from a public authority that the server already trusts. Otherwise, the worker trusts the store only through `APELORA_CA_BUNDLE`: a PEM file of your organisation's authorities that every connection Apelora makes also trusts.
+   - If `APELORA_CA_BUNDLE` is already set in `/etc/apelora/apelora.env`, add the authority's certificate to the end of that file.
+   - If it is not set, create the file and add the setting:
+
+     ```sh
+     sudo install -o root -g apelora -m 0644 /path/to/your-authority.pem /etc/apelora/ca-bundle.pem
+     echo 'APELORA_CA_BUNDLE=/etc/apelora/ca-bundle.pem' | sudo tee -a /etc/apelora/apelora.env
+     ```
+
+   Put certificates only in that file, never a private key: the services refuse to start with one. Use the certificate of the authority, not the store's own certificate, so that a renewed store certificate needs no change.
+
+7. **Check the store over https from each worker's server**, with the same file. Set the store's address first:
+
+   ```sh
+   STORE=https://objects.example.org
+   curl -sS -o /dev/null -w '%{http_code}\n' --cacert /etc/apelora/ca-bundle.pem "$STORE/"
+   ```
+
+   Without step 6, leave out `--cacert /etc/apelora/ca-bundle.pem`. You should see a number, such as `403` or `200`: the connection and the certificate are fine, and the store only refused a request that was not signed. If you see `SSL certificate problem: unable to get local issuer certificate`, the authority is not in the file. If you see `no alternative certificate subject name matches target host name`, the certificate does not name the host in `STORE`: use the name the certificate was issued for.
+
+8. **Add the settings** to `/etc/apelora/apelora.env`, which both services read. Leave `APELORA_EXPORT_DIR` out: exports go to one place.
 
    ```sh
    APELORA_EXPORT_STORE_URL=https://objects.example.org
@@ -284,11 +304,19 @@ Use this instead of a directory when your organisation has an object store with 
    APELORA_EXPORT_SCHEDULED=1
    ```
 
-   Choose `APELORA_EXPORT_RETAIN_DAYS` with care: every export, scheduled ones too, stays in the bucket at least that long and cannot be deleted sooner, so it decides the storage you pay for. If the store's certificate is signed by your own authority, add it to `APELORA_CA_BUNDLE`.
+   Choose `APELORA_EXPORT_RETAIN_DAYS` with care: every export, scheduled ones too, stays in the bucket at least that long and cannot be deleted sooner, so it decides the storage you pay for.
 
-7. **Let the worker write the import directory** with the drop-in of step 5 of the directory set-up, with only `/srv/apelora-imports` in `ReadWritePaths=`, and create that directory.
+9. **Let the worker write the import directory** with the drop-in of step 5 of the directory set-up, with only `/srv/apelora-imports` in `ReadWritePaths=`, and create that directory.
 
-8. **Restart both services**: `sudo systemctl restart apelora-control-plane apelora-deployment-worker`. The worker's log should say `volume exports go to this object store, encrypted and write-once`. If the bucket has no object lock, the worker does not start and its log says so. If the store cannot be reached, the worker starts, logs it, and each export fails until it can be reached.
+10. **Restart both services**: `sudo systemctl restart apelora-control-plane apelora-deployment-worker`. The worker's log should say `volume exports go to this object store, encrypted and write-once`.
+
+11. **Check that the worker read the bucket over https.** At start, the worker signs in to the store and asks the bucket for its object lock settings:
+
+    ```sh
+    sudo journalctl -u apelora-deployment-worker --since -5min | grep -E 'object store|APELORA_CA_BUNDLE'
+    ```
+
+    You should see the line from step 10 and no line that says `the object store could not be checked now`. With step 6 you should also see `outbound connections also trust the authorities in APELORA_CA_BUNDLE`. If the bucket has no object lock, the worker does not start and its log says so. If the store cannot be reached, or its certificate is refused, the worker starts and logs the reason, and each export fails until it is fixed (see the table in [If an export or import fails](#if-an-export-or-import-fails)).
 
 ### Export a backup
 
@@ -402,6 +430,9 @@ It needs `application.operate`, an approval where a policy asks for one, the pri
 | `APELORA_EXPORT_STORE_…_KEY_FILE: … can be read or changed by every user of this host …` | The credential file's mode is too open. | `sudo chmod 0640 <file>` with group `apelora`, then retry the job. |
 | `the object store refused …: AccessDenied …` | The account lacks a right the export needs, or the key is wrong. | Check the account's rights (step 4 of the object store set-up) and the two key files. |
 | `the object store could not be reached …` or `did not answer in time …` | The store or the network to it is down. | Fix the connection, then retry the job. |
+| `the object store's certificate is not signed by an authority this worker trusts …` | The store's certificate comes from an authority that is not in `APELORA_CA_BUNDLE`, nor among the server's own. | Add the authority's certificate to that file (step 6 of the object store set-up), restart the worker, then retry the job. |
+| `the object store's certificate does not name <host> …` | `APELORA_EXPORT_STORE_URL` uses a name or address that the certificate does not hold. | Use the host name the certificate was issued for, or have the certificate reissued to cover it. Restart both services, then retry the job. |
+| `the object store's certificate has expired or is not valid yet …` | The store's certificate is out of date, or the worker's clock is wrong. | Have the certificate renewed. Check the server's clock with `timedatectl`. Retry the job. |
 | `… returned no SHA-256 …`, `… another SHA-256 …` or `… not write-once (compliance) …`, ending in `… stays in bucket … until its retention ends, unrecorded` | The store did not keep the object as sent, or not under compliance retention. The object exists but is not an export Apelora will import. | Check the store's support for checksums and object lock with its administrator. Retry the job once that is fixed: it writes a new object. |
 
 ## Volumes no application uses
@@ -466,7 +497,7 @@ In an object store, the objects have the same names. The export is sent in parts
 - A volume shown **Not found in Incus**, and a server outage with a volume on it, have not been tried yet.
 - Deleting a backup copy, and the restore's dry run and dialog, have been tested with simulated data only. Try a restore on a test volume first.
 - On a test cluster, a backup has been exported to a directory, shown unreadable with another key, decrypted, imported and restored, with the data read back. The API requests and scheduled exports have been tested with simulated data only. Practise a restore from an export before you need one.
-- On a test cluster, a 40 MiB volume backup has been exported to an S3-compatible object store with object lock, run on the test machine, in three parts. The store refused to delete the export, to shorten its retention and to change it; the export was then downloaded, decrypted, imported and restored, with the data read back. No rented object store has been tried, and the set-up steps for the bucket, its rules and the account were not run as written.
+- On a test cluster, a 40 MiB volume backup has been exported to an S3-compatible object store with object lock, run on the test machine, in three parts. The store refused to delete the export, to shorten its retention and to change it; the export was then downloaded, decrypted, imported and restored, with the data read back. The same has been tried over https, with the store's certificate from a throwaway authority given in `APELORA_CA_BUNDLE`; without the authority, and through an address the certificate does not name, the store was refused with the messages in the table above. No rented object store has been tried, and the set-up steps for the bucket, its rules and the account were not run as written.
 - The Fabric Console's exports, in the **Backups…** dialog, have been tried in a browser against a control plane on a simulated cluster writing to that local object store: a backup was exported, and the export downloaded, decrypted, imported and listed as a new backup. Asking for an approval has been tested with simulated answers only, because an approval policy cannot yet name `application.operate`.
 
 ## Further reading

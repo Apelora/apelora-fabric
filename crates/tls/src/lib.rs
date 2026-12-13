@@ -174,6 +174,64 @@ pub fn outbound_with(
     }
 }
 
+// ---- refused certificates -------------------------------------------------------------------
+
+/// Why an outbound connection refused the server's certificate, so a client can say which
+/// setting fixes it instead of repeating the TLS library's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CertificateRefusal {
+    /// No authority the client trusts signed it (or its signature does not verify): the
+    /// authority belongs in [`CA_BUNDLE`] (or the integration's own setting).
+    Untrusted,
+    /// It does not name the host the client connected to.
+    WrongName,
+    /// It has expired or is not valid yet.
+    OutsideValidity,
+    /// Another refusal, in the TLS library's words.
+    Other(String),
+}
+
+/// The certificate refusal behind a failed connection, found anywhere in `error`'s chain of
+/// causes (an HTTP client's error, or an I/O error that wraps the TLS one). `None` when the
+/// connection failed for another reason.
+pub fn certificate_refusal(
+    error: &(dyn std::error::Error + 'static),
+) -> Option<CertificateRefusal> {
+    use rustls::CertificateError as C;
+    match tls_error(error)? {
+        rustls::Error::InvalidCertificate(c) => Some(match c {
+            C::UnknownIssuer | C::BadSignature => CertificateRefusal::Untrusted,
+            C::NotValidForName | C::NotValidForNameContext { .. } => CertificateRefusal::WrongName,
+            C::Expired
+            | C::ExpiredContext { .. }
+            | C::NotValidYet
+            | C::NotValidYetContext { .. } => CertificateRefusal::OutsideValidity,
+            other => CertificateRefusal::Other(other.to_string()),
+        }),
+        _ => None,
+    }
+}
+
+/// The TLS error in `error`'s chain of causes. An I/O error's `source` skips the error it wraps
+/// (an HTTP client's connection error is an I/O error around an I/O error around the TLS one),
+/// so each wrapped error is looked into as well.
+fn tls_error<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a rustls::Error> {
+    let mut cause = Some(error);
+    while let Some(e) = cause {
+        if let Some(tls) = e.downcast_ref::<rustls::Error>() {
+            return Some(tls);
+        }
+        if let Some(inner) = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+        {
+            return tls_error(inner);
+        }
+        cause = e.source();
+    }
+    None
+}
+
 // ---- reading certificates -------------------------------------------------------------------
 
 /// What the certificate list shows about one certificate. Never key material.

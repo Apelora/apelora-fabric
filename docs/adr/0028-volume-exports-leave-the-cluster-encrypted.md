@@ -222,6 +222,45 @@ Status: **accepted** (owner's standing instruction: decide by best practice and 
    that store in three parts, showed the same refusals, downloaded and decrypted it, imported it
    and restored the volume with its data.
 
+## Amendment 2 (2026-12-13): a store over https, with the organisation's own authority
+
+Status: **accepted** (owner's standing instruction: decide by best practice and record it).
+
+Amendment 1 was proven only over plain http on a loopback address. Real stores are https, and
+an organisation's own store often has a certificate from the organisation's own authority.
+
+1. **The authority goes in `APELORA_CA_BUNDLE`; no setting of its own.** The worker builds the
+   store's client through the trust bundle every outbound connection uses (ADR 0019): the
+   system's authorities plus the PEM file `APELORA_CA_BUNDLE` names, read and checked when the
+   worker starts (a file that is missing, holds no certificate or holds a private key stops
+   the start). That already gives the worker the authority, so nothing is added. Rejected:
+   - *`APELORA_EXPORT_STORE_CA_FILE`, replacing the bundle for the store only* (as
+     `APELORA_MAAS_CA` does for MAAS). It would be one more file to keep current, and the
+     authority that signs an organisation's store is the one the bundle exists for. It would
+     help only an organisation that trusts an authority for its store and for nothing else,
+     which nobody has asked for; it can be added then without changing this one.
+   - *Trusting the store's own certificate (a pin).* Every renewal would stop the exports
+     until someone changed the setting.
+2. **A refused certificate says which setting fixes it.** The TLS library's words
+   (`invalid peer certificate: UnknownIssuer`, reported as *could not be reached*) are replaced
+   by: an authority the worker does not trust names `APELORA_CA_BUNDLE`; a certificate that
+   does not name the store's host names the host and `APELORA_EXPORT_STORE_URL`; an expired
+   one says so. The cause is found in the error's chain (`apelora_tls::certificate_refusal`),
+   not by matching text.
+3. **A refused certificate does not stop the worker.** As for a store that cannot be reached,
+   the worker logs it at start and each export fails with the reason. Stopping would also stop
+   the worker's other duties (replicas, recovery) because of the export target.
+4. **Evidence (2026-12-13).** MOCK VERIFIED: a store on loopback behind TLS with a certificate
+   from a throwaway authority made in the test: refused without the authority (the message
+   names `APELORA_CA_BUNDLE`), accepted with it as a bundle file, and refused for a certificate
+   that names another host although its authority is trusted
+   (`objectstore_tests.rs`). CONTRACT VERIFIED: the ignored contract test
+   (`tests/object_store.rs`) against a real S3-compatible store with object lock served over
+   https with a certificate for `localhost` from a throwaway authority given in
+   `APELORA_CA_BUNDLE`: the same two refusals, then the whole write-once contract of
+   amendment 1. The lab drill's result over https is in current state. A store rented from a
+   provider has not been tried.
+
 ## Consequences
 
 - Application data can leave the cluster, encrypted, and come back into it after the cluster

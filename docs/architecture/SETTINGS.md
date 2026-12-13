@@ -446,7 +446,7 @@ Which certificate authorities Apelora trusts when it connects to other servers (
 
 ### `APELORA_CA_BUNDLE`
 
-Certificate authorities to trust besides the system's roots, for every connection Apelora makes: the identity provider, directories, MAAS, BMCs, alert webhooks, image mirrors, traces, PostgreSQL when `DATABASE_URL` has no `sslrootcert`, and Incus with `APELORA_INCUS_TRUST=ca`. For PostgreSQL the bundle is added to the public roots built into Apelora, not to the system's. Read at start: after changing the file, restart both services. Certificates renewed by an authority already in it need no restart. The Console never shows its value.
+Certificate authorities to trust besides the system's roots, for every connection Apelora makes: the identity provider, directories, MAAS, BMCs, alert webhooks, image mirrors, traces, the object store volume exports go to, PostgreSQL when `DATABASE_URL` has no `sslrootcert`, and Incus with `APELORA_INCUS_TRUST=ca`. For PostgreSQL the bundle is added to the public roots built into Apelora, not to the system's. Read at start: after changing the file, restart both services. Certificates renewed by an authority already in it need no restart. The Console never shows its value.
 
 - **Read by:** control plane and worker
 - **Required:** With `APELORA_INCUS_TRUST=ca`, and when your organisation's authority issued a certificate Apelora checks
@@ -454,7 +454,7 @@ Certificate authorities to trust besides the system's roots, for every connectio
 - **Allowed values:** Path of a PEM file of 1 to 500 CA certificates, with no private key in it.
 - **Example:** `/etc/apelora/ca-bundle.pem`
 - **If it is wrong:** Set but missing or unreadable, with no certificate, with more than 500, or with a private key in it: the service refuses to start and says which. An authority missing from it: connections to the servers it issued certificates for fail with a certificate error.
-- **Related:** `APELORA_INCUS_TRUST`, `APELORA_MAAS_CA`, `DATABASE_URL`
+- **Related:** `APELORA_INCUS_TRUST`, `APELORA_MAAS_CA`, `APELORA_EXPORT_STORE_URL`, `DATABASE_URL`
 
 ## Sign-in
 
@@ -763,10 +763,10 @@ The address of an S3-compatible object store that volume backups are exported to
 - **Read by:** control plane and worker
 - **Required:** For exports to an object store, on the control plane and every worker
 - **Default:** None: exports go to `APELORA_EXPORT_DIR`, or are off
-- **Allowed values:** `https://host[:port]`, without a path: requests name the bucket in the path. `http://` only to a loopback address (a gateway on the same host).
+- **Allowed values:** `https://host[:port]`, without a path: requests name the bucket in the path. `http://` only to a loopback address (a gateway on the same host). The store's certificate must name that host and come from one of the system's authorities or from one in `APELORA_CA_BUNDLE` (your organisation's own authority: [ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md), amendment 2).
 - **Example:** `https://objects.example.org`
-- **If it is wrong:** Not https to another host, with a path or a user, or set together with `APELORA_EXPORT_DIR`: the service refuses to start. The bucket has no object lock: the worker refuses to start. The store cannot be reached: the worker logs it at start, and each export fails and says why.
-- **Related:** `APELORA_EXPORT_STORE_BUCKET`, `APELORA_EXPORT_RETAIN_DAYS`, `APELORA_EXPORT_AGE_RECIPIENTS`
+- **If it is wrong:** Not https to another host, with a path or a user, or set together with `APELORA_EXPORT_DIR`: the service refuses to start. The bucket has no object lock: the worker refuses to start. The store cannot be reached, or its certificate is refused: the worker logs it at start, and each export fails and says why. A certificate from an authority the worker does not trust names `APELORA_CA_BUNDLE`; one that does not name the host says so.
+- **Related:** `APELORA_CA_BUNDLE`, `APELORA_EXPORT_STORE_BUCKET`, `APELORA_EXPORT_RETAIN_DAYS`, `APELORA_EXPORT_AGE_RECIPIENTS`
 
 ### `APELORA_EXPORT_STORE_BUCKET`
 

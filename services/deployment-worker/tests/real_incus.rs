@@ -1839,9 +1839,20 @@ async fn a_volume_is_exported_encrypted_and_restored_from_the_export(pool: Pool)
 /// version the export recorded, as an operator would, and shows that the store refuses to delete
 /// it, to shorten its retention or to change it before the retention ends. The lab script sets
 /// `APELORA_EXPORT_STORE_*` and `APELORA_EXPORT_RETAIN_DAYS` instead of `APELORA_EXPORT_DIR`.
-#[ignore = "needs a disposable Incus, a backup pool, an S3-compatible store with object lock and age: scripts/test-cluster/export-drill.sh run-store"]
+/// Over https, the store's authority comes from `APELORA_CA_BUNDLE`, installed here as the
+/// worker installs it at start (ADR 0028 amendment 2).
+#[ignore = "needs a disposable Incus, a backup pool, an S3-compatible store with object lock and age: scripts/test-cluster/export-drill.sh run object-store"]
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn a_volume_is_exported_to_an_object_store_write_once_and_restored_from_it(pool: Pool) {
+    let bundle =
+        apelora_tls::Bundle::from_env(|k| std::env::var(k).ok()).expect("APELORA_CA_BUNDLE");
+    if let Some(path) = bundle.path() {
+        eprintln!(
+            "evidence: outbound connections also trust the {} authorities in {path}",
+            bundle.certificates().len()
+        );
+    }
+    apelora_tls::install(bundle);
     let settings =
         apelora_deployment_worker::objectstore::StoreSettings::from_env(|k| std::env::var(k).ok())
             .expect("object store settings")

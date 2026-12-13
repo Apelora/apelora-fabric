@@ -16,7 +16,10 @@
 # is yours: set APELORA_EXPORT_STORE_URL, APELORA_EXPORT_STORE_BUCKET (a bucket made with object
 # lock on), APELORA_EXPORT_STORE_ACCESS_KEY_FILE, APELORA_EXPORT_STORE_SECRET_KEY_FILE and
 # APELORA_EXPORT_RETAIN_DAYS (use 1: the drill's objects cannot be deleted before it ends). Use a
-# disposable store, never one that holds real exports or costs money.
+# disposable store, never one that holds real exports or costs money. Over https, a store whose
+# certificate comes from your own authority needs APELORA_CA_BUNDLE, the authority's PEM file, as
+# the worker needs it in production (ADR 0028 amendment 2); the plan says what the drill trusts.
+# A throwaway authority and a store over https on this machine: docs/development/TEST-CLUSTER.md.
 #
 # Needs: source ~/.config/apelora/test-cluster/env; DATABASE_URL of a scratch PostgreSQL (the
 # test makes a database of its own in it); age and age-keygen on this machine. The drill's age
@@ -49,12 +52,24 @@ case $TARGET in
       [[ -n ${!v:-} ]] || fail "object-store: set $v (see the comment at the top)"
     done
     [[ -z ${APELORA_EXPORT_DIR:-} ]] || fail "object-store: unset APELORA_EXPORT_DIR (exports go to one place)"
+    case $APELORA_EXPORT_STORE_URL in
+      https://*)
+        if [[ -n ${APELORA_CA_BUNDLE:-} ]]; then
+          [[ -r $APELORA_CA_BUNDLE ]] || fail "APELORA_CA_BUNDLE: cannot read $APELORA_CA_BUNDLE"
+          trust="https; the store's certificate must come from the system's authorities or the $(grep -c 'BEGIN CERTIFICATE' "$APELORA_CA_BUNDLE") in APELORA_CA_BUNDLE ($APELORA_CA_BUNDLE), and name the store's host"
+        else
+          trust="https; the store's certificate must come from one of the system's authorities (APELORA_CA_BUNDLE is not set) and name the store's host"
+        fi
+        ;;
+      http://127.0.0.1*|http://localhost*|http://\[::1\]*) trust="plain http to a loopback address: no certificate checked" ;;
+      *) fail "APELORA_EXPORT_STORE_URL: use https (plain http only to a loopback address)" ;;
+    esac
     ;;
   *) echo "usage: $0 plan|run [directory|object-store]" >&2; exit 2 ;;
 esac
 [[ -n ${APELORA_INCUS_URL:-} ]] || fail "source ~/.config/apelora/test-cluster/env first"
 [[ -n ${DATABASE_URL:-} ]] || fail "set DATABASE_URL to a scratch PostgreSQL"
-command -v age >/dev/null && command -v age-keygen >/dev/null || fail "install age (macOS: brew install age)"
+{ command -v age && command -v age-keygen; } >/dev/null || fail "install age (macOS: brew install age)"
 
 echo "Volume export drill ($MODE, to a$([[ $TARGET == object-store ]] && echo "n object store" || echo " directory")) on project $PROJECT, backup pool $POOL"
 echo "== instances on the cluster now (left alone; the drill uses apl-ex-* names only)"
@@ -63,7 +78,7 @@ leftover=$(incus list --all-projects -f csv -c n | grep '^apl-ex-' || true)
 [[ -z $leftover ]] || fail "instances named apl-ex-* exist already: $leftover"
 
 if [[ $TARGET == object-store ]]; then
-  where="object store ${APELORA_EXPORT_STORE_URL}, bucket ${APELORA_EXPORT_STORE_BUCKET} (object lock checked by the worker), retention ${APELORA_EXPORT_RETAIN_DAYS} day(s); credentials from the two files named, never printed"
+  where="object store ${APELORA_EXPORT_STORE_URL} ($trust), bucket ${APELORA_EXPORT_STORE_BUCKET} (object lock checked by the worker), retention ${APELORA_EXPORT_RETAIN_DAYS} day(s); credentials from the two files named, never printed"
   left_in_store="the drill's objects stay in the bucket until their retention ends (that is what is tested)"
 else
   where="export/ (0700, holding .apelora-export-target)"

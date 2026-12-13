@@ -492,9 +492,20 @@ impl std::fmt::Debug for Store {
 
 impl Store {
     /// A client for the settings' bucket with these credentials: outbound TLS through the
-    /// shared trust bundle, no redirects.
+    /// shared trust bundle (`APELORA_CA_BUNDLE`, installed at start), no redirects.
     pub fn new(s: &StoreSettings, credentials: Credentials) -> Result<Self, String> {
-        let http = apelora_tls::outbound(reqwest::Client::builder())
+        Self::with_trust(s, credentials, apelora_tls::installed())
+    }
+
+    /// [`Self::new`] with the authorities of `bundle` added to the system's, instead of the
+    /// installed bundle: for tests, which cannot install one per test.
+    pub fn with_trust(
+        s: &StoreSettings,
+        credentials: Credentials,
+        bundle: &apelora_tls::Bundle,
+    ) -> Result<Self, String> {
+        let http = bundle
+            .merge_into(reqwest::Client::builder())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
@@ -569,7 +580,7 @@ impl Store {
         let res = req
             .send()
             .await
-            .map_err(|e| StoreError::Transport(transport(&e)))?;
+            .map_err(|e| StoreError::Transport(transport(&e, &self.url)))?;
         let status = res.status();
         let headers = res.headers().clone();
         let mut body = Vec::new();
@@ -577,7 +588,7 @@ impl Store {
         while let Some(chunk) = res
             .chunk()
             .await
-            .map_err(|e| StoreError::Transport(transport(&e)))?
+            .map_err(|e| StoreError::Transport(transport(&e, &self.url)))?
         {
             // A refusal is read only so far, and so is any other answer except an object
             // downloaded on purpose: a store that answers with more cannot fill the memory.
@@ -895,8 +906,24 @@ fn header(h: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
         .map(|v| v.trim().to_owned())
 }
 
-/// What a failed request says, without its URL.
-fn transport(e: &reqwest::Error) -> String {
+/// What a failed request says, without its URL. A refused certificate says which setting
+/// fixes it (ADR 0028 amendment 2), not the TLS library's words.
+fn transport(e: &reqwest::Error, store: &reqwest::Url) -> String {
+    use apelora_tls::CertificateRefusal as R;
+    let host = store.host_str().unwrap_or_default();
+    if let Some(refusal) = apelora_tls::certificate_refusal(e) {
+        return match refusal {
+            R::Untrusted => format!(
+                "the object store's certificate is not signed by an authority this worker trusts: put the certificate of the authority that signed it (PEM) in the file {} names, then restart the worker",
+                apelora_tls::CA_BUNDLE
+            ),
+            R::WrongName => format!(
+                "the object store's certificate does not name {host}: give the host name it was issued for in APELORA_EXPORT_STORE_URL, or have the store's certificate cover {host}"
+            ),
+            R::OutsideValidity => "the object store's certificate has expired or is not valid yet: have it renewed (or check this host's clock)".into(),
+            R::Other(why) => format!("the object store's certificate was refused: {why}"),
+        };
+    }
     let what = if e.is_timeout() {
         "did not answer in time"
     } else if e.is_connect() {

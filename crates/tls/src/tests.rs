@@ -210,3 +210,33 @@ fn trusting_only_an_empty_bundle_is_refused_with_the_setting_s_name() {
         .unwrap();
     assert!(err.contains("APELORA_CA_BUNDLE is not set"), "{err}");
 }
+
+#[test]
+fn a_refused_certificate_is_found_inside_the_errors_that_wrap_it() {
+    use rustls::CertificateError as C;
+    // As an HTTP client reports it: an I/O error around an I/O error around the TLS error.
+    let wrapped = |c: C| {
+        std::io::Error::other(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(c),
+        ))
+    };
+    for (c, want) in [
+        (C::UnknownIssuer, CertificateRefusal::Untrusted),
+        (C::BadSignature, CertificateRefusal::Untrusted),
+        (C::NotValidForName, CertificateRefusal::WrongName),
+        (C::Expired, CertificateRefusal::OutsideValidity),
+        (C::NotValidYet, CertificateRefusal::OutsideValidity),
+    ] {
+        assert_eq!(certificate_refusal(&wrapped(c)), Some(want));
+    }
+    assert!(matches!(
+        certificate_refusal(&wrapped(C::Revoked)),
+        Some(CertificateRefusal::Other(_))
+    ));
+    // Not a certificate: a refused connection, or another TLS failure.
+    let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    assert_eq!(certificate_refusal(&refused), None);
+    let other = std::io::Error::other(rustls::Error::HandshakeNotComplete);
+    assert_eq!(certificate_refusal(&other), None);
+}

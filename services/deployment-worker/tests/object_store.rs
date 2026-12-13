@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The object store client against a real S3-compatible store with object lock (ADR 0028
-// amendment 1). Ignored by default: it needs a store, which CI does not have. Evidence level
-// when it passes: CONTRACT VERIFIED (a real store's answers; no Incus involved).
+// amendments 1 and 2). Ignored by default: it needs a store, which CI does not have. Evidence
+// level when it passes: CONTRACT VERIFIED (a real store's answers; no Incus involved).
 //
-//   APELORA_TEST_STORE_URL=http://127.0.0.1:18333 \
+//   APELORA_TEST_STORE_URL=https://localhost:18334 \
+//   APELORA_CA_BUNDLE=/path/to/store-ca.pem \
 //   APELORA_TEST_STORE_ACCESS_KEY=… APELORA_TEST_STORE_SECRET_KEY=… \
 //   cargo test -p apelora-deployment-worker --test object_store -- --ignored --nocapture
+//
+// Over https the store's certificate comes from a throwaway authority made for the test, given
+// as the worker gets it in production: `APELORA_CA_BUNDLE` names the authority's PEM file. The
+// certificate names `localhost` only, so the test also shows two refusals: without the
+// authority, and through `127.0.0.1`, an address the certificate does not name. Making them,
+// and running a store with them, is described in docs/development/TEST-CLUSTER.md (*Volume
+// exports*). Over plain http (`http://127.0.0.1:…`, loopback only) the trust checks are skipped.
 //
 // It creates two buckets of its own (`apl-test-locked-<random>` with object lock and
 // `apl-test-plain-<random>` without); a bucket with locked objects cannot be deleted before
@@ -16,15 +24,32 @@ use apelora_deployment_worker::objectstore::{
     Credentials, MIN_PART, Store, StoreError, StoreSettings, ToSign, composite_sha256, hex, sign,
 };
 use sha2::{Digest as _, Sha256};
+use std::sync::Once;
 use time::OffsetDateTime;
 
 fn need(k: &str) -> String {
     std::env::var(k).unwrap_or_else(|_| panic!("set {k}"))
 }
 
+/// The trust bundle, read and installed as the worker does at start (`APELORA_CA_BUNDLE`).
+fn trust() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let bundle = apelora_tls::Bundle::from_env(|k| std::env::var(k).ok()).unwrap();
+        apelora_tls::install(bundle);
+    });
+}
+
 fn settings(bucket: &str) -> StoreSettings {
+    settings_at(
+        reqwest::Url::parse(&need("APELORA_TEST_STORE_URL")).unwrap(),
+        bucket,
+    )
+}
+
+fn settings_at(url: reqwest::Url, bucket: &str) -> StoreSettings {
     StoreSettings {
-        url: reqwest::Url::parse(&need("APELORA_TEST_STORE_URL")).unwrap(),
+        url,
         bucket: bucket.into(),
         region: std::env::var("APELORA_TEST_STORE_REGION").unwrap_or_else(|_| "us-east-1".into()),
         access_key_path: "/unused".into(),
@@ -73,7 +98,10 @@ async fn raw(
     let mut u = url.clone();
     u.set_path(path);
     u.set_query((!s.query.is_empty()).then_some(s.query.as_str()));
-    let mut req = reqwest::Client::new()
+    trust();
+    let mut req = apelora_tls::outbound(reqwest::Client::builder())
+        .build()
+        .unwrap()
         .request(method.parse().unwrap(), u)
         .body(body.to_vec());
     for (k, v) in &s.headers {
@@ -107,11 +135,13 @@ fn refused(r: Result<(), StoreError>) -> String {
 #[tokio::test]
 #[ignore = "needs an S3-compatible store with object lock (APELORA_TEST_STORE_URL)"]
 async fn the_store_keeps_exports_write_once_until_their_retention_ends() {
+    trust();
     let id = uuid::Uuid::new_v4().simple().to_string();
     let locked = format!("apl-test-locked-{}", &id[..8]);
     let plain = format!("apl-test-plain-{}", &id[..8]);
     create_bucket(&locked, true).await;
     create_bucket(&plain, false).await;
+    https_is_checked(&locked).await;
 
     // A bucket without object lock is refused before anything is written.
     let p = Store::new(&settings(&plain), credentials()).unwrap();
@@ -215,4 +245,53 @@ async fn the_store_keeps_exports_write_once_until_their_retention_ends() {
         "a write to the same name made version {other:?}; version {v} still holds the export ({} bytes)",
         again.length
     );
+}
+
+/// Over https: the store's certificate is accepted only through the authority in
+/// `APELORA_CA_BUNDLE`, and only for the name it was issued for.
+async fn https_is_checked(bucket: &str) {
+    let url = reqwest::Url::parse(&need("APELORA_TEST_STORE_URL")).unwrap();
+    if url.scheme() != "https" {
+        println!("plain http to a loopback address: the certificate checks are skipped");
+        return;
+    }
+    assert!(
+        !apelora_tls::installed().is_empty(),
+        "over https, set APELORA_CA_BUNDLE to the store's authority"
+    );
+    // The authority in the bundle: the bucket's object lock is read.
+    Store::new(&settings(bucket), credentials())
+        .unwrap()
+        .check_object_lock()
+        .await
+        .unwrap();
+    println!("https: the store's certificate was accepted through APELORA_CA_BUNDLE");
+    // Without the authority (the system's roots only): refused, naming the setting.
+    let e = Store::with_trust(
+        &settings(bucket),
+        credentials(),
+        &apelora_tls::Bundle::default(),
+    )
+    .unwrap()
+    .check_object_lock()
+    .await
+    .unwrap_err();
+    assert!(e.contains("APELORA_CA_BUNDLE"), "{e}");
+    assert!(!e.contains("UnknownIssuer"), "{e}");
+    println!("https without the authority refused: {e}");
+    // The same store through an address its certificate does not name: refused.
+    assert_eq!(
+        url.host_str(),
+        Some("localhost"),
+        "give the store as https://localhost:<port>, with a certificate for localhost only"
+    );
+    let mut other = url.clone();
+    other.set_host(Some("127.0.0.1")).unwrap();
+    let e = Store::new(&settings_at(other, bucket), credentials())
+        .unwrap()
+        .check_object_lock()
+        .await
+        .unwrap_err();
+    assert!(e.contains("does not name 127.0.0.1"), "{e}");
+    println!("https to a name the certificate does not hold refused: {e}");
 }
