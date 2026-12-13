@@ -1,10 +1,25 @@
 # Disposable Incus test cluster
 
-The **only** Incus that Apelora's tests may change. It runs in local VMs on a developer workstation, holds nothing of value, and is deleted and recreated at will. Results produced against it are labelled **REAL INCUS TESTED**.
+This page is for contributors who need to run Apelora against a real Incus cluster. It explains what the test cluster is, how to create it on a Mac, how to run the drills against it, and how to remove it.
 
-New here, or wondering what a Mac can and cannot test (BMC, PXE, the physical network)? Start with [testing without hardware](../guides/testing-without-hardware.md). What this lab cannot prove is planned in [production-like tests](PRODUCTION-LIKE-TESTS.md): a hypervisor lab on x86 servers, then two AWS regions.
+The test cluster is four virtual machines on your workstation, made with Lima. Each one stands in for a physical server and is one member of the Incus cluster:
 
-Four Lima VMs (`apelora-incus`, `apelora-incus-2`, `-3`, `-4`; Incus members `apelora-test-1` … `-4`) stand in for the physical servers a production cluster has, and a fifth Lima VM (`apelora-san`) stands in for a SAN. Where a result depends on real hardware (disk speed, network latency, fencing through a BMC), the lab says nothing about it.
+| Virtual machine | Incus member |
+|---|---|
+| `apelora-incus` | `apelora-test-1` |
+| `apelora-incus-2` | `apelora-test-2` |
+| `apelora-incus-3` | `apelora-test-3` |
+| `apelora-incus-4` | `apelora-test-4` |
+
+A fifth virtual machine, `apelora-san`, stands in for shared storage (a SAN).
+
+Three rules apply to it:
+
+- It is the **only** Incus that Apelora's tests may change. Never point a test at another cluster.
+- It holds nothing of value. Delete it and create it again whenever you need a clean start.
+- A result measured on it is labelled **REAL INCUS TESTED**, with the date and the number of members.
+
+The test cluster runs on one workstation, so it cannot show anything that depends on real hardware: disk speed, network latency, the physical network, or fencing a server through its management controller (BMC). [Testing without hardware](../guides/testing-without-hardware.md) lists what a Mac can and cannot test. [Production-like tests](PRODUCTION-LIKE-TESTS.md) describes the tests planned on real servers.
 
 ## What it is
 
@@ -13,7 +28,7 @@ Four Lima VMs (`apelora-incus`, `apelora-incus-2`, `-3`, `-4`; Incus members `ap
 | Member VMs | [Lima](https://lima-vm.io) (`brew install lima`), Apple Virtualization (`vz`), 4 CPU, 8 GiB, 40 GiB each (`incus-vm.yaml`) | Local, scriptable, deleted with one command; each stands in for a physical server |
 | SAN VM | `apelora-san` (`san-vm.yaml`): 2 CPU, 2 GiB, 40 GiB, on the members' `user-v2` network, exporting one iSCSI LUN without authentication | Stands in for a SAN, so the clustered LVM pool can be tried; throwaway only |
 | Guest | Debian 13 cloud image, digest-pinned by Lima's template | Kernel 6.12, the Incus 7.0 minimum |
-| Incus | 7.0 LTS from the packaging repository named in Incus's installation guide; the signing key's fingerprint is checked before use | Our pinned series (`upstream.lock.yaml`) |
+| Incus | The newest 7.x feature release from the `stable` channel of the packaging repository named in Incus's installation guide (7.7 since 2026-12-09); the signing key's fingerprint is checked before use | Our pinned series and channel (`upstream.lock.yaml`) |
 | Topology | Four members: three database voters and a standby (the fourth enrolled through Apelora) | Quorum survives the loss of one member; enough members to keep replicas apart |
 | Storage pools | `local` (btrfs, 20 GiB loop file per member: root disks and `data-local` volumes), `backup` (dir per member, `backup-pool.sh`: backup copies), `shared` (`lvmcluster` on the SAN VM's LUN, `shared-storage.sh`, created 2026-10-21) | Local pools need no host setup; `shared` holds `data-replicated` volumes and their modules' root disks, which restart on another member after fencing (ADR 0013) |
 | Network | `incusbr0` (NAT bridge per member) as the uplink only; module traffic runs on one OVN network per application (`ovn.sh`) | A bridge does not span members; OVN does |
