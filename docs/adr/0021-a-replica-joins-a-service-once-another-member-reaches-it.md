@@ -139,7 +139,10 @@ would have left nothing serving.
    with its instance's name. A module without a service address is decided as before.
 
 Tests: `a_returning_member_keeps_the_substitutes_that_serve_when_spreading_does_not_decide` and
-`a_substitute_is_retired_only_once_the_replica_kept_serves_again` (`supervisor.rs`).
+`a_substitute_is_retired_only_once_the_replica_kept_serves_again` (`supervisor.rs`). Both branches
+were run on the lab (Incus 7.7, four members): point 2 by `connected-member.sh run` (2026-12-12),
+point 1 and point 3 by `connected-member.sh run beside` (2026-12-12 and 2026-12-13: the original
+rejoined 30 to 45 s after its member's start, then the substitute left; no request failed).
 
 Consequences: a substitute's name (`<replica>-s<n>`) can stay after its member returns. Its slot,
 labels and service address are those of the replica it stands for, so nothing else changes. A kept
