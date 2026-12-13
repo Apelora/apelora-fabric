@@ -100,7 +100,7 @@ Restore the uplink network. Apelora needs no action.
 ## Before you rely on it
 
 - Only the central database outage has been tried, on a test cluster with one central database. The controller, tunnel and uplink cases are written from how OVN works.
-- The refusals while replicas join or leave were reproduced and their fix tried on the four-member test cluster with Incus 7.7 (2026-12-12, scaling from two replicas to eight and back, with the members kept busy). The capture in step 2 was used there; step 3 is how those refusals ended, not a procedure tried on its own.
+- The refusals while replicas join or leave were reproduced and their fix tried on the four-member test cluster with Incus 7.7, scaling from two replicas to eight and back while the members were kept busy. The capture in step 2 was used there; step 3 is how those refusals ended, not a procedure tried on its own.
 
 ## Further reading
 
