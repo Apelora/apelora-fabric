@@ -5300,7 +5300,7 @@ export type Responses = {
   back_up_volume: JobAccepted;
   /** Deletes one backup copy. The volume it was taken from is left as it is. The backup's Incus name must be typed again. A copy Incus no longer has is forgotten anyway, so a record of a missing copy can be cleared. Needs `application.delete` (and an approval where a policy asks for one); audited. */
   delete_volume_backup: null;
-  /** Exports one of the volume's backups out of the cluster: the worker has Incus write an archive of the backup copy, encrypts it to the organisation's public age recipients and writes it, with a checksum and a manifest, to the export directory. Nothing is changed in the volume or the backup. Queues a `volume.export` job. Needs `application.operate` (and an approval where a policy asks); audited. */
+  /** Exports one of the volume's backups out of the cluster: the worker has Incus write an archive of the backup copy, encrypts it to the organisation's public age recipients and writes it, with a checksum and a manifest, to the export directory. Nothing is changed in the volume or the backup. Queues a `volume.export` job. Needs `volume.export`, and an approval where a policy names it, for the target `volume:<application>/<volume>/<backup>`; audited. */
   export_volume_backup: JobAccepted;
   /** Dry run of restoring the volume from one of its backups: what is replaced (data written since the backup, the volume's snapshots), which instances must be stopped, where the safety backup goes, and the steps. Changes nothing. Needs `application.operate`. */
   preview_volume_restore: RestorePreview;
@@ -5308,7 +5308,7 @@ export type Responses = {
   restore_volume_backup: JobAccepted;
   /** The volume's exports, oldest first, and whether exports are configured. Needs `application.view`. */
   volume_exports: VolumeExportList;
-  /** Brings an export back into the cluster as a new backup of the volume. Before this, someone who holds the private key decrypts the export and puts the archive (the file name without `.age`) in the worker's import directory (`APELORA_IMPORT_DIR`). The worker checks it against the size and SHA-256 recorded with the export, has Incus make a new volume from it in the backup pool, records it as a backup of the volume and deletes the archive. Restore the volume from that backup as from any other. Queues a `volume.import` job. Needs `application.operate` (and an approval where a policy asks); audited. */
+  /** Brings an export back into the cluster as a new backup of the volume. Before this, someone who holds the private key decrypts the export and puts the archive (the file name without `.age`) in the worker's import directory (`APELORA_IMPORT_DIR`). The worker checks it against the size and SHA-256 recorded with the export, has Incus make a new volume from it in the backup pool, records it as a backup of the volume and deletes the archive. Restore the volume from that backup as from any other. Queues a `volume.import` job. Needs `volume.import`, and an approval where a policy names it, for the target `volume:<application>/<volume>/<export id>`; audited. */
   import_volume_export: JobAccepted;
   /** Sets or turns off the volume's snapshot and backup schedules. A new or changed schedule first runs at the worker's next pass (within a minute). Needs `application.deploy`; audited. */
   set_volume_schedules: null;
@@ -5516,7 +5516,7 @@ export type Responses = {
   cancel_job: JobCancellation;
   /** A job with its attempts (worker, timings, outcome, error and the Incus operations each started), who queued it, its request id, and the jobs linked to it (retries, and other jobs the same request queued). Same visibility as `GET /api/v1/jobs/{id}`. */
   job_detail: JobDetail;
-  /** Queues a new job that repeats a failed one, linked to it (`retryOf`); the failed job is kept unchanged as evidence. Needs the permission that queues that kind of job on its target. Refused (409) when the job did not fail (`not_failed`), was retried already (`already_retried`), a newer job for the same target was queued since (`superseded`), or it is an application operation (`not_retryable`: start it again from the application). Audited. */
+  /** Queues a new job that repeats a failed one, linked to it (`retryOf`); the failed job is kept unchanged as evidence. Needs the permission that queues that kind of job on its target. Refused (409) when the job did not fail (`not_failed`), was retried already (`already_retried`), a newer job for the same target was queued since (`superseded`), or it is an application operation (`not_retryable`: start it again from the application). A retried volume export or import needs an approval where a policy names `volume.export` or `volume.import`, for the same target as a new one (`approval_required`). Audited. */
   retry_job: JobAccepted;
   /** Machines being enrolled, with their state derived from Incus. Needs `manage-infrastructure`. */
   machines: MachineList;

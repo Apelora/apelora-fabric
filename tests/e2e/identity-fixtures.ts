@@ -35,7 +35,7 @@ export const SVC_INCUS = { id: uid(51), name: "tenant-deployer", kind: "workload
 // Permission catalogue (a representative subset; `class` and `floor` drive the pages).
 type Level = "platform" | "organization" | "project" | "application" | "pool";
 // The permissions an approval policy may name (every route that carries them out asks).
-const POLICY_APPROVALS = ["cluster.evacuate", "instance.console", "instance.desktop"];
+const POLICY_APPROVALS = ["cluster.evacuate", "instance.console", "instance.desktop", "volume.export", "volume.import"];
 const perm = (id: string, cls: string, floor: Level, description: string, needsApproval = false) => ({ id, class: cls, floor, description, needsApproval, approvalPolicy: needsApproval || POLICY_APPROVALS.includes(id) });
 export const PERMISSIONS = [
   perm("organization.view", "tenant", "organization", "See an organization and its projects"),
@@ -44,6 +44,7 @@ export const PERMISSIONS = [
   perm("environment.manage", "tenant", "project", "Create and change environments"),
   perm("application.view", "tenant", "application", "See applications and their status"),
   perm("application.deploy", "tenant", "application", "Deploy a design to its environment"),
+  perm("volume.export", "tenant", "application", "Send a copy of a volume backup out of the cluster, encrypted to the organisation's key"),
   perm("user.view", "tenant", "project", "See users with access in the scope"),
   perm("group.manage", "tenant", "organization", "Create groups and change their members"),
   perm("role.assign", "tenant", "project", "Grant and revoke roles in the scope"),

@@ -122,9 +122,12 @@ fn legacy_requirement(permission: &str) -> Option<Permission> {
         | "user.view" => ReadInventory,
         "audit.read" => ReadAudit,
         "application.design" | "application.create" => DesignApplications,
-        "application.deploy" | "application.operate" | "application.delete" | "instance.manage" => {
-            Deploy
-        }
+        "application.deploy"
+        | "application.operate"
+        | "application.delete"
+        | "instance.manage"
+        | "volume.export"
+        | "volume.import" => Deploy,
         "token.manage" | "token.create_admin" => ManageTokens,
         "cluster.manage"
         | "cluster.evacuate"
@@ -402,6 +405,28 @@ pub(super) const POLICY_APPROVALS: &[(&str, &[(&str, &str)])] = &[
             "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
         )],
     ),
+    // A volume backup sent out of the cluster, and an export brought back (ADR 0028).
+    // A retried export or import job carries it out again (`jobs::retry_approval`).
+    (
+        "volume.export",
+        &[
+            (
+                "POST",
+                "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/export",
+            ),
+            ("POST", "/api/v1/jobs/{id}/retry"),
+        ],
+    ),
+    (
+        "volume.import",
+        &[
+            (
+                "POST",
+                "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import",
+            ),
+            ("POST", "/api/v1/jobs/{id}/retry"),
+        ],
+    ),
 ];
 
 /// Changing routes that a permission in [`POLICY_APPROVALS`] opens but that do not carry out its
@@ -426,6 +451,18 @@ pub(super) const POLICY_APPROVAL_EXEMPT: &[(&str, &str, &str, &str)] = &[
         "/api/v1/remote-sessions/{id}",
         "instance.desktop",
         "ends a session; opens none",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{id}/cancel",
+        "volume.export",
+        "stops an export; sends nothing",
+    ),
+    (
+        "POST",
+        "/api/v1/jobs/{id}/cancel",
+        "volume.import",
+        "stops an import; brings nothing in",
     ),
 ];
 
@@ -774,12 +811,12 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     (
         "POST",
         "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/export",
-        &["application.operate"],
+        &["volume.export"],
     ),
     (
         "POST",
         "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import",
-        &["application.operate"],
+        &["volume.import"],
     ),
     (
         "POST",
@@ -826,6 +863,8 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
             "instance.manage",
             "application.deploy",
             "application.operate",
+            "volume.export",
+            "volume.import",
             "cluster.manage",
         ],
     ),
@@ -836,6 +875,8 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
             "instance.manage",
             "application.deploy",
             "application.operate",
+            "volume.export",
+            "volume.import",
             "cluster.manage",
         ],
     ),

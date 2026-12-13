@@ -1210,3 +1210,74 @@ async fn without_a_single_source_old_mappings_stay_unbound(pool: PgPool) {
     .expect("count");
     assert_eq!(unbound, 1);
 }
+
+/// Exporting and importing volume backups became permissions of their own (ADR 0028,
+/// amendment 3). Custom roles made while `application.operate` covered them gain both, so
+/// nobody loses what they could do; roles without it, and roles that already list them, are
+/// left alone. Runs the migration again on rows written after it, as an upgrade would find them.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn custom_roles_that_operate_applications_keep_exporting_and_importing(pool: PgPool) {
+    let set = |ids: &[&str]| {
+        ids.iter()
+            .map(|s| s.to_string())
+            .collect::<BTreeSet<String>>()
+    };
+    let operator = create_custom_role(
+        &pool,
+        "Night operator",
+        "",
+        &set(&["application.view", "application.operate"]),
+        "test",
+    )
+    .await
+    .expect("role");
+    let reader = create_custom_role(&pool, "Reader", "", &set(&["application.view"]), "test")
+        .await
+        .expect("role");
+    let already = create_custom_role(
+        &pool,
+        "Exporter",
+        "",
+        &set(&["application.operate", "volume.export"]),
+        "test",
+    )
+    .await
+    .expect("role");
+    sqlx::raw_sql(include_str!(
+        "../migrations/0045_expand_volume_export_permissions.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("migration");
+    let perms = |id| {
+        let pool = pool.clone();
+        async move {
+            custom_role(&pool, id)
+                .await
+                .expect("read")
+                .expect("role")
+                .permissions
+        }
+    };
+    assert_eq!(
+        perms(operator.id).await,
+        set(&[
+            "application.view",
+            "application.operate",
+            "volume.export",
+            "volume.import"
+        ])
+    );
+    assert_eq!(perms(reader.id).await, set(&["application.view"]));
+    assert_eq!(
+        perms(already.id).await,
+        set(&["application.operate", "volume.export", "volume.import"])
+    );
+    let listed: Vec<Vec<String>> =
+        sqlx::query_scalar("SELECT permissions FROM custom_roles WHERE id = $1")
+            .bind(already.id)
+            .fetch_all(&pool)
+            .await
+            .expect("raw");
+    assert_eq!(listed[0].len(), 3, "no permission listed twice: {listed:?}");
+}

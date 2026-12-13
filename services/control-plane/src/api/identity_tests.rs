@@ -3525,4 +3525,8 @@ async fn an_approval_policy_names_only_actions_whose_approval_is_asked_for(pool:
     assert_eq!(flag("application.deploy"), Some(json!(false)));
     assert_eq!(flag("cluster.evacuate"), Some(json!(true)));
     assert_eq!(flag("hardware.delete"), Some(json!(true)));
+    // Sending a backup out of the cluster and bringing one back (ADR 0028, amendment 3).
+    assert_eq!(flag("volume.export"), Some(json!(true)));
+    assert_eq!(flag("volume.import"), Some(json!(true)));
+    assert_eq!(flag("application.operate"), Some(json!(false)));
 }

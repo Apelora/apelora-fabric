@@ -284,6 +284,7 @@ Both actions need the permission that queues that kind of job, checked on the jo
 |---|---|
 | A single instance outside an application | `instance.manage` on its environment |
 | An application's start, stop, restart, backups, restores and operations | `application.operate` on the application |
+| A volume backup's export, or an export's import | `volume.export` or `volume.import` on the application. Under an approval policy that names it, a retry also needs an approval, as a new export or import does |
 | An application's create, delete and networks | `application.deploy` on the application |
 | A job with no instance or application | `cluster.manage`, platform-wide |
 

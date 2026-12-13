@@ -190,6 +190,8 @@ impl Builtin {
                 "application.view",
                 "application.deploy",
                 "application.operate",
+                "volume.export",
+                "volume.import",
                 "application.logs.read",
                 "application.metrics.read",
                 "capacity.view",
@@ -474,6 +476,23 @@ mod tests {
                 .iter()
                 .any(|p| p.ends_with(".manage") || p.contains("deploy") || p.contains("design"))
         );
+    }
+
+    #[test]
+    fn whoever_operated_applications_before_still_exports_and_imports_their_backups() {
+        // `volume.export` and `volume.import` were part of `application.operate` (ADR 0028,
+        // amendment 3): every predefined role that operates applications holds both, and no
+        // role that reads only gains them.
+        for b in Builtin::ALL {
+            let perms = b.permissions();
+            for id in ["volume.export", "volume.import"] {
+                assert_eq!(
+                    perms.contains(id),
+                    perms.contains("application.operate"),
+                    "{b:?} {id}"
+                );
+            }
+        }
     }
 
     #[test]

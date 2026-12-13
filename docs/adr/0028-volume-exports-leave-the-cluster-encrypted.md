@@ -112,7 +112,8 @@ sets `restricted.backups=allow`.
       copy back into the module's volume, or it stays available as one more backup.
    The unencrypted archive exists only on the operator's machine and briefly in the worker's
    import directory. The alternatives put the private key in Apelora (see Alternatives).
-10. **Permissions and audit.**
+10. **Permissions and audit.** (Amendment 3 gives exporting and importing permissions of
+    their own, `volume.export` and `volume.import`, and changes the approval targets.)
     - Exporting needs `application.operate`, like backing up: the file is encrypted to the
       organisation's key, so the person who asks for it cannot read it. Data leaves the
       cluster, so where a policy asks for approvals of `application.operate`, an export needs
@@ -260,6 +261,78 @@ an organisation's own store often has a certificate from the organisation's own 
    `APELORA_CA_BUNDLE`: the same two refusals, then the whole write-once contract of
    amendment 1. The lab drill's result over https is in current state. A store rented from a
    provider has not been tried.
+
+## Amendment 3 (2026-12-13): exporting and importing are permissions of their own, and a policy can ask for approval of them
+
+Status: **accepted** (owner's standing instruction: decide by best practice and record it).
+
+Decision 10 made an export and an import need `application.operate` and an approval "where a
+policy asks". No policy could ask: an approval policy names permissions, it may name only those
+whose every route asks for an approval (`authz::POLICY_APPROVALS`), and `application.operate`
+also starts, stops, restarts and backs up, whose routes ask for none. Saving a policy on it was
+refused with `400 approval_not_enforceable`, so the guard in both routes never fired and an
+organisation could not make sending data out of the cluster, or bringing an export back, need a
+second person.
+
+1. **Two permissions: `volume.export` and `volume.import`** (tenant class, floor application).
+   `POST …/backups/{backup}/export` needs `volume.export` and `POST …/exports/{export}/import`
+   needs `volume.import`, instead of `application.operate`. One permission per action is the
+   access model's rule, and it fits the risk: an export is the one action that sends an
+   application's data out of the cluster, so an organisation can now let someone restart an
+   application without letting them export it. Listing exports still needs `application.view`;
+   backing up and restoring still need `application.operate`.
+2. **Nobody loses access.** Every predefined role that holds `application.operate` (Application
+   Operator, Project Administrator, Organization Owner, Platform Super Admin) holds both. Migration
+   `0045_expand_volume_export_permissions` adds both to every custom role that holds
+   `application.operate`. An older token role (`deploy`) maps both to the same legacy permission as
+   `application.operate`. Programs built before the migration grant nothing for permission ids
+   they do not know, so the previous release runs on the new schema unchanged.
+3. **A policy may name them.** Both routes call the approval guard with their own permission, so
+   both are listed in `authz::POLICY_APPROVALS`, and `GET /api/v1/identity/permissions` marks
+   them `approvalPolicy`. An approval policy with `{"actions": ["volume.export",
+   "volume.import"]}` makes every export and import a person asks for wait for another person.
+4. **The targets name the application.** An export's approval target is
+   `volume:<application>/<volume>/<backup>` and an import's is
+   `volume:<application>/<volume>/<export id>` (they were `<project>/<volume>/…` while nothing
+   could ask for them). An approval is spent on that one backup's export or that one export's
+   import, and the permission in it keeps an export's approval from being spent on an import or a
+   restore.
+5. **Requests and decisions are judged on the application,** as for terminal sessions. Every
+   tenant permission's approval is: the request needs `approval.request` and the action itself on
+   the application the target names, and the decision `approval.grant` there, so an operator of a
+   project can ask and an owner of its organisation can approve, without a platform role. A target
+   that names no application the caller may see is refused. `GET /api/v1/approvals` sends a person
+   who may approve for some applications the open requests on those, and the Fabric Console offers
+   them **Approve** and **Reject**.
+6. **Audit is unchanged in kind.** The request (`approval.request`), the decision
+   (`approval.grant` or `approval.reject`) and the export or import request
+   (`application.volume.export.requested`, `application.volume.import.requested`, whose `detail`
+   names the `approval` spent) are written as for every other approved action. A spent, foreign or
+   mismatched approval is refused with `409 approval_invalid` and audited as `access.denied`.
+7. **Scheduled exports are not asked for.** With `APELORA_EXPORT_SCHEDULED=1` the worker exports
+   every scheduled backup without a request. Whoever runs Apelora turned that on, for every
+   volume, and the export goes to the same place, encrypted to the same keys; a policy covers the
+   exports people ask for.
+8. **In the Console,** the export and import steps request the approval in place when the server
+   answers `approval_required`, show its state as another person decides, and send it once it is
+   approved.
+
+Rejected:
+
+- *Make `application.operate` approvable*: every start, stop, restart and backup would have to
+  ask, or a policy on it would cover only some of its routes and fail open for the rest.
+- *Policies that name sub-actions of a permission*: a second vocabulary next to the permission
+  catalogue, with its own checks for requests and grants, for what one permission each already
+  expresses.
+
+Evidence (2026-12-13): MOCK VERIFIED through the real router and PostgreSQL
+(`exports_tests::export_and_import_can_be_made_to_ask_for_another_persons_approval`,
+`exporting_and_importing_need_their_own_permissions`, the migration test in
+`crates/persistence`), and in a real browser against a control plane on the simulated cluster
+with the deployment worker writing to a local export directory: an Application Operator's export
+and then import each answered `approval_required`, were requested in place, approved by the
+organisation's owner in Access policies → Approvals, and went ahead; the audit trail holds the
+request, the grant and the export or import with the approval's id. Not tried on Incus.
 
 ## Consequences
 

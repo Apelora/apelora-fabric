@@ -2783,16 +2783,20 @@ pub(super) async fn approvals(
     let rows = if allow_platform(&p, "approval.grant").is_ok() {
         db::list_approvals(pool, None, false).await?
     } else {
-        // Your own requests, and open requests for interactive access to applications you may approve for.
+        // Your own requests, and open requests for actions on applications you may approve for
+        // (sessions into a module, a backup's export, an export's import).
         let me = p.actor_ref();
         let mut out = db::list_approvals(pool, Some(&me), false).await?;
-        for row in
-            db::list_open_approvals_for(pool, &["instance.console", "instance.desktop"]).await?
-        {
+        let on_applications: Vec<&str> = apelora_auth::PERMISSIONS
+            .iter()
+            .map(|d| d.id)
+            .filter(|id| on_application(id))
+            .collect();
+        for row in db::list_open_approvals_for(pool, &on_applications).await? {
             if row.requester == me {
                 continue;
             }
-            let approvable = match super::sessions::approval_resource(&state, &row.target).await? {
+            let approvable = match approval_application(&state, &row.action, &row.target).await? {
                 Some(res) => allow(&p, "approval.grant", &res).is_ok(),
                 None => false,
             };
@@ -2826,15 +2830,22 @@ pub(super) async fn request_approval(
     };
     let mut engine = engine;
     engine.policies = db::load_policies(pool).await?;
-    if apelora_auth::is_interactive_access(&req.action) {
-        // Access to one module: judged on its application, not on the platform.
-        // An application that does not exist and one the caller cannot see answer alike.
+    if on_application(&req.action) {
+        // An action on one application (a session into a module, a backup's export, an export's
+        // import): judged on its application, not on the platform. An application that does not
+        // exist and one the caller cannot see answer alike.
         let unknown = || {
-            bad(
-                "a target looks like instance:<application>/<instance>, of an application you can see",
-            )
+            bad(match req.action.as_str() {
+                a if apelora_auth::is_interactive_access(a) => {
+                    "a target looks like instance:<application>/<instance>, of an application you can see"
+                }
+                "volume.export" | "volume.import" => {
+                    "a target looks like volume:<application>/<volume>/<backup or export id>, of an application you can see"
+                }
+                _ => "that action does not need approval",
+            })
         };
-        let Some(res) = super::sessions::approval_resource(&state, req.target.trim()).await? else {
+        let Some(res) = approval_application(&state, &req.action, req.target.trim()).await? else {
             return Err(unknown());
         };
         if allow(&p, "application.view", &res).is_err() {
@@ -2897,6 +2908,33 @@ pub(super) async fn request_approval(
     Ok((StatusCode::CREATED, Json(approval_dto(row))))
 }
 
+/// Is an approval of `action` asked for and decided on the application its target names, rather
+/// than on the platform? Every tenant permission is: those a policy can name are the sessions
+/// into a module (`instance.console`, `instance.desktop`) and a volume backup's export and an
+/// export's import (`volume.export`, `volume.import`).
+fn on_application(action: &str) -> bool {
+    apelora_auth::permission(action).is_some_and(|d| d.class == apelora_auth::Class::Tenant)
+}
+
+/// The application an approval of `action` on `target` is judged on, from the target's shape for
+/// that action: `instance:<application>/<instance>` for a session,
+/// `volume:<application>/<volume>/<backup or export id>` for an export or an import. `None` for
+/// any other action or shape, and for an application that does not exist: refused, never judged
+/// on the platform instead.
+async fn approval_application(
+    state: &AppState,
+    action: &str,
+    target: &str,
+) -> Res<Option<Resource>> {
+    if apelora_auth::is_interactive_access(action) {
+        super::sessions::approval_resource(state, target).await
+    } else if matches!(action, "volume.export" | "volume.import") {
+        super::exports::approval_resource(state, target).await
+    } else {
+        Ok(None)
+    }
+}
+
 async fn decide(
     state: &AppState,
     p: &Principal,
@@ -2904,11 +2942,11 @@ async fn decide(
     approve: bool,
 ) -> Res<Json<ApprovalDto>> {
     let pool = store(state)?;
-    // Interactive access is approved by someone who may approve on that application; the rest
-    // by a platform approver.
+    // An action on one application is approved by someone who may approve on that application;
+    // the rest by a platform approver.
     let scoped = match db::approval(pool, id).await? {
-        Some(row) if apelora_auth::is_interactive_access(&row.action) => {
-            super::sessions::approval_resource(state, &row.target).await?
+        Some(row) if on_application(&row.action) => {
+            approval_application(state, &row.action, &row.target).await?
         }
         _ => None,
     };

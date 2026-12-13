@@ -653,7 +653,7 @@ test.describe("roles and permissions", () => {
     await stub(page, base());
     await page.goto("/#/identity/roles");
     const rows = page.getByTestId("catalogue-row");
-    await expect(rows).toHaveCount(25);
+    await expect(rows).toHaveCount(26);
     await page.getByTestId("catalogue-class").selectOption("security");
     await expect(rows).toHaveCount(7);
     await expect(rows.first()).toContainText("Security");
@@ -1040,6 +1040,8 @@ test.describe("access policies and approvals", () => {
     // and not those a policy could not protect (the API would refuse them).
     await expect(dialog.getByTestId("policy-action-hardware.power")).toHaveCount(0);
     await expect(dialog.getByTestId("policy-action-application.deploy")).toHaveCount(0);
+    // Sending a backup out of the cluster can be made to ask (ADR 0028).
+    await expect(dialog.getByTestId("policy-action-volume.export")).toBeVisible();
     await dialog.getByTestId("policy-action-cluster.evacuate").check();
     await dialog.getByTestId("policy-enabled").uncheck();
     await dialog.getByTestId("policy-submit").click();
@@ -1127,6 +1129,24 @@ test.describe("access policies and approvals", () => {
     await expect(page.getByTestId("approvals-notice")).toContainText("Your request for hardware.power on machine:rack1-02 was cancelled.");
     expect(countOf(calls, `POST /api/v1/approvals/${uid(91)}/approve`)).toBe(1);
     await expect(rows.nth(3).getByRole("button")).toHaveCount(0);
+  });
+
+  test("someone who may approve for an organisation's applications decides the requests on them", async ({ page }) => {
+    const ask = { id: uid(95), action: "volume.export", target: "volume:shop/shop-db-01-data/shop-db-01-data-bk-20261212120000", requester: `user:${SAM.id}`, approver: null, state: "pending", reason: "Restore drill", createdAt: NOW, expiresAt: "2026-10-20T09:30:00Z" };
+    const owner = whoami(["organization.view", "application.view", "approval.request", "approval.grant", "volume.export"], { platform: [] });
+    const calls = await stub(page, {
+      ...base(owner),
+      "GET /api/v1/approvals": items([ask]),
+      [`POST /api/v1/approvals/${uid(95)}/approve`]: { json: { ...ask, state: "approved", approver: `user:${ME}` } },
+    });
+    await page.goto("/#/identity/policies");
+    await expect(page.getByTestId("tab-policies")).toHaveCount(0);
+    await expect(page.getByTestId("approvals")).toContainText("the open ones on applications you may approve for");
+    const row = page.getByTestId("approval-row");
+    await expect(row).toContainText("volume.export on volume:shop/shop-db-01-data/shop-db-01-data-bk-20261212120000");
+    await row.getByRole("button", { name: /^Approve volume.export/ }).click();
+    await expect(page.getByTestId("approvals-notice")).toContainText("Approved volume.export on volume:shop/");
+    expect(countOf(calls, `POST /api/v1/approvals/${uid(95)}/approve`)).toBe(1);
   });
 
   test("requesting approval offers the actions that need it and validates the target", async ({ page }) => {

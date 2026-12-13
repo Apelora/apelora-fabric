@@ -118,6 +118,19 @@ pub const PERMISSIONS: &[PermissionDef] = &[
         App,
         "Remove an application and its instances",
     ),
+    // Volume backups leaving the cluster and coming back (ADR 0028): their own permissions, not
+    // part of `application.operate`, so they can be granted apart and an approval policy can
+    // name them.
+    t(
+        "volume.export",
+        App,
+        "Send a copy of a volume backup out of the cluster, encrypted to the organisation's key",
+    ),
+    t(
+        "volume.import",
+        App,
+        "Bring an exported volume backup back into the cluster as a new backup of its volume",
+    ),
     t("application.logs.read", App, "Read application logs"),
     t("application.metrics.read", App, "Read application metrics"),
     t(
@@ -406,6 +419,9 @@ mod tests {
             Some((Class::Security, Level::Platform))
         );
         assert!(!needs_approval("application.deploy"));
+        // Asked for only where an approval policy names them.
+        assert!(!needs_approval("volume.export"));
+        assert!(!needs_approval("volume.import"));
         assert!(!needs_approval("no.such.permission"));
     }
 

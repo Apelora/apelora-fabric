@@ -244,7 +244,7 @@ function DeleteStep({ target, backup, onBack, onDone }: { target: Target; backup
 }
 
 /** A volume's backups: back up now, restore from one, or delete one. */
-function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { target: Target | null; canOperate: boolean; canDelete: boolean; onClose: () => void; onChanged: () => void }) {
+function BackupsDialog({ target, canOperate, canDelete, canExportBackups, canImport, onClose, onChanged }: { target: Target | null; canOperate: boolean; canDelete: boolean; canExportBackups: boolean; canImport: boolean; onClose: () => void; onChanged: () => void }) {
   const [list, setList] = useState<VolumeBackupList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -295,7 +295,7 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
     }
   };
   const items = list?.items ?? [];
-  const canExport = canOperate && !!exports?.configured;
+  const canExport = canExportBackups && !!exports?.configured;
   const finished = (m: string) => { setRestoring(null); setRemoving(null); setExporting(null); setImporting(null); setNotice(m); setRound((r) => r + 1); onChanged(); };
   const title = restoring ? `Restore ${shown?.volume ?? ""} from a backup`
     : removing ? `Delete a backup of ${shown?.volume ?? ""}`
@@ -326,7 +326,7 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
           {!list && !error && <p className="text-sm text-base-content/70" role="status">Reading backups…</p>}
           {list && (items.length === 0 ? <p className="text-sm text-base-content/70">No backups yet.</p> : (
             <TableFrame>
-              <thead><tr><th>Taken</th><th className="max-sm:hidden">Where</th><th className="max-sm:hidden">Size</th>{(canOperate || canDelete) && <th><span className="sr-only">Actions</span></th>}</tr></thead>
+              <thead><tr><th>Taken</th><th className="max-sm:hidden">Where</th><th className="max-sm:hidden">Size</th>{(canOperate || canDelete || canExport) && <th><span className="sr-only">Actions</span></th>}</tr></thead>
               <tbody>
                 {[...items].reverse().map((b) => (
                   <tr key={b.name} data-testid="backup-row">
@@ -337,7 +337,7 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
                     </td>
                     <td className="max-sm:hidden"><span className="font-mono text-xs">{b.name}</span><span className="block text-xs text-base-content/70">{b.pool}{b.member ? ` on ${b.member}` : ""}</span></td>
                     <td className="max-sm:hidden">{size(b.sizeMib)}</td>
-                    {(canOperate || canDelete) && (
+                    {(canOperate || canDelete || canExport) && (
                       <td className="text-right">
                         <div className="flex flex-wrap justify-end gap-1">
                           {canOperate && <button type="button" className="btn btn-xs btn-ghost" aria-label={`Restore from the backup taken ${fmtTime(b.takenAt)}`} disabled={b.present === false || busy} onClick={() => { setNotice(null); setRestoring(b); }} data-testid="backup-restore">Restore…</button>}
@@ -352,7 +352,7 @@ function BackupsDialog({ target, canOperate, canDelete, onClose, onChanged }: { 
             </TableFrame>
           ))}
           {error && <ErrorPanel message={sentence(error)} testId="backups-error" />}
-          <ExportsList exports={exports} error={exportsError} canOperate={canOperate} onImport={(e) => { setNotice(null); setImporting(e); }} />
+          <ExportsList exports={exports} error={exportsError} canImport={canImport} canExport={canExport} onImport={(e) => { setNotice(null); setImporting(e); }} />
           <div className="modal-action mt-0">
             <button type="button" className="btn btn-sm btn-outline" onClick={onClose}>Close</button>
             {canOperate && list?.backupPool && (
@@ -443,6 +443,9 @@ function Volumes({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: string) => voi
   const [done, setDone] = useState<string | null>(null);
   const canOperate = can(me, "application.operate", "deploy");
   const canDelete = can(me, "application.delete", "deploy");
+  // Sending a backup out of the cluster and bringing one back are permissions of their own.
+  const canExport = can(me, "volume.export", "deploy");
+  const canImport = can(me, "volume.import", "deploy");
   const canDeploy = can(me, "application.deploy", "deploy");
   return (
     <Section title="Application volumes" state={state} testId="storage-volumes" onRetry={reload}>
@@ -484,7 +487,7 @@ function Volumes({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: string) => voi
               </tbody>
             </TableFrame>
           )}
-          <BackupsDialog target={backups} canOperate={canOperate} canDelete={canDelete} onClose={() => setBackups(null)} onChanged={reload} />
+          <BackupsDialog target={backups} canOperate={canOperate} canDelete={canDelete} canExportBackups={canExport} canImport={canImport} onClose={() => setBackups(null)} onChanged={reload} />
           {scheduling && (
             <SchedulesDialog key={scheduling.incusName} volume={scheduling} backupPool={l.backupPool ?? null} onClose={() => setScheduling(null)}
               onSaved={(m) => { setScheduling(null); setDone(m); reload(); }} />

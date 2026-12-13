@@ -837,6 +837,8 @@ fn legacy_set(role: &str) -> Vec<String> {
         "application.operate",
         "application.delete",
         "instance.manage",
+        "volume.export",
+        "volume.import",
     ];
     let mut held: Vec<&str> = AUDITOR_TOKEN_CAN
         .iter()

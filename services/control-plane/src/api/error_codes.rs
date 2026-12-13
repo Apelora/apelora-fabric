@@ -1598,6 +1598,8 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &[
                     "already_retried",
+                    "approval_invalid",
+                    "approval_required",
                     "not_failed",
                     "not_retryable",
                     "superseded",

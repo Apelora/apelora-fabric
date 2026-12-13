@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 
-import type { VolumeExportItem } from "@apelora/api-client";
+import type { ApprovalDto, VolumeExportItem } from "@apelora/api-client";
 
-import { approvalAsk, exportFileName, exportPlace, needsApproval, retainedUntilFor } from "./StorageExports";
+import { approvalAsk, approvalMissing, approvedId, exportFileName, exportPlace, latestRequest, needsApproval, retainedUntilFor, usableRequest } from "./StorageExports";
 
 const item = (over: Partial<VolumeExportItem> = {}): VolumeExportItem => ({
   id: "0f1e2d3c-0000-4000-8000-000000000001",
@@ -48,7 +48,40 @@ test("only the server's approval refusal asks for an approval id", () => {
 });
 
 test("the approval to request is read from the server's refusal", () => {
-  const message = "application.operate on shop/shop-db-01-data/backups/bk-1/export needs another person's approval: create a request (POST /api/v1/approvals), have an approver grant it, then repeat this call with the header Apelora-Approval: <approval id>";
-  expect(approvalAsk(message)).toEqual({ permission: "application.operate", target: "shop/shop-db-01-data/backups/bk-1/export" });
+  const message = "volume.export on volume:shop/shop-db-01-data/bk-1 needs another person's approval: create a request (POST /api/v1/approvals), have an approver grant it, then repeat this call with the header Apelora-Approval: <approval id>";
+  expect(approvalAsk(message)).toEqual({ permission: "volume.export", target: "volume:shop/shop-db-01-data/bk-1" });
   expect(approvalAsk("something else went wrong")).toBeNull();
+});
+
+const NOW = Date.parse("2026-12-12T12:00:00Z");
+const request = (over: Partial<ApprovalDto> = {}): ApprovalDto => ({
+  id: "11111111-1111-4111-8111-111111111111", action: "volume.export", target: "volume:shop/shop-db-01-data/bk-1",
+  requester: "user:alex", approver: null, state: "pending", reason: "drill", createdAt: "2026-12-12T11:50:00Z", expiresAt: "2026-12-12T12:20:00Z",
+  ...over,
+});
+
+test("the step uses the caller's own newest request for exactly that action and target", () => {
+  const older = request({ id: "a", createdAt: "2026-12-12T11:00:00Z", state: "rejected" });
+  const newer = request({ id: "b" });
+  const someoneElse = request({ id: "c", requester: "user:sam", createdAt: "2026-12-12T11:59:00Z" });
+  const importOfIt = request({ id: "d", action: "volume.import", createdAt: "2026-12-12T11:58:00Z" });
+  const otherBackup = request({ id: "e", target: "volume:shop/shop-db-01-data/bk-2", createdAt: "2026-12-12T11:57:00Z" });
+  const items = [older, newer, someoneElse, importOfIt, otherBackup];
+  expect(latestRequest(items, "volume.export", "volume:shop/shop-db-01-data/bk-1", "user:alex")?.id).toBe("b");
+  expect(latestRequest(items, "volume.export", "volume:shop/shop-db-01-data/bk-9", "user:alex")).toBeNull();
+});
+
+test("only an approved request that has not expired is sent, and the step says what is missing", () => {
+  expect(approvedId(request({ state: "approved" }), NOW)).toBe("11111111-1111-4111-8111-111111111111");
+  expect(approvedId(request({ state: "approved", expiresAt: "2026-12-12T11:59:00Z" }), NOW)).toBeNull();
+  expect(approvedId(request(), NOW)).toBeNull();
+  expect(approvedId(null, NOW)).toBeNull();
+  expect(usableRequest(request({ state: "consumed" }), NOW)).toBe(false);
+  expect(usableRequest(request(), NOW)).toBe(true);
+
+  expect(approvalMissing(false, null, NOW)).toBeNull();
+  expect(approvalMissing(true, null, NOW)).toBe("Request an approval first.");
+  expect(approvalMissing(true, request(), NOW)).toBe("Wait until another person approves the request.");
+  expect(approvalMissing(true, request({ state: "rejected" }), NOW)).toBe("Request an approval first.");
+  expect(approvalMissing(true, request({ state: "approved" }), NOW)).toBeNull();
 });

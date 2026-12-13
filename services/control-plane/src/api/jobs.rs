@@ -176,7 +176,8 @@ pub(super) fn target_of(job: &JobView, application: Option<&str>) -> String {
 
 /// The permission that queues a job of this kind, and the resource it is checked on. The
 /// kinds a person starts on an application need `application.operate` (start, stop, restart,
-/// backups) or `application.deploy` (create, delete, networks); single instances outside an
+/// backups), `volume.export` or `volume.import` (a backup sent out of the cluster, an export
+/// brought back) or `application.deploy` (create, delete, networks); single instances outside an
 /// application need `instance.manage` on the environment that owns the project.
 struct Authority {
     permission: &'static str,
@@ -199,13 +200,12 @@ async fn authority(
             | "instance.restart"
             | "volume.backup"
             | "volume.restore"
-            | "volume.export"
-            | "volume.import"
     );
-    let app_permission = if operate {
-        "application.operate"
-    } else {
-        "application.deploy"
+    let app_permission = match job.kind.as_str() {
+        "volume.export" => "volume.export",
+        "volume.import" => "volume.import",
+        _ if operate => "application.operate",
+        _ => "application.deploy",
     };
     let field = |k: &str| job.payload.get(k).and_then(Value::as_str);
     let app_resource = |ctx: Option<apelora_persistence::identity::AppContext>| {
@@ -357,13 +357,39 @@ async fn authorize(
     p: &Principal,
     pool: &apelora_persistence::Pool,
     job: &JobView,
-) -> Result<(), ApiError> {
+) -> Result<Authority, ApiError> {
     let auth = authority(state, pool, job, &mut HashMap::new()).await?;
     allow(p, auth.permission, &auth.resource)?;
     if let Some(project) = &auth.project {
         ensure_project_allowed(state, project).await?;
     }
-    Ok(())
+    Ok(auth)
+}
+
+/// A retried export sends the backup out of the cluster again, and a retried import brings the
+/// export in again: where a policy names `volume.export` or `volume.import`, the retry needs an
+/// approval of its own, for the same target as a new export or import (ADR 0028, amendment 3).
+async fn retry_approval(
+    state: &AppState,
+    p: &Principal,
+    headers: &HeaderMap,
+    job: &JobView,
+    auth: &Authority,
+) -> Result<Option<Uuid>, ApiError> {
+    let field = |k: &str| job.payload.get(k).and_then(Value::as_str).unwrap_or("-");
+    let item = match job.kind.as_str() {
+        "volume.export" => field("backup").to_owned(),
+        "volume.import" => job
+            .payload
+            .get("export")
+            .and_then(Value::as_str)
+            .unwrap_or("-")
+            .to_owned(),
+        _ => return Ok(None),
+    };
+    let target =
+        super::exports::approval_target(field("application"), field("volume"), &item);
+    super::authz::guard_on(state, p, headers, auth.permission, &target, &auth.resource).await
 }
 
 /// Audits a refusal (outcome `denied`) and returns it.
@@ -394,7 +420,9 @@ async fn refuse(
 /// unchanged as evidence. Needs the permission that queues that kind of job on its target.
 /// Refused (409) when the job did not fail (`not_failed`), was retried already
 /// (`already_retried`), a newer job for the same target was queued since (`superseded`), or it
-/// is an application operation (`not_retryable`: start it again from the application). Audited.
+/// is an application operation (`not_retryable`: start it again from the application). A
+/// retried volume export or import needs an approval where a policy names `volume.export` or
+/// `volume.import`, for the same target as a new one (`approval_required`). Audited.
 #[utoipa::path(post, path = "/api/v1/jobs/{id}/retry", tag = "deployment", operation_id = "retry_job",
     params(("id" = Uuid, Path, description = "Job id"),
         ("Idempotency-Key" = Option<String>, Header, description = "Makes the request safe to repeat")),
@@ -408,7 +436,7 @@ pub(super) async fn retry(
 ) -> Result<(StatusCode, Json<JobAccepted>), ApiError> {
     let pool = store(&state)?;
     let job = visible_job(&state, &p, pool, id).await?;
-    authorize(&state, &p, pool, &job).await?;
+    let auth = authorize(&state, &p, pool, &job).await?;
     if job.kind == "application.operation" {
         return Err(refuse(pool, &p, "job.retry", &job, "not_retryable",
             "an application operation is not retried: start, stop or restart the application again; it is planned anew from what runs now".into()).await);
@@ -418,6 +446,13 @@ pub(super) async fn retry(
             "a restore is not retried: restore again from the volume's backups, after reading what it replaces and typing the volume's name".into()).await);
     }
     let key = idempotency_key(&headers, &p)?;
+    // Spent only on a retry that can go ahead: a job that has not failed, or was retried
+    // already, is refused below without using the approval.
+    let approval = if job.status == "failed" && job.retried_by.is_none() {
+        retry_approval(&state, &p, &headers, &job, &auth).await?
+    } else {
+        None
+    };
     let actor = p.actor_ref();
     let request = super::requests::current();
     // The new job and its audit row commit together; a refusal rolls back and is audited alone.
@@ -470,7 +505,7 @@ pub(super) async fn retry(
             &target_of(&job, None),
             "success",
             None,
-            &json!({ "jobId": new, "retryOf": id, "kind": job.kind }),
+            &json!({ "jobId": new, "retryOf": id, "kind": job.kind, "approval": approval }),
         )
         .await?;
         tracing::info!(job = %id, new_job = %new, kind = %job.kind, "job: retry queued");

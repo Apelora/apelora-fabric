@@ -4,7 +4,7 @@ import type { ApprovalDto, PermissionDto, PolicyDto, WhoAmI } from "@apelora/api
 
 import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, type Tone } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
-import { actorLabel, actorRef, fmtTime, holdsPlatform, useDirectory, useRun } from "../../lib/identity";
+import { actorLabel, actorRef, fmtTime, holds, holdsPlatform, useDirectory, useRun } from "../../lib/identity";
 
 const STATE: Record<string, { tone: Tone; label: string }> = {
   pending: { tone: "warn", label: "Pending" },
@@ -79,7 +79,10 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
   const canRequest = holdsPlatform(me, "approval.request");
   const seesAll = holdsPlatform(me, "approval.grant");
   // Only a signed-in person decides; an API token that holds approval.grant still sees the list.
-  const canDecide = seesAll && me?.kind === "user";
+  // Someone who may approve for some applications only (an organisation's owner, a project's
+  // administrator) is sent the open requests on those, and decides them here; the server judges
+  // each decision on the request's application.
+  const canDecide = holds(me, "approval.grant") && me?.kind === "user";
   const mine = me ? actorRef(me) : "";
   const actions = [...new Set([
     ...catalogue.filter((p) => p.needsApproval).map((p) => p.id),
@@ -103,7 +106,7 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
             <button type="button" className="btn btn-sm btn-ghost" onClick={reload}>Refresh</button>
             {canRequest && <button type="button" className="btn btn-sm btn-primary" onClick={() => setRequesting(true)} data-testid="approval-open">Request approval</button>}
           </SectionHeader>
-          <p className="text-sm text-base-content/70">Some actions are carried out only after a second person approves them. An approval is good once, for 30 minutes, for exactly the action and target requested. You see your own requests{seesAll ? " and every open one" : ""}.</p>
+          <p className="text-sm text-base-content/70">Some actions are carried out only after a second person approves them. An approval is good once, for 30 minutes, for exactly the action and target requested. You see your own requests{seesAll ? " and every open one" : canDecide ? ", and the open ones on applications you may approve for" : ""}.</p>
           {notice && <Notice tone="ok" testId="approvals-notice">{notice}</Notice>}
           {error && <ErrorPanel message={error} testId="approvals-error" />}
           {items.length === 0 ? <p className="text-sm text-base-content/70" data-testid="approvals-empty">No approval requests.</p> : (

@@ -337,3 +337,287 @@ async fn exports_to_an_object_store_are_listed_with_their_bucket_version_and_ret
         .await;
     assert_eq!(st, StatusCode::ACCEPTED, "{i}");
 }
+
+/// A request with an `Apelora-Approval` header.
+async fn with_approval(
+    l: &Lab,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+    approval: &str,
+) -> (StatusCode, Value) {
+    use axum::body::Body;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let req = axum::http::Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("apelora-approval", approval)
+        .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
+        .expect("request");
+    let res = router(l.state.clone())
+        .oneshot(req)
+        .await
+        .expect("response");
+    let status = res.status();
+    let bytes = res.into_body().collect().await.expect("body").to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// Asks for an approval of `action` on `target` as `requester`; `approver` grants it. Returns its id.
+async fn approved(l: &Lab, requester: &str, approver: &str, action: &str, target: &str) -> String {
+    let (st, a) = l
+        .req(
+            "POST",
+            "/api/v1/approvals",
+            requester,
+            Some(json!({ "action": action, "target": target, "reason": "restore drill" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{a}");
+    let id = a["id"].as_str().expect("id").to_owned();
+    let (st, b) = l
+        .req(
+            "POST",
+            &format!("/api/v1/approvals/{id}/approve"),
+            approver,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    id
+}
+
+/// Sending a backup out of the cluster and bringing an export back are permissions of their own
+/// (`volume.export`, `volume.import`), so an approval policy can name them: with one in place
+/// an operator's export or import answers `approval_required` until another person approves
+/// that export or that import, and goes ahead once with the approval. The request is judged on
+/// the application, so an operator of its project can ask, and an owner of its organisation
+/// can grant.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn export_and_import_can_be_made_to_ask_for_another_persons_approval(pool: Pool) {
+    let (mut l, _mock, s) = deployed_shop(pool).await;
+    l.state = l.state.clone().with_exports(true);
+    let name = backup(&l, &s.owner).await;
+    let id = recorded_export(&l, &name).await;
+    let file = format!("{name}.{}.tar.gz.age", &id.simple().to_string()[..8]);
+    let export = format!("{VOLUME}/backups/{name}/export");
+    let import = format!("{VOLUME}/exports/{id}/import");
+    let confirm = json!({ "confirm": file });
+
+    // An operator of the application's project (not of the platform).
+    let erin = l.user("sub-erin", "erin").await;
+    let (st, g) = l
+        .grant(
+            &s.w.admin,
+            erin,
+            "application-operator",
+            json!({ "type": "project", "id": s.w.acme_prod }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{g}");
+    let op = l.token("sub-erin", "erin");
+
+    // The policy is accepted: every route that exports or imports asks.
+    let (st, p) = l
+        .req(
+            "PUT",
+            "/api/v1/identity/policies",
+            &s.w.admin,
+            Some(
+                json!({ "name": "four eyes on exports", "kind": "approval", "enabled": true,
+                "parameters": { "actions": ["volume.export", "volume.import"] } }),
+            ),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+
+    // Export: refused until approved, naming the action and the target to ask for.
+    let target = format!("volume:shop/shop-db-01-data/{name}");
+    let (st, e) = l.req("POST", &export, &op, None).await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("approval_required")),
+        "{e}"
+    );
+    let message = e["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with(&format!("volume.export on {target} needs")),
+        "{message}"
+    );
+    // The operator cannot approve their own request.
+    let (st, a) = l
+        .req(
+            "POST",
+            "/api/v1/approvals",
+            &op,
+            Some(json!({ "action": "volume.export", "target": target, "reason": "x" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{a}");
+    let (st, _) = l
+        .req(
+            "POST",
+            &format!("/api/v1/approvals/{}/approve", a["id"].as_str().unwrap()),
+            &op,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    // The organisation's owner approves; it works once, for that export.
+    let ok = approved(&l, &op, &s.owner, "volume.export", &target).await;
+    let (st, b) = with_approval(&l, &import, &op, Some(confirm.clone()), &ok).await;
+    assert_eq!(
+        (st, b["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("approval_invalid")),
+        "an export's approval is not an import's: {b}"
+    );
+    let ok = approved(&l, &op, &s.owner, "volume.export", &target).await;
+    let (st, j) = with_approval(&l, &export, &op, None, &ok).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{j}");
+    let detail: Value = sqlx::query_scalar(
+        "SELECT detail FROM audit_events WHERE action = 'application.volume.export.requested' AND detail->>'jobId' = $1",
+    )
+    .bind(j["jobId"].as_str().unwrap_or_default())
+    .fetch_one(&l.pool)
+    .await
+    .expect("audit");
+    assert_eq!(detail["approval"], json!(ok), "{detail}");
+    let (st, b) = with_approval(&l, &export, &op, None, &ok).await;
+    assert_eq!(
+        (st, b["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("approval_invalid")),
+        "{b}"
+    );
+
+    // A failed export retried sends the backup out again: it asks too, and the retry's audit row
+    // names the approval spent.
+    let failed = j["jobId"].as_str().expect("job").to_owned();
+    sqlx::query("UPDATE jobs SET status = 'failed', last_error = 'the share was full' WHERE id = $1::uuid")
+        .bind(&failed)
+        .execute(&l.pool)
+        .await
+        .expect("fail the job");
+    let retry = format!("/api/v1/jobs/{failed}/retry");
+    let (st, e) = l.req("POST", &retry, &op, None).await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("approval_required")),
+        "{e}"
+    );
+    let ok = approved(&l, &op, &s.owner, "volume.export", &target).await;
+    let (st, r) = with_approval(&l, &retry, &op, None, &ok).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{r}");
+    let detail: Value = sqlx::query_scalar(
+        "SELECT detail FROM audit_events WHERE action = 'job.retry' AND detail->>'retryOf' = $1",
+    )
+    .bind(&failed)
+    .fetch_one(&l.pool)
+    .await
+    .expect("audit");
+    assert_eq!(detail["approval"], json!(ok), "{detail}");
+
+    // Import: the same, for that export.
+    let target = format!("volume:shop/shop-db-01-data/{id}");
+    let (st, e) = l.req("POST", &import, &op, Some(confirm.clone())).await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("approval_required")),
+        "{e}"
+    );
+    assert!(
+        e["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with(&format!("volume.import on {target} needs")),
+        "{e}"
+    );
+    let ok = approved(&l, &op, &s.owner, "volume.import", &target).await;
+    let (st, j) = with_approval(&l, &import, &op, Some(confirm), &ok).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{j}");
+    let detail: Value = sqlx::query_scalar(
+        "SELECT detail FROM audit_events WHERE action = 'application.volume.import.requested' AND detail->>'jobId' = $1",
+    )
+    .bind(j["jobId"].as_str().unwrap_or_default())
+    .fetch_one(&l.pool)
+    .await
+    .expect("audit");
+    assert_eq!(detail["approval"], json!(ok), "{detail}");
+    // Each request and decision is on the record.
+    let decided: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE action IN ('approval.request', 'approval.grant') AND outcome = 'success' AND target LIKE 'volume:shop/%'",
+    )
+    .fetch_one(&l.pool)
+    .await
+    .expect("audit");
+    assert_eq!(decided, 9, "five requests and four grants");
+
+    // Someone who may not export cannot ask for an approval to, nor approve one.
+    let vic = l.user("sub-vic", "vic").await;
+    l.grant(
+        &s.w.admin,
+        vic,
+        "viewer",
+        json!({ "type": "organization", "id": s.w.acme }),
+    )
+    .await;
+    let viewer = l.token("sub-vic", "vic");
+    let (st, _) = l
+        .req(
+            "POST",
+            "/api/v1/approvals",
+            &viewer,
+            Some(json!({ "action": "volume.export", "target": format!("volume:shop/shop-db-01-data/{name}"), "reason": "x" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+}
+
+/// Exporting and importing are not part of `application.operate`: a custom role that can start
+/// and stop the application cannot send its data out of the cluster.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn exporting_and_importing_need_their_own_permissions(pool: Pool) {
+    let (mut l, _mock, s) = deployed_shop(pool).await;
+    l.state = l.state.clone().with_exports(true);
+    let name = backup(&l, &s.owner).await;
+    let id = recorded_export(&l, &name).await;
+    let (st, role) = l
+        .req(
+            "POST",
+            "/api/v1/identity/roles",
+            &s.w.admin,
+            Some(json!({ "name": "Starter", "permissions": ["application.view", "application.operate"] })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{role}");
+    let sam = l.user("sub-sam", "sam").await;
+    let (st, g) = l.req("POST", "/api/v1/identity/assignments", &s.w.admin, Some(json!({ "principal": { "type": "user", "id": sam }, "role": { "type": "custom", "id": role["reference"]["id"] }, "scope": { "type": "project", "id": s.w.acme_prod } }))).await;
+    assert_eq!(st, StatusCode::CREATED, "{g}");
+    let sam = l.token("sub-sam", "sam");
+    let (st, _) = l
+        .req(
+            "POST",
+            &format!("{VOLUME}/backups/{name}/export"),
+            &sam,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = l
+        .req(
+            "POST",
+            &format!("{VOLUME}/exports/{id}/import"),
+            &sam,
+            Some(json!({ "confirm": "x" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    // Backing up stays application.operate.
+    let (st, _) = l
+        .req("POST", &format!("{VOLUME}/backups"), &sam, None)
+        .await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+}

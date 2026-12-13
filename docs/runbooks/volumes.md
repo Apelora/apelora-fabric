@@ -166,6 +166,8 @@ Exports go to one of two places:
 
 The worker writes the export. In the Fabric Console, open **Storage** and choose **Backups…** next to the volume: the dialog lists the volume's exports under **Exports**, has **Export…** on each backup and **Import…** on each export. The API steps below do the same. The export and import jobs appear on the **Operations** page as **Export volume backup, encrypted** and **Import volume export as a backup**.
 
+Exporting needs the permission `volume.export`, and importing needs `volume.import`. Both are separate from `application.operate`, so you can let someone start and stop an application without letting them send its data out of the cluster. Application operators, project administrators and organisation owners hold both. To make every export or import wait for a second person, see [Make exports and imports need a second person's approval](#make-exports-and-imports-need-a-second-persons-approval).
+
 ### Set up exports to a directory
 
 You need root on the servers that run the control plane and the worker, and a machine where your organisation keeps its private age key.
@@ -320,7 +322,7 @@ Use this instead of a directory when your organisation has an object store with 
 
 ### Export a backup
 
-It needs `application.operate`, and an approval where a policy asks for one. Set the variables first. The token is an API token with that permission.
+It needs `volume.export`, and an approval where a policy asks for one. Set the variables first. The token is an API token with that permission.
 
 ```sh
 API=https://apelora.example.org
@@ -345,7 +347,7 @@ VOLUME=shop-db-01-data
      "$API/api/v1/applications/$APP/volumes/$VOLUME/backups/$BACKUP/export"
    ```
 
-   You should see `202` with a `jobId`. The volume and the backup do not change.
+   You should see `202` with a `jobId`. The volume and the backup do not change. If you see `409 approval_required`, an approval policy covers exports: get an approval as in [Use an approval for an export or an import](#use-an-approval-for-an-export-or-an-import), then send the same request again with the header `Apelora-Approval: <approval id>`.
 
 3. **Wait for the job.** On the **Operations** page, the job **Export volume backup, encrypted** should end as succeeded.
 
@@ -359,13 +361,52 @@ VOLUME=shop-db-01-data
 
    With an object store, the item also has its `bucket`, the `versionId` of the export's object and `retainUntil`, the end of its write-once retention. The bucket holds the same three objects. The worker compared the store's size and SHA-256 of the object with what it sent, and read its retention back, before it recorded the export.
 
-With `APELORA_EXPORT_SCHEDULED=1`, every scheduled backup is exported the same way, without a request.
+With `APELORA_EXPORT_SCHEDULED=1`, every scheduled backup is exported the same way, without a request. An approval policy does not hold these back: whoever runs Apelora turned them on for every volume.
+
+### Make exports and imports need a second person's approval
+
+Use this when your organisation wants a second person to agree before anyone sends a backup out of the cluster or brings an export back. You need the permission `access_policy.manage`, usually held by a platform super admin.
+
+1. **Open the policies.** In the Fabric Console, open **Identity & Access → Access policies** and choose **Create policy**.
+2. **Choose the actions.** Set **Kind** to *Approval*. Under **Actions that need approval**, tick `volume.export`, `volume.import`, or both.
+3. **Save it.** Give it a **Name**, such as `Exports need two people`, keep **Enabled** ticked and save. The policy is listed with the actions it covers.
+
+From the API, the same policy is:
+
+```sh
+curl -sS -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Exports need two people", "kind": "approval", "enabled": true, "parameters": {"actions": ["volume.export", "volume.import"]}}' \
+  "$API/api/v1/identity/policies"
+```
+
+You should see the policy back, with `"enabled": true`. From then on every export and import a person asks for answers `409 approval_required` until another person approves it. The policy covers every application.
+
+### Use an approval for an export or an import
+
+When a policy covers exports or imports, the person who exports or imports asks for an approval, and someone else approves it.
+
+1. **Ask for the export or import** in the **Backups…** dialog. The step shows **Approval needed**, with the action and the target to approve.
+2. **Request the approval.** Write why it is needed and choose **Request approval**. The step shows **Waiting for approval**.
+3. **Another person approves it.** They need the permission `approval.grant` for the application, as an organisation owner or project administrator has. They open **Identity & Access → Access policies → Approvals** and choose **Approve** on the request. Nobody can approve their own request.
+4. **Finish the export or import.** The step shows **Approved** by itself within a few seconds, or when you choose **Check now**. Choose **Export backup** or **Import export** again. The approval works once, within 30 minutes.
+
+From the API, ask with the target the `409` message names, then send the approval id with the export or import:
+
+```sh
+curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"action\": \"volume.export\", \"target\": \"volume:$APP/$VOLUME/$BACKUP\", \"reason\": \"restore drill\"}" \
+  "$API/api/v1/approvals"
+```
+
+Keep the `id` from the answer. Once someone else has approved it, add `-H "Apelora-Approval: <id>"` to the request of step 2 of [Export a backup](#export-a-backup). For an import, the action is `volume.import` and the target `volume:<application>/<volume>/<export id>`.
+
+Retrying a failed export or import job sends the data again, so under the policy it needs an approval too, for the same target. The **Retry** button on the job's page answers `approval_required`. Export or import again from the **Backups…** dialog instead, where the approval is requested in place, or send the retry with the approval header from the API.
 
 ## Restore from an export
 
 Use this when the backups in the cluster are gone or cannot be trusted, and you need the data from an export. You bring the export back as a new backup of the volume, then restore the volume from that backup. The volume must still exist. To rebuild a lost application, deploy it again first, so the volume exists.
 
-It needs `application.operate`, an approval where a policy asks for one, the private key, and a shell on a worker's server.
+It needs `volume.import`, an approval where a policy asks for one (see [Use an approval for an export or an import](#use-an-approval-for-an-export-or-an-import)), the private key, and a shell on a worker's server. Restoring the volume afterwards needs `application.operate`.
 
 1. **Find the export** in the volume's list of exports (step 4 above). Note its `id`, its `file` and its `archiveSha256`.
 
@@ -426,6 +467,9 @@ It needs `application.operate`, an approval where a policy asks for one, the pri
 | `… is not a directory (links are never followed) …` on an export | A folder in the export directory is a link. | Replace the link with a real folder, or remove it, then retry the job. |
 | `… is not the export's content …` | The file is not the archive Apelora exported: another export, a damaged copy, or a changed file. | Decrypt the right export again. Never import a file you cannot explain. |
 | `409 backup_pool_missing` | `APELORA_BACKUP_POOL` is not set. | An import becomes a backup: set the backup pool. |
+| `409 approval_required` | An approval policy covers exports or imports. | Get an approval, as in [Use an approval for an export or an import](#use-an-approval-for-an-export-or-an-import). |
+| `409 approval_invalid` | The approval was used already, expired, is someone else's, or is for another backup, export or action. | Request a new approval for exactly this export or import. |
+| `403 forbidden` on an export or import | You lack `volume.export` or `volume.import` on the application. A custom role made from `application.operate` alone after the upgrade does not hold them. | Ask an administrator to add the permission to your role. |
 | `bucket … does not have object lock on …` | The bucket was created without object lock. | Create a new bucket with object lock on, point `APELORA_EXPORT_STORE_BUCKET` at it, restart the worker, then retry the job. |
 | `APELORA_EXPORT_STORE_…_KEY_FILE: … can be read or changed by every user of this host …` | The credential file's mode is too open. | `sudo chmod 0640 <file>` with group `apelora`, then retry the job. |
 | `the object store refused …: AccessDenied …` | The account lacks a right the export needs, or the key is wrong. | Check the account's rights (step 4 of the object store set-up) and the two key files. |
@@ -469,10 +513,12 @@ Evacuating a server (moving its instances away for maintenance) **stops** such a
 | Dry run of a restore | `application.operate` | `GET …/volumes/<volume>/backups/<backup>/restoration` (add `?safetyBackup=false` to see it without the safety backup) | — |
 | Restore from a backup | `application.operate` | `POST …/volumes/<volume>/backups/<backup>/restore` with `{"confirm": "<volume>", "safetyBackup": true}` and an `Idempotency-Key` header (job `volume.restore`) | `application.volume.restore.requested`; when done, `application.volume.restored` |
 | List exports | `application.view` | `GET …/volumes/<volume>/exports` | — |
-| Export a backup | `application.operate`, approval where a policy asks | `POST …/volumes/<volume>/backups/<backup>/export` (job `volume.export`) | `application.volume.export.requested`; when written, `application.volume.exported`; removed by `APELORA_EXPORT_KEEP`, `application.volume.export.pruned` |
-| Import an export | `application.operate` | `POST …/volumes/<volume>/exports/<export>/import` with `{"confirm": "<file name>"}` (job `volume.import`) | `application.volume.import.requested`; when done, `application.volume.imported` |
+| Export a backup | `volume.export`, approval where a policy names it | `POST …/volumes/<volume>/backups/<backup>/export` (job `volume.export`) | `application.volume.export.requested`, with the approval spent; when written, `application.volume.exported`; removed by `APELORA_EXPORT_KEEP`, `application.volume.export.pruned` |
+| Import an export | `volume.import`, approval where a policy names it | `POST …/volumes/<volume>/exports/<export>/import` with `{"confirm": "<file name>"}` (job `volume.import`) | `application.volume.import.requested`, with the approval spent; when done, `application.volume.imported` |
+| Ask for an approval | `approval.request`, and the action itself, on the application | `POST /api/v1/approvals` with `{"action": "volume.export", "target": "volume:<application>/<volume>/<backup>", "reason": "…"}` (an import: `volume.import` on `volume:<application>/<volume>/<export id>`) | `approval.request` |
+| Approve or reject it | `approval.grant` on the application, as a signed-in person | `POST /api/v1/approvals/<id>/approve` or `…/reject` | `approval.grant` or `approval.reject` |
 
-`…` stands for `/api/v1/applications/<name>`. Where a policy asks for an approval, the delete, restore, export and import requests need one too. An export's approval is for that backup's export, and an import's for that export's import, so neither can be used for a restore.
+`…` stands for `/api/v1/applications/<name>`. An approval policy may name `volume.export` and `volume.import`. An export's approval is for that backup's export, and an import's for that export's import: neither can be used for another export, an import or a restore. An approval works once, within 30 minutes of being granted; a request nobody decides ends after 24 hours. A spent or mismatched approval is refused with `409 approval_invalid` and recorded as `access.denied`. The delete and restore requests also call for an approval, but no policy can name `application.delete` or `application.operate` yet, so they never wait for one.
 
 | Setting | What it does |
 |---|---|
@@ -499,6 +545,7 @@ In an object store, the objects have the same names. The export is sent in parts
 - On a test cluster, a backup has been exported to a directory, shown unreadable with another key, decrypted, imported and restored, with the data read back. The API requests and scheduled exports have been tested with simulated data only. Practise a restore from an export before you need one.
 - On a test cluster, a 40 MiB volume backup has been exported to an S3-compatible object store with object lock, run on the test machine, in three parts. The store refused to delete the export, to shorten its retention and to change it; the export was then downloaded, decrypted, imported and restored, with the data read back. The same has been tried over https, with the store's certificate from a throwaway authority given in `APELORA_CA_BUNDLE`; without the authority, and through an address the certificate does not name, the store was refused with the messages in the table above. No rented object store has been tried, and the set-up steps for the bucket, its rules and the account were not run as written.
 - The Fabric Console's exports, in the **Backups…** dialog, have been tried in a browser against a control plane on a simulated cluster writing to that local object store: a backup was exported, and the export downloaded, decrypted, imported and listed as a new backup. Asking for an approval has been tested with simulated answers only, because an approval policy cannot yet name `application.operate`.
+- An approval policy on `volume.export` and `volume.import` has been tried in a browser against a control plane on a simulated cluster writing to a local export directory. The export and then the import each waited for an approval, the organisation's owner approved it, and each then went ahead. Retrying a job under the policy has been tested through the API with simulated data only.
 
 ## Further reading
 

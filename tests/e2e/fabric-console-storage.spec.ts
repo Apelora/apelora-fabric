@@ -16,7 +16,7 @@ const person = (capabilities: string[]) => ({
   name: "alex", id: "0b9e1a3c-2f4d-4c6e-8a1b-3d5f7e9a1c2b", kind: "user", role: null, permissions: [], deployProjects: [],
   capabilities, platformPermissions: capabilities, roles: [],
 });
-const ADMIN = person(["cluster.view", "application.view", "application.operate", "application.deploy"]);
+const ADMIN = person(["cluster.view", "application.view", "application.operate", "application.deploy", "volume.export", "volume.import"]);
 const VIEWER = person(["application.view"]);
 
 const schedule = (everyMinutes: number, keep: number, error: string | null = null) => ({ everyMinutes, keep, lastRunAt: now, error });
@@ -260,14 +260,29 @@ test("a backup is exported to the object store once another person approves, and
   let polls = 0;
   let listed = [exportItem()];
   const sent: { approval?: string; key?: string }[] = [];
+  const asked: unknown[] = [];
   const J = "77777777-7777-4777-8777-777777777777";
+  const TARGET = `volume:shop/shop-db-01-data/${BACKUP}`;
+  const mine = (state: string) => ({ id: APPROVAL, action: "volume.export", target: TARGET, requester: `user:${ADMIN.id}`, approver: state === "pending" ? null : "user:sam",
+    state, reason: "restore drill", createdAt: now, expiresAt: "2099-01-01T00:00:00Z" });
+  let approvals: unknown[] = [
+    // Someone else's request for the same export, and an old one of the caller's for another backup: neither is used.
+    { ...mine("approved"), id: "99999999-9999-4999-8999-999999999999", requester: "user:sam" },
+    { ...mine("approved"), id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", target: "volume:shop/shop-db-01-data/other" },
+  ];
   await stub(page, storageRoutes(ADMIN, {
     "GET /api/v1/applications/shop/volumes/shop-db-01-data/exports": () => ({ json: exportList({ items: listed }) }),
     [`POST /api/v1/applications/shop/volumes/shop-db-01-data/backups/${BACKUP}/export`]: (req) => {
       const approval = req.headers()["apelora-approval"];
       sent.push({ approval, key: req.headers()["idempotency-key"] });
-      if (!approval) return { status: 409, json: { error: { code: "approval_required", message: `application.operate on shop/shop-db-01-data/backups/${BACKUP}/export needs another person's approval: create a request (POST /api/v1/approvals), have an approver grant it, then repeat this call with the header Apelora-Approval: <approval id>` } } };
+      if (!approval) return { status: 409, json: { error: { code: "approval_required", message: `volume.export on ${TARGET} needs another person's approval: create a request (POST /api/v1/approvals), have an approver grant it, then repeat this call with the header Apelora-Approval: <approval id>` } } };
       return { status: 202, json: { jobId: J, created: true } };
+    },
+    "GET /api/v1/approvals": () => ({ json: { items: approvals } }),
+    "POST /api/v1/approvals": (req) => {
+      asked.push(req.postDataJSON());
+      approvals = [...approvals, mine("pending")];
+      return { status: 201, json: mine("pending") };
     },
     [`GET /api/v1/jobs/${J}`]: () => {
       polls += 1;
@@ -291,18 +306,33 @@ test("a backup is exported to the object store once another person approves, and
   await expect(step.locator(".btn-primary")).toHaveCount(1);
   await expect(step.getByTestId("export-start")).toBeFocused();
 
-  // The server asks for an approval: the Console says which, and asks for its id when pressed without one.
+  // The server asks for an approval: the Console says which, and requests it here.
   await step.getByTestId("export-start").click();
   const approval = step.getByTestId("export-approval");
-  await expect(approval).toContainText("application.operate");
-  await expect(approval).toContainText(`shop/shop-db-01-data/backups/${BACKUP}/export`);
+  await expect(approval).toContainText("volume.export");
+  await expect(approval).toContainText(TARGET);
   await expect(approval).not.toContainText("POST /api/v1");
-  await expect(approval.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "#/identity/policies");
-  await expect(step.getByTestId("export-approval-id")).toBeFocused();
+  await expect(step.getByTestId("export-approval-reason")).toBeFocused();
+  await expect(step.getByTestId("export-approval-state")).toHaveCount(0);
   await step.getByTestId("export-start").click();
-  await expect(step.getByTestId("export-missing")).toContainText("Enter the approval id.");
+  await expect(step.getByTestId("export-missing")).toContainText("Request an approval first.");
   expect(sent).toHaveLength(1);
-  await step.getByTestId("export-approval-id").fill(` ${APPROVAL} `);
+  await expect(step.getByTestId("export-approval-request")).toBeDisabled();
+  await step.getByTestId("export-approval-reason").fill("restore drill");
+  await step.getByTestId("export-approval-request").click();
+  await expect(step.getByTestId("export-approval-state")).toHaveAttribute("data-state", "pending");
+  await expect(step.getByTestId("export-approval-state")).toContainText("Waiting for approval");
+  expect(asked).toEqual([{ action: "volume.export", target: TARGET, reason: "restore drill" }]);
+  await step.getByTestId("export-start").click();
+  await expect(step.getByTestId("export-missing")).toContainText("Wait until another person approves the request.");
+  expect(sent).toHaveLength(1);
+
+  // Another person approves; the step notices and sends the approval with the export, once.
+  approvals = approvals.map((a) => ((a as { id: string }).id === APPROVAL ? mine("approved") : a));
+  await step.getByTestId("export-approval-check").click();
+  await expect(step.getByTestId("export-approval-state")).toHaveAttribute("data-state", "approved");
+  await expect(step.getByTestId("export-approval-state")).toContainText("Export the backup before");
+  await expect(step.getByTestId("export-missing")).toHaveCount(0);
   await step.getByTestId("export-start").click();
   await expect(dialog.getByTestId("backups-notice")).toContainText("exported. It is listed under Exports.");
   await expect(exports.getByTestId("export-row")).toHaveCount(2);
@@ -310,6 +340,17 @@ test("a backup is exported to the object store once another person approves, and
   expect(sent).toHaveLength(2);
   expect(sent[1]!.approval).toBe(APPROVAL);
   expect(sent[1]!.key).toBeTruthy();
+});
+
+test("someone who operates the application but may not export or import sees neither", async ({ page }) => {
+  await stub(page, storageRoutes(person(["cluster.view", "application.view", "application.operate"])));
+  await page.goto("/#/storage");
+  await page.getByRole("button", { name: "Backups of shop-db-01-data" }).click();
+  const dialog = page.getByTestId("backups-dialog");
+  await expect(dialog.getByTestId("backup-restore")).toHaveCount(2);
+  await expect(dialog.getByTestId("export-row")).toHaveCount(1);
+  await expect(dialog.getByTestId("backup-export")).toHaveCount(0);
+  await expect(dialog.getByTestId("export-import")).toHaveCount(0);
 });
 
 test("an import says what to do first, needs the file name typed and leaves a new backup to restore from", async ({ page }) => {
@@ -474,7 +515,7 @@ test.describe("phones", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
   test("storage and networks fit a phone without sideways scrolling, and pass axe", async ({ page }) => {
-    const phoneAdmin = person(["cluster.view", "application.view", "application.operate", "application.deploy", "application.delete"]);
+    const phoneAdmin = person(["cluster.view", "application.view", "application.operate", "application.deploy", "application.delete", "volume.export", "volume.import"]);
     await stub(page, { ...storageRoutes(phoneAdmin), ...networkRoutes(phoneAdmin, true),
       [`GET /api/v1/applications/shop/volumes/shop-db-01-data/backups/${BACKUP}/restoration`]: { json: { source: src, plan: plan() } } });
     await page.goto("/#/storage");
