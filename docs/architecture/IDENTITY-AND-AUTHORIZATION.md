@@ -431,20 +431,20 @@ Both need `audit.read`. Below platform level, a reader sees only the events of t
 
 The model, sign-in methods, tokens, approvals, tenancy and the audit trail are built. What has not been proven yet:
 
-- **Live identity providers and MAAS.** Sign-in with PKCE was tested in a real browser only against the local development provider (on 2026-10-21: sign-in, `whoami` as the new user, and refusal of a 24-hour token with its reason). Enterprise providers in production, real Keycloak, and the MAAS 3.8 entitlement mapping are not verified.
+- **Live identity providers and MAAS.** Sign-in with PKCE was tested in a real browser only against the local development provider: sign-in, `whoami` as the new user, and refusal of a 24-hour token with its reason. Enterprise providers in production, real Keycloak, and the MAAS 3.8 entitlement mapping are not verified.
 - **Directories that use principal names** (`objectGUID`, `userPrincipalName`) are written from documentation and not verified.
 - **Terminal, PowerShell and remote-desktop sessions** have not run against a real Incus, a Windows guest or a live identity provider.
-- **Tenancy on Incus.** Creating an environment's restricted project with its baseline, the grant, the read-back by the deploy identity, and limits that Incus enforces for instances and CPUs were tested on the four-member lab (2026-10-21). The restricted certificate was refused project creation there. A deployment of real instances into such a project has not run there yet.
+- **Tenancy on Incus.** Creating an environment's restricted project with its baseline, the grant, the read-back by the deploy identity, and limits that Incus enforces for instances and CPUs were tested on the four-member lab. The restricted certificate was refused project creation there. A deployment of real instances into such a project has not run there yet.
 - **The Argon2id cost** was not timed on production hardware.
 
 How each part was checked:
 
 - The request-path rules: API integration tests, 22 for identity and 13 for application management.
 - Provider configuration, lockout guards, discovery and token verification: API tests against a local HTTP provider.
-- Local accounts: an API test against PostgreSQL for every rule (`sessions_auth_tests.rs`), and a real-browser run on 2026-10-21 against a real control plane and the development PostgreSQL (setup link, wrong then right password, the user menu, sign-out revoking the session on the server).
-- Directories: escaping, validation and attribute and group mapping in unit tests; TLS failures (untrusted CA, host-name mismatch, unreachable) and the time limit against local TLS servers in the API tests. Sign-in, a wrong password, injection attempts, StartTLS, refused plain LDAP, an untrusted CA and a host-name mismatch were run against the development directory (OpenLDAP in `infra/dev`, profile `directory`) on 2026-10-21. The Console's Directories section was run in a real browser against the same directory (add, test sign-in, save, status).
+- Local accounts: an API test against PostgreSQL for every rule (`sessions_auth_tests.rs`), and a real-browser run against a real control plane and the development PostgreSQL (setup link, wrong then right password, the user menu, sign-out revoking the session on the server).
+- Directories: escaping, validation and attribute and group mapping in unit tests; TLS failures (untrusted CA, host-name mismatch, unreachable) and the time limit against local TLS servers in the API tests. Sign-in, a wrong password, injection attempts, StartTLS, refused plain LDAP, an untrusted CA and a host-name mismatch were run against the development directory (OpenLDAP in `infra/dev`, profile `directory`). The Console's Directories section was run in a real browser against the same directory (add, test sign-in, save, status).
 - Interactive sessions: 15 API tests and 4 unit tests in the control plane, with a real websocket against PostgreSQL and the mock Incus; 10 Studio browser tests with a stubbed API and websocket; and 8 tests of the Incus exec protocol over real mutual TLS and websocket upgrades.
-- The audit trail: built on 2026-10-21 and tested against a real PostgreSQL with the mock provider.
+- The audit trail: tested against a real PostgreSQL with the mock provider.
 
 The full record, with dates and evidence levels, is in [current state](current-state.md).
 

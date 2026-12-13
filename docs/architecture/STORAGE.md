@@ -429,7 +429,7 @@ Built: the two volume classes on their pools, volume records, grow, delete, snap
 
 Not built: volume classes defined by administrators and mapped to pools in the Console, the classes `scratch`, `shared-read-only`, `backup-target` and `secret`, the data model in §13, and fencing specific to Ceph.
 
-Evidence: the Incus behaviour in §10 was checked on the four-member lab with Incus 7.0.1 on 2026-10-20 (btrfs pool `local`). Volumes, grow, snapshots, backup copies, restore jobs and shared-pool moves were tested against real Incus on that lab, and the real Incus tests passed again on Incus 7.5.1 and 7.7. Deleting a backup, the restore dry run, the typed name and the Console's restore dialog were tested only against the mock provider and a stubbed browser. The Studio's choice of class was tested against a stubbed control plane. Details, dates and what remains untested are in [current state](current-state.md).
+Evidence: the Incus behaviour in §10 was checked on the four-member lab with Incus 7.0.1 (btrfs pool `local`). Volumes, grow, snapshots, backup copies, restore jobs and shared-pool moves were tested against real Incus on that lab, and the real Incus tests passed again on Incus 7.5.1 and 7.7. Deleting a backup, the restore dry run, the typed name and the Console's restore dialog were tested only against the mock provider and a stubbed browser. The Studio's choice of class was tested against a stubbed control plane. Details, dates and what remains untested are in [current state](current-state.md).
 
 ## Related
 

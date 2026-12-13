@@ -2,7 +2,7 @@
 
 This page is for the maintainers who sign releases. It covers making the release signing key, publishing its public half, signing each release's upgrade bundles, and replacing or withdrawing a key. When you finish section 3, administrators can install the release with `scripts/ops/upgrade.sh`, which refuses a bundle without a valid signature.
 
-How it works, in short: the release workflow builds one upgrade bundle per architecture, `apelora-bundle-<tag>-<arch>.tar.gz`, and publishes it unsigned, with its checksum and a build-provenance attestation. A maintainer then checks the bundle on their own machine, signs the list of checksums inside it with a key held on a hardware security key, and attaches the signature to the release as `apelora-bundle-<tag>-<arch>.sig`. The signing key never goes to CI, to a server or to this repository ([ADR 0010](../adr/0010-disconnected-installations.md), amendment of 2026-12-10).
+How it works, in short: the release workflow builds one upgrade bundle per architecture, `apelora-bundle-<tag>-<arch>.tar.gz`, and publishes it unsigned, with its checksum and a build-provenance attestation. A maintainer then checks the bundle on their own machine, signs the list of checksums inside it with a key held on a hardware security key, and attaches the signature to the release as `apelora-bundle-<tag>-<arch>.sig`. The signing key never goes to CI, to a server or to this repository ([ADR 0010](../adr/0010-disconnected-installations.md), its amendment on who signs published bundles).
 
 ## Before you start
 

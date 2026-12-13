@@ -94,7 +94,7 @@ From the first beta the API is frozen: a breaking change fails CI unless what it
 
 ## Signed bundles: a maintainer signs offline
 
-Decided by the owner on 2026-12-10 ([ADR 0010](../adr/0010-disconnected-installations.md), amendment): option B of the three that were weighed.
+The owner chose option B of the three that were weighed ([ADR 0010](../adr/0010-disconnected-installations.md), its amendment on who signs published bundles).
 
 - **CI builds, a person signs.** The release workflow builds each architecture's bundle unsigned, with its checksum and attestation, and holds no signing key. A maintainer checks each bundle's checksum and attestation on their own machine, signs its `SHA256SUMS` with `ssh-keygen -Y sign -n apelora-release`, checks the result with `verify.sh`, and uploads the signature as `apelora-bundle-<tag>-<arch>.sig`. `scripts/release/sign.sh` does all of it ([Sign Apelora's release bundles](RELEASE-SIGNING.md)).
 - **The key.** An `ed25519-sk` key on a hardware security key, made with `ssh-keygen -t ed25519-sk -O resident -O application=ssh:apelora-release`, with a backup key on a second security key. It is never in CI, on a server or in this repository. `sign.sh`, like `bundle.sh`, refuses a key inside the repository.
