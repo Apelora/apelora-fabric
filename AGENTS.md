@@ -66,7 +66,7 @@ bash scripts/test-cluster/ui-e2e.sh   # sign-in to deploy to traffic, through th
 - Keep changes focused; prefer the smallest change that fits the current design.
 - New dependencies (npm or Cargo), new public Rust items and new crates are architectural decisions: justify them, check their licence (`license-compliance`), and prefer what is already in the tree.
 - For a bug, first reproduce it with the smallest failing test, then fix it.
-- Documentation that people follow (runbooks, guides) is written to [the writing standard](docs/development/WRITING.md), with the `technical-writing` skill.
+- Documentation that people follow (runbooks, guides) is written to [the writing standard](docs/development/WRITING.md), with the `technical-writing` skill. Published pages state what is true now, in the present tense: dates and evidence labels go in `docs/architecture/current-state.md`, and the website is updated right after the push, once the changed pages have been read against the standard.
 - Generated files (`docs/architecture/CATALOG.md`, `docs/architecture/SETTINGS.md`, `packages/module-catalog/catalog-images.json`, `packages/assembly-model/schema/*.json`, `packages/api-client/openapi.json`, `packages/api-client/src/generated.ts`) are regenerated with their scripts, never edited by hand.
 
 ## Definition of done

@@ -33,6 +33,7 @@ description: Cut and publish Apelora Fabric releases — version tags (v0.1.0-al
 4. Verify: `gh release view "$TAG"`, download the assets, check `SHA256SUMS-*`, `gh attestation verify <archive> --repo Apelora/apelora-fabric`, list `apelora-install-files-$TAG.tar.gz`; both `apelora-bundle-$TAG-<arch>.tar.gz` are there and listed in their `SHA256SUMS-services-<arch>`.
 5. If the version changes behaviour an existing installation relies on (migrations, permissions, refused settings), add an *Upgrading from the previous version* section to the top of the notes (`gh release edit "$TAG" --notes-file …`). If current-state lists API changes clients must make, add them as their own section, checked against `/tmp/apelora-api-changes.md`; then empty that list on `main` (RELEASING.md, *Release notes*).
 6. Tell the owner the release link, what it contains, and that its bundles wait for a signature: the owner (or a maintainer) runs `bash scripts/release/sign.sh "$TAG"` and then `--apply` with the hardware key (RELEASE-SIGNING.md, section 3). For a final version, that happens before the draft is published.
+7. Record the checks (archives, checksums, attestations, `BUILD-INFO`'s commit, alert-rule count) in `current-state.md` next to the earlier releases', push, and update the website (technical-writing skill, step 8): when the OpenAPI document changed since the last import, record the API examples first, and give the recorder a disposable setup for any new operation it cannot run yet rather than listing it as unavailable.
 
 ## Acceptance
 

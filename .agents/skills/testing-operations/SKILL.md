@@ -18,6 +18,7 @@ Use for test evidence, mock vs real environments, monitoring, CI/CD and incident
 - Incus `/1.0/metrics` exposes local member instance data; scrape each member, aggregate with labels, avoid excessive polling.
 - Operations and events require correlation IDs, state transitions, error diagnostics, audit record and runbook link.
 - CI gates: rustfmt/clippy/test, TypeScript tests/build, OpenAPI compatibility, security scan, upstream version checks.
+- Lab drills on the disposable test cluster: plan (dry run) first, start only when `incus list --all-projects` shows no other run's instances, run on mains power inside `caffeinate -dimsu`, leave all members online and nothing behind, and count a run with a gap in its timestamps as void.
 - Runbooks always include prerequisites, preflight, execution, verification, rollback and evidence.
 
 ## Evidence required before calling a feature complete
