@@ -13,11 +13,11 @@ Everything here runs in the browser against mock data. Nothing is sent to a serv
 
 ## 2. Module node
 
-128×96 flow units (compact), 24px header, centred 30px logo, left inputs / right outputs. Every terminal is an RJ45-style socket with a short label; connected sockets show a plug in the cable colour. Shared plugs keep the first protocol colour and `×N` marks several cables. Height grows only when ports need it. Status: amber/red border for warnings/errors. Resize handle bottom-right. Full geometry and behaviour: `STUDIO-MVP.md`.
+128×96 flow units (compact), 24px header, centred 30px logo, left inputs / right outputs. Every terminal is a ring with a short label; a connected ring takes the cable's colour and gains a centre dot. A ring shared by several cables keeps the first protocol colour and `×N` gives their count. Height grows only when ports need it. Status: amber/red border for warnings/errors. Resize handle bottom-right. Full geometry and behaviour: `STUDIO-MVP.md`.
 
 ### Network interface (`net`)
 
-Every module has a **net** terminal, the equivalent of a network card (NIC): an input of type `network`, single-cable, optional. It plugs into a **Network** module (a virtual network segment; it runs no instance) or any module that offers a `network` output (firewall `lan`, another Network). Left unplugged, the module joins the application's **default network**. A small **link light** on the jack turns green when the NIC is plugged; the inspector shows `Network: default network | <module> (cable) | <module> (tag lan)`. The `net` terminal cannot be deleted from an instance, is locked in the Module Designer (every custom module gets one), and is added automatically to older saved or imported assemblies.
+Every module has a **net** terminal, the equivalent of a network card (NIC): an input of type `network`, single-cable, optional. It plugs into a **Network** module (a virtual network segment; it runs no instance) or any module that offers a `network` output (firewall `lan`, another Network). Left unplugged, the module joins the application's **default network**. A **link light** in the centre of its ring turns green when the NIC is plugged or joined by a link tag; the inspector shows `Network: default network | <module> (cable) | <module> (tag lan)`. The `net` terminal cannot be deleted from an instance, is locked in the Module Designer (every custom module gets one), and is added automatically to older saved or imported assemblies.
 
 ### Link tags
 
@@ -108,9 +108,9 @@ Tokens: `--apl-dur-fast 120ms`, `--apl-dur 180ms`, `--apl-dur-slow 260ms`, `--ap
 | Dialogs | box pops, backdrop fades (180ms) |
 | Toasts | rise + fade (180ms) |
 | Node added | fade in (180ms; opacity only so geometry stays exact) |
-| Plug connected | slides in from outside the socket (180ms) |
-| Cable created | draws along its length (260ms); label and arrow fade in |
-| Hover / selection | Node border, selection outline, socket highlight and cable width |
+| Cable connected | its end grows in at the port (180ms) |
+| Cable created | draws along its length (260ms); its label fades in |
+| Hover / selection | Node border, selection outline, port highlight and cable width |
 | Catalog section open, inspector group open, validation list | drop-in fade (120ms) |
 | Zoom, fit, zoom-to-selection | animated viewport (120–250ms) |
 
@@ -126,7 +126,7 @@ Empty canvas hint; validation panel (No issues / counts / list with hints, click
 
 ## 8a. Workflow aids
 
-- **Connect faster:** right-click a jack → *Add module that connects here* lists compatible catalog modules (exact protocol first) and places and cables one. While a cable is dragged, only valid destinations light up. The check accounts for full ports, duplicates and the cable being moved.
+- **Connect faster:** right-click a port → *Add module that connects here* lists compatible catalog modules (exact protocol first) and places and cables one. While a cable is dragged, only valid destinations light up. The check accounts for full ports, duplicates and the cable being moved.
 - **Starting points:** *New → From template…* (nine starter diagrams built from the catalog) and *From Docker Compose…* (services become modules, `depends_on` becomes cables; the file is read as text only).
 - **Layout:** *Tidy* (Shift+T) arranges the flow left to right and re-fits zones; alignment guides and snapping while dragging; arrow keys nudge (Shift = 40); overview map; Find (Ctrl+K); only visible elements are rendered above 150 modules.
 - **Documentation:** sticky notes; vCPU/memory totals for the assembly and per zone; export as SVG, PNG or print; share link (the diagram is packed into the URL fragment, nothing is uploaded).

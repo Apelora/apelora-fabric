@@ -31,5 +31,3 @@ const COLORS: Record<string, string> = {
 export const cableColor = (type: string): string => COLORS[type] ?? COLORS.tcp!;
 /** Darker edge for a cable of the given colour. */
 export const cableOutline = (color: string): string => `color-mix(in oklab, ${color} 55%, black)`;
-/** Cable ends this many px beyond the jack edge, under the plug's strain relief. */
-export const CABLE_INSET = 6;

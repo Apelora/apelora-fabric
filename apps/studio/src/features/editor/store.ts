@@ -56,7 +56,7 @@ export interface StudioState {
   tool: "select" | "pan";
   minimap: boolean;
   dialog: DialogId | null;
-  /** The terminal a cable is being dragged from; compatible sockets light up while it is set. */
+  /** The terminal a cable is being dragged from; compatible ports light up while it is set. */
   dragFrom: DragFrom | null;
   /** Alignment guides (flow coordinates) shown while dragging a module. */
   guides: { x: number[]; y: number[] };

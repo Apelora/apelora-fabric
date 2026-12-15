@@ -9,7 +9,7 @@ import { StatusMark, liveMark } from "./StatusMark";
 import { TagStub } from "./TagStub";
 import { useSessions } from "../../features/sessions/sessions";
 import { IconTerminal } from "../icons";
-import { Jack, PlugHead } from "./Jack";
+import { CableEnd, Jack } from "./Jack";
 
 export type ModuleNodeData = {
   name: string;
@@ -59,7 +59,7 @@ function PortHandle({ nodeId, selected, port, index, side, link, tag }: { nodeId
   const api = useStudioApi();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const hot = useStudio((s) => !!tag && (s.hoverTag === tag.name || s.selectedTag === tag.name));
-  // While a cable is dragged: sockets that can take it light up, the rest dim.
+  // While a cable is dragged: ports that can take it light up, the rest dim.
   const drag = useStudio((s): "lit" | "dim" | undefined => {
     const f = s.dragFrom;
     if (!f) return;
@@ -102,7 +102,7 @@ function PortHandle({ nodeId, selected, port, index, side, link, tag }: { nodeId
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); api.getState().openMenu({ x: e.clientX, y: e.clientY, target: { kind: "port", nodeId, portId: port.id } }); }}
     >
       <Jack kind={side} />
-      {(link || tag) && <PlugHead side={side} color={link?.count === 1 ? link.color : undefined} type={link?.type ?? tag!.type} count={link?.count ?? 1} />}
+      {(link || tag) && <CableEnd side={side} color={link?.count === 1 ? link.color : undefined} type={link?.type ?? tag!.type} count={link?.count ?? 1} />}
       {port.id === "net" && <span className="apl-nic-led" data-testid="nic-led" data-side={side} data-linked={!!(link || tag)} aria-hidden="true" />}
       {tag && <TagStub side={side} tag={tag} hot={hot} onSelect={() => { api.getState().selectTag(tag.name); api.getState().openProps({ kind: "tag", id: tag.name }); }} onHover={(v) => api.getState().setHoverTag(v ? tag.name : null)} />}
       <span className="apl-port-label" data-testid="port-label" aria-hidden="true">{port.name}</span>

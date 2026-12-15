@@ -44,7 +44,7 @@ These are general, long-established ideas from component-based design and infras
 
 ## 3. What "original" means here
 
-- Our names, schema (`fabric.apelora/v1alpha1`), manifests, icons, layout and visual language are our own. Terminals are drawn as RJ45-style jacks and plugs designed for this project.
+- Our names, schema (`fabric.apelora/v1alpha1`), manifests, icons, layout and visual language are our own. Terminals are drawn as rings, and a cable ends in a ring with a centre dot; both are designed for this project.
 - We do not copy another product's source, artwork, screenshots, documentation text, file formats, class names or manifests. We do not store third-party documents in this repository.
 - Behaviour that is common knowledge is implemented from first principles: a drag-and-drop canvas, typed ports, undo and redo, import and export.
 

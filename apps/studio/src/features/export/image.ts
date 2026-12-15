@@ -1,6 +1,6 @@
 import { NODE, effectiveSize, portCenterY, portOf, tagNet, type ModuleClass, type ApplicationAssembly, type Shape } from "@apelora/assembly-model";
 import { logoUrl, lookupClass } from "@apelora/module-catalog";
-import { cableColor } from "../../components/canvas/cables";
+import { cableColor, cableOutline } from "../../components/canvas/cables";
 import { tagColor } from "../../components/canvas/TagStub";
 import { categoryColor } from "../editor/categories";
 
@@ -95,13 +95,13 @@ export function renderAssemblySvg(a: ApplicationAssembly, o: ImageOptions = {}):
     const s = pos.get(c.source.moduleId), t = pos.get(c.target.moduleId);
     if (!s || !t) continue;
     const sp = portOf(a, c.source);
-    const sx = s.n.x - ox + s.width + 5, sy = portY(s, c.source.portId);
-    const tx = t.n.x - ox - 5, ty = portY(t, c.target.portId);
+    const sx = s.n.x - ox + s.width + 4.5, sy = portY(s, c.source.portId);
+    const tx = t.n.x - ox - 4.5, ty = portY(t, c.target.portId);
     const color = flat(cableColor(sp?.type ?? "tcp"));
     let d: string;
     if (o.routing === "angled") { const mx = sx + Math.max(14, (tx - sx) / 2); d = `M ${sx} ${sy} H ${mx} V ${ty} H ${tx}`; }
     else { const k = Math.max(40, Math.abs(tx - sx) / 2); d = `M ${sx} ${sy} C ${sx + k} ${sy}, ${tx - k} ${ty}, ${tx} ${ty}`; }
-    out.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/><path d="M ${tx - 8} ${ty - 3} L ${tx - 1} ${ty} L ${tx - 8} ${ty + 3} Z" fill="${color}"/>`);
+    out.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/>`);
   }
 
   for (const b of boxes) {
@@ -118,7 +118,10 @@ export function renderAssemblySvg(a: ApplicationAssembly, o: ImageOptions = {}):
         const cy = y + portCenterY(i), px = dir === "input" ? x : x + b.width;
         const tag = (a.spec.links ?? []).find((l) => l.endpoint.moduleId === b.app.id && l.endpoint.portId === p.id);
         const plugged = a.spec.connections.some((c) => (c.source.moduleId === b.app.id && c.source.portId === p.id) || (c.target.moduleId === b.app.id && c.target.portId === p.id));
-        out.push(`<rect x="${px - 4.5}" y="${cy - 4.5}" width="9" height="9" rx="1.5" fill="${plugged || tag ? flat(cableColor(p.type)) : "#ffffff"}" stroke="#4b5563"/>`);
+        // The canvas's port: a ring, with a centre dot in the cable colour once something is connected.
+        const joined = plugged || !!tag, fill = cableColor(p.type);
+        out.push(`<circle cx="${px}" cy="${cy}" r="3.75" fill="#ffffff" stroke="${joined ? flat(cableOutline(fill)) : "#4b5563"}" stroke-width="1.5"/>`);
+        if (joined) out.push(`<circle cx="${px}" cy="${cy}" r="1.75" fill="${flat(fill)}"/>`);
         out.push(`<text x="${dir === "input" ? x + 8 : x + b.width - 8}" y="${cy + 3}" font-size="9" fill="${MUTED}" text-anchor="${dir === "input" ? "start" : "end"}">${esc(p.name)}</text>`);
         if (tag) {
           const label = tag.tag, tw = label.length * 5.2 + 10, tx = dir === "input" ? px - 10 - tw : px + 10;

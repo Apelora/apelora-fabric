@@ -181,7 +181,7 @@ function Designer({ draft }: { draft: Draft }) {
               <button role="tab" type="button" aria-selected={tab === "ports"} tabIndex={tab === "ports" ? 0 : -1} className={`tab ${tab === "ports" ? "tab-active" : ""}`} data-testid="designer-tab-ports" onClick={() => setTab("ports")}>Ports ({d.ports.length})</button>
               <button role="tab" type="button" aria-selected={tab === "config"} tabIndex={tab === "config" ? 0 : -1} className={`tab ${tab === "config" ? "tab-active" : ""}`} data-testid="designer-tab-config" onClick={() => setTab("config")}>Configuration ({d.properties.length})</button>
             </div>
-            {tab === "ports" ? <div className="flex flex-col gap-4">{section("input", "Inputs (left jacks)")}{section("output", "Outputs (right plugs)")}</div> : configSection}
+            {tab === "ports" ? <div className="flex flex-col gap-4">{section("input", "Inputs (left side)")}{section("output", "Outputs (right side)")}</div> : configSection}
           </div>
         </div>
         {errors.length > 0 && <ul className="mx-6 mb-2 list-disc rounded-box border border-error/40 bg-error/5 py-2 pl-8 pr-3 text-xs text-error" role="alert" data-testid="designer-errors">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}

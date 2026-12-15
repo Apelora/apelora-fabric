@@ -51,3 +51,4 @@ tmp/
 mutants.out/
 mutants.out.old/
 reports/
+.better-design/

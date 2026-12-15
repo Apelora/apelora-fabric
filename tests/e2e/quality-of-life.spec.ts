@@ -313,6 +313,9 @@ test.describe("snapshots, sharing and export", () => {
     expect(svg).toContain("<svg");
     expect(svg).toContain("postgresql-01");
     expect(svg).toContain("data:image/svg+xml;base64");
+    // Ports are rings, as on the canvas: one per port, and a centre dot in each of the 11 connected ones.
+    expect(svg.match(/<circle [^>]*r="3\.75"/g)).toHaveLength(25);
+    expect(svg.match(/<circle [^>]*r="1\.75"/g)).toHaveLength(11);
     await page.getByTestId("export-menu").click();
     const pngDl = page.waitForEvent("download");
     await page.getByTestId("export-png").click();

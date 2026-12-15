@@ -513,7 +513,7 @@ test.describe("network interface and link tags", () => {
     await page.locator("[data-testid=port-row][data-port-id=cache] [data-testid=port-tag]").press("Enter");
     await expect(stubs(page, "cache")).toHaveCount(2);
     expect(await edgeCount(page)).toBe(edges); // no cable drawn
-    await expect(handle(page, node1, "cache").getByTestId("plug-head")).toHaveAttribute("data-type", "redis");
+    await expect(handle(page, node1, "cache").getByTestId("cable-end")).toHaveAttribute("data-type", "redis");
     await expect(page.getByTestId("diagnostics")).not.toContainText("nothing feeds it");
     // hovering one stub highlights the other (close the properties window first: it floats over the canvas)
     await page.getByTestId("props-close").click();
@@ -910,7 +910,7 @@ test.describe("cable colour", () => {
     await page.getByTestId("cable-colour").getByRole("radio", { name: "Green" }).click();
     await expect.poll(() => stroke(page, "conn-01")).toBe("rgb(34, 197, 94)");
     for (const plug of [handle(page, "gateway-01", "lan"), handle(page, "haproxy-01", "frontend")]) {
-      await expect(plug.getByTestId("plug-head").locator("rect")).toHaveCSS("fill", "rgb(34, 197, 94)");
+      await expect(plug.getByTestId("cable-end").locator("[data-part=dot]")).toHaveCSS("fill", "rgb(34, 197, 94)");
     }
     expect((await assemblyState(page)).editor.cables).toEqual([{ id: "conn-01", color: "#22c55e" }]);
     expect((await assemblyState(page)).spec.connections.find((c) => c.id === "conn-01")).not.toHaveProperty("color");
@@ -1252,7 +1252,7 @@ test.describe("transitions", () => {
     await node(page, "nginx-01").click({ button: "right" });
     const anim = (sel: string) => page.locator(sel).first().evaluate((el) => { const c = getComputedStyle(el); return { name: c.animationName, dur: c.animationDuration }; });
     expect((await anim("[data-testid=context-menu]")).name).toContain("apl-pop");
-    expect((await anim("[data-testid=plug-head]")).name).toContain("apl-plug-in");
+    expect((await anim("[data-testid=cable-end]")).name).toContain("apl-end-in");
     expect((await anim(".react-flow__edge .apl-cable")).name).toContain("apl-draw");
     await page.keyboard.press("Escape");
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1269,7 +1269,7 @@ test.describe("transitions", () => {
 });
 
 test.describe("terminals and labels", () => {
-  test("every port shows a short text label; labels never cover the logo; jacks are RJ45-style and toggle off", async ({ page }) => {
+  test("every port shows a short text label; labels never cover the logo; every port is a ring; labels toggle off", async ({ page }) => {
     await open(page);
     const n = node(page, "nginx-01");
     await expect(n.getByTestId("port-label")).toHaveText(["in", "net", "up"]);
@@ -1306,19 +1306,19 @@ test.describe("cables and plugs", () => {
     await expect(page.locator(".apl-handle[data-drag]")).toHaveCount(0);
   });
 
-  test("connected jacks show a plug head in the cable's protocol colour; free jacks stay empty", async ({ page }) => {
+  test("a connected port shows a ring and dot in the cable's protocol colour; a free port stays a hollow ring", async ({ page }) => {
     await open(page);
-    // one plug head per plugged port (7 cables share 11 ports; the application's "in" and postgres "sql" take two cables each)
-    const heads = await page.getByTestId("plug-head").count();
+    // one cable end per connected port (7 cables share 11 ports; the application's "in" and postgres "sql" take two cables each)
+    const heads = await page.getByTestId("cable-end").count();
     expect(heads).toBe(11);
-    await expect(handle(page, "gateway-01", "wan").getByTestId("plug-head")).toHaveCount(0);
-    await expect(handle(page, "gateway-01", "lan").getByTestId("plug-head")).toHaveAttribute("data-type", "http");
-    await expect(handle(page, "postgresql-01", "postgres").getByTestId("plug-head")).toHaveAttribute("data-type", "postgres");
+    await expect(handle(page, "gateway-01", "wan").getByTestId("cable-end")).toHaveCount(0);
+    await expect(handle(page, "gateway-01", "lan").getByTestId("cable-end")).toHaveAttribute("data-type", "http");
+    await expect(handle(page, "postgresql-01", "postgres").getByTestId("cable-end")).toHaveAttribute("data-type", "postgres");
     // deleting a cable unplugs both ends
     await page.evaluate(() => (window as unknown as { __studio: { getState: () => { setSelection: (s: unknown) => void } } }).__studio.getState().setSelection({ nodes: [], edges: ["conn-01"] }));
     await page.keyboard.press("Delete");
-    await expect(page.getByTestId("plug-head")).toHaveCount(9);
-    await expect(handle(page, "gateway-01", "lan").getByTestId("plug-head")).toHaveCount(0);
+    await expect(page.getByTestId("cable-end")).toHaveCount(9);
+    await expect(handle(page, "gateway-01", "lan").getByTestId("cable-end")).toHaveCount(0);
   });
 
   test("a selected cable stays behind the modules, like an unselected one", async ({ page }) => {
@@ -1333,7 +1333,7 @@ test.describe("cables and plugs", () => {
   test("a multi-link port takes several cables and shows ×N; a single-link port refuses a second cable", async ({ page }) => {
     await open(page);
     // postgresql "sql" input is multi-link with 2 cables already (the application and Grafana)
-    await expect(handle(page, "postgresql-01", "postgres").getByTestId("plug-count")).toHaveText("×2");
+    await expect(handle(page, "postgresql-01", "postgres").getByTestId("cable-count")).toHaveText("×2");
     // the application's db output is single-link and already used → a second cable from it is refused with a reason
     const before = await edgeCount(page);
     await dragHandle(page, handle(page, "nodejs-01", "db"), handle(page, "postgresql-01", "postgres"));

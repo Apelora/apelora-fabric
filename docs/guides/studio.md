@@ -51,7 +51,7 @@ A new module is named after its class with a number, for example `nginx-01`. Tha
 
 ## Cables and what they become
 
-To cable two modules, drag from an output to an input. While you drag, a ring marks each port that can accept the cable. Ports that are full or already connected to the same endpoint stay dim. A cable that cannot work is refused, and the message says why. For example: *Connections must run from an output port (right) to an input port (left).* or *web (http) cannot feed sql (postgres).*
+Each port is drawn as a ring: hollow while it is free, and with a dot in its centre once a cable or a link tag is connected. To cable two modules, drag from an output to an input. While you drag, a green halo marks each port that can accept the cable. Ports that are full or already connected to the same endpoint stay dim. A cable that cannot work is refused, and the message says why. For example: *Connections must run from an output port (right) to an input port (left).* or *web (http) cannot feed sql (postgres).*
 
 To place a compatible module and cable it in one step, right-click a port. Choose **Add module that connects here** on an output, or **Add module that feeds this** on an input. Modules that speak the same protocol are listed first.
 
