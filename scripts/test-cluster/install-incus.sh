@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Installs Incus on a throwaway Debian or Ubuntu machine (a CI runner) from the channel of the
 # packaging repository that `channel` names in upstream.lock.yaml (APELORA_INCUS_CHANNEL overrides
-# it), as the lab VM does (scripts/test-cluster/incus-vm.yaml). The stable channel offers its
+# it), as the lab VM does (scripts/test-cluster/incus-vm.yaml). The daily channel is a build of
+# upstream main from the day before: CI tests against it to see upstream changes before a release. The stable channel offers its
 # newest release, which may be ahead of the pin; the run prints the version it got. Refuses a signing key whose fingerprint differs from the
 # published one. Apelora itself never installs Incus; this is test-fixture setup only.
 set -euo pipefail
@@ -15,7 +16,7 @@ if [ -z "$CHANNEL" ]; then
   source "$(dirname "$0")/../upstream/lib.sh"
   CHANNEL=$(lock_get incus channel)
 fi
-[[ $CHANNEL =~ ^(stable|lts-[0-9]+\.[0-9]+)$ ]] || { echo "channel is stable or lts-<series>, got: $CHANNEL" >&2; exit 1; }
+[[ $CHANNEL =~ ^(stable|daily|lts-[0-9]+\.[0-9]+)$ ]] || { echo "channel is stable, daily or lts-<series>, got: $CHANNEL" >&2; exit 1; }
 
 # Docker on CI runners drops forwarded traffic by default, which cuts instances on incusbr0 off
 # from image servers. Only this bridge, and only on this throwaway machine.

@@ -4,8 +4,10 @@ name: Real Incus
 # application containers): instance lifecycle, volumes, resize, logs, join tokens and cluster
 # settings through the job queue, the REAL INCUS TESTED tests that need no second member, VM,
 # shared pool or backup pool (docs/development/CI.md). Runs when the Incus adapter, the worker,
-# the domain or the lab scripts change, nightly, and on demand. The runner is the only machine
-# it changes; credentials are generated on it and never leave it.
+# the domain or the lab scripts change, nightly, and on demand. Nightly and on demand it also runs
+# against the daily build of upstream Incus main, and a scheduled failure there opens (or comments
+# on) an issue. The runner is the only machine it changes; credentials are generated on it and
+# never leave it.
 on:
   pull_request:
     paths:
@@ -39,9 +41,18 @@ env:
 
 jobs:
   single-member:
-    name: Real Incus (one member, containers)
+    # The pinned channel on every run. Nightly and by hand, also the daily build of upstream main, so
+    # a change upstream that breaks Apelora shows the day after it lands, not at the next release.
+    name: Real Incus (one member, containers)${{ matrix.channel == 'daily' && ', upstream daily build' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(github.event_name == 'pull_request' && '["pinned"]' || '["pinned","daily"]') }}
     services:
       postgres:
         image: postgres:18-alpine
@@ -60,8 +71,12 @@ jobs:
       # The runner context is not available in job-level env, so the directory is set here.
       - name: Where the identities go
         run: echo "APELORA_TEST_DIR=$RUNNER_TEMP/incus" >> "$GITHUB_ENV"
-      - name: Install Incus on the runner (the channel in upstream.lock.yaml)
-        run: bash scripts/test-cluster/install-incus.sh
+      - name: Install Incus on the runner (the channel in upstream.lock.yaml, or the daily build)
+        env:
+          APELORA_INCUS_CHANNEL: ${{ matrix.channel == 'daily' && 'daily' || '' }}
+        run: |
+          bash scripts/test-cluster/install-incus.sh
+          echo "Incus package \`$(dpkg-query -W -f='${Version}' incus)\` from the ${{ matrix.channel }} channel." >> "$GITHUB_STEP_SUMMARY"
       - name: One-member Incus with the deploy project and both identities (up.sh, local mode)
         env:
           APELORA_TEST_LOCAL: "1"
@@ -95,3 +110,13 @@ jobs:
       - name: What was left on Incus (should be nothing of the tests)
         if: always()
         run: sudo incus list --all-projects --format csv -c en || true
+      - name: Report a scheduled failure on upstream's daily build as an issue
+        if: failure() && matrix.channel == 'daily' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Real Incus tests fail on upstream's daily build"
+          body="The nightly real Incus run failed on the daily build of upstream Incus main: $RUN. The run on the pinned channel shows whether the release we use is affected too. Read the failing step first: a package mirror or runner problem is not an upstream change."
+          issue=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then gh issue comment "$issue" --body "$body"; else gh issue create --title "$title" --body "$body"; fi

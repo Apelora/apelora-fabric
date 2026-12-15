@@ -11,9 +11,10 @@ lxc/incus (upstream, Apache-2.0)
    ├── pinned in this repo ── upstream.lock.yaml  (tag + commit, verified)
    │                          scripts/upstream/*   (status, check, verify, update, checkout)
    │                          .github/workflows/upstream-check.yml (weekly PR on new release)
+   │                          .github/workflows/real-incus.yml (nightly: pinned channel and daily build)
    │
    └── forked to Apelora/incus
-          main          mirrors upstream main (synced by the workflow when a token is set)
+          main          mirrors upstream main (incus-fork-sync.yml, every six hours)
           apelora/7     = pinned tag + our patches (empty today)
 ```
 
@@ -31,6 +32,49 @@ bash scripts/upstream/bootstrap.sh       # optional read-only source in upstream
 bash scripts/upstream/prepare-update.sh v7.6.0   # move the pin (for an update PR)
 bash scripts/test-cluster/upgrade-incus.sh        # lab: dry run of the staged package upgrade (APPLY=1 to do it)
 ```
+
+## Seeing upstream changes before a release
+
+Two jobs watch upstream `main` between releases:
+
+| Job | When | What it shows |
+|---|---|---|
+| `incus-fork-sync.yml` | Every six hours, and by hand | Fast-forwards the fork's `main` to upstream `main`. The run's summary lists the new commits, a compare link and any new API extensions (from upstream's `internal/version/api.go`) |
+| `real-incus.yml`, job *upstream daily build* | Nightly, and by hand | Installs the daily build of upstream `main` (package channel `daily`) on the CI runner and runs the same one-member real Incus tests as the pinned channel. A scheduled failure opens an issue titled *Real Incus tests fail on upstream's daily build*, or comments on the open one |
+
+When the daily-build job fails, compare it with the pinned-channel job of the same run. If only the daily build fails, an upstream change breaks Apelora: find the commit in the fork sync's summaries, then fix Apelora or report it upstream before the release reaches the stable channel. If the failing step is the package install or a download, it is a mirror or runner problem, not an upstream change: run the job again.
+
+Upstream's own test suite also runs in the fork after each sync, because the fork carries upstream's workflow files. It tests upstream's code on GitHub's runners, not Apelora; a failure there is upstream's (or the runner's) and needs no action from us.
+
+### Keeping the fork in step
+
+The sync needs a token that may write to the fork. Without it the job fails every six hours and says so.
+
+1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens** and choose **Generate new token**.
+2. Set **Resource owner** to **Apelora** and pick an expiry. Under **Repository access**, choose **Only select repositories** and pick **Apelora/incus**.
+3. Under **Repository permissions**, set **Contents** to **Read and write** and **Workflows** to **Read and write**. Upstream changes its own workflow files, and GitHub refuses to write those without the Workflows permission.
+4. Generate the token and copy it.
+5. On your workstation, store it as a secret of this repository. The command reads the token from standard input:
+
+   ```sh
+   gh secret set APELORA_FORK_TOKEN -R Apelora/apelora-fabric
+   ```
+
+6. Run the sync once:
+
+   ```sh
+   gh workflow run incus-fork-sync.yml -R Apelora/apelora-fabric
+   gh run watch -R Apelora/apelora-fabric "$(gh run list -R Apelora/apelora-fabric --workflow incus-fork-sync.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+   ```
+
+   Good: the run succeeds and its summary says the fork was fast-forwarded, or that it was already at upstream `main`.
+
+| What you see | Why | What to do |
+|---|---|---|
+| *The secret APELORA_FORK_TOKEN is not set* | No token, or it was removed | Steps 1 to 5 |
+| `HTTP 401` or `Bad credentials` | The token expired or was revoked | Make a new one (steps 1 to 5); the secret is replaced |
+| An error that names a file under `.github/workflows` | The token lacks the Workflows permission, and upstream changed one of its workflow files | Make a new token with step 3 |
+| *main has commits that lxc/incus main does not* | Someone committed to the fork's `main` | Move those commits to a branch of their own, then reset the fork's `main` to upstream's. The job never overwrites them itself |
 
 ## When upstream releases a fix
 

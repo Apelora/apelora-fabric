@@ -1,0 +1,89 @@
+name: Incus fork sync
+
+# Keeps Apelora/incus main a mirror of lxc/incus main, every six hours and on demand, so the fork
+# never falls weeks behind upstream. It only fast-forwards: when the fork's main has commits of its
+# own, the job fails and a human decides. The patch branch (apelora/7) is rebased by a human, because
+# conflicts need judgement. The job summary lists what came in: the commits, the compare link and
+# any new API extensions.
+#
+# Needs the secret APELORA_FORK_TOKEN: a fine-grained token for the Apelora/incus repository only,
+# with Contents and Workflows set to read and write (upstream changes its own workflow files, and
+# GitHub refuses those without Workflows). Without the secret, or when it has expired, the job
+# fails, so a sync that stopped is seen (docs/development/UPSTREAM-INCUS.md).
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: incus-fork-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Apelora/incus main from lxc/incus main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fast-forward the fork's main
+        env:
+          GH_TOKEN: ${{ secrets.APELORA_FORK_TOKEN }}
+          FORK: Apelora/incus
+          UPSTREAM: lxc/incus
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The secret APELORA_FORK_TOKEN is not set, so $FORK is not kept in step with $UPSTREAM. Create it as docs/development/UPSTREAM-INCUS.md says (Keeping the fork in step)."
+            exit 1
+          fi
+          before=$(gh api "repos/$FORK/commits/main" --jq .sha)
+          after=$(gh api "repos/$UPSTREAM/commits/main" --jq .sha)
+          # How upstream main stands against the fork's main: "ahead" can be fast-forwarded,
+          # "identical" needs nothing, anything else means the fork has commits of its own.
+          status=$(gh api "repos/$FORK/compare/main...${UPSTREAM%%/*}:${UPSTREAM##*/}:main" --jq .status)
+          case "$status" in
+            identical)
+              echo "$FORK main is already at $UPSTREAM main (${after:0:12})." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0 ;;
+            ahead) ;;
+            *)
+              echo "::error::$FORK main has commits that $UPSTREAM main does not (compare status: $status). It is not overwritten; a human decides what to keep (docs/development/UPSTREAM-INCUS.md)."
+              exit 1 ;;
+          esac
+          result=$(gh api -X POST "repos/$FORK/merge-upstream" -f branch=main)
+          kind=$(jq -r .merge_type <<<"$result")
+          if [ "$kind" != "fast-forward" ]; then
+            echo "::error::GitHub did not fast-forward $FORK main (merge_type: $kind): $result"
+            exit 1
+          fi
+          now=$(gh api "repos/$FORK/commits/main" --jq .sha)
+
+          # What came in, for whoever reads the run.
+          compare=$(gh api "repos/$UPSTREAM/compare/$before...$now")
+          count=$(jq -r .total_commits <<<"$compare")
+          {
+            echo "## $FORK main: ${before:0:12} → ${now:0:12}"
+            echo
+            echo "$count new upstream commits: https://github.com/$UPSTREAM/compare/$before...$now"
+            echo
+            extensions=$(jq -r '.files[]? | select(.filename == "internal/version/api.go") | .patch // ""' <<<"$compare" \
+              | sed -nE 's/^\+[[:space:]]*"([a-z0-9_]+)",.*$/\1/p')
+            if [ -n "$extensions" ]; then
+              echo "### New API extensions"
+              echo
+              for e in $extensions; do echo "- \`$e\`"; done
+              echo
+              echo "Check them against Apelora's use of the API before the next release reaches the stable channel."
+            else
+              echo "No new API extensions."
+            fi
+            echo
+            echo "<details><summary>Commits (up to 250)</summary>"
+            echo
+            jq -r '.commits[] | "- " + (.commit.message | split("\n")[0])' <<<"$compare"
+            echo
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Fast-forwarded $FORK main by $count commits to ${now:0:12}."

@@ -2,7 +2,8 @@ name: Upstream check
 
 # Weekly (and on demand): verify the pinned Incus release and, when upstream publishes a newer
 # release in the tracked series, open a pull request that moves the pin. A human reviews and
-# runs the integration tests before merging; nothing is upgraded automatically.
+# runs the integration tests before merging; nothing is upgraded automatically. The fork's main is
+# kept in step by incus-fork-sync.yml.
 on:
   schedule:
     - cron: "17 6 * * 1"
@@ -73,16 +74,3 @@ jobs:
 
       - name: Report the newest release upstream (informational)
         run: echo "Newest Incus release upstream is ${{ steps.check.outputs.newest_feature }}; pinned ${{ steps.check.outputs.pinned }}."
-
-  fork-sync:
-    # Keeps Apelora/incus main in step with lxc/incus main. Needs a token with write access to the
-    # fork (secret APELORA_FORK_TOKEN); skipped when the secret is absent. Patch branches are rebased
-    # by a human because conflicts need judgement.
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Sync fork main from upstream
-        env:
-          GH_TOKEN: ${{ secrets.APELORA_FORK_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then echo "APELORA_FORK_TOKEN not set; skipping fork sync."; exit 0; fi
-          gh repo sync Apelora/incus --source lxc/incus --branch main
