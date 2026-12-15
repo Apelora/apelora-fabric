@@ -1,16 +1,17 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { MODULE_CLASSES, lookupClass, sampleCommerceStack, sampleNetworkedStack } from "./index";
+import { ROLES } from "./roles";
 import { CATALOG_TREE } from "./taxonomy";
 import {
   ModuleClassSchema as ClassSchema, CATEGORIES, SUBCATEGORIES, PORT_TYPES, compileNetwork, effectiveValue as effVal, validateProperty as valProp, minHeightForPorts, portTypesCompatible,
   addShape, duplicateShape, moveShapes, orderShape, removeShapes, resizeShape, shapeContents, updateShape, zoneAround, SHAPE_PALETTE, ShapeSchema,
   addModule, addPort, alignNodes, ensureNics, groupModules, groupCandidates, ungroupModule, usedCustomClasses, ModuleClassSchema, type ModuleClass, cableToTag, explainTag, removeModules as removeApps, renameTag, tagNet, tagPort, tagToCable, untagPort, effectiveValue, resetConfig, setConfig, validateProperty, disconnectPort, extractSubset, findFreeSpot, insertSubset, connect, createEmptyAssembly, disconnect, effectiveSize, minModuleHeight, movePort,
-  parseAssembly, removeModules, removePort, resizeNode, serializeAssembly, setDensity, validateAssembly,
+  PROXY_OUTPUT_TYPES, parseAssembly, removeModules, removePort, resizeNode, serializeAssembly, setDensity, validateAssembly,
 } from "@apelora/assembly-model";
 
 const lookup = lookupClass;
-const nginx = lookupClass("nginx", "1.0.0")!;
+const app = lookupClass("nodejs", "1.0.0")!;
 const pg = lookupClass("postgresql", "1.0.0")!;
 
 describe("geometry", () => {
@@ -23,10 +24,10 @@ describe("geometry", () => {
 });
 
 describe("sample assembly", () => {
-  it("has six modules, six connections and no diagnostics", () => {
+  it("has seven modules, seven connections and no diagnostics", () => {
     const a = sampleCommerceStack();
-    expect(a.spec.modules).toHaveLength(6);
-    expect(a.spec.connections).toHaveLength(6);
+    expect(a.spec.modules).toHaveLength(7);
+    expect(a.spec.connections).toHaveLength(7);
     expect(validateAssembly(a, lookup)).toEqual([]);
   });
   it("all catalog classes are valid and have unique port ids", () => {
@@ -37,7 +38,7 @@ describe("sample assembly", () => {
 describe("connections", () => {
   const base = () => {
     let a = createEmptyAssembly("t");
-    const w = addModule(a, nginx, { x: 0, y: 0 }); a = w.assembly;
+    const w = addModule(a, app, { x: 0, y: 0 }); a = w.assembly;
     const d = addModule(a, pg, { x: 300, y: 0 }); a = d.assembly;
     return { a, w: w.id, d: d.id };
   };
@@ -107,7 +108,7 @@ describe("ports and layout", () => {
     const a0 = sampleCommerceStack();
     const db = a0.spec.modules.find((x) => x.classRef.name === "postgresql")!;
     const a = removeModules(a0, [db.id]);
-    expect(a.spec.connections).toHaveLength(3);
+    expect(a.spec.connections).toHaveLength(5);
     expect(a.editor.nodes.some((n) => n.id === db.id)).toBe(false);
     expect(disconnect(a0, a0.spec.connections.map((c) => c.id)).spec.connections).toEqual([]);
   });
@@ -134,7 +135,7 @@ describe("serialization", () => {
   });
   it("flags a required input that is not connected", () => {
     let a = createEmptyAssembly("t");
-    a = addModule(a, nginx, { x: 0, y: 0 }).assembly;
+    a = addModule(a, app, { x: 0, y: 0 }).assembly;
     expect(validateAssembly(a, lookup).some((d) => d.code === "required-port-unconnected")).toBe(true);
   });
 });
@@ -156,15 +157,15 @@ describe("context-menu operations", () => {
     expect(sub.connections.length).toBe(2); // haproxy → each nginx
     const r = insertSubset(a, sub, { x: 24, y: 24 });
     expect(r.ids.length).toBe(3);
-    expect(new Set(r.assembly.spec.modules.map((x) => x.id)).size).toBe(9);
-    expect(r.assembly.spec.connections.length).toBe(8);
-    expect(new Set(r.assembly.spec.connections.map((c) => c.id)).size).toBe(8);
+    expect(new Set(r.assembly.spec.modules.map((x) => x.id)).size).toBe(10);
+    expect(r.assembly.spec.connections.length).toBe(9);
+    expect(new Set(r.assembly.spec.connections.map((c) => c.id)).size).toBe(9);
     expect(validateAssembly(r.assembly, lookup).filter((d) => d.code !== "required-port-unconnected")).toEqual([]);
   });
   it("disconnecting a port removes only its cables", () => {
     const a = sampleCommerceStack();
     const pg = a.spec.modules.find((x) => x.classRef.name === "postgresql")!;
-    expect(disconnectPort(a, pg.id, "postgres").spec.connections.length).toBe(3);
+    expect(disconnectPort(a, pg.id, "postgres").spec.connections.length).toBe(5);
   });
   it("aligns nodes", () => {
     const a = sampleCommerceStack();
@@ -252,11 +253,11 @@ describe("link tags", () => {
     const conn = a.spec.connections[0]!;
     const r = cableToTag(a, conn.id, "edge");
     if (!("assembly" in r)) throw new Error("expected ok");
-    expect(r.assembly.spec.connections.length).toBe(5);
+    expect(r.assembly.spec.connections.length).toBe(6);
     expect(tagNet(r.assembly, "edge")).toHaveLength(2);
     const back = tagToCable(r.assembly, "edge");
     if (!("assembly" in back)) throw new Error("expected ok");
-    expect(back.assembly.spec.connections.length).toBe(6);
+    expect(back.assembly.spec.connections.length).toBe(7);
     expect(back.assembly.spec.links).toBeUndefined();
     expect(untagPort(r.assembly, conn.source).spec.links).toHaveLength(1);
     expect(removeApps(r.assembly, [conn.source.moduleId]).spec.links ?? []).toHaveLength(1);
@@ -309,7 +310,7 @@ describe("components (group / ungroup)", () => {
     const a = stack();
     const ids = pick(a, ["haproxy", "nginx"]);
     const ext = groupCandidates(a, ids).filter((c) => c.external);
-    expect(ext.map((c) => `${c.module.classRef.name}.${c.port.id}`).sort()).toEqual(["haproxy.frontend", "nginx.db", "nginx.db"]);
+    expect(ext.map((c) => `${c.module.classRef.name}.${c.port.id}`).sort()).toEqual(["haproxy.frontend", "nginx.upstream", "nginx.upstream"]);
   });
 
   it("groups three modules into one component, re-plugging external cables", () => {
@@ -318,10 +319,10 @@ describe("components (group / ungroup)", () => {
     const r = groupModules(a, ids, "Web tier", expose(a, ids), new Set());
     if (!r.ok) throw new Error(r.errors.join("; "));
     expect(r.dropped).toBe(0);
-    expect(r.assembly.spec.modules).toHaveLength(4);
+    expect(r.assembly.spec.modules).toHaveLength(5);
     const inst = r.assembly.spec.modules.find((x) => x.id === r.instanceId)!;
     expect(inst.ports.some((p) => p.id === "net")).toBe(true);
-    expect(r.assembly.spec.connections).toHaveLength(4); // gateway→comp, comp→pg ×2, grafana→pg
+    expect(r.assembly.spec.connections).toHaveLength(5); // gateway→comp, comp→app ×2, app→pg, grafana→pg
     expect(ModuleClassSchema.safeParse(r.cls).success).toBe(true);
     expect(r.cls.resources.cpu).toBe(3);
     const lk = (name: string, v: string) => (name === r.cls.id ? r.cls : lookupClass(name, v));
@@ -340,7 +341,7 @@ describe("components (group / ungroup)", () => {
     expect(r.dropped).toBe(2);
     expect(groupModules(a, ids.slice(0, 1), "x", [], new Set()).ok).toBe(false);
     expect(groupModules(a, ids, "  ", only, new Set()).ok).toBe(false);
-    const dup = groupModules(a, ids, "Dup", [{ ...only[0]!, name: "a" }, { inner: { moduleId: ids[1]!, portId: "db" }, name: "db" }, { inner: { moduleId: ids[2]!, portId: "db" }, name: "DB" }], new Set());
+    const dup = groupModules(a, ids, "Dup", [{ ...only[0]!, name: "a" }, { inner: { moduleId: ids[1]!, portId: "upstream" }, name: "up" }, { inner: { moduleId: ids[2]!, portId: "upstream" }, name: "UP" }], new Set());
     expect(dup.ok).toBe(false);
   });
 
@@ -351,9 +352,9 @@ describe("components (group / ungroup)", () => {
     if (!g.ok) throw new Error();
     const u = ungroupModule(g.assembly, g.instanceId, g.cls);
     if ("error" in u) throw new Error(u.error);
-    expect(u.assembly.spec.modules).toHaveLength(6);
-    expect(u.assembly.spec.connections).toHaveLength(6);
-    expect(new Set(u.assembly.spec.connections.map((c) => c.id)).size).toBe(6);
+    expect(u.assembly.spec.modules).toHaveLength(7);
+    expect(u.assembly.spec.connections).toHaveLength(7);
+    expect(new Set(u.assembly.spec.connections.map((c) => c.id)).size).toBe(7);
     const lk = (n: string, v: string) => lookupClass(n, v);
     expect(validateAssembly(u.assembly, lk)).toEqual([]);
   });
@@ -605,5 +606,44 @@ describe("zones and shapes", () => {
     const huge = JSON.parse(serializeAssembly(a));
     huge.editor.shapes[0].width = 9_999_999;
     expect(parseAssembly(JSON.stringify(huge)).ok).toBe(false);
+  });
+});
+
+describe("connection rules: what a class may connect to", () => {
+  it("every role names a class that exists, and a proxy only opens forwarding and reporting connections", () => {
+    for (const id of Object.keys(ROLES)) expect(MODULE_CLASSES.some((c) => c.id === id), id).toBe(true);
+    for (const c of MODULE_CLASSES.filter((x) => x.role === "proxy")) {
+      for (const p of c.ports.filter((x) => x.direction === "output")) expect(PROXY_OUTPUT_TYPES, `${c.id}.${p.id}`).toContain(p.type);
+    }
+    expect(lookupClass("nginx", "1.0.0")?.role).toBe("proxy");
+    expect(lookupClass("nodejs", "1.0.0")?.role).toBe("runtime");
+    expect(lookupClass("postgresql", "1.0.0")?.role).toBeUndefined();
+  });
+
+  // A design saved before NGINX lost its database output still carries the port on the module.
+  const withOldDbPort = (cabled: boolean) => {
+    let a = createEmptyAssembly("old");
+    const w = addModule(a, lookupClass("nginx", "1.0.0")!, { x: 0, y: 0 }); a = w.assembly;
+    const d = addModule(a, pg, { x: 300, y: 0 }); a = d.assembly;
+    a = { ...a, spec: { ...a.spec, modules: a.spec.modules.map((m) => (m.id === w.id ? { ...m, ports: [...m.ports, { id: "db", name: "db", direction: "output" as const, type: "postgres" as const, description: "PostgreSQL connection", optional: true, multiplicity: "one" as const }] } : m)) } };
+    if (cabled) a = { ...a, spec: { ...a.spec, connections: [{ id: "conn-01", source: { moduleId: w.id, portId: "db" }, target: { moduleId: d.id, portId: "postgres" } }] } };
+    return { a, web: w.id };
+  };
+
+  it("a database cable from a web server or proxy is a warning that says where the cable belongs", () => {
+    const { a, web } = withOldDbPort(true);
+    const d = validateAssembly(a, lookup).filter((x) => x.code === "proxy-output");
+    expect(d).toEqual([expect.objectContaining({ severity: "warning", moduleId: web, portId: "db", message: expect.stringContaining("only opens a network path"), hint: expect.stringContaining("application behind") })]);
+  });
+
+  it("the same output left unplugged is a warning too, and a runtime's database output is fine", () => {
+    const { a, web } = withOldDbPort(false);
+    expect(validateAssembly(a, lookup).filter((x) => x.code === "proxy-output")).toEqual([expect.objectContaining({ severity: "warning", moduleId: web, portId: "db", message: expect.stringContaining("does nothing") })]);
+    let b = createEmptyAssembly("ok");
+    const n = addModule(b, app, { x: 0, y: 0 }); b = n.assembly;
+    const d = addModule(b, pg, { x: 300, y: 0 }); b = d.assembly;
+    const r = connect(b, { moduleId: n.id, portId: "db" }, { moduleId: d.id, portId: "postgres" });
+    if ("error" in r) throw new Error(r.error.message);
+    expect(validateAssembly(r.assembly, lookup).some((x) => x.code === "proxy-output")).toBe(false);
   });
 });

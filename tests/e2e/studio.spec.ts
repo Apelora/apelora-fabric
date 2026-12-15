@@ -46,10 +46,10 @@ test.describe("visual contract", () => {
     expect(await n.evaluate((el) => getComputedStyle(el).borderRadius)).toBe("8px");
   });
 
-  test("six-module commerce stack fits the framed canvas at the default view", async ({ page }) => {
+  test("seven-module commerce stack fits the framed canvas at the default view", async ({ page }) => {
     await open(page);
     const canvas = await page.getByTestId("canvas").boundingBox();
-    const ids = ["gateway-01", "haproxy-01", "nginx-01", "nginx-02", "postgresql-01", "grafana-01"];
+    const ids = ["gateway-01", "haproxy-01", "nginx-01", "nginx-02", "nodejs-01", "postgresql-01", "grafana-01"];
     for (const id of ids) {
       const b = (await node(page, id).boundingBox())!;
       expect(b.x).toBeGreaterThanOrEqual(canvas!.x);
@@ -126,7 +126,7 @@ test.describe("context menus", () => {
     expect(xs[0]).toBe(xs[1]);
     await node(page, "grafana-01").click({ button: "right" });
     await item(page, "delete").click();
-    expect((await assemblyState(page)).spec.modules.length).toBe(4);
+    expect((await assemblyState(page)).spec.modules.length).toBe(5);
   });
 
   test("port menu: type, multi-cable, required, unplug, reorder, delete", async ({ page }) => {
@@ -145,9 +145,9 @@ test.describe("context menus", () => {
     await page.getByTestId("menu-type-tcp").click();
     expect((await assemblyState(page)).spec.modules.find((a) => a.id === "postgresql-01")!.ports.find((p) => p.id === "postgres")!.type).toBe("tcp");
     await pg.click({ button: "right", force: true });
-    await expect(item(page, "unplug")).toContainText("(3)");
+    await expect(item(page, "unplug")).toContainText("(2)");
     await item(page, "unplug").click();
-    expect((await assemblyState(page)).spec.connections.length).toBe(3);
+    expect((await assemblyState(page)).spec.connections.length).toBe(5);
     await handle(page, "postgresql-01", "metrics").click({ button: "right", force: true });
     await item(page, "delete-port").click();
     expect((await assemblyState(page)).spec.modules.find((a) => a.id === "postgresql-01")!.ports.length).toBe(2);
@@ -214,9 +214,9 @@ test.describe("context menus", () => {
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
     await page.keyboard.press("Control+d");
-    expect((await assemblyState(page)).spec.modules.length).toBe(7);
+    expect((await assemblyState(page)).spec.modules.length).toBe(8);
     await page.keyboard.press("Control+a");
-    await expect(page.getByTestId("selection-info")).toContainText("7 selected");
+    await expect(page.getByTestId("selection-info")).toContainText("8 selected");
     await node(page, "gateway-01").click({ button: "right" });
     await expect(menu(page)).toBeVisible();
     await page.mouse.click(10, 500); // outside
@@ -523,7 +523,7 @@ test.describe("network interface and link tags", () => {
     await page.locator("[data-testid=port-row][data-port-id=http] [data-testid=port-tag]").press("Enter");
     await expect(page.getByTestId("toast").last()).toContainText("not a valid tag name");
     // the port menu offers existing tags
-    await handle(page, web, "db").click({ button: "right", force: true });
+    await handle(page, web, "upstream").click({ button: "right", force: true });
     await page.getByTestId("menu-link-tag").click();
     await expect(page.getByTestId("menu-tag-link-a")).toBeVisible();
     await expect(page.getByTestId("menu-tag-new")).toBeVisible();
@@ -535,7 +535,7 @@ test.describe("network interface and link tags", () => {
     await page.getByTestId("new-sample-network").click();
     await page.waitForSelector("[data-testid=module-node]");
     await page.waitForTimeout(400);
-    await expect(stubs(page, "lan")).toHaveCount(7);
+    await expect(stubs(page, "lan")).toHaveCount(8);
     await expect(page.getByTestId("nic-led").first()).toHaveAttribute("data-linked", "true");
     await expect(page.getByTestId("validation-panel")).toContainText("No issues");
     await openProps(page, "nginx-01");
@@ -543,12 +543,12 @@ test.describe("network interface and link tags", () => {
     const dl = page.waitForEvent("download");
     await page.getByTestId("export").click();
     const text = readFileSync((await (await dl).path())!, "utf8");
-    expect(JSON.parse(text).spec.links).toHaveLength(7);
+    expect(JSON.parse(text).spec.links).toHaveLength(8);
     await page.getByTestId("new-menu").click();
     await page.getByTestId("new-empty").click();
     await page.getByTestId("import-input").setInputFiles({ name: "t.json", mimeType: "application/json", buffer: Buffer.from(text) });
     await page.waitForSelector("[data-testid=module-node]");
-    await expect(stubs(page, "lan")).toHaveCount(7);
+    await expect(stubs(page, "lan")).toHaveCount(8);
   });
 
   test("designer: a new module always includes a locked net interface", async ({ page }) => {
@@ -594,8 +594,8 @@ test.describe("components", () => {
     await expect(page.getByTestId("component-dialog")).toHaveCount(0);
 
     const st = await assemblyState(page);
-    expect(st.spec.modules.map((a) => a.id).sort()).toEqual(["custom-web-tier-01", "gateway-01", "grafana-01", "postgresql-01"]);
-    expect(st.spec.connections).toHaveLength(4);
+    expect(st.spec.modules.map((a) => a.id).sort()).toEqual(["custom-web-tier-01", "gateway-01", "grafana-01", "nodejs-01", "postgresql-01"]);
+    expect(st.spec.connections).toHaveLength(5);
     const comp = node(page, "custom-web-tier-01");
     await expect(comp.getByTestId("component-badge")).toContainText("3");
     await expect(comp).toHaveAttribute("data-component", "true");
@@ -613,8 +613,8 @@ test.describe("components", () => {
     await comp.click({ button: "right" });
     await page.getByTestId("menu-ungroup").click();
     const after = await assemblyState(page);
-    expect(after.spec.modules).toHaveLength(6);
-    expect(after.spec.connections).toHaveLength(6);
+    expect(after.spec.modules).toHaveLength(7);
+    expect(after.spec.connections).toHaveLength(7);
     await expectEdgesAnchored(page);
     // undo brings the component back
     await page.getByTestId("undo").click();
@@ -633,7 +633,7 @@ test.describe("components", () => {
     await expect(node(page, "custom-partial-01")).toBeVisible();
     await page.keyboard.press("Control+Shift+g");
     await expect(node(page, "custom-partial-01")).toHaveCount(0);
-    expect((await assemblyState(page)).spec.modules).toHaveLength(6);
+    expect((await assemblyState(page)).spec.modules).toHaveLength(7);
   });
 
   test("a component joins the same network as its inner modules", async ({ page }) => {
@@ -648,7 +648,7 @@ test.describe("components", () => {
     await openProps(page, "custom-web-tier-01");
     await expect(page.getByTestId("nic-status")).toContainText("(tag lan)");
     await expect(page.getByTestId("validation-panel")).toContainText("No issues");
-    await expect(page.locator("[data-testid=tag-stub][data-tag=lan]")).toHaveCount(5); // network, gateway, component, postgres, grafana
+    await expect(page.locator("[data-testid=tag-stub][data-tag=lan]")).toHaveCount(6); // network, gateway, component, application, postgres, grafana
   });
 
   test("export embeds the component class and import restores it", async ({ page }) => {
@@ -672,7 +672,7 @@ test.describe("components", () => {
     await expect(page.locator("[data-testid=catalog-tile][data-class-id=custom-web-tier]")).toBeVisible();
     await node(page, "custom-web-tier-01").click({ button: "right" });
     await page.getByTestId("menu-ungroup").click();
-    expect((await assemblyState(page)).spec.modules).toHaveLength(6);
+    expect((await assemblyState(page)).spec.modules).toHaveLength(7);
   });
 });
 
@@ -843,7 +843,7 @@ test.describe("properties window", () => {
     await page.mouse.click(canvas.x + 60, canvas.y + 60, { button: "right" });
     await page.getByTestId("menu-assembly-props").click();
     await expect(page.getByTestId("inspector-assembly")).toContainText("Modules");
-    await expect(page.getByTestId("inspector-assembly")).toContainText("6");
+    await expect(page.getByTestId("inspector-assembly")).toContainText("Modules7");
   });
 });
 
@@ -1235,7 +1235,7 @@ test.describe("terminals and labels", () => {
   test("every port shows a short text label; labels never cover the logo; jacks are RJ45-style and toggle off", async ({ page }) => {
     await open(page);
     const n = node(page, "nginx-01");
-    await expect(n.getByTestId("port-label")).toHaveText(["in", "net", "db", "up"]);
+    await expect(n.getByTestId("port-label")).toHaveText(["in", "net", "up"]);
     await expect(node(page, "haproxy-01").getByTestId("port-label")).toHaveText(["in", "net", "out", "mon"]);
     const logo = (await n.getByTestId("node-logo").boundingBox())!;
     for (const l of await page.getByTestId("port-label").all()) {
@@ -1245,7 +1245,7 @@ test.describe("terminals and labels", () => {
       expect(b.x + b.width <= logo.x + 0.5 || b.x >= logo.x + logo.width - 0.5, "label must not overlap the logo").toBe(true);
     }
     await expect(n.locator(".apl-jack[data-kind=input]")).toHaveCount(2); // in + net
-    await expect(n.locator(".apl-jack[data-kind=output]")).toHaveCount(2); // db + up
+    await expect(n.locator(".apl-jack[data-kind=output]")).toHaveCount(1); // up
     // link labels carry the protocol
     await expect(page.getByTestId("link-label").first()).toBeVisible();
     await page.getByTestId("toggle-labels").click();
@@ -1259,16 +1259,16 @@ test.describe("terminals and labels", () => {
 test.describe("cables and plugs", () => {
   test("connected jacks show a plug head in the cable's protocol colour; free jacks stay empty", async ({ page }) => {
     await open(page);
-    // one plug head per plugged port (6 cables share 9 ports; postgres "sql" takes three cables)
+    // one plug head per plugged port (7 cables share 11 ports; the application's "in" and postgres "sql" take two cables each)
     const heads = await page.getByTestId("plug-head").count();
-    expect(heads).toBe(9);
+    expect(heads).toBe(11);
     await expect(handle(page, "gateway-01", "wan").getByTestId("plug-head")).toHaveCount(0);
     await expect(handle(page, "gateway-01", "lan").getByTestId("plug-head")).toHaveAttribute("data-type", "http");
     await expect(handle(page, "postgresql-01", "postgres").getByTestId("plug-head")).toHaveAttribute("data-type", "postgres");
     // deleting a cable unplugs both ends
     await page.evaluate(() => (window as unknown as { __studio: { getState: () => { setSelection: (s: unknown) => void } } }).__studio.getState().setSelection({ nodes: [], edges: ["conn-01"] }));
     await page.keyboard.press("Delete");
-    await expect(page.getByTestId("plug-head")).toHaveCount(7);
+    await expect(page.getByTestId("plug-head")).toHaveCount(9);
     await expect(handle(page, "gateway-01", "lan").getByTestId("plug-head")).toHaveCount(0);
   });
 
@@ -1283,17 +1283,17 @@ test.describe("cables and plugs", () => {
 
   test("a multi-link port takes several cables and shows ×N; a single-link port refuses a second cable", async ({ page }) => {
     await open(page);
-    // postgresql "sql" input is multi-link with 3 cables already
-    await expect(handle(page, "postgresql-01", "postgres").getByTestId("plug-count")).toHaveText("×3");
-    // nginx db output is single-link and already used → a second cable from it is refused with a reason
+    // postgresql "sql" input is multi-link with 2 cables already (the application and Grafana)
+    await expect(handle(page, "postgresql-01", "postgres").getByTestId("plug-count")).toHaveText("×2");
+    // the application's db output is single-link and already used → a second cable from it is refused with a reason
     const before = await edgeCount(page);
-    await dragHandle(page, handle(page, "nginx-01", "db"), handle(page, "postgresql-01", "postgres"));
+    await dragHandle(page, handle(page, "nodejs-01", "db"), handle(page, "postgresql-01", "postgres"));
     expect(await edgeCount(page)).toBe(before);
     await expect(page.getByTestId("toast").last()).toContainText(/already connected|only one/);
     // make it multi-link in the inspector, then connect a second cable from another port to the same jack
-    await openProps(page, "nginx-01", "ports");
+    await openProps(page, "nodejs-01", "ports");
     await page.locator("[data-testid=port-row][data-port-id=db] [data-testid=port-multi]").check();
-    await expect(handle(page, "nginx-01", "db")).toHaveAttribute("aria-label", /multiple cables/);
+    await expect(handle(page, "nodejs-01", "db")).toHaveAttribute("aria-label", /multiple cables/);
   });
 
   test("dragging a plug end re-plugs the cable into another compatible port", async ({ page }) => {
@@ -1302,7 +1302,7 @@ test.describe("cables and plugs", () => {
     expect(before.target.moduleId).toBe("nginx-02");
     // add a third web server to re-plug into
     await (await catalogTile(page, "nginx")).dragTo(page.getByTestId("canvas"), { targetPosition: { x: 300, y: 560 } });
-    const newId = (await assemblyState(page)).spec.modules.map((a) => a.id).find((id) => !["gateway-01", "haproxy-01", "nginx-01", "nginx-02", "postgresql-01", "grafana-01"].includes(id))!;
+    const newId = (await assemblyState(page)).spec.modules.map((a) => a.id).find((id) => !["gateway-01", "haproxy-01", "nginx-01", "nginx-02", "nodejs-01", "postgresql-01", "grafana-01"].includes(id))!;
     // grab the cable end near nginx-02's "in" jack and drop it on the new node's "in" jack
     const jack = await center(handle(page, "nginx-02", "http"));
     const dest = await center(handle(page, newId, "http"));
@@ -1347,7 +1347,7 @@ test.describe("custom modules", () => {
 
     // wire load balancer → custom input (http) is valid
     await dragHandle(page, handle(page, "haproxy-01", "backend"), handle(page, added.id, "in"));
-    expect((await assemblyState(page)).spec.connections.length).toBe(7);
+    expect((await assemblyState(page)).spec.connections.length).toBe(8);
 
     // export embeds the class; wiping the catalog and re-importing restores it
     const dl = page.waitForEvent("download");
@@ -1706,15 +1706,15 @@ test.describe("editing", () => {
 
   test("connections: valid accepted; wrong direction, type mismatch and duplicates rejected with a reason", async ({ page }) => {
     await open(page);
-    // add Apache (mysql out) + MariaDB (mysql in) and connect them
-    await (await catalogTile(page, "apache")).dragTo(page.getByTestId("canvas"), { targetPosition: { x: 120, y: 560 } });
+    // add PHP-FPM (mysql out) + MariaDB (mysql in) and connect them
+    await (await catalogTile(page, "php")).dragTo(page.getByTestId("canvas"), { targetPosition: { x: 120, y: 560 } });
     await (await catalogTile(page, "mariadb")).dragTo(page.getByTestId("canvas"), { targetPosition: { x: 480, y: 560 } });
     const st = await assemblyState(page);
-    const apache = st.spec.modules.find((a) => a.id.startsWith("apache"))!.id;
+    const apache = st.spec.modules.find((a) => a.id.startsWith("php"))!.id;
     const maria = st.spec.modules.find((a) => a.id.startsWith("mariadb"))!.id;
     const n0 = await edgeCount(page);
 
-    // type mismatch: apache mysql output → haproxy http input
+    // type mismatch: php mysql output → haproxy http input
     await dragHandle(page, handle(page, apache, "db"), handle(page, "haproxy-01", "frontend"));
     expect(await edgeCount(page)).toBe(n0);
     await expect(page.getByTestId("toast").last()).toContainText(/cannot feed|type/i);
@@ -1749,12 +1749,12 @@ test.describe("editing", () => {
 
     await node(page, "nginx-02").click();
     await page.keyboard.press("Delete");
-    expect((await assemblyState(page)).spec.modules.length).toBe(5);
-    await page.keyboard.press("Control+z");
     expect((await assemblyState(page)).spec.modules.length).toBe(6);
+    await page.keyboard.press("Control+z");
+    expect((await assemblyState(page)).spec.modules.length).toBe(7);
     await expectEdgesAnchored(page);
     await page.keyboard.press("Control+Shift+z");
-    expect((await assemblyState(page)).spec.modules.length).toBe(5);
+    expect((await assemblyState(page)).spec.modules.length).toBe(6);
     await page.keyboard.press("Control+z");
     // delete a single selected edge
     await page.evaluate(() => (window as unknown as { __studio: { getState: () => { setSelection: (s: unknown) => void; openProps: (t: unknown) => void } } }).__studio.getState().setSelection({ nodes: [], edges: ["conn-01"] }));
@@ -1786,14 +1786,14 @@ test.describe("assembly files", () => {
     expect((await assemblyState(page)).spec.modules.length).toBe(0);
     await page.getByTestId("import-input").setInputFiles({ name: "stack.json", mimeType: "application/json", buffer: Buffer.from(text1) });
     await page.waitForSelector("[data-testid=module-node]");
-    expect((await assemblyState(page)).spec.modules.length).toBe(6);
+    expect((await assemblyState(page)).spec.modules.length).toBe(7);
     await page.waitForTimeout(400);
     await expectEdgesAnchored(page);
 
     await page.getByTestId("import-input").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from('{"apiVersion":"nope"}') });
     await expect(page.getByTestId("import-errors")).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
-    expect((await assemblyState(page)).spec.modules.length).toBe(6);
+    expect((await assemblyState(page)).spec.modules.length).toBe(7);
     await page.getByTestId("import-input").setInputFiles({ name: "junk.json", mimeType: "application/json", buffer: Buffer.from("not json") });
     await expect(page.getByTestId("import-errors")).toContainText("Not valid JSON");
   });

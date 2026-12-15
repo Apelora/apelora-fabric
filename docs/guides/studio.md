@@ -18,7 +18,7 @@ To connect, choose the chip in the header. The **Connect to a control plane** di
 An application's **Designer** tab and the Assembly library are the same editor. The rest of this page describes that editor.
 
 <p align="center">
-  <img src="../screenshots/15-networked-stack-link-tags-1440x900.png" alt="Apelora Studio editor. The module catalog on the left lists categories with tiles. The canvas shows a gateway cabled to a load balancer, which is cabled to two NGINX modules; the NGINX modules are cabled to a database, and a dashboard module reads from it. Small coloured lan flags mark terminals linked by a link tag. The validation chip at the bottom says No issues." width="720">
+  <img src="../screenshots/15-networked-stack-link-tags-1440x900.png" alt="Apelora Studio editor. The module catalog on the left lists categories with tiles. The canvas shows a gateway cabled to a load balancer, which is cabled to two NGINX modules; both NGINX modules are cabled to a Node.js application module, which is cabled to a database, and a dashboard module reads from the database. Small coloured lan flags mark terminals linked by a link tag. The validation chip at the bottom says No issues." width="720">
 </p>
 
 *The editor: the catalog on the left, the canvas on the right, validation and totals at the bottom left. Sample data.*
@@ -53,7 +53,7 @@ To cable two modules, drag from an output to an input. While you drag, the compa
 To place a compatible module and cable it in one step, right-click a port. Choose **Add module that connects here** on an output, or **Add module that feeds this** on an input. Modules that speak the same protocol are listed first.
 
 <p align="center">
-  <img src="../screenshots/11-context-menu-port-1440x900.png" alt="The right-click menu of a database's sql port, titled postgresql-01 · sql (postgres), with the entries Add module that feeds this, Rename port…, Protocol type, Link by name, Allow several cables (ticked), Required (ticked), Unplug cables (3), Move up, Move down and Delete port." width="720">
+  <img src="../screenshots/11-context-menu-port-1440x900.png" alt="The right-click menu of a database's sql port, titled postgresql-01 · sql (postgres), with the entries Add module that feeds this, Rename port…, Protocol type, Link by name, Allow several cables (ticked), Required (ticked), Unplug cables (2), Move up, Move down and Delete port." width="720">
 </p>
 
 *Everything a port offers is on its right-click menu. Sample data.*

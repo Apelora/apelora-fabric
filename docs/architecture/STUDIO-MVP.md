@@ -78,7 +78,7 @@ Duplicate/Paste copy the modules and only the cables **between** the copied modu
 
 ## Connections
 
-Validated by one pure function (`explainConnection`) used for live feedback and whole-assembly validation: direction, self-connection, port existence, type compatibility, duplicates, multiplicity. Users may drag from either end; the pair is oriented output → input first. Rejections show a reason and a hint. Required inputs that are unconnected are reported as errors in the validation panel (amber on the node while it is only that).
+Validated by one pure function (`explainConnection`) used for live feedback and whole-assembly validation: direction, self-connection, port existence, type compatibility, duplicates, multiplicity. Users may drag from either end; the pair is oriented output → input first. Rejections show a reason and a hint. Required inputs that are unconnected are reported as errors in the validation panel (amber on the node while it is only that). A module whose class is a web server or proxy is also checked for outputs it never opens, such as a database connection: each one is a warning that says where the cable belongs ([connection rules](../design/connection-rules.md)).
 
 ## Persistence and files
 

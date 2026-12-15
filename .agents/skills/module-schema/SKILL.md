@@ -32,6 +32,10 @@ The manifest is the contract shared by Studio (TypeScript), Controller and Node 
 - Existing catalog entries still validate
 - `docs/` updated if the shape changed
 
+## Role
+
+A class may set `role` (`MODULE_ROLES` in `packages/assembly-model/src/constants.ts`: `proxy`, `runtime`). It is optional and decides which connections the class may open: a `proxy` only forwards and reports (`PROXY_OUTPUT_TYPES`), and an output of another type on one is the `proxy-output` warning. The built-in classes get theirs from `packages/module-catalog/src/roles.ts`. More roles and per-port capabilities are planned in `docs/design/connection-rules.md`; add them there first.
+
 ## Configuration properties
 
 Classes may declare `properties` (typed fields: string, int, bool, enum, secret; default, required, min/max, options, group, description). Instances store only overrides in `config`. `secret` fields hold a reference name, never the secret. Property ids are stable identifiers; never derive them again from a renamed label. Validation lives in `packages/assembly-model/src/config.ts`.

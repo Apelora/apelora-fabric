@@ -86,7 +86,7 @@ function seed(s: Store): Store {
   const name = applicationName(legacy.metadata.name);
   if (!s.apps.some((a) => a.name === name)) {
     const t = now();
-    s.apps.push({ name, description: "Web shop: gateway, load balancer, two NGINX servers, PostgreSQL and Grafana.", icon: "nginx", createdAt: t, updatedAt: t, archived: false, draft: { version: 1, document: JSON.parse(serializeAssembly(legacy)) as unknown, updatedAt: t }, versions: [] });
+    s.apps.push({ name, description: "Web shop: gateway, load balancer, two NGINX servers, the shop application (Node.js), PostgreSQL and Grafana.", icon: "nginx", createdAt: t, updatedAt: t, archived: false, draft: { version: 1, document: JSON.parse(serializeAssembly(legacy)) as unknown, updatedAt: t }, versions: [] });
   }
   s.seeded = true;
   write(s);

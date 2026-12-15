@@ -62,8 +62,8 @@ describe("totals", () => {
   it("sums vCPU, memory and cables for the assembly and for a zone", () => {
     const a = sampleCommerceStack();
     const t = assemblyTotals(a);
-    expect(t.modules).toBe(6);
-    expect(t.cables).toBe(6);
+    expect(t.modules).toBe(7);
+    expect(t.cables).toBe(7);
     expect(t.cpu).toBe(a.spec.modules.reduce((s, x) => s + x.resources.cpu, 0));
     const n = a.editor.nodes.find((x) => x.id === "nginx-01")!;
     const z = addShape(a, "rect", { x: n.x - 20, y: n.y - 20, width: 200, height: 160 });
@@ -122,7 +122,7 @@ describe("connection suggestions", () => {
   });
   it("places and cables the new module", () => {
     let a = createEmptyAssembly("t");
-    const k = addModule(a, lookupClass("nginx", "1.0.0")!, { x: 0, y: 0 }); a = k.assembly;
+    const k = addModule(a, lookupClass("nodejs", "1.0.0")!, { x: 0, y: 0 }); a = k.assembly;
     const r = attachNew(a, { moduleId: k.id, portId: "db" }, lookupClass("postgresql", "1.0.0")!, "postgres");
     if ("error" in r) throw new Error(r.error);
     expect(r.assembly.spec.connections).toHaveLength(1);
@@ -134,16 +134,16 @@ describe("connection suggestions", () => {
   it("attaches on the left of an input terminal", () => {
     let a = createEmptyAssembly("t");
     const pg = addModule(a, lookupClass("postgresql", "1.0.0")!, { x: 600, y: 100 }); a = pg.assembly;
-    const r = attachNew(a, { moduleId: pg.id, portId: "postgres" }, lookupClass("nginx", "1.0.0")!, "db");
+    const r = attachNew(a, { moduleId: pg.id, portId: "postgres" }, lookupClass("nodejs", "1.0.0")!, "db");
     if ("error" in r) throw new Error(r.error);
     expect(r.assembly.editor.nodes.find((n) => n.id === r.id)!.x).toBeLessThan(600);
     expect(errors(r.assembly).filter((d) => d.code !== "required-port-unconnected")).toEqual([]);
   });
   it("finds compatible sockets for a cable drag", () => {
     const a = sampleCommerceStack();
-    const t = compatibleTargets(a, { moduleId: "nginx-01", portId: "db" });
+    const t = compatibleTargets(a, { moduleId: "nodejs-01", portId: "db" });
     expect(t).toContainEqual({ moduleId: "postgresql-01", portId: "postgres" });
-    expect(t.every((e) => e.moduleId !== "nginx-01")).toBe(true);
+    expect(t.every((e) => e.moduleId !== "nodejs-01")).toBe(true);
   });
 });
 

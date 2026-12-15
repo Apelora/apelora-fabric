@@ -36,7 +36,7 @@ In the Designer, the header chip says **Capacity: fits on one server**, **fits a
 1. Choose the chip. A panel compares what the design asks for with what each server has free. It counts vCPU, memory and volumes of the instances that deploy, one per replica, and says how many modules are design-only and left out. The footer under the canvas counts the whole design, design-only modules included. Each module counts only the servers of an architecture it runs on. A module from a container registry (OCI), such as NGINX, runs only on the architecture of the server Apelora connects to, so it counts only those servers. It also lists which servers take new modules.
 
 <p align="center">
-  <img src="../screenshots/30-studio-capacity-1440x900.png" alt="The capacity panel open under the header chip Capacity: fits on one server. A line says it counts the 2 instances that deploy, from 2 of 6 modules, the other 4 being design-only. A table compares what they ask for with what is free: vCPU 2 of 8 threads, memory 1 GiB with 13 GiB of 16 GiB free, volumes none with 34 GiB free. Below, Servers (2 of 3 take new modules): Server 1 and Server 2 with free memory and threads, Server 3 offline. A note says root disks are not counted and nothing is reserved until you deploy." width="720">
+  <img src="../screenshots/30-studio-capacity-1440x900.png" alt="The capacity panel open under the header chip Capacity: fits on one server. A line says it counts the 2 instances that deploy, from 2 of 7 modules, the other 5 being design-only. A table compares what they ask for with what is free: vCPU 2 of 8 threads, memory 1 GiB with 13 GiB of 16 GiB free, volumes none with 34 GiB free. Below, Servers (2 of 3 take new modules): Server 1 and Server 2 with free memory and threads, Server 3 offline. A note says root disks are not counted and nothing is reserved until you deploy." width="720">
 </p>
 
 *The capacity check is advice: nothing is reserved until you deploy. Sample data.*
@@ -75,7 +75,7 @@ Then fill in **Setup** and choose **Preview changes**. The plan appears. Nothing
 The control plane compares the version with what exists now. Each row shows a module, the instance it becomes, a change and the reason. The changes are listed in [plan changes](#plan-changes).
 
 <p align="center">
-  <img src="../screenshots/40-studio-deploy-plan-1440x900.png" alt="The plan in the deploy dialog: a table with the modules nginx-01 and nginx-02, their instances commerce-stack-nginx-01 and commerce-stack-nginx-02, the change Create and the reason not deployed yet; a collapsed Connections in this design (6); and the buttons Back and Deploy 2 changes." width="720">
+  <img src="../screenshots/40-studio-deploy-plan-1440x900.png" alt="The plan in the deploy dialog: a table with the modules nginx-01 and nginx-02, their instances commerce-stack-nginx-01 and commerce-stack-nginx-02, the change Create and the reason not deployed yet; a collapsed Connections in this design (7); and the buttons Back and Deploy 2 changes." width="720">
 </p>
 
 *The plan. Nothing has been changed yet. Sample data.*
@@ -113,7 +113,7 @@ The **Monitoring** tab lists every instance with its status, location, health an
 The recent events are what happened to the application: creation, saves, versions, deployments and operations. With permission to read the audit trail (`audit.read`) for the application, they are its audit rows in full, refusals, sessions and details included. Without it, only its own actions that were carried out or failed are listed, without their details.
 
 <p align="center">
-  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have a green circle in their title bar; the gateway, the load balancer, the database and the dashboard module, which are design only, have a grey ring." width="720">
+  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have a green circle in their title bar; the gateway, the load balancer, the application, the database and the dashboard module, which are design only, have a grey ring." width="720">
 </p>
 
 *Green circle: running. Grey ring: not deployed (design only). The live view never changes the design. Sample data.*

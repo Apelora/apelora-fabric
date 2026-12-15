@@ -105,8 +105,8 @@ Web servers (4) · Language runtimes (5) · Linux systems (8)
 
 | Module | Inputs (left) | Outputs (right) | vCPU / MiB | Metrics | Settings |
 |---|---|---|---|---|---|
-| **NGINX** (`nginx`) | `in` http*, `net` network (1) | `db` postgres (1), `up` http | 1 / 512 | built in `/stub_status` (page), off by default | Server name, Release channel, Worker processes, Gzip responses, Serve HTTPS, Enable HTTP/2, Certificate secret reference, Connections per worker, Max request body (MiB), Requests per second per client, Upstream balancing, Response cache (MiB) |
-| **Apache httpd** (`apache`) | `in` http*, `net` network (1) | `db` mysql (1), `up` http | 1 / 512 | built in `/server-status?auto` (page), off by default | Server name, Processing model, Document root, Keep connections alive, Max request workers, Serve HTTPS, Enable HTTP/2, Certificate secret reference, Extra modules |
+| **NGINX** (`nginx`) | `in` http*, `net` network (1) | `up` http | 1 / 512 | built in `/stub_status` (page), off by default | Server name, Release channel, Worker processes, Gzip responses, Serve HTTPS, Enable HTTP/2, Certificate secret reference, Connections per worker, Max request body (MiB), Requests per second per client, Upstream balancing, Response cache (MiB) |
+| **Apache httpd** (`apache`) | `in` http*, `net` network (1) | `up` http | 1 / 512 | built in `/server-status?auto` (page), off by default | Server name, Processing model, Document root, Keep connections alive, Max request workers, Serve HTTPS, Enable HTTP/2, Certificate secret reference, Extra modules |
 | **Caddy** (`caddy`) | `in` http*, `net` network (1) | `out` http, `mon` metrics | 1 / 128 | built in · 2020 (set) `/metrics`, off by default | Site address, Automatic HTTPS |
 | **Tomcat** (`tomcat`) | `http` http*, `net` network (1) | `db` postgres (1), `mon` metrics | 1 / 1536 | exporter · 9404 (set) `/metrics`, off by default | Version, JVM options, Max threads |
 

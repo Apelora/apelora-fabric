@@ -22,7 +22,7 @@ test.describe("templates and imports", () => {
     expect((await assemblyState(page)).spec.modules).toHaveLength(9);
     await expect(page.getByTestId("validation-toggle")).toContainText("No issues");
     await page.getByTestId("undo").click();
-    expect((await assemblyState(page)).spec.modules).toHaveLength(6);
+    expect((await assemblyState(page)).spec.modules).toHaveLength(7);
   });
 
   test("Docker Compose import: preview with notes, errors for bad input, apply and undo", async ({ page }) => {
@@ -40,7 +40,7 @@ test.describe("templates and imports", () => {
     const a = await assemblyState(page);
     expect(a.spec.modules.map((x) => x.id).sort()).toEqual(["postgresql-01", "redis-01"]);
     await page.getByTestId("undo").click();
-    expect((await assemblyState(page)).spec.modules).toHaveLength(6);
+    expect((await assemblyState(page)).spec.modules).toHaveLength(7);
   });
 });
 
@@ -72,7 +72,7 @@ test.describe("hypervisor target and totals", () => {
 
   test("totals chip and assembly window show vCPU and memory; a zone shows its own totals", async ({ page }) => {
     await open(page);
-    await expect(page.getByTestId("totals-chip")).toContainText("6 modules");
+    await expect(page.getByTestId("totals-chip")).toContainText("7 modules");
     await expect(page.getByTestId("totals-chip")).toContainText("vCPU");
     await page.getByTestId("totals-chip").click();
     await expect(page.getByTestId("assembly-totals")).toContainText("vCPU");
@@ -116,13 +116,13 @@ test.describe("connecting faster", () => {
 
   test("a single-cable output that is already plugged cannot add another", async ({ page }) => {
     await open(page);
-    await handle(page, "nginx-01", "db").click({ button: "right", force: true });
+    await handle(page, "nodejs-01", "db").click({ button: "right", force: true });
     await expect(menuItem(page, "add-connected")).toBeDisabled();
   });
 
   test("while a cable is dragged, compatible sockets light up and the others dim", async ({ page }) => {
     await open(page);
-    const from = await center(handle(page, "nginx-01", "db"));
+    const from = await center(handle(page, "nodejs-01", "db"));
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(from.x + 40, from.y + 40, { steps: 4 });
@@ -268,9 +268,9 @@ test.describe("snapshots, sharing and export", () => {
     await page.getByTestId("snapshot-compare").click();
     await expect(page.getByTestId("snapshot-diff")).toContainText("grafana-01");
     await page.getByTestId("snapshot-restore").click();
-    expect((await assemblyState(page)).spec.modules).toHaveLength(6);
+    expect((await assemblyState(page)).spec.modules).toHaveLength(7);
     await page.getByTestId("undo").click();
-    expect((await assemblyState(page)).spec.modules).toHaveLength(5);
+    expect((await assemblyState(page)).spec.modules).toHaveLength(6);
     await page.reload();
     await page.waitForSelector("[data-testid=module-node]");
     await page.getByTestId("snapshots-open").click();
@@ -289,7 +289,7 @@ test.describe("snapshots, sharing and export", () => {
     await p2.addInitScript(() => { if (!sessionStorage.getItem("__seeded")) { localStorage.clear(); localStorage.setItem("apelora.studio.tour.v1", "1"); sessionStorage.setItem("__seeded", "1"); } });
     await p2.goto(url);
     await p2.waitForSelector("[data-testid=module-node]");
-    expect((await assemblyState(p2)).spec.modules).toHaveLength(5);
+    expect((await assemblyState(p2)).spec.modules).toHaveLength(6);
     expect(await p2.evaluate(() => location.hash)).toBe("");
     const bad = await context.newPage();
     await bad.addInitScript(() => { if (!sessionStorage.getItem("__seeded")) { localStorage.clear(); localStorage.setItem("apelora.studio.tour.v1", "1"); sessionStorage.setItem("__seeded", "1"); } });

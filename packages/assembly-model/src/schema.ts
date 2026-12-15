@@ -7,6 +7,7 @@ import {
   CATEGORIES,
   DENSITIES,
   LEGACY_CATEGORIES,
+  MODULE_ROLES,
   LAYOUT_VERSION,
   PLATFORMS,
   PORT_TYPES,
@@ -339,6 +340,8 @@ export const ModuleClassSchema = z.object({
   /** Where the class sits inside its category (`SUBCATEGORIES`). A display hint: a name the Studio does not know groups under "Other". */
   subcategory: z.string().min(1).max(40).optional(),
   summary: z.string().max(200),
+  /** What kind of software it is (`MODULE_ROLES`); decides which connections it may open. */
+  role: z.enum(MODULE_ROLES).optional(),
   iconAssetPath: z.string(),
   /** Superseded by `runtime`; kept so documents exported earlier still import. */
   runtimeImage: z.object({ ref: z.string().nullable() }),

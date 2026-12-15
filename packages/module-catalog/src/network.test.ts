@@ -12,14 +12,15 @@ describe("network intents", () => {
       "grafana-01.source->postgresql-01.postgres tcp/5432",
       "haproxy-01.backend->nginx-01.http tcp/80",
       "haproxy-01.backend->nginx-02.http tcp/80",
-      "nginx-01.db->postgresql-01.postgres tcp/5432",
-      "nginx-02.db->postgresql-01.postgres tcp/5432",
+      "nginx-01.upstream->nodejs-01.http tcp/80",
+      "nginx-02.upstream->nodejs-01.http tcp/80",
+      "nodejs-01.db->postgresql-01.postgres tcp/5432",
     ]);
     expect(plan.services.map((s) => s.name)).toEqual([
-      "haproxy-01.shop.internal", "nginx-01.shop.internal", "nginx-02.shop.internal", "postgresql-01.shop.internal",
+      "haproxy-01.shop.internal", "nginx-01.shop.internal", "nginx-02.shop.internal", "nodejs-01.shop.internal", "postgresql-01.shop.internal",
     ]);
     expect(plan.intents.find((i) => i.to === "postgresql-01")?.service).toBe("postgresql-01.shop.internal");
-    expect(plan.segments).toEqual([{ name: "default", modules: ["gateway-01", "grafana-01", "haproxy-01", "nginx-01", "nginx-02", "postgresql-01"] }]);
+    expect(plan.segments).toEqual([{ name: "default", modules: ["gateway-01", "grafana-01", "haproxy-01", "nginx-01", "nginx-02", "nodejs-01", "postgresql-01"] }]);
     expect(plan.warnings).toEqual([]);
   });
 
@@ -31,20 +32,21 @@ describe("network intents", () => {
 
   it("deny by default: only declared connections, in their direction and on their port", () => {
     const plan = compileNetwork(sampleCommerceStack(), "shop");
-    expect(allows(plan, "nginx-01", "postgresql-01", 5432)).toBe(true);
-    expect(allows(plan, "nginx-01", "postgresql-01", 22)).toBe(false);
-    expect(allows(plan, "postgresql-01", "nginx-01", 80)).toBe(false);
+    expect(allows(plan, "nodejs-01", "postgresql-01", 5432)).toBe(true);
+    expect(allows(plan, "nodejs-01", "postgresql-01", 22)).toBe(false);
+    expect(allows(plan, "nginx-01", "postgresql-01", 5432), "the web server never reaches the database").toBe(false);
+    expect(allows(plan, "postgresql-01", "nodejs-01", 80)).toBe(false);
     expect(allows(plan, "gateway-01", "postgresql-01", 5432)).toBe(false);
     expect(allows(plan, "grafana-01", "nginx-01", 80)).toBe(false);
   });
 
   it("link tags connect like cables; NICs on a tag form a named segment", () => {
     const plan = compileNetwork(sampleNetworkedStack(), "shop");
-    expect(plan.segments).toEqual([{ name: "lan", modules: ["gateway-01", "grafana-01", "haproxy-01", "network-01", "nginx-01", "nginx-02", "postgresql-01"] }]);
+    expect(plan.segments).toEqual([{ name: "lan", modules: ["gateway-01", "grafana-01", "haproxy-01", "network-01", "nginx-01", "nginx-02", "nodejs-01", "postgresql-01"] }]);
 
     let a = createEmptyAssembly("tags");
     const place = (cls: string) => { const r = addModule(a, lookupClass(cls, "1.0.0")!, { x: 0, y: 0 }); a = r.assembly; return r.id; };
-    const web = place("nginx");
+    const web = place("nodejs");
     const db = place("postgresql");
     const tagged = tagPort(a, { moduleId: web, portId: "db" }, "orders-db");
     if ("error" in tagged) throw new Error(tagged.error.message);
@@ -78,13 +80,13 @@ describe("network intents", () => {
 
   it("a rule opens one source to one target: neither side can be swapped for another module", () => {
     const plan = compileNetwork(sampleCommerceStack(), "shop");
-    // Declared: nginx-01 -> postgresql-01 on 5432, haproxy-01 -> nginx-01 on 80.
-    expect(allows(plan, "nginx-01", "nginx-02", 5432), "same port, other target").toBe(false);
+    // Declared: nodejs-01 -> postgresql-01 on 5432, haproxy-01 -> nginx-01 on 80.
+    expect(allows(plan, "nodejs-01", "nginx-02", 5432), "same port, other target").toBe(false);
     expect(allows(plan, "nginx-01", "haproxy-01", 80)).toBe(false);
     expect(allows(plan, "nginx-02", "nginx-01", 80)).toBe(false);
     expect(allows(plan, "haproxy-01", "postgresql-01", 5432), "other source, declared target").toBe(false);
     expect(allows(plan, "ghost", "postgresql-01", 5432)).toBe(false);
-    expect(allows(plan, "nginx-01", "ghost", 5432)).toBe(false);
+    expect(allows(plan, "nodejs-01", "ghost", 5432)).toBe(false);
     expect(allows(plan, "haproxy-01", "nginx-01", 80)).toBe(true);
     expect(allows(plan, "haproxy-01", "nginx-02", 80)).toBe(true);
   });
@@ -129,7 +131,7 @@ describe("network intents", () => {
   it("cables only count between an output and an input of two different modules", () => {
     let a = createEmptyAssembly("direction");
     const place = (cls: string) => { const r = addModule(a, lookupClass(cls, "1.0.0")!, { x: 0, y: 0 }); a = r.assembly; return r.id; };
-    const web = place("nginx");
+    const web = place("nodejs");
     const db = place("postgresql");
     const r = connect(a, { moduleId: web, portId: "db" }, { moduleId: db, portId: "postgres" });
     if ("error" in r) throw new Error(r.error.message);

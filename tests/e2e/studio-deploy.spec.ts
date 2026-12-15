@@ -74,7 +74,7 @@ test.describe("deploying from the Studio", () => {
     const dialog = page.getByTestId("deploy-dialog");
     await expect(dialog.getByTestId("deploy-app")).toHaveValue("commerce-stack");
     await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(2);
-    await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(4);
+    await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(5);
     await expect(dialog.getByTestId("deploy-design-only").first()).toContainText("Design only");
     // The row already names the module: the reason does not repeat it.
     for (const row of await dialog.getByTestId("deploy-design-only").all()) await expect(row).not.toContainText("is design-only");
@@ -91,8 +91,8 @@ test.describe("deploying from the Studio", () => {
     await expect(dialog).toContainText("single points of failure: nginx-02");
     await expect(dialog.getByTestId("deploy-apply")).toHaveText("Deploy 3 changes");
     await dialog.getByTestId("network-rules").locator("summary").click();
-    await expect(dialog.getByTestId("network-rule")).toHaveCount(6);
-    await expect(dialog.getByTestId("network-rules")).toContainText("nginx-01 → postgresql-01.commerce-stack.internal · postgres 5432/tcp");
+    await expect(dialog.getByTestId("network-rule")).toHaveCount(7);
+    await expect(dialog.getByTestId("network-rules")).toContainText("nodejs-01 → postgresql-01.commerce-stack.internal · postgres 5432/tcp");
     await expect(dialog.getByTestId("network-rules")).toContainText("$APELORA_SERVICE_POSTGRESQL_01");
     await expect(dialog.getByTestId("network-rules")).toContainText("everything else between the application's instances is rejected");
 

@@ -6,6 +6,19 @@ export const ASSEMBLY_KIND = "ApplicationAssembly" as const;
 export const CATALOG_KIND = "ModuleCatalog" as const;
 export const LAYOUT_VERSION = 1 as const;
 
+/**
+ * What kind of software a module class is, which decides the connections it may open at all.
+ * `proxy`: web servers, reverse proxies and load balancers; they accept and forward traffic and
+ * never open a database, cache or message connection of their own. `runtime`: a language runtime
+ * or application host; the code it runs opens whatever its ports say. A class without a role is
+ * checked by its ports alone. See docs/design/connection-rules.md.
+ */
+export const MODULE_ROLES = ["proxy", "runtime"] as const;
+export type ModuleRole = (typeof MODULE_ROLES)[number];
+
+/** The only connections a `proxy` opens: forwarding traffic, and reporting about itself. */
+export const PROXY_OUTPUT_TYPES: readonly string[] = ["http", "grpc", "tcp", "metrics", "syslog"];
+
 export const PORT_TYPES = [
   "network",
   "http",

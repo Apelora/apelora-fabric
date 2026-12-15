@@ -1,6 +1,7 @@
 import { budgetIssues } from "./budget";
 import { portTypesCompatible } from "./compat";
 import { effectiveValue, validateProperty } from "./config";
+import { PROXY_OUTPUT_TYPES } from "./constants";
 import { platformOf, PLATFORM_INFO } from "./platforms";
 import { explainTag, linkCount, tagNames, tagNet, portOf } from "./tags";
 import type { ModuleClass, ApplicationAssembly, ModuleInstance, Endpoint, Port } from "./schema";
@@ -75,6 +76,7 @@ export function validateAssembly(assembly: ApplicationAssembly, lookup: ClassLoo
       if (portIds.has(p.id)) out.push({ severity: "error", code: "duplicate-port", message: `${a.name} has two ports with id "${p.id}".`, hint: "Port ids must be unique per module.", moduleId: a.id, portId: p.id });
       portIds.add(p.id);
     }
+    if (cls?.role === "proxy") out.push(...proxyOutputIssues(assembly, a, cls));
     for (const prop of cls?.properties ?? []) {
       // A deploy-time field with no override is asked when the application is deployed.
       if (prop.supply === "deploy" && a.config?.[prop.id] === undefined) continue;
@@ -118,4 +120,34 @@ export function validateAssembly(assembly: ApplicationAssembly, lookup: ClassLoo
     out.push({ severity: "error", code: "resource-budget", message: problem.message, hint: problem.hint });
   }
   return out;
+}
+
+/**
+ * A proxy (web server, reverse proxy, load balancer) accepts traffic and forwards it; it never
+ * opens a database, cache or message connection of its own: the application behind it does. The
+ * catalog gives proxies no such outputs, so one on a module comes from a design saved before they
+ * were removed, or was added by hand. It is a warning, never an error, so that such a design can
+ * still be published; a cabled one says that its cable only opens the network path.
+ */
+function proxyOutputIssues(assembly: ApplicationAssembly, a: ModuleInstance, cls: ModuleClass): Diagnostic[] {
+  const issues: Diagnostic[] = [];
+  for (const p of a.ports) {
+    if (p.direction !== "output" || PROXY_OUTPUT_TYPES.includes(p.type)) continue;
+    const used =
+      assembly.spec.connections.some((c) => c.source.moduleId === a.id && c.source.portId === p.id) ||
+      (assembly.spec.links ?? []).some((l) => l.endpoint.moduleId === a.id && l.endpoint.portId === p.id);
+    issues.push({
+      severity: "warning",
+      code: "proxy-output",
+      message: used
+        ? `${a.name} (${cls.displayName}) is a web server or proxy: it does not open ${p.type} connections. The cable from its "${p.name}" output only opens a network path to the other module.`
+        : `${a.name} (${cls.displayName}) is a web server or proxy: it does not open ${p.type} connections, so its "${p.name}" output does nothing.`,
+      hint: used
+        ? `Connect the ${p.type} input to the application behind ${a.name} instead, and remove the "${p.name}" output.`
+        : `Remove the "${p.name}" output from ${a.name}.`,
+      moduleId: a.id,
+      portId: p.id,
+    });
+  }
+  return issues;
 }

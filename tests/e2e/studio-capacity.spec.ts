@@ -53,7 +53,7 @@ test("connected: the design fits on one server; servers are numbered, numbers co
   await expect(p.getByRole("row", { name: /Memory/ })).toContainText("13 GiB of 16 GiB");
   await expect(p.getByRole("row", { name: /vCPU/ })).toContainText("8 threads");
   await expect(p.getByTestId("capacity-servers").locator("li")).toHaveText([/Server 1\s*6 GiB free, 4 threads/, /Server 2\s*7 GiB free, 4 threads/, /Server 3\s*It is Offline/]);
-  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 2 instances that deploy, from 2 of 6 modules; the other 4 are design-only.");
+  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 2 instances that deploy, from 2 of 7 modules; the other 5 are design-only.");
   await expect(p).toContainText("Root disks are not counted. Nothing is reserved until you deploy.");
   const r = await new AxeBuilder({ page }).include("[data-testid=capacity-panel]").include("[data-testid=capacity-chip]").withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(r.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
@@ -174,11 +174,11 @@ test("connected: the panel and the canvas footer count the same design, replicas
   await page.getByTestId("replicas").fill("3");
   await page.getByTestId("replicas").press("Enter");
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("totals-chip")).toHaveText("6 modules · 9 vCPU · 5.3 GiB");
+  await expect(page.getByTestId("totals-chip")).toHaveText("7 modules · 10 vCPU · 5.8 GiB");
   await chip(page).click();
   const p = panel(page);
   await expect(p.getByRole("row", { name: /vCPU/ })).toHaveText(/^vCPU\s*4\s*24 threads$/);
-  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 4 instances that deploy, from 2 of 6 modules; the other 4 are design-only.");
+  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 4 instances that deploy, from 2 of 7 modules; the other 5 are design-only.");
   // Each server's whole name is readable.
   const labels = p.getByTestId("capacity-servers").locator("li > span:first-child");
   await expect(labels).toHaveText(["mock-member-01", "mock-member-02", "mock-member-03"]);

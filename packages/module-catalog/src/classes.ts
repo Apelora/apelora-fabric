@@ -3,6 +3,7 @@ import { MON, cls, p, prop, type ClassDef } from "./factory";
 import { EXTRA_CLASSES } from "./classes-extra";
 import { RUNTIMES } from "./runtimes";
 import { METRICS } from "./metrics";
+import { ROLES } from "./roles";
 import { placeOf } from "./taxonomy";
 
 /** Original, conceptual manifests written for this project. Short port names double as the on-canvas labels. */
@@ -30,7 +31,7 @@ const BASE_CLASSES: readonly ClassDef[] = [
       prop("channel", "Release branch", "enum", { options: ["lts", "latest"], default: "lts", required: true, group: "Software", description: "Long-term-support branches get fixes for years; the latest branch is for early adopters." }),
     ]),
   cls("nginx", "NGINX", "Web server, reverse proxy, load balancer and content cache.", "nginx",
-    [p("http", "in", "input", "http", "HTTP requests"), p("db", "db", "output", "postgres", "PostgreSQL connection", { optional: true, multiplicity: "one" }), p("upstream", "up", "output", "http", "Upstream servers it proxies to and balances across", { optional: true, multiplicity: "many" })], 1, 512, [
+    [p("http", "in", "input", "http", "HTTP requests"), p("upstream", "up", "output", "http", "Upstream servers it proxies to and balances across", { optional: true, multiplicity: "many" })], 1, 512, [
       prop("server-name", "Server name", "string", { default: "_", group: "Server", supply: "deploy", description: "The name this server answers. Asked again when the application is deployed." }),
       prop("channel", "Release channel", "enum", { options: ["stable", "mainline"], default: "stable", required: true, group: "Server", description: "Stable gets only critical fixes; mainline gets new features first." }),
       prop("workers", "Worker processes", "int", { default: 2, min: 1, max: 64, required: true, group: "Server", description: "One per vCPU is a good starting point." }),
@@ -45,7 +46,7 @@ const BASE_CLASSES: readonly ClassDef[] = [
       prop("cache-mib", "Response cache (MiB)", "int", { default: 0, min: 0, max: 262144, group: "Proxy", description: "Caches upstream responses; 0 turns caching off." }),
     ]),
   cls("apache", "Apache httpd", "Apache HTTP Server (httpd): modular web server and reverse proxy.", "apache",
-    [p("http", "in", "input", "http", "HTTP requests"), p("db", "db", "output", "mysql", "MySQL-compatible connection", { optional: true, multiplicity: "one" }), p("upstream", "up", "output", "http", "Back-end servers it proxies to", { optional: true, multiplicity: "many" })], 1, 512, [
+    [p("http", "in", "input", "http", "HTTP requests"), p("upstream", "up", "output", "http", "Back-end servers it proxies to", { optional: true, multiplicity: "many" })], 1, 512, [
       prop("server-name", "Server name", "string", { default: "localhost", group: "Server", supply: "deploy", description: "The name this server answers. Asked again when the application is deployed." }),
       prop("mpm", "Processing model", "enum", { options: ["event", "worker", "prefork"], default: "event", required: true, group: "Server", description: "event suits most sites; prefork is for modules that are not thread-safe." }),
       prop("document-root", "Document root", "string", { default: "/var/www/html", group: "Server" }),
@@ -82,6 +83,7 @@ export const MODULE_CLASSES: readonly ModuleClass[] = [...BASE_CLASSES].sort((x,
   ...c,
   category: placeOf(c.id).category,
   subcategory: placeOf(c.id).subcategory,
+  ...(ROLES[c.id] ? { role: ROLES[c.id] } : {}),
   ...(METRICS[c.id] ? { metrics: METRICS[c.id] } : {}),
   ...(RUNTIMES[c.id] ? { runtime: RUNTIMES[c.id] } : {}),
 }));

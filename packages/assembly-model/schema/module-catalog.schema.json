@@ -54,6 +54,13 @@
             "type": "string",
             "maxLength": 200
           },
+          "role": {
+            "type": "string",
+            "enum": [
+              "proxy",
+              "runtime"
+            ]
+          },
           "iconAssetPath": {
             "type": "string"
           },
