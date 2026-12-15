@@ -1,6 +1,6 @@
 # Connection rules: what a module may connect to
 
-Status: **slice 1 built (2026-12-15): MOCK VERIFIED (unit and browser tests); slices 2 to 5 planned.** Related: [module ports](../architecture/MODULE-PORTS.md), [catalog](../architecture/CATALOG.md), [Studio MVP](../architecture/STUDIO-MVP.md), `packages/assembly-model/src/validate.ts`, `packages/module-catalog/src/roles.ts`.
+Status: **slices 1 and 5 built (2026-12-15): MOCK VERIFIED (unit and browser tests); slices 2 to 4 planned.** Related: [module ports](../architecture/MODULE-PORTS.md), [catalog](../architecture/CATALOG.md), [Studio MVP](../architecture/STUDIO-MVP.md), `packages/assembly-model/src/validate.ts`, `packages/module-catalog/src/roles.ts`.
 
 ## The problem
 
@@ -59,7 +59,7 @@ Every class's ports, roles, capabilities and required marks are checked against 
 
 ### 5. Application controls in the designer's top bar (slice 5)
 
-The designer's header gets the application's state and its Start, Restart, Shut down, Stop and Migrate… actions (the same `LifecycleActions` the Applications list uses), or Deploy… while the application is not deployed. They are not primary buttons; Publish stays the toolbar's one primary button. Without a control plane they are disabled and say why.
+Built. The designer's header shows the application's status and an **Application** menu button. The menu holds Deploy…, then Start, Restart, Shut down and Migrate…, then Stop on its own, the same commands and dialogs as the Applications list (`useLifecycleCommands` and `useDeployCommand` are shared with `LifecycleActions` and `DeployAction`). A menu keeps Publish the header's one primary button and keeps the header's toolbar on one line at 1440 px; the cost is one more click for a lifecycle action. An action that cannot be used stays in the menu, disabled, with its reason written under it. Without a control plane every action is disabled and says so. The menu opens with Enter, Space or the down arrow, moves with the arrow keys, Home and End, and closes with Escape, Tab or a click outside. On a narrow screen it lines up with the button's left edge so it stays on screen.
 
 ## How it is checked
 
@@ -68,6 +68,7 @@ All rules run in `validateAssembly`, which the canvas, the validation panel and 
 ## Evidence and open points
 
 - Slice 1 is MOCK VERIFIED: unit tests (`packages/module-catalog/src/model.test.ts`, *connection rules*) check that every role names a class, that no proxy has an output it may not open, and both forms of the warning; the browser tests run on the new sample.
+- Slice 5 is MOCK VERIFIED: browser tests (`tests/e2e/studio-applications.spec.ts`, *the Designer's Application menu…* and *the Designer's header shows…*) check every action with its reason offline, the keyboard path, Shut down and Start against a stubbed control plane, one primary button, the accessibility rules on the open menu, and that the menu stays on a 390 px screen.
 - Only the proxy classes were reviewed in slice 1. The other classes keep their ports until slice 4.
 - The control plane does not run these rules; a design with errors is refused only by the Studio's local mode.
 - A design saved before slice 1 keeps its cable from NGINX to the database and its network rule until someone removes it; the warning names it.

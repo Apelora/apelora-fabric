@@ -66,6 +66,21 @@ test.describe("applications in this browser (no control plane)", () => {
     expect(await color("stop")).toBe(await color("start"));
   });
 
+  test("the Designer's Application menu lists every action, each one disabled with its reason", async ({ page }) => {
+    await page.goto("/studio/applications/commerce-stack/designer");
+    await expect(page.getByTestId("designer-app-controls").getByTestId("runtime-status")).toHaveAttribute("data-status", "unknown");
+    await page.getByTestId("designer-app-menu").click();
+    for (const k of ["deploy", "start", "restart", "shutdown", "migrate", "stop"]) {
+      const item = page.getByTestId(`designer-action-${k}`);
+      await expect(item).toHaveAttribute("aria-disabled", "true");
+      await expect(item).toContainText(/control plane/i);
+    }
+    // A disabled item does nothing, and Stop is not red while it cannot be used.
+    await page.getByTestId("designer-action-stop").click({ force: true });
+    await expect(page.getByTestId("lifecycle-dialog")).toHaveCount(0);
+    expect(await page.getByTestId("designer-action-stop").evaluate((el) => getComputedStyle(el).color)).toBe(await page.getByTestId("designer-action-start").evaluate((el) => getComputedStyle(el).color));
+  });
+
   test("cards and list show the same data, and the layout choice survives a reload", async ({ page }) => {
     await page.goto("/studio/applications");
     await page.getByTestId("view-list").click();
@@ -468,6 +483,63 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await expect(page.locator("[data-testid=app-card] [data-testid=runtime-status]")).toHaveAttribute("data-status", "failed");
     await page.goto("/studio/applications/web-run/deployments");
     await expect(page.getByTestId("operation-error")).toContainText("did not stop within 30s");
+  });
+
+  test("the Designer's header shows the application's state and runs it from one menu, with Publish still the one primary button", async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } };
+    await installApi(page, sim);
+    await page.goto("/studio/applications/web-run/designer");
+    const controls = page.getByTestId("designer-app-controls");
+    await expect(controls.getByTestId("runtime-status")).toHaveAttribute("data-status", "running");
+    await expect(page.locator("[data-testid=header] .btn-primary")).toHaveCount(1);
+    const menuButton = page.getByTestId("designer-app-menu");
+    await expect(menuButton).toHaveAttribute("aria-haspopup", "menu");
+    await expect(menuButton).toHaveAttribute("aria-expanded", "false");
+
+    // The keyboard opens it on the first item, moves through it, and Escape returns to the button.
+    await menuButton.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(menuButton).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByTestId("designer-action-deploy")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("designer-action-start")).toBeFocused();
+    await expect(page.getByTestId("designer-action-start")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByTestId("designer-action-start")).toContainText("Already running");
+    await page.keyboard.press("End");
+    await expect(page.getByTestId("designer-action-stop")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("designer-app-menu-list")).toHaveCount(0);
+    await expect(menuButton).toBeFocused();
+
+    // Shut down asks first, as on the application's page, and the header follows the state.
+    await menuButton.click();
+    await expect(page.getByTestId("designer-action-deploy")).toHaveAttribute("aria-disabled", "false");
+    await page.getByTestId("designer-action-shutdown").click();
+    await expect(page.getByTestId("lifecycle-dialog")).toContainText("Shut down web-run?");
+    expect(sim.posted).toEqual([]);
+    await page.getByTestId("lifecycle-confirm").click();
+    await expect(controls.getByTestId("runtime-status")).toHaveAttribute("data-status", "stopped", { timeout: 15000 });
+    expect(sim.posted).toEqual([{ name: "web-run", action: "shutdown", confirmDisruption: false }]);
+
+    // Start runs at once; a click outside closes the menu without choosing.
+    await menuButton.click();
+    await page.getByTestId("canvas").click({ position: { x: 20, y: 20 } });
+    await expect(page.getByTestId("designer-app-menu-list")).toHaveCount(0);
+    await menuButton.click();
+    await page.getByTestId("designer-action-start").click();
+    await expect(controls.getByTestId("runtime-status")).toHaveAttribute("data-status", "running", { timeout: 15000 });
+    expect(sim.posted.at(-1)).toEqual({ name: "web-run", action: "start", confirmDisruption: false });
+
+    // The open menu passes the accessibility rules, and on a phone-width screen it stays on screen.
+    await menuButton.click();
+    const axe = await new AxeBuilder({ page }).include("[data-testid=designer-app-controls]").withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.target.join(" ")}`)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 390, height: 900 });
+    await menuButton.click();
+    const box = (await page.getByTestId("designer-app-menu-list").boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
   });
 
   test("a restart that would interrupt clients asks again before it is sent with confirmation", async ({ page }) => {

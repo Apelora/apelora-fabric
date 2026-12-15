@@ -86,7 +86,8 @@ function Shortcuts() {
  * one it is the Designer of an application: the same canvas, whose document is that application's
  * draft, saved to its backend and never to the library.
  */
-export function EditorApp({ initial, binding }: { initial?: ApplicationAssembly; binding?: DesignerBinding }) {
+/** `appControls`: the application's state and actions, shown in the header when the editor is an application's Designer. */
+export function EditorApp({ initial, binding, appControls }: { initial?: ApplicationAssembly; binding?: DesignerBinding; appControls?: React.ReactNode }) {
   const { store, loadError } = useMemo(() => {
     if (initial) return { store: createStudioStore(initial, loadView()), loadError: undefined };
     const r = loadAssembly();
@@ -136,7 +137,7 @@ export function EditorApp({ initial, binding }: { initial?: ApplicationAssembly;
         {binding && <DraftConflictDialog sync={sync} />}
         <div className="flex h-full flex-col bg-base-100 text-base-content">
           <NarrowScreenNote app={binding?.name} />
-          <Header theme={theme} onTheme={setTheme} saved={binding ? sync.saved : saved} designer={binding ? { binding, sync } : undefined} />
+          <Header theme={theme} onTheme={setTheme} saved={binding ? sync.saved : saved} designer={binding ? { binding, sync } : undefined} appControls={binding ? appControls : undefined} />
           <div className="flex min-h-0 flex-1">
             <ModuleCatalog />
             <main className="flex min-w-0 flex-1 p-4">

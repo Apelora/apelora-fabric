@@ -13,6 +13,7 @@ import { APP_TABS, APP_TAB_LABEL, onLinkClick, paths, type AppTab } from "../../
 import { EditorApp } from "../../EditorApp";
 import { AppShell } from "./AppShell";
 import { DeployVersionDialog } from "./DeployVersionDialog";
+import { DesignerAppMenu } from "./DesignerAppMenu";
 import { ApplicationActions } from "./ApplicationActions";
 import { PublishDialog } from "./PublishDialog";
 import { SessionHost } from "../sessions/SessionHost";
@@ -78,7 +79,7 @@ function DesignerTab({ detail, onChanged }: { detail: AppDetailView; onChanged: 
   }
   return (
     <>
-      <EditorApp key={`${name}:${attempt}`} initial={load.assembly} binding={binding} />
+      <EditorApp key={`${name}:${attempt}`} initial={load.assembly} binding={binding} appControls={<DesignerAppMenu app={detail.application} />} />
       {publishing && <PublishDialog name={name} onClose={() => setPublishing(false)} onDone={onChanged} />}
     </>
   );

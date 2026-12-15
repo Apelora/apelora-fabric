@@ -18,14 +18,27 @@ const BUTTONS: { kind: Exclude<OperationKind, "update">; label: string; icon: ty
 
 const PROGRESS: Record<OperationKind, string> = { start: "Starting", restart: "Restarting", shutdown: "Shutting down", stop: "Stopping", migrate: "Migrating", update: "Updating" };
 
+/** One lifecycle command as a control shows it: whether it can be used now, and why not. */
+export interface LifecycleCommand {
+  kind: Exclude<OperationKind, "update">;
+  label: string;
+  icon: typeof IconPlay;
+  danger: boolean;
+  disabled: boolean;
+  /** What it does, or why it cannot be used now. */
+  reason: string;
+  /** It is the operation running now. */
+  running: boolean;
+}
+
 /**
- * Start, Restart, Shut down, Stop and Migrate for one application. Which are available comes from
- * the control plane (it knows the permissions and the observed state); while an operation is
- * submitted or running every button is disabled and the clicked one shows progress. Nothing is
- * "done" here until the control plane says so. Shut down asks each guest to stop; Stop cuts the
- * power at once; Migrate asks which server first.
+ * The lifecycle commands of one application and what each does when chosen. Which are available
+ * comes from the control plane (it knows the permissions and the observed state); while an
+ * operation is submitted or running every command is disabled. Shut down, Stop and Restart open
+ * the asking dialog (`LifecycleDialogs`); Migrate opens `MigrateDialog`, which the caller renders
+ * while `migrating` is set.
  */
-export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "xs" | "sm" }) {
+export function useLifecycleCommands(app: AppView) {
   const tracked = useLifecycle((s) => s.tracked[app.name]);
   const ask = useLifecycle((s) => s.ask);
   const run = useLifecycle((s) => s.run);
@@ -33,8 +46,12 @@ export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "x
   const [migrating, setMigrating] = useState(false);
   const busy = !!tracked;
   const busyReason = tracked ? `${PROGRESS[tracked.kind]}${tracked.total ? ` (${tracked.done}/${tracked.total} steps)` : "…"}` : null;
-
-  const click = async (kind: OperationKind) => {
+  const commands: LifecycleCommand[] = BUTTONS.map(({ kind, label, icon, danger, does }) => {
+    // A control plane older than ADR 0015 has no shutdown or migrate.
+    const a = app.actions[kind] ?? { allowed: false, reason: "This control plane does not offer it yet" };
+    return { kind, label, icon, danger: !!danger, disabled: busy || !a.allowed, reason: busyReason ?? (a.allowed ? does(app.name) : (a.reason ?? "Not available")), running: tracked?.kind === kind };
+  });
+  const choose = async (kind: OperationKind) => {
     if (busy) return;
     if (kind === "start") {
       const r = await run(app.name, "start", false);
@@ -42,17 +59,21 @@ export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "x
     } else if (kind === "migrate") setMigrating(true);
     else ask(app, kind);
   };
+  return { commands, busy, busyReason, choose, migrating, endMigrating: () => setMigrating(false) };
+}
 
+/**
+ * Start, Restart, Shut down, Stop and Migrate for one application, as a row of buttons. Nothing is
+ * "done" here until the control plane says so. Shut down asks each guest to stop; Stop cuts the
+ * power at once; Migrate asks which server first.
+ */
+export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "xs" | "sm" }) {
+  const { commands, busy, busyReason, choose, migrating, endMigrating } = useLifecycleCommands(app);
   return (
     <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`Lifecycle of ${app.name}`} data-testid="lifecycle" data-busy={busy}>
-      {BUTTONS.map(({ kind, label: short, icon: Icon, danger, does }) => {
+      {commands.map(({ kind, label: short, icon: Icon, danger, disabled, reason, running }) => {
         // On an application's own page the buttons stand alone, so they name what they act on.
         const label = size === "sm" && kind !== "migrate" ? `${short} application` : short;
-        // A control plane older than ADR 0015 has no shutdown or migrate.
-        const a = app.actions[kind] ?? { allowed: false, reason: "This control plane does not offer it yet" };
-        const disabled = busy || !a.allowed;
-        const reason = busyReason ?? (a.allowed ? does(app.name) : (a.reason ?? "Not available"));
-        const showSpinner = tracked?.kind === kind;
         return (
           <span key={kind} title={reason}>
             <button
@@ -61,17 +82,17 @@ export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "x
               disabled={disabled}
               aria-label={`${short.replace("…", "")} ${app.name}`}
               data-testid={`action-${kind}`}
-              data-allowed={a.allowed}
-              onClick={() => void click(kind)}
+              data-allowed={app.actions[kind]?.allowed ?? false}
+              onClick={() => void choose(kind)}
             >
-              {showSpinner ? <span className="animate-spin"><IconSpinner size={13} /></span> : <Icon size={13} />}
+              {running ? <span className="animate-spin"><IconSpinner size={13} /></span> : <Icon size={13} />}
               <span>{label}</span>
             </button>
           </span>
         );
       })}
       {busyReason && <span className="sr-only" role="status" data-testid="lifecycle-progress">{busyReason}</span>}
-      {migrating && <MigrateDialog app={app} onClose={() => setMigrating(false)} />}
+      {migrating && <MigrateDialog app={app} onClose={endMigrating} />}
     </div>
   );
 }

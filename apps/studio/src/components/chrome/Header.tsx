@@ -20,7 +20,7 @@ const THEMES = ["light", "winter", "night"];
 
 const SYNC_TEXT: Record<DraftSync["kind"], string> = { saved: "All changes saved", dirty: "Saving…", saving: "Saving…", conflict: "Changed elsewhere", error: "Could not save" };
 
-export function Header({ theme, onTheme, saved, designer }: { theme: string; onTheme: (t: string) => void; saved: boolean; designer?: { binding: DesignerBinding; sync: DraftSync } }) {
+export function Header({ theme, onTheme, saved, designer, appControls }: { theme: string; onTheme: (t: string) => void; saved: boolean; designer?: { binding: DesignerBinding; sync: DraftSync }; appControls?: React.ReactNode }) {
   const api = useStudioApi();
   const name = useStudio((s) => s.assembly.metadata.name);
   const density = useStudio((s) => s.assembly.editor.density);
@@ -130,6 +130,7 @@ export function Header({ theme, onTheme, saved, designer }: { theme: string; onT
         </div>
         <button className="btn btn-sm" data-testid="import" onClick={() => file.current?.click()}><IconUpload />Import</button>
         <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = ""; }} />
+        {appControls}
         {designer && <button className="btn btn-sm btn-primary" data-testid="publish-open" onClick={() => afterSave(designer.binding.onPublish)} title="Freeze the saved draft as an immutable version">Publish version…</button>}
         <div className="join">
           <button className={`btn btn-sm join-item ${designer ? "" : "btn-primary"}`} data-testid="export" onClick={doExport}><IconDownload />Export JSON</button>

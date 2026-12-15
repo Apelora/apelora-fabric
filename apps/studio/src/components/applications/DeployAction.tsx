@@ -15,20 +15,25 @@ export function deployReason(app: AppView, kind: "api" | "local"): string | null
   return null;
 }
 
-/** Deploy…: asks which published version, shows what would change, and only then deploys. */
-export function DeployAction({ app, size = "xs" }: { app: AppView; size?: "xs" | "sm" }) {
+/** Deploy…: what a control needs to offer it. `open` loads the versions; `dialog` is the version dialog, to render while it is set. */
+export function useDeployCommand(app: AppView) {
   const backend = useBackend((s) => s.backend);
   const toast = useAppToasts((s) => s.push);
   const [detail, setDetail] = useState<AppDetailView | null>(null);
   const [busy, setBusy] = useState(false);
   const reason = deployReason(app, backend.kind);
-
   const open = () => {
     if (busy || reason) return;
     setBusy(true);
     backend.get(app.name).then(setDetail, (e: unknown) => toast("error", e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
   };
+  const dialog = detail ? <DeployVersionDialog app={detail.application} versions={detail.versions} onClose={() => setDetail(null)} onDone={() => useLifecycle.setState((s) => ({ bump: s.bump + 1 }))} /> : null;
+  return { reason, busy, open, dialog };
+}
 
+/** Deploy…: asks which published version, shows what would change, and only then deploys. */
+export function DeployAction({ app, size = "xs" }: { app: AppView; size?: "xs" | "sm" }) {
+  const { reason, busy, open, dialog } = useDeployCommand(app);
   return (
     <>
       <span title={reason ?? `Deploy a published version of ${app.name}`}>
@@ -37,7 +42,7 @@ export function DeployAction({ app, size = "xs" }: { app: AppView; size?: "xs" |
           <span>Deploy…</span>
         </button>
       </span>
-      {detail && <DeployVersionDialog app={detail.application} versions={detail.versions} onClose={() => setDetail(null)} onDone={() => useLifecycle.setState((s) => ({ bump: s.bump + 1 }))} />}
+      {dialog}
     </>
   );
 }

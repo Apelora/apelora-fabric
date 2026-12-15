@@ -17,6 +17,8 @@ To connect, choose the chip in the header. The **Connect to a control plane** di
 
 An application's **Designer** tab and the Assembly library are the same editor. The rest of this page describes that editor.
 
+In an application's Designer, the header also shows the application's status and an **Application** menu beside **Publish version…**. The menu has **Deploy…**, **Start**, **Restart**, **Shut down**, **Migrate…** and **Stop**, the same actions as the Applications list ([what each one does](deploying-applications.md#start-restart-shut-down-stop-and-migrate)). An action that cannot be used now is greyed out with the reason under it.
+
 <p align="center">
   <img src="../screenshots/15-networked-stack-link-tags-1440x900.png" alt="Apelora Studio editor. The module catalog on the left lists categories with tiles. The canvas shows a gateway cabled to a load balancer, which is cabled to two NGINX modules; both NGINX modules are cabled to a Node.js application module, which is cabled to a database, and a dashboard module reads from the database. Small coloured lan flags mark terminals linked by a link tag. The validation chip at the bottom says No issues." width="720">
 </p>

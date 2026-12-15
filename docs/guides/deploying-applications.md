@@ -47,7 +47,7 @@ In the Designer, the header chip says **Capacity: fits on one server**, **fits a
 2. Choose **Deploy…**. Pick the version.
 3. Choose **Review deployment**. The dialog *Deploy version N of …* opens.
 
-You can also deploy from the application's page. Its **Deployments** tab has **Deploy version…**, and its **Versions** tab has a **Deploy** button for each version.
+You can also deploy without leaving the canvas: in the Designer's header, choose **Application**, then **Deploy…**. The application's page offers it too. Its **Deployments** tab has **Deploy version…**, and its **Versions** tab has a **Deploy** button for each version.
 
 <p align="center">
   <img src="../screenshots/42-studio-applications-1440x900.png" alt="Studio's Applications page: tiles for total, running, needs attention and stopped applications, search and filters, and two application cards, blog (Stopped) and shop (Running). Each card has Open, Deploy… and the buttons Start, Restart, Shut down, Stop and Migrate…, with the ones that do not apply greyed out." width="720">
@@ -151,7 +151,7 @@ Deploy an earlier version from the **Versions** tab. It takes the same path as a
 
 ## Start, Restart, Shut down, Stop and Migrate
 
-The buttons are on the Applications list and on the application's page. The control plane decides which are enabled, from your permissions and what is running. A disabled button says why in its tooltip, for example *already running*, *nothing is running* or *deploy a published version first*.
+The buttons are on the Applications list and on the application's page. In the Designer, the header shows the application's status and an **Application** menu with **Deploy…** and the same five actions, so you can run the application while you edit it. The control plane decides which are enabled, from your permissions and what is running. A disabled button says why in its tooltip, for example *already running*, *nothing is running* or *deploy a published version first*. In the **Application** menu the reason is written under the action.
 
 | Button | What it does | Offered when |
 |---|---|---|
