@@ -387,8 +387,7 @@ async fn retry_approval(
             .to_owned(),
         _ => return Ok(None),
     };
-    let target =
-        super::exports::approval_target(field("application"), field("volume"), &item);
+    let target = super::exports::approval_target(field("application"), field("volume"), &item);
     super::authz::guard_on(state, p, headers, auth.permission, &target, &auth.resource).await
 }
 

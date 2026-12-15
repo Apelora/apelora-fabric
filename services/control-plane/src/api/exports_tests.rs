@@ -461,7 +461,10 @@ async fn export_and_import_can_be_made_to_ask_for_another_persons_approval(pool:
     let (st, _) = l
         .req(
             "POST",
-            &format!("/api/v1/approvals/{}/approve", a["id"].as_str().unwrap()),
+            &format!(
+                "/api/v1/approvals/{}/approve",
+                a["id"].as_str().expect("approval id")
+            ),
             &op,
             None,
         )
@@ -496,11 +499,13 @@ async fn export_and_import_can_be_made_to_ask_for_another_persons_approval(pool:
     // A failed export retried sends the backup out again: it asks too, and the retry's audit row
     // names the approval spent.
     let failed = j["jobId"].as_str().expect("job").to_owned();
-    sqlx::query("UPDATE jobs SET status = 'failed', last_error = 'the share was full' WHERE id = $1::uuid")
-        .bind(&failed)
-        .execute(&l.pool)
-        .await
-        .expect("fail the job");
+    sqlx::query(
+        "UPDATE jobs SET status = 'failed', last_error = 'the share was full' WHERE id = $1::uuid",
+    )
+    .bind(&failed)
+    .execute(&l.pool)
+    .await
+    .expect("fail the job");
     let retry = format!("/api/v1/jobs/{failed}/retry");
     let (st, e) = l.req("POST", &retry, &op, None).await;
     assert_eq!(
