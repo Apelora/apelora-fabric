@@ -11,18 +11,37 @@ That permission is called `instance.console`. The **Instance Access** role inclu
    - **Instances**: choose **Terminal…** on any instance Apelora created for an application. Seeing this list needs permission to view the cluster (`cluster.view`).
 
    The terminal dialog opens and says *Checking what you may open…*.
-2. Read the dialog. When you may open a terminal, it lists how the session is limited and offers **Open terminal**. When you may not, it shows **Not available** and the reason (see [troubleshooting](#troubleshooting)).
-3. Choose **Open terminal**. The dialog says *Connecting…*, then **Connected**.
+2. Choose a session if the dialog lists several. It shows the limits for that session. If the choice is unavailable, the dialog shows **Not available** and the reason (see [troubleshooting](#troubleshooting)).
+3. Choose **Open terminal** or the button for the [client you selected](#application-clients). The dialog says *Connecting…*, then **Connected**.
 4. Work in the terminal. It has the keyboard focus, and Tab and Escape go to the program running in it. To reach the dialog's buttons with the keyboard, press **Ctrl+Shift+X** (on a Mac too: Control, not Command). Focus moves to **End session** and the session keeps running; Shift+Tab goes back into the terminal.
 5. Choose **End session** when you are done. The dialog shows why the session ended, and **Close** closes it.
 
-From the Studio, open an application that is deployed and right-click one of its modules. Choose **Open terminal… (*instance*)**. When the module has several replicas, choose the instance from the submenu. The application's **Monitoring** tab offers the same entry for each instance. Both open the same kind of session, with the same rules, as the Console.
+### From the Studio
+
+1. Open the deployed application's **Designer** tab.
+2. Right-click a module and look under **Instance access**. You can also choose the terminal icon in its header. The menu lists the sessions the control plane reports for that module. A disabled entry explains why you cannot use it.
+3. Choose **Open terminal…** for a Linux shell, an [application client](#application-clients) or **Open PowerShell…** for a Windows guest with PowerShell enabled. If a submenu opens, choose the replica you need.
+4. Check the instance name in the dialog before you open the session. If the entry says *needs approval*, follow the [approval steps](#production-ask-for-approval-first).
+
+The **Monitoring** tab offers the same choices beside each replica. The same access rules apply in the Studio and the Console. Catalog tiles and undeployed modules have no instance to connect to.
+
+### Application clients
+
+Each Linux replica can have different programs. Apelora checks the files and their execute permissions for the session user. It checks again before issuing a ticket. A client can be available even when there is no shell.
+
+| Studio menu | What opens |
+|---|---|
+| **Open Valkey CLI…** | `valkey-cli` connects to the instance on port 6379. Type `PING` and press Enter. A local server that accepts the request replies `PONG`. |
+| **Open psql…** | `psql` asks for a password to connect to PostgreSQL on the same instance. |
+| **Open MySQL client…** | `mysql` or the compatible `mariadb` client asks for a password to connect to the local server. |
+
+An installed client does not guarantee a running service or a database account. The SQL clients use their default user and database settings. If you need a different user, open a shell and specify the user in the client. Enter passwords only at a trusted password prompt.
 
 ## Production: ask for approval first
 
-In a production environment another person approves each terminal session before you open it. An approval works once, within 30 minutes, for that one instance.
+In a production environment another person approves each terminal session before you open it. An approval works once, within 30 minutes, for that one instance. It covers a shell and every application client on that instance, whichever one the request was made for, so approve it as you would approve a shell.
 
-1. Open the terminal dialog as above. It shows **Approval needed**.
+1. In the Fabric Console, open the terminal dialog. It shows **Approval needed**.
 2. Type why you need access in **Why do you need access?**, then choose **Request approval**. The dialog shows *Waiting for approval*.
 3. Ask a person who may approve to open Identity & Access → **Access policies** → Approvals, where your request appears.
 4. Wait. The dialog checks again every few seconds. Choose **Check now** to check at once. When it says **Approved**, **Open terminal** becomes available.
@@ -30,7 +49,7 @@ In a production environment another person approves each terminal session before
 
 If you already have an approved request for that instance that has not been used, the dialog picks it up.
 
-In the Studio, an entry that needs approval says *· needs approval*.
+In the Studio, look for *needs approval*. Enter a reason and choose **Request approval**. The Studio fills in **Approval id**. Ask a project administrator or organisation owner to approve the request. Once they confirm, choose **Open terminal** or **Open PowerShell**. If you already have approval for this instance, enter its ID in **Approval id**.
 
 ## The Sessions page
 
@@ -43,11 +62,13 @@ Identity & Access → **Sessions** shows who is inside which instance now, and l
 ## How it is protected
 
 - You open a session only through Apelora. The browser never connects to the server the instance runs on.
-- The shell runs as an ordinary user (uid 1000), not as root.
+- Linux shells and clients run as user 1000 and group 1000 by default. Check which permissions these IDs have in your image.
+- A session reads no start-up file and keeps no history. Its home directory is its working directory (`/tmp` by default), which other programs in the instance can write, so the shell and the clients are started without key-binding files and with their history turned off.
+- Asking for sessions is limited to 10 requests a minute for each person. A request refused because the program is missing counts too.
 - A session ends after 15 minutes without typing, and after 60 minutes in any case.
 - Your access is checked again every 30 seconds. If your role is removed, the session ends.
 - Each person may have at most 3 sessions or unused tickets at a time.
-- The audit trail records who, which instance, when, why the session ended and how many bytes moved. What you type or see is never recorded.
+- The audit trail records who, which instance, which program, when, why the session ended and how many bytes moved. What you type or see is never recorded.
 
 These limits are settings; see [settings and details](#settings-and-details).
 
@@ -65,14 +86,14 @@ Do not run the tunnel on a computer other people are signed in to. Until your cl
 
 The session ends when you disconnect, after 15 minutes without input, or at 60 minutes, like a terminal. It appears on the Sessions page. The module's remote desktop port is never published: the control plane reaches it from inside the Windows guest.
 
-In the Studio, the right-click menu lists the remote desktop with the hint *Open it from the Fabric Console: it uses the desktop tunnel on your computer*.
+When remote desktop is available, the Studio shows *Open the desktop tunnel from the Fabric Console.*
 
 ## Settings and details
 
 | What | Default | Setting |
 |---|---|---|
 | Terminal sessions on or off | on | `APELORA_CONSOLE_ACCESS` (`disabled` turns them off) |
-| User and group the shell runs as | 1000 and 1000 | `APELORA_CONSOLE_UID`, `APELORA_CONSOLE_GID` |
+| User and group for Linux sessions | 1000 and 1000 | `APELORA_CONSOLE_UID`, `APELORA_CONSOLE_GID` |
 | No typing for this long ends a session | 900 s (15 min), 30 s to 1 day | `APELORA_CONSOLE_IDLE_SECS` |
 | Absolute limit of a session | 3600 s (60 min), 60 s to 8 h | `APELORA_CONSOLE_MAX_SECS` |
 | Sessions and unused tickets per person | 3, 1 to 20 | `APELORA_CONSOLE_MAX_SESSIONS` |
@@ -112,6 +133,9 @@ In the Studio, the right-click menu lists the remote desktop with the hint *Open
 
 | What you see | Why | What to do |
 |---|---|---|
+| *No supported shell is executable by the session user* | The image has no supported shell in a standard location or the user cannot run it | Choose an available client or use an image with an executable shell |
+| *Cannot verify the program on this instance right now* | Incus cannot confirm the program’s file permissions in time | Check that the instance is reachable. For a virtual machine, wait for the guest agent to start. Try again |
+| *The client is missing or the session user cannot run it* | The program changed after the menu opened | Reopen the session menu after the next refresh |
 | *Not available: You do not have instance.console on this application.* | No role with permission to open terminals on that application | Ask for the Instance Access role on its project or application |
 | *Not allowed: …* after **Request approval** | You lack permission to request approvals (`approval.request`) on that application | Ask for a role that includes it. Instance Access does |
 | *Not available: The instance is stopped; start the application first.* | Sessions open only into running instances | Start the application |
@@ -126,6 +150,7 @@ In the Studio, the right-click menu lists the remote desktop with the hint *Open
 
 ## Before you rely on it
 
-- Terminal sessions have been tested against a simulated Incus. They have not yet been opened into a real instance, a Windows guest or through a live identity provider.
-- Remote desktop has never reached a Windows guest.
+- A local account has opened a Debian shell and Valkey CLI through the Studio on the Incus test cluster.
+- The SQL clients have been checked with simulated instances only. No session has used sign-in through a live identity provider.
+- PowerShell and remote desktop remain untested on Windows guests.
 - Open a session on a test application before you rely on it.

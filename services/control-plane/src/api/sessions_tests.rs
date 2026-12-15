@@ -1874,3 +1874,29 @@ async fn only_the_owner_or_an_operator_can_end_a_session(pool: Pool) {
     assert_eq!(s, StatusCode::NO_CONTENT);
     assert_eq!(closed_reason(&mut ws).await, "terminated");
 }
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_absent_client_cannot_be_requested_directly_or_spend_an_approval(pool: Pool) {
+    let r = rig(pool).await;
+    let approval = r.approval(&r.bob, WEB).await;
+    for kind in ["valkey-cli", "psql", "mysql"] {
+        let (status, body) = call(
+            r.l.state.clone(),
+            "POST",
+            &format!("/api/v1/applications/shop/instances/{WEB}/remote-sessions"),
+            &r.bob,
+            Some(json!({"kind":kind})),
+            &[("Apelora-Approval", &approval)],
+        )
+        .await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::CONFLICT, Some("session_unavailable")),
+            "{body}"
+        );
+    }
+    let (status, _) = r
+        .open_with(&r.bob, WEB, &[("Apelora-Approval", &approval)])
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+}

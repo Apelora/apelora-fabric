@@ -47,11 +47,12 @@ test.describe("studio on a phone", () => {
 
     await page.getByTestId("view-list").click();
     await expect(page.getByTestId("list-view")).toBeVisible();
+    // ScrollTable checks for overflow after mounting. Wait for the region before measuring it.
+    await expect(page.getByRole("region", { name: /Applications/ })).toBeVisible();
     m = await measure(page);
     expect(m.page).toBeLessThanOrEqual(390);
     // The list is wider than a phone: it scrolls inside a region keyboard users can reach.
     expect(m.tables).toEqual([{ wide: true, focusable: true, named: true, role: "region" }]);
-    await expect(page.getByRole("region", { name: /Applications/ })).toBeVisible();
 
     for (const tab of ["", "/deployments", "/monitoring", "/versions", "/settings"]) {
       await page.goto(`${APP}${tab}`);

@@ -1546,7 +1546,7 @@ Where the Studio's and the Console's development and preview servers send `/api`
 
 ## Before you rely on it
 
-- PowerShell and remote desktop sessions have never been run against a Windows guest. Terminal sessions have not been run against a real Incus cluster.
+- A Debian shell and Valkey CLI have run through the Studio on the test cluster. PowerShell and remote desktop sessions have not been tried on a Windows guest.
 - Fencing through a BMC was tried in the lab with a provider that stops a virtual machine. The Redfish and IPMI providers were tried only against test servers, never real hardware.
 - MAAS was used to list machines in the lab. Installing machines through it was not tried on hardware.
 - Alerts have not been tried on the test cluster.

@@ -78,6 +78,8 @@ for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
     await page.getByTestId("catalog-search").fill("");
     await page.getByRole("button", { name: "Fit to view" }).click();
     await page.waitForTimeout(500);
+    // Let the custom module confirmation clear before capturing the canvas and its validation panel.
+    await expect(page.getByTestId("toast")).toHaveCount(0, { timeout: 10_000 });
     await page.screenshot({ path: out("18-new-modules-port-placement") });
     void cv2;
     await page.getByTestId("new-menu").click();

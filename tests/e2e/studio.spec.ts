@@ -42,7 +42,7 @@ test.describe("visual contract", () => {
     expect(logo!.width / zoom).toBeCloseTo(30, 0);
     const nodeC = await center(n);
     expect(Math.abs(logo!.x + logo!.width / 2 - nodeC.x)).toBeLessThan(1.5);
-    expect(await n.evaluate((el) => getComputedStyle(el).boxShadow)).toContain("16px");
+    expect(await n.evaluate((el) => getComputedStyle(el).boxShadow)).toContain("0px 2px 4px");
     expect(await n.evaluate((el) => getComputedStyle(el).borderRadius)).toBe("8px");
   });
 
@@ -68,7 +68,13 @@ test.describe("visual contract", () => {
     const outH = await center(handle(page, "haproxy-01", "backend"));
     expect(inH.x).toBeLessThan(n.x);
     expect(outH.x).toBeGreaterThan(n.x);
-    expect(inH.width).toBeCloseTo(10 * (await viewport(page)).zoom, 0);
+    expect(inH.width).toBeCloseTo(9 * (await viewport(page)).zoom, 0);
+    const hit = await handle(page, "haproxy-01", "frontend").evaluate((el) => {
+      const { width, height } = getComputedStyle(el, "::before");
+      return { width, height };
+    });
+    expect(hit.width).toBe("18px");
+    expect(hit.height).toBe("18px");
     await expect(handle(page, "haproxy-01", "backend")).toHaveAttribute("aria-label", /out \(http\)/);
   });
 });
@@ -127,6 +133,34 @@ test.describe("context menus", () => {
     await node(page, "grafana-01").click({ button: "right" });
     await item(page, "delete").click();
     expect((await assemblyState(page)).spec.modules.length).toBe(5);
+  });
+
+  test("a socket near the canvas edge shows the whole tooltip and Escape dismisses it", async ({ page }) => {
+    await open(page);
+    const wan = handle(page, "gateway-01", "wan");
+    await wan.hover();
+    const tip = page.locator(".apl-port-tip:visible").filter({ hasText: "Public network uplink" });
+    await expect(tip).toBeVisible();
+    const frame = await center(page.getByTestId("canvas"));
+    const bounds = await center(tip);
+    expect(bounds.left).toBeGreaterThanOrEqual(frame.left);
+    expect(bounds.left + bounds.width).toBeLessThanOrEqual(frame.left + frame.width);
+    await page.keyboard.press("Escape");
+    await expect(tip).toBeHidden();
+  });
+
+  test("selected module ports open by keyboard and Escape restores focus", async ({ page }) => {
+    await open(page);
+    await node(page, "nodejs-01").click();
+    const db = handle(page, "nodejs-01", "db");
+    await expect(db).toHaveAttribute("tabindex", "0");
+    await db.press("Shift+F10");
+    await expect(menu(page)).toContainText("db (postgres)");
+    await page.keyboard.press("Escape");
+    await expect(db).toBeFocused();
+    await db.press("Enter");
+    await expect(menu(page)).toContainText("db (postgres)");
+    await expect(page.getByTestId("inspector")).toHaveCount(0);
   });
 
   test("port menu: type, multi-cable, required, unplug, reorder, delete", async ({ page }) => {
@@ -875,6 +909,9 @@ test.describe("cable colour", () => {
     await expect(page.getByTestId("cable-colour-reset")).toBeDisabled();
     await page.getByTestId("cable-colour").getByRole("radio", { name: "Green" }).click();
     await expect.poll(() => stroke(page, "conn-01")).toBe("rgb(34, 197, 94)");
+    for (const plug of [handle(page, "gateway-01", "lan"), handle(page, "haproxy-01", "frontend")]) {
+      await expect(plug.getByTestId("plug-head").locator("rect")).toHaveCSS("fill", "rgb(34, 197, 94)");
+    }
     expect((await assemblyState(page)).editor.cables).toEqual([{ id: "conn-01", color: "#22c55e" }]);
     expect((await assemblyState(page)).spec.connections.find((c) => c.id === "conn-01")).not.toHaveProperty("color");
     // other cables keep their protocol colour
@@ -1257,6 +1294,18 @@ test.describe("terminals and labels", () => {
 });
 
 test.describe("cables and plugs", () => {
+  test("drag highlights exclude duplicate cables and full source sockets", async ({ page }) => {
+    await open(page);
+    const start = await center(handle(page, "nodejs-01", "db"));
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 36, start.y, { steps: 4 });
+    await expect(handle(page, "nodejs-01", "db")).toHaveAttribute("data-drag", "lit");
+    await expect(handle(page, "postgresql-01", "postgres")).toHaveAttribute("data-drag", "dim", { timeout: 1000 });
+    await page.mouse.up();
+    await expect(page.locator(".apl-handle[data-drag]")).toHaveCount(0);
+  });
+
   test("connected jacks show a plug head in the cable's protocol colour; free jacks stay empty", async ({ page }) => {
     await open(page);
     // one plug head per plugged port (7 cables share 11 ports; the application's "in" and postgres "sql" take two cables each)
@@ -1391,19 +1440,34 @@ test.describe("catalog", () => {
   const sub = (page: import("@playwright/test").Page, cat: string, name: string) => category(page, cat).locator(`[data-testid=catalog-subsection][data-subcategory='${name}']`);
   const inCategory = (cat: string) => MODULE_CLASSES.filter((c) => c.category === cat);
 
-  test("two-level menu: only the first category starts open; both levels collapse, show counts and are remembered", { tag: "@smoke" }, async ({ page }) => {
+  test("catalog search moves to the first result and Escape returns to the saved groups", async ({ page }) => {
+    await open(page);
+    const search = page.getByTestId("catalog-search");
+    await search.fill("frr");
+    await search.press("ArrowDown");
+    await expect(page.getByTestId("catalog-tile")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    await expect(category(page, "Networking").getByTestId("catalog-tile")).toHaveCount(3);
+  });
+
+  test("two-level menu: Custom and the first built-in category start open; both levels collapse, show counts and are remembered", { tag: "@smoke" }, async ({ page }) => {
     await open(page);
     const sections = page.getByTestId("catalog-section");
     await expect(sections.first()).toHaveAttribute("data-category", "Custom");
     await expect(sections.first().getByTestId("catalog-category")).toHaveAttribute("aria-expanded", "true");
     for (const head of await page.getByTestId("catalog-category").all()) {
-      if ((await head.locator("xpath=ancestor::section").getAttribute("data-category")) !== "Custom") await expect(head).toHaveAttribute("aria-expanded", "false");
+      const categoryName = await head.locator("xpath=ancestor::section").getAttribute("data-category");
+      await expect(head).toHaveAttribute("aria-expanded", String(categoryName === "Custom" || categoryName === "Networking"));
     }
-    await expect(page.getByTestId("catalog-tile")).toHaveCount(0); // Custom is empty; every other category is closed
+    await expect(page.getByTestId("catalog-tile")).toHaveCount(3);
 
     // Opening a category shows its subcategories with counts; the first one is open.
     const net = category(page, "Networking");
     await expect(net.getByTestId("catalog-category")).toContainText(String(inCategory("Networking").length));
+    await net.getByTestId("catalog-category").click();
+    await expect(net.getByTestId("catalog-category")).toHaveAttribute("aria-expanded", "false");
     await net.getByTestId("catalog-category").click();
     await expect(net.getByTestId("catalog-category")).toHaveAttribute("aria-expanded", "true");
     await expect(net.getByTestId("catalog-subsection")).toHaveCount(7);
@@ -1531,7 +1595,7 @@ test.describe("catalog", () => {
 
   test("expand all and collapse all work on both levels; every built-in module is in the menu once", async ({ page }) => {
     await open(page);
-    await expect(page.getByTestId("catalog-tile")).toHaveCount(0);
+    await expect(page.getByTestId("catalog-tile")).toHaveCount(3);
     await expect(page.getByTestId("catalog-count")).toHaveText(`${MODULE_CLASSES.length} modules`);
     await page.getByTestId("catalog-expand-all").click();
     await expect(page.getByTestId("catalog-tile")).toHaveCount(MODULE_CLASSES.length);

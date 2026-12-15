@@ -10,12 +10,12 @@ import { loadCatalogOpen, saveCatalogOpen } from "../../features/editor/persiste
 import { readCatalog } from "../../features/applications/transfer";
 import { catalogFile, saveText } from "../../features/export/file";
 import { canvasBridge, CATALOG_MIME } from "../../features/editor/bridge";
-import { IconChevron, IconPencil, IconPlus, IconSearch } from "../icons";
+import { IconChevron, IconDown, IconDownload, IconPencil, IconPlus, IconSearch, IconUp, IconUpload } from "../icons";
 
 function Tile({ cls, onAdd, onEdit }: { cls: ModuleClass; onAdd: (c: ModuleClass) => void; onEdit: (c: ModuleClass, editing: boolean) => void }) {
   const url = logoUrl(cls.iconAssetPath);
   return (
-    <div className="group relative" style={{ ["--apl-cat" as string]: categoryColor(cls.category) }}>
+    <div className="group relative min-w-0" style={{ ["--apl-cat" as string]: categoryColor(cls.category) }}>
     <button
       type="button"
       draggable
@@ -25,19 +25,19 @@ function Tile({ cls, onAdd, onEdit }: { cls: ModuleClass; onAdd: (c: ModuleClass
       title={`${cls.displayName} — ${cls.summary}\nDrag onto the canvas, or click to add.`}
       onDragStart={(e) => { e.dataTransfer.setData(CATALOG_MIME, cls.id); e.dataTransfer.effectAllowed = "copy"; }}
       onClick={() => onAdd(cls)}
-      className="apl-tile-accent flex h-18 w-full cursor-grab flex-col items-center justify-center gap-2 rounded-box border border-base-300 bg-base-100 p-1 text-xs leading-tight transition-colors hover:border-base-content/30 hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-base-content active:cursor-grabbing"
+      className="apl-tile-accent flex h-18 w-full cursor-grab flex-col items-center justify-center gap-1 rounded-box border border-base-300 bg-base-100 p-1 text-xs leading-tight transition-colors active:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-base-content active:cursor-grabbing"
     >
       {url ? <img src={url} alt="" width={28} height={28} className="apl-logo size-7" draggable={false} /> : <span className="size-7 rounded bg-base-300" />}
-      <span className="w-full truncate text-center">{cls.displayName}</span>
+      <span className="line-clamp-2 w-full overflow-hidden text-ellipsis text-center font-medium">{cls.displayName}</span>
     </button>
     {!cls.composition && <button
       type="button"
-      className="btn btn-ghost btn-xs btn-square absolute right-0.5 top-0.5 size-5 min-h-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+      className="btn btn-ghost btn-xs btn-square absolute right-0 top-0 size-6 bg-base-100 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
       aria-label={cls.custom ? `Edit ${cls.displayName}` : `Customize a copy of ${cls.displayName}`}
       title={cls.custom ? "Edit this custom module" : "Make an editable custom copy"}
       data-testid="tile-edit"
       onClick={() => onEdit(cls, !!cls.custom)}
-    ><IconPencil size={11} /></button>}
+    ><IconPencil size={13} /></button>}
     </div>
   );
 }
@@ -47,7 +47,7 @@ function Tiles({ items, onAdd, onEdit }: { items: readonly ModuleClass[]; onAdd:
 }
 
 const Chevron = ({ open }: { open: boolean }) => (
-  <span className={`inline-flex shrink-0 text-base-content/60 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true"><IconChevron size={10} /></span>
+  <span className={`inline-flex shrink-0 text-base-content/70 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true"><IconChevron size={12} /></span>
 );
 
 /** A disclosure header: a heading that holds the button which opens and closes its group. */
@@ -56,8 +56,8 @@ function Disclosure({ level, open, controls, onToggle, label, count, testId, chi
 }) {
   const Heading = level === 1 ? "h2" : "h3";
   const look = level === 1
-    ? "min-h-7 gap-2 py-1 text-xs font-semibold text-base-content/85"
-    : "min-h-7 gap-2 py-1 text-xs text-base-content/70";
+    ? "min-h-7 gap-2 py-1 text-xs font-semibold aria-expanded:bg-base-200"
+    : "min-h-7 gap-1 py-1 text-xs text-base-content/75";
   return (
     <Heading className={level === 1 ? "m-0" : "m-0 ml-4"}>
       <button
@@ -83,11 +83,11 @@ function CustomActions({ count }: { count: number }) {
   const api = useStudioApi();
   const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="mb-2 flex flex-col gap-1">
-      <button type="button" className="btn btn-xs btn-outline w-full" data-testid="new-module" onClick={() => useCustomCatalog.getState().openDesigner(emptyDraft())}><IconPlus size={12} />Create module…</button>
+    <div className="mb-1 flex items-center gap-1">
+      <button type="button" className="btn btn-xs min-w-0 flex-1 px-1" data-testid="new-module" onClick={() => useCustomCatalog.getState().openDesigner(emptyDraft())}><IconPlus size={12} />Create module…</button>
       <div className="flex gap-1">
-        <button type="button" className="btn btn-xs btn-ghost flex-1" data-testid="catalog-export" disabled={count === 0} onClick={() => { const file = catalogFile(useCustomCatalog.getState().classes); saveText(file.name, file.text); }}>Export</button>
-        <button type="button" className="btn btn-xs btn-ghost flex-1" data-testid="catalog-import" onClick={() => input.current?.click()}>Import</button>
+        <button type="button" className="btn btn-xs btn-ghost btn-square" aria-label="Export custom modules" title="Export custom modules" data-testid="catalog-export" disabled={count === 0} onClick={() => { const file = catalogFile(useCustomCatalog.getState().classes); saveText(file.name, file.text); }}><IconDownload size={14} /></button>
+        <button type="button" className="btn btn-xs btn-ghost btn-square" aria-label="Import custom modules" title="Import custom modules" data-testid="catalog-import" onClick={() => input.current?.click()}><IconUpload size={14} /></button>
       </div>
       <input ref={input} type="file" accept="application/json,.json" hidden data-testid="catalog-import-input" onChange={(e) => {
         const f = e.target.files?.[0];
@@ -106,6 +106,9 @@ export function ModuleCatalog() {
   const api = useStudioApi();
   const { screenToFlowPosition } = useReactFlow();
   const uid = useId();
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const clearSearch = () => { setQuery(""); search.current?.focus(); };
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>(loadCatalogOpen);
   const searching = query.trim().length > 0;
@@ -140,8 +143,8 @@ export function ModuleCatalog() {
         {catOpen && (
           <div id={id} role="group" aria-label={g.cat} className="pb-1">
             {g.cat === "Custom" && g.loose.length === 0 && (
-              <div className="apl-catalog-grid mb-2 rounded-box border border-dashed border-base-300 p-2 text-xs leading-snug text-base-content/70" data-testid="custom-empty">
-                No custom modules yet. Create one, group placed modules (Ctrl+G) or import a catalog file.
+              <div className="apl-catalog-grid px-1 py-2 text-xs leading-snug text-base-content/70" data-testid="custom-empty">
+                Group modules with Ctrl+G to reuse them here.
               </div>
             )}
             {g.loose.length > 0 && <Tiles items={g.loose} onAdd={add} onEdit={edit} />}
@@ -163,33 +166,44 @@ export function ModuleCatalog() {
   };
 
   return (
-    <aside className="flex w-44 shrink-0 flex-col border-r border-base-300 bg-base-100 max-md:hidden lg:w-48" aria-label="Module catalog" data-testid="catalog">
-      <div className="p-2">
-        <label className="input input-sm flex w-full items-center gap-2">
-          <IconSearch size={14} />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search modules" aria-label="Search modules" data-testid="catalog-search" className="grow" />
-        </label>
-        <div className="mt-1 flex flex-wrap items-center justify-between gap-x-1 text-xs text-base-content/70">
-          <span className="whitespace-nowrap" data-testid="catalog-count" aria-live="polite">{searching ? `${matches} of ${all.length}` : `${all.length} modules`}</span>
-          <span className="ml-auto whitespace-nowrap">
-            <button type="button" className="link inline-flex min-h-6 items-center disabled:cursor-default disabled:no-underline disabled:opacity-40" data-testid="catalog-collapse-all" disabled={searching} onClick={() => remember(setAll(tree, false))}>collapse all</button>
-            <span className="inline-block w-1.5" aria-hidden="true" />
-            <button type="button" className="link inline-flex min-h-6 items-center disabled:cursor-default disabled:no-underline disabled:opacity-40" data-testid="catalog-expand-all" disabled={searching} onClick={() => remember(setAll(tree, true))}>expand all</button>
+    <aside className="flex w-44 shrink-0 flex-col border-r border-base-300 bg-base-100 max-md:hidden lg:w-50" aria-label="Module catalog" data-testid="catalog"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); clearSearch(); }
+      }}
+    >
+      <div className="flex flex-col gap-2 border-b border-base-300 p-2">
+        <div className="flex items-center gap-1">
+          <span className="pl-1 text-sm font-semibold">Catalog</span>
+          <span className="mr-auto text-xs tabular-nums text-base-content/70" data-testid="catalog-count" aria-live="polite">
+            {searching ? `${matches} of ${all.length}` : <>{all.length}<span className="sr-only"> modules</span></>}
           </span>
+          <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Collapse all categories" title="Collapse all categories" data-testid="catalog-collapse-all" disabled={searching} onClick={() => remember(setAll(tree, false))}><IconUp /></button>
+          <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Expand all categories" title="Expand all categories" data-testid="catalog-expand-all" disabled={searching} onClick={() => remember(setAll(tree, true))}><IconDown /></button>
         </div>
+        <label className="input input-sm flex h-7 w-full items-center gap-2">
+          <IconSearch size={14} />
+          <input ref={search} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search modules" aria-label="Search modules" data-testid="catalog-search" className="min-w-0 grow"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" && matches) {
+                e.preventDefault();
+                list.current?.querySelector<HTMLButtonElement>("[data-testid=catalog-tile]")?.focus();
+              }
+            }}
+          />
+        </label>
       </div>
       {/* No right padding: the scrollbar's 8 px gutter is the right inset, so labels keep their width. */}
-      <div className="scroll-cue min-h-0 flex-1 overflow-y-auto pb-3 pl-2" data-testid="catalog-list">
+      <div ref={list} className="scroll-cue min-h-0 flex-1 overflow-y-auto py-2 pl-2" data-testid="catalog-list">
         {searching && results.length === 0 && (
           <div className="px-1 py-4 text-xs text-base-content/70" data-testid="catalog-no-match">
             <p>No modules match “{query.trim()}”.</p>
-            <button type="button" className="link mt-1" onClick={() => setQuery("")}>Clear search</button>
+            <button type="button" className="link mt-1 min-h-6" onClick={clearSearch}>Clear search</button>
           </div>
         )}
         {searching && results.map((r) => (
           <section key={r.path} className="mb-1" data-testid="catalog-result-group" data-path={r.path} data-category={r.cat} aria-label={r.path}>
             <h2 className="m-0 flex items-baseline gap-2 px-1 py-1 text-xs font-medium leading-tight text-base-content/75">
-              <span className="size-1.5 shrink-0 translate-y-[-1px] rounded-full" style={{ background: categoryColor(r.cat) }} aria-hidden="true" />
+              <span className="size-2 shrink-0 rounded-full" style={{ background: categoryColor(r.cat) }} aria-hidden="true" />
               <span className="min-w-0 break-words">{r.path}</span>
             </h2>
             <Tiles items={r.items} onAdd={add} onEdit={edit} />

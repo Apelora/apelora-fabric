@@ -39,6 +39,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -211,6 +212,7 @@ struct Ticket {
     instance: String,
     module: String,
     kind: SessionKind,
+    program: Option<&'static str>,
     cols: u16,
     rows: u16,
     origin: Option<String>,
@@ -282,34 +284,72 @@ impl Sessions {
         now: Instant,
     ) -> Result<(), Refusal> {
         let mut g = self.lock();
+        Self::limits(&mut g, &t.actor, cfg, now)?;
+        g.issued.entry(t.actor.clone()).or_default().push_back(now);
+        g.tickets.insert(hash, t);
+        Ok(())
+    }
+
+    /// Whether the person is under their limits now. Asked before Incus is asked which program
+    /// the instance has, so a person over a limit costs Incus nothing.
+    fn admit(&self, actor: &str, cfg: &ConsoleSettings) -> Result<(), Refusal> {
+        self.admit_at(actor, cfg, Instant::now())
+    }
+
+    /// [`Sessions::admit`] at a given moment.
+    fn admit_at(&self, actor: &str, cfg: &ConsoleSettings, now: Instant) -> Result<(), Refusal> {
+        Self::limits(&mut self.lock(), actor, cfg, now)
+    }
+
+    /// Counts a request that got no ticket because the program check refused it. That check asks
+    /// Incus several questions, so repeating it is held to the same rate as tickets.
+    fn count_request(&self, actor: &str) {
+        self.count_request_at(actor, Instant::now());
+    }
+
+    /// [`Sessions::count_request`] at a given moment.
+    fn count_request_at(&self, actor: &str, now: Instant) {
+        self.lock()
+            .issued
+            .entry(actor.to_owned())
+            .or_default()
+            .push_back(now);
+    }
+
+    /// The request rate and the number of sessions one person may hold.
+    fn limits(
+        g: &mut Inner,
+        actor: &str,
+        cfg: &ConsoleSettings,
+        now: Instant,
+    ) -> Result<(), Refusal> {
         g.tickets.retain(|_, t| t.expires > now);
         g.issued.retain(|_, q| {
             q.back()
                 .is_some_and(|at| now.duration_since(*at) <= Duration::from_secs(60))
         });
-        let recent = g.issued.entry(t.actor.clone()).or_default();
-        while recent
-            .front()
-            .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
-        {
-            recent.pop_front();
-        }
-        if recent.len() >= TICKETS_PER_MINUTE {
-            // The oldest ticket leaves the window once more than 60 s have passed.
-            let oldest = recent
+        if let Some(recent) = g.issued.get_mut(actor) {
+            while recent
                 .front()
-                .map_or(0, |at| now.duration_since(*at).as_secs());
-            return Err(Refusal::Rate {
-                retry_after_secs: 61u64.saturating_sub(oldest).max(1),
-            });
+                .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
+            {
+                recent.pop_front();
+            }
+            if recent.len() >= TICKETS_PER_MINUTE {
+                // The oldest request leaves the window once more than 60 s have passed.
+                let oldest = recent
+                    .front()
+                    .map_or(0, |at| now.duration_since(*at).as_secs());
+                return Err(Refusal::Rate {
+                    retry_after_secs: 61u64.saturating_sub(oldest).max(1),
+                });
+            }
         }
-        let open = g.running.values().filter(|r| r.actor == t.actor).count()
-            + g.tickets.values().filter(|x| x.actor == t.actor).count();
+        let open = g.running.values().filter(|r| r.actor == actor).count()
+            + g.tickets.values().filter(|x| x.actor == actor).count();
         if open >= cfg.max_per_user {
             return Err(Refusal::Cap);
         }
-        g.issued.entry(t.actor.clone()).or_default().push_back(now);
-        g.tickets.insert(hash, t);
         Ok(())
     }
 
@@ -419,7 +459,7 @@ fn rfc3339(t: time::OffsetDateTime) -> String {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct KindAccess {
-    /// `terminal`, `powershell` or `rdp`.
+    /// An access method for this instance.
     pub kind: SessionKind,
     /// True when the caller may open this kind of session now.
     pub allowed: bool,
@@ -466,8 +506,7 @@ pub struct AccessList {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewSession {
-    /// `terminal` (Linux), `powershell` (Windows) or `rdp` (Windows, when the remote desktop
-    /// gateway is on).
+    /// One of the session kinds returned by the application access list.
     pub kind: SessionKind,
     /// The terminal's width in characters; 80 when omitted.
     #[serde(default = "default_cols")]
@@ -522,7 +561,7 @@ pub struct SessionInfo {
     pub application: String,
     /// The instance it runs in.
     pub instance: String,
-    /// `terminal`, `powershell` or `rdp`.
+    /// An access method for this instance.
     pub kind: SessionKind,
     /// Who opened it.
     pub person: String,
@@ -672,6 +711,145 @@ pub(super) async fn approval_resource(state: &AppState, target: &str) -> Res<Opt
 
 // ---- GET /applications/{name}/access ----------------------------------------------------------
 
+// A menu never executes code in a guest. Recheck the selected program at ticket issue,
+// before spending an approval. A failed metadata request must never enable a session.
+/// The audit reason and the answer for a request over a limit. A request rate is `429
+/// rate_limited` with `Retry-After`; the number of sessions a person holds is not lifted by
+/// waiting, so it is a conflict.
+fn refused(why: Refusal) -> (&'static str, ApiError) {
+    match why {
+        Refusal::Rate { retry_after_secs } => (
+            "rate",
+            ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                format!("too many session requests; try again in {retry_after_secs} s"),
+            )
+            .with_retry_after(retry_after_secs),
+        ),
+        Refusal::Cap => (
+            "cap",
+            conflict(
+                "too_many_sessions",
+                "you already have the most sessions allowed; close one first",
+            ),
+        ),
+    }
+}
+
+/// The command a session runs: the kind's command with the program the instance really has in
+/// its place. bash would run `.bashrc` from the session's home directory, which is the working
+/// directory (`/tmp` by default) and may be writable by anything in the guest, so it starts
+/// without its start-up files.
+fn session_command(command: &[&str], program: Option<&'static str>) -> Vec<String> {
+    let mut command: Vec<String> = command.iter().map(|s| (*s).to_owned()).collect();
+    if let Some(path) = program {
+        command[0] = path.to_owned();
+        if path.ends_with("/bash") {
+            command.extend(["--norc".to_owned(), "--noprofile".to_owned()]);
+        }
+    }
+    command
+}
+
+/// The environment of a Linux session. The home directory is the working directory, which other
+/// processes in the guest may be able to write, so nothing is read from it or written to it: no
+/// key bindings (`INPUTRC` for readline, `EDITRC` for libedit: a planted file could bind Enter to
+/// a command run with the person's database sign-in) and no history (every person's session runs
+/// as the same user, so a history file would show one person's commands to the next).
+fn linux_env(home: &str) -> BTreeMap<String, String> {
+    let mut env: BTreeMap<String, String> = [
+        ("TERM", "xterm-256color"),
+        ("HOME", home),
+        ("LANG", "C.UTF-8"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    for name in [
+        "INPUTRC",
+        "EDITRC",
+        "HISTFILE",
+        "PSQL_HISTORY",
+        "MYSQL_HISTFILE",
+        "VALKEYCLI_HISTFILE",
+    ] {
+        env.insert(name.to_owned(), "/dev/null".to_owned());
+    }
+    env
+}
+
+async fn linux_program(
+    state: &AppState,
+    i: &Instance,
+    kind: SessionKind,
+    deadline: tokio::time::Instant,
+) -> Result<&'static str, &'static str> {
+    if tokio::time::Instant::now() >= deadline {
+        return Err("cannot verify the program on this instance right now");
+    }
+    let check = state
+        .provider
+        .console_program(i, kind, state.console.uid, state.console.gid);
+    match tokio::time::timeout_at(deadline, check).await {
+        Ok(Ok(Some(path))) => Ok(path),
+        Ok(Ok(None)) if kind == SessionKind::Terminal => {
+            Err("no supported shell is executable by the session user")
+        }
+        Ok(Ok(None)) => Err("the client is missing or the session user cannot run it"),
+        _ => Err("cannot verify the program on this instance right now"),
+    }
+}
+
+async fn access_for(
+    state: &AppState,
+    p: &Principal,
+    res: &Resource,
+    i: Instance,
+    os: GuestOs,
+    deadline: tokio::time::Instant,
+) -> InstanceAccess {
+    let facts = facts_of(&i, state);
+    let mut kinds = Vec::new();
+    for &kind in SessionKind::offered_for(os) {
+        let mut problem = if !state.console.enabled {
+            Some("interactive sessions are turned off on this control plane".to_owned())
+        } else {
+            permission_problem(p, kind, res).or_else(|| availability(kind, &facts).err())
+        };
+        if os == GuestOs::Linux {
+            if problem.is_none() {
+                problem = linux_program(state, &i, kind, deadline)
+                    .await
+                    .err()
+                    .map(str::to_owned);
+            }
+            // Keep the reason for an unavailable shell. Optional clients are listed only
+            // when found, so a caller without console permission learns no guest inventory.
+            if kind != SessionKind::Terminal && problem.is_some() {
+                continue;
+            }
+        }
+        kinds.push(KindAccess {
+            kind,
+            allowed: problem.is_none(),
+            reason: problem,
+            approval_required: needs_approval(p, kind, res),
+        });
+    }
+    InstanceAccess {
+        module: i
+            .owner
+            .as_ref()
+            .map(|o| o.module.clone())
+            .unwrap_or_default(),
+        instance: i.name,
+        guest_os: os,
+        status: i.status,
+        kinds,
+    }
+}
+
 /// What the caller may open on each instance of the application now, with the reason when not.
 /// This is the source for the interface's menu entries. Needs `application.view`.
 #[utoipa::path(get, path = "/api/v1/applications/{name}/access", tag = "sessions", operation_id = "application_access",
@@ -685,41 +863,14 @@ pub(super) async fn access(
     let (row, res) = load(&state, &p, &name).await?;
     let found = instances_of(&state, &row).await?;
     let observed = found.is_some();
-    let items = found
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(i, os)| {
-            let facts = facts_of(&i, &state);
-            let kinds = SessionKind::offered_for(os)
-                .iter()
-                .map(|&kind| {
-                    let problem = if !state.console.enabled {
-                        Some("interactive sessions are turned off on this control plane".to_owned())
-                    } else {
-                        permission_problem(&p, kind, &res)
-                            .or_else(|| availability(kind, &facts).err())
-                    };
-                    KindAccess {
-                        kind,
-                        allowed: problem.is_none(),
-                        reason: problem,
-                        approval_required: needs_approval(&p, kind, &res),
-                    }
-                })
-                .collect();
-            InstanceAccess {
-                module: i
-                    .owner
-                    .as_ref()
-                    .map(|o| o.module.clone())
-                    .unwrap_or_default(),
-                instance: i.name,
-                guest_os: os,
-                status: i.status,
-                kinds,
-            }
-        })
-        .collect();
+    // Keep instance ordering and bound concurrent Incus requests across replicas.
+    // One budget for the entire inventory, including queued instances.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let items = stream::iter(found.unwrap_or_default())
+        .map(|(i, os)| access_for(&state, &p, &res, i, os, deadline))
+        .buffered(4)
+        .collect()
+        .await;
     Ok(Json(AccessList {
         items,
         observed,
@@ -816,6 +967,32 @@ pub(super) async fn open(
         deny(&reason).await;
         return Err(conflict("session_unavailable", reason));
     }
+    let actor = p.actor_ref();
+    let program = if os == GuestOs::Linux {
+        // The program check asks Incus several questions: a person over a limit is refused first.
+        if let Err(why) = state.sessions.admit(&actor, &state.console) {
+            let (reason, error) = refused(why);
+            deny(reason).await;
+            return Err(error);
+        }
+        match linux_program(
+            &state,
+            &inst,
+            req.kind,
+            tokio::time::Instant::now() + Duration::from_secs(3),
+        )
+        .await
+        {
+            Ok(path) => Some(path),
+            Err(reason) => {
+                state.sessions.count_request(&actor);
+                deny(reason).await;
+                return Err(conflict("session_unavailable", reason));
+            }
+        }
+    } else {
+        None
+    };
     // Reserve the slot before spending the approval, so a refusal by a limit never burns a
     // single-use approval another person had to grant.
     let raw = random_ticket()?;
@@ -824,7 +1001,7 @@ pub(super) async fn open(
     let ticket = Ticket {
         id,
         principal: p.clone(),
-        actor: p.actor_ref(),
+        actor,
         resource: res.clone(),
         application: name.clone(),
         project: inst.project.clone(),
@@ -835,6 +1012,7 @@ pub(super) async fn open(
             .map(|o| o.module.clone())
             .unwrap_or_default(),
         kind: req.kind,
+        program,
         cols: req.cols,
         rows: req.rows,
         origin: origin_of(&headers),
@@ -842,26 +1020,9 @@ pub(super) async fn open(
         expires: Instant::now() + state.console.ticket_ttl,
     };
     if let Err(why) = state.sessions.issue(hash, ticket, &state.console) {
-        // A request rate is `429 rate_limited` with `Retry-After`; the number of sessions a person
-        // holds is not lifted by waiting, so it is a conflict.
-        return Err(match why {
-            Refusal::Rate { retry_after_secs } => {
-                deny("rate").await;
-                ApiError::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "rate_limited",
-                    format!("too many session requests; try again in {retry_after_secs} s"),
-                )
-                .with_retry_after(retry_after_secs)
-            }
-            Refusal::Cap => {
-                deny("cap").await;
-                conflict(
-                    "too_many_sessions",
-                    "you already have the most sessions allowed; close one first",
-                )
-            }
-        });
+        let (reason, error) = refused(why);
+        deny(reason).await;
+        return Err(error);
     }
     let approval = match guard_on(&state, &p, &headers, req.kind.permission(), &target, &res).await
     {
@@ -1238,24 +1399,20 @@ async fn run(
         }
     }
     // Numeric users mean nothing in a Windows guest; do not pretend to drop privileges there.
-    let linux = ticket.kind == SessionKind::Terminal;
+    let linux = ticket.program.is_some();
+    let command = session_command(command, ticket.program);
     // A remote desktop carries the RDP byte stream between the person's client and the guest:
     // no terminal, no environment, nothing in it that Apelora reads.
     let interactive = ticket.kind.interactive();
     let req = ShellRequest {
         project: ticket.project.clone(),
         name: ticket.instance.clone(),
-        command: command.iter().map(|s| (*s).to_owned()).collect(),
+        command,
         uid: linux.then_some(cfg.uid),
         gid: linux.then_some(cfg.gid),
         cwd: linux.then(|| cfg.cwd.clone()),
         env: if linux {
-            [
-                ("TERM".to_owned(), "xterm-256color".to_owned()),
-                ("HOME".to_owned(), cfg.cwd.clone()),
-                ("LANG".to_owned(), "C.UTF-8".to_owned()),
-            ]
-            .into()
+            linux_env(&cfg.cwd)
         } else if interactive {
             [("TERM".to_owned(), "xterm-256color".to_owned())].into()
         } else {
@@ -1311,6 +1468,7 @@ async fn run(
         &json!({
             "session": ticket.id, "kind": ticket.kind.as_str(), "approval": ticket.approval,
             "source": source, "module": ticket.module, "runsAs": linux.then_some(cfg.uid),
+            "program": ticket.program,
             "provider": state.provider.mode(),
         }),
     )
@@ -1595,6 +1753,7 @@ mod tests {
             instance: "web".into(),
             module: "web".into(),
             kind: SessionKind::Terminal,
+            program: Some("/bin/sh"),
             cols: 80,
             rows: 24,
             origin: None,
@@ -1640,6 +1799,7 @@ mod tests {
             instance: "web".into(),
             module: "web".into(),
             kind: SessionKind::Terminal,
+            program: Some("/bin/sh"),
             cols: 80,
             rows: 24,
             origin: None,
@@ -1676,6 +1836,72 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_program_check_counts_as_a_request_and_the_limit_is_checked_before_incus_is_asked()
+    {
+        let store = Sessions::default();
+        let cfg = ConsoleSettings::default();
+        let t0 = Instant::now();
+        assert_eq!(store.admit_at("user:1", &cfg, t0), Ok(()));
+        // Each request whose program check was refused asked Incus several questions: it counts.
+        for _ in 0..TICKETS_PER_MINUTE {
+            store.count_request_at("user:1", t0);
+        }
+        assert_eq!(
+            store.admit_at("user:1", &cfg, t0 + Duration::from_secs(30)),
+            Err(Refusal::Rate {
+                retry_after_secs: 31
+            }),
+            "refused before the instance is looked at"
+        );
+        assert_eq!(
+            store.admit_at("user:2", &cfg, t0),
+            Ok(()),
+            "another person is not held back"
+        );
+        assert_eq!(
+            store.admit_at("user:1", &cfg, t0 + Duration::from_secs(61)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_linux_session_reads_no_start_up_file_and_keeps_no_history_in_its_shared_home() {
+        let env = linux_env("/tmp");
+        assert_eq!(env.get("HOME").map(String::as_str), Some("/tmp"));
+        for name in [
+            "INPUTRC",
+            "EDITRC",
+            "HISTFILE",
+            "PSQL_HISTORY",
+            "MYSQL_HISTFILE",
+            "VALKEYCLI_HISTFILE",
+        ] {
+            assert_eq!(
+                env.get(name).map(String::as_str),
+                Some("/dev/null"),
+                "{name}"
+            );
+        }
+        // bash is the one shell that would run a file from the home directory by itself.
+        assert_eq!(
+            session_command(&["/bin/sh"], Some("/bin/bash")),
+            ["/bin/bash", "--norc", "--noprofile"]
+        );
+        assert_eq!(
+            session_command(&["/bin/sh"], Some("/usr/bin/sh")),
+            ["/usr/bin/sh"]
+        );
+        assert_eq!(
+            session_command(&["/usr/bin/psql", "-X", "-W"], Some("/usr/local/bin/psql")),
+            ["/usr/local/bin/psql", "-X", "-W"]
+        );
+        assert_eq!(
+            session_command(&["powershell.exe", "-NoLogo"], None),
+            ["powershell.exe", "-NoLogo"]
+        );
+    }
+
+    #[test]
     fn a_ticket_works_once_and_the_limits_hold() {
         let store = Sessions::default();
         let cfg = ConsoleSettings {
@@ -1699,6 +1925,7 @@ mod tests {
             instance: "web".into(),
             module: "web".into(),
             kind: SessionKind::Terminal,
+            program: Some("/bin/sh"),
             cols: 80,
             rows: 24,
             origin: None,

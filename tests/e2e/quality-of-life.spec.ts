@@ -122,6 +122,9 @@ test.describe("connecting faster", () => {
 
   test("while a cable is dragged, compatible sockets light up and the others dim", async ({ page }) => {
     await open(page);
+    // Free this single-cable output first. The existing connection would be a duplicate.
+    await handle(page, "nodejs-01", "db").click({ button: "right" });
+    await menuItem(page, "unplug").click();
     const from = await center(handle(page, "nodejs-01", "db"));
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();

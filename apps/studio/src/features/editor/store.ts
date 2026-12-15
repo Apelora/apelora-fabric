@@ -12,6 +12,7 @@ interface Selection { nodes: string[]; edges: string[]; shapes?: string[] }
 
 export type MenuTarget =
   | { kind: "node"; id: string }
+  | { kind: "sessions"; id: string }
   | { kind: "port"; nodeId: string; portId: string }
   | { kind: "edge"; id: string }
   | { kind: "shape"; id: string }
@@ -24,7 +25,7 @@ export type PropsTarget =
   | { kind: "shape"; id: string; tab?: "style" | "label" | "layout" };
 
 export type DialogId = "templates" | "snapshots" | "help" | "find" | "compose" | "share";
-export interface DragFrom { moduleId: string; portId: string; direction: PortDirection; type: PortType }
+export interface DragFrom { moduleId: string; portId: string; direction: PortDirection; type: PortType; reconnecting?: string }
 
 export interface MenuState { x: number; y: number; target: MenuTarget; keyboard?: boolean }
 

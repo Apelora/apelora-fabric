@@ -51,13 +51,13 @@ export type OpenState = Readonly<Record<string, boolean>>;
 
 /**
  * Whether a group is open: what the person chose last in this browser, otherwise the default
- * (the first category open, the others closed; the first subcategory of each category open).
+ * (Custom and the first built-in category open; the first subcategory of each category open).
  */
 export function isOpen(open: OpenState, tree: readonly CategoryGroup[], key: string): boolean {
   const chosen = open[key];
   if (chosen !== undefined) return chosen;
   const catIndex = tree.findIndex((g) => g.key === key);
-  if (catIndex >= 0) return catIndex === 0;
+  if (catIndex >= 0) return catIndex < 2;
   for (const g of tree) if (g.subs.some((s) => s.key === key)) return g.subs[0]?.key === key;
   return false;
 }

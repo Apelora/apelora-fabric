@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Incus REST client over mutual TLS.
+mod programs;
 
 use std::sync::Arc;
 use std::time::Duration;

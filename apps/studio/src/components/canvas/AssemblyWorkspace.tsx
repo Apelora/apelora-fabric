@@ -22,13 +22,13 @@ type AnyFlowNode = ModuleFlowNode | ShapeFlowNode;
 const edgeTypes = { cable: CableEdge };
 
 /** How many cables are plugged into each port of a module, and the protocol of the first one. */
-function linksFor(a: ApplicationAssembly, id: string): Record<string, { count: number; type: string }> {
-  const out: Record<string, { count: number; type: string }> = {};
+function linksFor(a: ApplicationAssembly, id: string, bad: Set<string>): ModuleNodeData["links"] {
+  const out: ModuleNodeData["links"] = {};
   for (const c of a.spec.connections) {
     const end = c.source.moduleId === id ? c.source.portId : c.target.moduleId === id ? c.target.portId : null;
     if (!end) continue;
     const prev = out[end];
-    out[end] = prev ? { ...prev, count: prev.count + 1 } : { count: 1, type: linkLabel(a, c.source) };
+    out[end] = prev ? { ...prev, count: prev.count + 1 } : { count: 1, type: linkLabel(a, c.source), color: bad.has(c.id) ? "var(--color-error)" : cableColorOf(a, c.id) };
   }
   return out;
 }
@@ -113,7 +113,8 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
     data: { shape: sh, inside: 0 },
   })), [assembly.editor.shapes, selection.shapes]);
 
-  // Per-module data that comes from the spec (ports, links, tags, status). Recomputed only when the spec changes.
+  const bad = useMemo(() => new Set(diagnostics.flatMap((d) => d.connectionId ? [d.connectionId] : [])), [diagnostics]);
+  // Moving a module does not change its ports, plugs or diagnostics.
   const specData = useMemo(() => {
     const byApp = new Map<string, Diagnostic[]>();
     for (const d of diagnostics) if (d.moduleId) byApp.set(d.moduleId, [...(byApp.get(d.moduleId) ?? []), d]);
@@ -132,13 +133,13 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
         outputs: a.ports.filter((p) => p.direction === "output"),
         minHeight: minHeightForPorts(a.ports),
         status: hard ? "error" : mine.length ? "warning" : "ok",
-        links: linksFor(assembly, a.id),
+        links: linksFor(assembly, a.id, bad),
         tags: tagsFor(assembly, a.id),
       });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assembly.spec, diagnostics, customClasses]);
+  }, [assembly.spec, assembly.editor.cables, diagnostics, bad, customClasses]);
 
   // React Flow skips work for nodes whose object is unchanged, so reuse each node object while its inputs are the same.
   const nodeCache = useRef(new Map<string, { base: unknown; x: number; y: number; w: number; h: number; sel: boolean; node: ModuleFlowNode }>());
@@ -166,7 +167,6 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
   const nodes = useMemo<AnyFlowNode[]>(() => [...shapeNodes, ...moduleNodes], [shapeNodes, moduleNodes]);
 
   const edges = useMemo<CableFlowEdge[]>(() => {
-    const bad = new Set(diagnostics.filter((d) => d.connectionId).map((d) => d.connectionId));
     return assembly.spec.connections.map((c) => ({
       id: c.id,
       type: "cable" as const,
@@ -179,7 +179,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
       data: { type: linkLabel(assembly, c.source), color: cableColorOf(assembly, c.id), invalid: bad.has(c.id), angled: routing === "angled", ...(showLabels ? { label: linkLabel(assembly, c.source) } : {}) },
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assembly.spec, assembly.editor.cables, diagnostics, selection.edges, showLabels, routing]);
+  }, [assembly.spec, assembly.editor.cables, bad, selection.edges, showLabels, routing]);
 
   const onNodesChange = useCallback((changes: NodeChangeset<AnyFlowNode>) => {
     const s = api.getState();
@@ -235,10 +235,11 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
     if (changed) api.getState().setSelection({ edges: sel });
   }, [api]);
 
+  const reconnecting = useRef<string | undefined>(undefined);
   const isValidConnection = useCallback((c: Connection | Edge) => {
     const a = api.getState().assembly;
     const o = orient(a, c as Connection);
-    return !!o && explainConnection(a, o.source, o.target) === null;
+    return !!o && explainConnection(a, o.source, o.target, reconnecting.current) === null;
   }, [api]);
 
   const onReconnect = useCallback((old: Edge, c: Connection) => {
@@ -254,7 +255,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
   const onConnectStart = useCallback<OnConnectStart>((_e, p) => {
     if (!p.nodeId || !p.handleId) return;
     const port = api.getState().assembly.spec.modules.find((x) => x.id === p.nodeId)?.ports.find((q) => q.id === p.handleId);
-    if (port) api.getState().setDragFrom({ moduleId: p.nodeId, portId: port.id, direction: port.direction, type: port.type });
+    if (port) api.getState().setDragFrom({ moduleId: p.nodeId, portId: port.id, direction: port.direction, type: port.type, ...(reconnecting.current && { reconnecting: reconnecting.current }) });
   }, [api]);
 
   const onConnectEnd = useCallback<OnConnectEnd>((_e, state) => {
@@ -262,7 +263,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
     if (state.isValid !== false || !state.fromHandle || !state.toHandle) return;
     const a = api.getState().assembly;
     const o = orient(a, { source: state.fromNode?.id ?? null, sourceHandle: state.fromHandle.id ?? null, target: state.toNode?.id ?? null, targetHandle: state.toHandle.id ?? null } as Connection);
-    const why = o && explainConnection(a, o.source, o.target);
+    const why = o && explainConnection(a, o.source, o.target, reconnecting.current);
     if (why) api.getState().toast("warning", `${why.message}${why.hint ? ` ${why.hint}` : ""}`);
   }, [api]);
 
@@ -289,7 +290,9 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
           edgeTypes={edgeTypes}
           edgesReconnectable
           reconnectRadius={14}
+          onReconnectStart={(_, edge) => { reconnecting.current = edge.id; }}
           onReconnect={onReconnect}
+          onReconnectEnd={() => { reconnecting.current = undefined; }}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}

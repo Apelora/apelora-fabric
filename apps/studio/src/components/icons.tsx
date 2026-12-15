@@ -49,3 +49,4 @@ export const IconBack = mk(<path d="M15 6l-6 6 6 6" />);
 export const IconSpinner = mk(<path d="M12 3a9 9 0 109 9" />);
 export const IconPower = mk(<><path d="M12 3v9" /><path d="M6.3 7.3a8 8 0 1011.4 0" /></>);
 export const IconMove = mk(<><path d="M4 12h14M13 7l5 5-5 5" /><path d="M4 5v14" /></>);
+export const IconTerminal = mk(<><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m6 9 3 3-3 3m6 0h5" /></>);

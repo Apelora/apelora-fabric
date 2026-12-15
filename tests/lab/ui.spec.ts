@@ -183,7 +183,7 @@ test("the administrator creates a local account, the person sets a password, and
   await assign.getByRole("button", { name: "Save assignment" }).click();
   await expect(admin.locator("main")).toContainText("Project Administrator assigned to E2E Operator");
 
-  await admin.getByRole("link", { name: "Sign-in", exact: true }).click();
+  await admin.getByRole("link", { name: "Sign-in methods", exact: true }).click();
   await admin.getByRole("button", { name: "Turn on local accounts" }).click();
   await expect(admin.locator("main")).toContainText("1 account can sign in");
 });
@@ -331,4 +331,57 @@ test.describe("a virtual machine", () => {
     await expect.poll(() => ipv4ByInstance()[instance]?.length ?? 0, { timeout: 5 * 60_000, intervals: [10_000] }).toBeGreaterThan(0);
     expect(instanceType(instance)).toBe("virtual-machine");
   });
+});
+
+test("brokered sessions run as the console user and reach the local Valkey client", async () => {
+  const app = "e2e-sessions";
+  await newApplication(app);
+  const linux = await place("debian", 0.3, 0.45);
+  const cache = await place("valkey", 0.7, 0.45);
+  await publish(app, "Session checks");
+  await deploy(app, 2);
+  await waitForStatus(app, (x) => x.items.length === 2 && x.items.every((i) => i.status === "Running"));
+  await studio.goto(`/studio/applications/${app}/designer`);
+  for (const [id, kind, command, reply] of [
+    [linux, "terminal", "id -u", "1000"],
+    [cache, "valkey-cli", "PING", "PONG"],
+  ] as const) {
+    const node = studio.locator(`[data-testid=module-node][data-node-id="${id}"]`);
+    await expect(node.getByTestId("instance-access")).toBeAttached();
+    await node.click({ button: "right" });
+    if (id === linux) await expect(studio.getByText("Open Valkey CLI…")).toHaveCount(0);
+    await studio.getByTestId(`menu-session-${kind}-${app}-${id}`).click();
+    const dialog = studio.getByTestId("session-dialog");
+    await dialog.getByTestId("session-open").click();
+    await expect(dialog.getByTestId("session-live")).toBeVisible();
+    await expect(dialog.getByTestId("session-terminal")).toContainText(kind === "terminal" ? "$" : "6379");
+    await studio.keyboard.type(command);
+    await studio.keyboard.press("Enter");
+    await expect(dialog.getByTestId("session-terminal")).toContainText(reply);
+    await dialog.getByTestId("session-end").click();
+    await dialog.getByTestId("session-close").click();
+  }
+
+  // Make both Debian shells unavailable to uid 1000 only in this throwaway guest.
+  // A menu that was already open must not be enough to get a ticket.
+  const node = studio.locator(`[data-testid=module-node][data-node-id="${linux}"]`);
+  const entry = studio.getByTestId(`menu-session-terminal-${app}-${linux}`);
+  await node.click({ button: "right" });
+  await entry.click();
+  const dialog = studio.getByTestId("session-dialog");
+  const guest = `${app}-${linux}`;
+  expect(guest).toBe("e2e-sessions-debian-01");
+  const modes = inInstance(guest, "stat -c %a /bin/bash /bin/dash").trim().split(/\s+/);
+  expect(modes).toEqual(["755", "755"]);
+  try {
+    inInstance(guest, "chmod 700 /bin/bash /bin/dash");
+    await dialog.getByTestId("session-open").click();
+    await expect(dialog.getByTestId("session-error")).toContainText("no supported shell");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await node.click({ button: "right" });
+    await expect(entry).toBeDisabled();
+    await expect(studio.getByTestId(`menu-session-terminal-${guest}-hint`)).toContainText("no supported shell");
+  } finally {
+    inInstance(guest, "chmod 755 /bin/bash /bin/dash");
+  }
 });

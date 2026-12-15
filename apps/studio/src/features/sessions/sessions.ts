@@ -1,5 +1,5 @@
 import { ApiRequestError, type AccessList, type InstanceAccess, type KindAccess, type SessionTicket } from "@apelora/api-client";
-import { KIND_ACTION, KIND_LABEL, approvalTarget, endedBecause, openSocket, permissionOf } from "@apelora/terminal";
+import { KIND_ACTION as actions, KIND_LABEL, approvalTarget, endedBecause, openSocket, permissionOf } from "@apelora/terminal";
 import { create } from "zustand";
 
 import { client, messageOf } from "../deploy/api";
@@ -7,7 +7,8 @@ import { client, messageOf } from "../deploy/api";
 export type Kind = KindAccess["kind"];
 
 // The protocol (labels, socket, reasons) is shared with the Fabric Console.
-export { KIND_ACTION, KIND_LABEL, endedBecause, openSocket };
+export { KIND_LABEL, endedBecause, openSocket };
+export const KIND_ACTION = { ...actions, rdp: KIND_LABEL.rdp };
 
 /** What the person chose to open, and what the dialog needs to know about it. */
 export interface Target {
@@ -41,7 +42,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   watch: (app) => {
     if (timer) clearInterval(timer);
     timer = undefined;
-    set({ app, access: null, error: null });
+    set({ app, access: null, error: null, target: null });
     if (!app) return;
     void get().refresh();
     timer = setInterval(() => void get().refresh(), REFRESH_MS);
@@ -65,6 +66,14 @@ export const instancesOf = (access: AccessList | null, module: string): Instance
   (access?.items ?? []).filter((i) => i.module === module);
 
 export const kindOf = (i: InstanceAccess, kind: Kind): KindAccess | undefined => i.kinds.find((k) => k.kind === kind);
+
+/** The broker decides access. Desktop sessions need the Console’s handover, never xterm. */
+export function unavailableReason(i: InstanceAccess, k: KindAccess): string | undefined {
+  if (!k.allowed) return k.reason || "Not available";
+  if (i.status !== "Running") return "The instance is not running.";
+  if (k.kind === "rdp") return "Open the desktop tunnel from the Fabric Console.";
+  return undefined;
+}
 
 export interface Opened {
   ticket: SessionTicket;

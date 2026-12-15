@@ -7,13 +7,13 @@ Everything here runs in the browser against mock data. Nothing is sent to a serv
 | Region | Spec |
 |---|---|
 | Header (48px) | Logo + "Apelora Studio", **Mock · Design only** badge, breadcrumb + save state (≥1400px), Undo/Redo, density (Compact / Comfortable / Expanded), New ▾ (empty, sample, sample + network), Import, **Export JSON** (the single primary button), theme |
-| Catalog (left, 176–192px) | Search, module count with collapse all / expand all, and a two-level menu: categories (Custom first, with **Create module…** at the end of the section), each split into subcategories with counts. Only the first category starts open, and the first subcategory of a category opens with it; the open state is remembered in `localStorage` (`apelora.studio.catalog-menu.v1`). Headers are buttons with `aria-expanded` inside headings (category h2, subcategory h3, indented and lighter). A search lists matches from every group under their category path (“Networking › Routing”). 2-column tiles (logo + name). Tile: drag to canvas or click to add; pencil = edit custom / copy built-in |
+| Catalog (left, 176–200px) | Search, module count with collapse all / expand all, and a two-level menu: categories (Custom first, with **Create module…** at the end of the section), each split into subcategories with counts. Custom and the first built-in category start open. Each category opens its first subcategory by default. The open state is remembered in `localStorage` (`apelora.studio.catalog-menu.v1`). Headers are buttons with `aria-expanded` inside headings (category h2, subcategory h3, indented and lighter). A search lists matches from every group under their category path (“Networking › Routing”). 2-column tiles (logo + name). Tile: drag to canvas or click to add; pencil = edit custom / copy built-in |
 | Canvas frame (everything else) | Light-gray `#F7F7F8`, 12px radius, 1px border, **full width** (there is no permanent right sidebar). Title strip: three dots, **tools** (Select, Pan), editable assembly name, **Zones** menu, selection count, toggles (grid, labels `Aa`, cable style, routing, snap), zoom −/%/+/fit/zoom-to-selection. Validation panel docked bottom-left |
 | Properties window (on demand) | A floating, draggable window opened from the context menu (**Properties…**), a double-click, or Enter. See "Properties window" below |
 
 ## 2. Module node
 
-128×96 flow units (compact), 24px header, centred 30px logo, left inputs / right outputs. Every terminal is an RJ45-style socket with a short label; connected sockets show a plug head in the protocol colour; `×N` marks several cables. Height grows only when ports need it. Status: amber/red border for warnings/errors. Resize handle bottom-right. Full geometry and behaviour: `STUDIO-MVP.md`.
+128×96 flow units (compact), 24px header, centred 30px logo, left inputs / right outputs. Every terminal is an RJ45-style socket with a short label; connected sockets show a plug in the cable colour. Shared plugs keep the first protocol colour and `×N` marks several cables. Height grows only when ports need it. Status: amber/red border for warnings/errors. Resize handle bottom-right. Full geometry and behaviour: `STUDIO-MVP.md`.
 
 ### Network interface (`net`)
 
@@ -104,13 +104,13 @@ Tokens: `--apl-dur-fast 120ms`, `--apl-dur 180ms`, `--apl-dur-slow 260ms`, `--ap
 
 | Element | Transition |
 |---|---|
-| Context menu / submenu | pop (opacity + scale .96→1, 120ms) from the top-left |
+| Context menu / submenu | Fade in place (120ms) |
 | Dialogs | box pops, backdrop fades (180ms) |
 | Toasts | rise + fade (180ms) |
 | Node added | fade in (180ms; opacity only so geometry stays exact) |
 | Plug connected | slides in from outside the socket (180ms) |
 | Cable created | draws along its length (260ms); label and arrow fade in |
-| Hover / selection | node border and shadow, jack colour, cable width (120ms) |
+| Hover / selection | Node border, selection outline, socket highlight and cable width |
 | Catalog section open, inspector group open, validation list | drop-in fade (120ms) |
 | Zoom, fit, zoom-to-selection | animated viewport (120–250ms) |
 
@@ -126,7 +126,7 @@ Empty canvas hint; validation panel (No issues / counts / list with hints, click
 
 ## 8a. Workflow aids
 
-- **Connect faster:** right-click a jack → *Add module that connects here* lists compatible catalog modules (exact protocol first) and places and cables one. While a cable is dragged, compatible sockets light up and the rest dim.
+- **Connect faster:** right-click a jack → *Add module that connects here* lists compatible catalog modules (exact protocol first) and places and cables one. While a cable is dragged, only valid destinations light up. The check accounts for full ports, duplicates and the cable being moved.
 - **Starting points:** *New → From template…* (nine starter diagrams built from the catalog) and *From Docker Compose…* (services become modules, `depends_on` becomes cables; the file is read as text only).
 - **Layout:** *Tidy* (Shift+T) arranges the flow left to right and re-fits zones; alignment guides and snapping while dragging; arrow keys nudge (Shift = 40); overview map; Find (Ctrl+K); only visible elements are rendered above 150 modules.
 - **Documentation:** sticky notes; vCPU/memory totals for the assembly and per zone; export as SVG, PNG or print; share link (the diagram is packed into the URL fragment, nothing is uploaded).

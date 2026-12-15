@@ -28820,7 +28820,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
-            "description": "`terminal`, `powershell` or `rdp`."
+            "description": "An access method for this instance."
           },
           "reason": {
             "type": [
@@ -30792,7 +30792,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
-            "description": "`terminal` (Linux), `powershell` (Windows) or `rdp` (Windows, when the remote desktop\ngateway is on)."
+            "description": "One of the session kinds returned by the application access list."
           },
           "rows": {
             "type": "integer",
@@ -34009,7 +34009,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
-            "description": "`terminal`, `powershell` or `rdp`."
+            "description": "An access method for this instance."
           },
           "lastActivityAt": {
             "type": "string",
@@ -34036,6 +34036,9 @@
         "description": "What a person can open on a module.",
         "enum": [
           "terminal",
+          "valkey-cli",
+          "psql",
+          "mysql",
           "powershell",
           "rdp"
         ]

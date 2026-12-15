@@ -11,6 +11,8 @@
 # Needs: the test cluster with at least three members (scripts/test-cluster/{up,add-member,ovn,
 # placement}.sh), the dev PostgreSQL (infra/dev/compose.yaml), jq, and Playwright's Chromium.
 #   bash scripts/test-cluster/ui-e2e.sh            # run the tests
+#   bash scripts/test-cluster/ui-e2e.sh --plan-sessions  # read-only preflight
+#   bash scripts/test-cluster/ui-e2e.sh --sessions       # only sign-in and remote sessions
 #   bash scripts/test-cluster/ui-e2e.sh --serve    # only start everything, for trying the screens
 set -euo pipefail
 
@@ -38,6 +40,18 @@ incus_() { echo "incus $* </dev/null" | member apelora-incus; }
 api() { curl -sS -H @- -H 'Content-Type: application/json' "$@" <<<"Authorization: Bearer $(cat "$run/token")"; }
 free() { ! curl -s -m 2 -o /dev/null "http://$1/"; }
 
+if [ "$mode" = --plan-sessions ] || [ "$mode" = --sessions ]; then
+  say "Session drill on the disposable cluster, project apelora"
+  [ "$(incus_ cluster list --format csv -c s | grep -c ONLINE)" -ge 3 ] || fail "need three online members"
+  existing=$(incus_ list --project apelora -c n --format csv)
+  [ -z "$existing" ] || fail "another application is using the lab"
+  for a in "$APELORA_API_ADDR" "127.0.0.1:$STUDIO_PORT" "127.0.0.1:$CONSOLE_PORT"; do
+    free "$a" || fail "something already listens on $a"
+  done
+  say "Plan: scratch database, take over the lab plane, create a local operator, preview and deploy e2e-sessions (Debian and Valkey), verify uid and PING in Studio, temporarily restrict Debian shell execution to root in the new guest to check denial, restore modes, remove the application resources, volume and database"
+  if [ "$mode" = --plan-sessions ]; then exit 0; fi
+fi
+
 # Background servers get their own process groups: stopping this script's group then leaves them
 # up for the cleanup, which removes the applications through the control plane.
 set -m
@@ -55,7 +69,7 @@ cleanup() {
     done
     # Instances go first; the application's network goes with the network sync that follows.
     for _ in $(seq 1 48); do
-      { incus_ list --project apelora -c n --format csv; incus_ network list --project apelora -c n --format csv; } | grep -q '^e2e-' || break
+      { incus_ list --project apelora -c n --format csv; incus_ network list --project apelora -c n --format csv; } | grep '^e2e-' >/dev/null || break
       sleep 5
     done
     # Volumes outlive their module on purpose (data is never deleted by a redeploy); delete them by name.
@@ -130,5 +144,9 @@ if [ "$mode" = --serve ]; then
   say "serving until interrupted (Ctrl-C cleans up)"
   wait
 else
-  (cd "$repo" && npx playwright test -c tests/lab/playwright.config.ts) 2>&1 | tee -a "$log"
+  set --
+  if [ "$mode" = --sessions ]; then
+    set -- --grep 'an administrator signs in|the administrator creates|the person signs in|brokered sessions' --trace off
+  fi
+  (cd "$repo" && npx playwright test -c tests/lab/playwright.config.ts "$@") 2>&1 | tee -a "$log"
 fi

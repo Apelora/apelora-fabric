@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiRequestError, type AccessList, type ApprovalDto, type KindAccess, type SessionTicket } from "@apelora/api-client";
-import { KIND_ACTION, KIND_LABEL, approvalTarget, permissionOf, socketUrl, type Kind } from "@apelora/terminal";
+import { KIND_ACTION, KIND_LABEL, approvalTarget, clientHint, permissionOf, socketUrl, type Kind } from "@apelora/terminal";
 import { TerminalScreen } from "@apelora/terminal/screen";
 
 import { client } from "../lib/api";
@@ -21,7 +21,7 @@ type Access =
   | { kind: "ok"; kinds: KindAccess[]; idleSecs: number; maxSecs: number; mock: boolean };
 
 /** What the dialog offers first: a terminal for Linux modules, PowerShell for Windows ones. */
-const PREFERRED: Kind[] = ["terminal", "powershell", "rdp"];
+const PREFERRED: Kind[] = ["terminal", "valkey-cli", "psql", "mysql", "powershell", "rdp"];
 
 const APPROVAL: Record<string, { tone: Tone; label: string }> = {
   pending: { tone: "warn", label: "Waiting for approval" },
@@ -279,7 +279,7 @@ export function TerminalSession({ target, onClose, onAuth }: { target: TerminalT
                 <legend className="sr-only">What to open</legend>
                 {loaded.kinds.map((k) => (
                   <label key={k.kind} className="flex min-h-6 items-center gap-2">
-                    <input type="radio" className="radio radio-sm" name="session-kind" checked={k.kind === kind} onChange={() => { setChosen(k.kind); setApproval(null); }} data-testid={`session-kind-${k.kind}`} />
+                    <input type="radio" className="radio" name="session-kind" checked={k.kind === kind} onChange={() => { setChosen(k.kind); setApproval(null); }} data-testid={`session-kind-${k.kind}`} />
                     {KIND_LABEL[k.kind]}
                   </label>
                 ))}
@@ -289,9 +289,9 @@ export function TerminalSession({ target, onClose, onAuth }: { target: TerminalT
               <ul className="list-disc space-y-1 pl-6 text-base-content/80">
                 {kind === "rdp"
                   ? <li>Your own remote desktop client connects through the control plane; the module's RDP port is never published. Apelora relays the encrypted connection without decrypting it; you sign in to Windows yourself.</li>
-                  : <li>Runs as an unprivileged user, through the control plane.</li>}
+                  : <li>{clientHint(kind) ?? "Runs through the control plane."}</li>}
                 <li>Ends after {Math.round(ok.idleSecs / 60)} minutes without {kind === "rdp" ? "input" : "typing"}, or at {Math.round(ok.maxSecs / 60)} minutes.</li>
-                <li>Who opened it and why it ended are recorded; what you type or see is not.</li>
+                <li>Apelora logs session details. It does not record what you type or see.</li>
               </ul>
             )}
             {needsApproval && <ApprovalStep key={kind} target={target} kind={kind} onAuth={onAuth} onApproved={setApproval} />}

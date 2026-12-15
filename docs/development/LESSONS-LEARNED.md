@@ -21,6 +21,8 @@ Read these first. Most entries below come from one of four causes:
 
 ## Front end and browser
 
+- **The lab stopped before opening a terminal after the Console renamed Sign-in to Sign-in methods** (2026-12-14). The browser tests with a simulated API still passed. When changing a navigation label, check the sign-in steps in `tests/lab/ui.spec.ts` too.
+
 - **The provider's sign-in code was exchanged twice in development and the sign-in failed** (2026-10-21) → React StrictMode runs mount effects twice. The second run found the pending sign-in already used, failed, and triggered a request with no token. → Do one-shot side effects (code exchange, one-time tokens, POSTs on mount) once per page load through a shared promise (`finishOidcSignIn` in `apps/fabric-console/src/App.tsx`). Guard: the e2e test delays the token endpoint by 400 ms and expects exactly one exchange.
 - **Stubbed tests passed while the real flow failed** (2026-10-21) → the stub answered at once, so the race never happened. → Give stubs of external services realistic latency, and finish UI work with one run against a real local service (`infra/dev`, profile `oidc`).
 - **"Your session ended" when the real cause was a refused token** (2026-10-21) → the UI picked a generic reason. → Show the server's message when the cause is not the obvious one (`fromProvider` in `App.tsx`).
@@ -67,6 +69,9 @@ Read these first. Most entries below come from one of four causes:
 - **A disabled Stop and a disabled Delete… looked available** (2026-12-11, Better Design review) → the server already disabled them, but `text-error` is a utility and wins over daisyUI's disabled colour, which sits in a lower layer, so the button stayed red. → One unlayered rule in each app's `index.css` gives every disabled `.btn` the disabled colour; do not work around it per button. Guards: the disabled-colour tests in `studio-applications.spec.ts` and `fabric-console-operations.spec.ts`.
 - **Moving steps into a `<details>` broke tests that only counted list items** (2026-12-11) → `getByRole` skips hidden elements, and a closed disclosure hides its content, so the count was 0 rather than an error. → A test opens the disclosure (click its summary) before reading what is inside, and checks the count is 0 before, so the test proves the detail is behind it.
 - **The Audit log never showed a name, only `Organization 1a2b3c4d`, although the caller could list organisations** (2026-12-11) → `App.tsx` rendered the view without `me`, and once it passed `me`, the directory still loaded only at mount: views open before `whoami` answers, so `useOptional` saw no permission, reported the list off and never asked again. Access history did not show it, because the Identity & Access pages render after `whoami`. → `useOptional` (`apps/fabric-console/src/lib/identity.ts`) loads again when its permission check changes; pass `me` to every view that names things. Guard: the Scope tests in `tests/e2e/fabric-console-audit.spec.ts`.
+
+- **A module menu opened before the access response stayed empty** (2026-12-14) → the menu read a snapshot from the session store and only watched the editor store. Subscribe to access changes while the menu is open. In `studio-sessions.spec.ts`, hold the response until after the right-click and verify the choices appear without reopening the menu.
+- **A wide table had no named region in a phone test, yet the failure snapshot showed one** (2026-12-14) → the test measured the table before the overflow effect ran. Wait for the named region before checking its size and keyboard access.
 
 ## Control plane and identity
 

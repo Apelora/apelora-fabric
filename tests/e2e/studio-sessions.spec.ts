@@ -75,7 +75,7 @@ async function install(page: Page, rig: Rig) {
       rig.posted.push({ path: p, body: req.postDataJSON(), approval });
       const a = rig.access[open[1]!] ?? { allowed: true };
       if (a.approvalRequired && !approval) return err(409, "approval_required", "instance.console needs another person's approval");
-      return json({ id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance: open[1], idleSecs: 900, maxSecs: 3600, provider: "mock" }, 201);
+      return json({ id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: req.postDataJSON().kind, instance: open[1], idleSecs: 900, maxSecs: 3600, provider: "mock" }, 201);
     }
     if (p === "/approvals" && req.method() === "POST") {
       rig.approvals.push(req.postDataJSON());
@@ -239,12 +239,91 @@ test.describe("sessions from the canvas menu", () => {
     await expect(page.getByTestId("context-menu")).toBeVisible();
   };
 
+  test("Windows access offers PowerShell and keeps desktop handover in the Console", async ({ page }) => {
+    const r = rig();
+    await install(page, r);
+    const instance = INSTANCES[0]!;
+    await page.route("**/applications/shop/access", (route) => route.fulfill({ json: {
+      observed: true, provider: "mock", idleSecs: 900, maxSecs: 3600,
+      items: [{ instance, module: MODULE, status: "Running", guestOs: "windows", kinds: [
+        { kind: "powershell", allowed: true, approvalRequired: true },
+        { kind: "rdp", allowed: true, approvalRequired: false },
+      ] }],
+    } }));
+    await rightClickModule(page);
+    await expect(page.getByTestId("menu-session-terminal")).toHaveCount(0);
+    const desktop = page.getByTestId(`menu-session-rdp-${instance}`);
+    await expect(desktop).toBeDisabled();
+    await expect(desktop).toContainText("Fabric Console");
+    const shell = page.getByTestId(`menu-session-powershell-${instance}`);
+    await expect(shell).toContainText("needs approval");
+    await shell.click();
+    await expect(page.getByTestId("session-dialog")).toContainText("PowerShell");
+    await expect(page.getByTestId("session-approval")).toBeVisible();
+    await expect(page.getByTestId("session-open")).toBeDisabled();
+    expect(r.posted).toHaveLength(0);
+    await page.keyboard.press("Escape");
+    await page.goto("/studio/applications/shop/monitoring");
+    await expect(page.getByTestId("open-rdp")).toBeDisabled();
+    await expect(page.getByTestId("why-rdp")).toContainText("Fabric Console");
+  });
+
+  test("clients are offered only on the replica that has them, even without a shell", async ({ page }) => {
+    const r = rig();
+    await install(page, r);
+    await page.route("**/applications/shop/access", (route) => route.fulfill({ json: {
+      observed: true, provider: "incus", idleSecs: 900, maxSecs: 3600,
+      items: INSTANCES.map((instance, index) => ({ instance, module: MODULE, status: "Running", guestOs: "linux", kinds: [
+        { kind: "terminal", allowed: false, approvalRequired: false, reason: "No supported shell" },
+        { kind: index ? "valkey-cli" : "psql", allowed: true, approvalRequired: false },
+      ] })),
+    } }));
+    await rightClickModule(page);
+    const menu = page.getByTestId("context-menu");
+    await expect(menu).toContainText("Open psql");
+    await expect(menu).not.toContainText("MySQL");
+    await page.getByTestId(`menu-session-valkey-cli-${INSTANCES[1]}`).click();
+    await expect(page.getByTestId("session-dialog")).toContainText("port 6379");
+    await page.getByRole("button", { name: "Open Valkey CLI" }).click();
+    await expect(page.getByTestId("session-live")).toBeVisible();
+    expect(r.posted[0]).toMatchObject({ path: `/applications/shop/instances/${INSTANCES[1]}/remote-sessions`, body: { kind: "valkey-cli" } });
+    await page.getByTestId("session-end").click();
+    await page.goto("/studio/applications/shop/monitoring");
+    await expect(page.getByTestId("open-psql")).toHaveCount(1);
+    await expect(page.getByTestId("open-valkey-cli")).toHaveCount(1);
+    await expect(page.getByTestId("open-terminal").first()).toBeDisabled();
+  });
+
+  test("an open menu picks up late access results and the node shortcut opens the same choices", async ({ page }) => {
+    const r = rig();
+    await install(page, r);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/applications/shop/access", async (route) => { await pending; await route.fallback(); });
+    await rightClickModule(page);
+    await expect(page.getByTestId("menu-session-terminal")).toHaveCount(0);
+    release();
+    await expect(page.getByTestId("menu-session-terminal")).toBeVisible({ timeout: 3000 });
+    await page.keyboard.press("Escape");
+    const shortcut = page.getByTestId("instance-access");
+    await expect(shortcut).toHaveCount(1);
+    await shortcut.press("Enter");
+    await page.getByTestId("menu-session-terminal").press("ArrowRight");
+    await expect(page.getByTestId(`menu-session-terminal-${INSTANCES[0]}`)).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("session-dialog")).toContainText(INSTANCES[1]!);
+    expect(r.posted).toHaveLength(0);
+    await page.keyboard.press("Escape");
+    await expect(shortcut).toBeFocused();
+  });
+
   test("a deployed module offers a terminal on each of its instances", async ({ page }) => {
     const r = rig();
     await install(page, r);
     await rightClickModule(page);
     const menu = page.getByTestId("context-menu");
-    await expect(menu).toContainText("Running instance");
+    await expect(menu).toContainText("Instance access");
     await menu.getByTestId("menu-session-terminal").hover();
     await page.getByTestId(`menu-session-terminal-${INSTANCES[1]}`).click();
     await expect(page.getByTestId("session-dialog")).toBeVisible();
@@ -268,6 +347,6 @@ test.describe("sessions from the canvas menu", () => {
     await page.locator("[data-testid=module-node]").first().click({ button: "right" });
     await expect(page.getByTestId("context-menu")).toBeVisible();
     await expect(page.getByTestId("context-menu")).not.toContainText("terminal");
-    await expect(page.getByTestId("context-menu")).not.toContainText("Running instance");
+    await expect(page.getByTestId("context-menu")).not.toContainText("Instance access");
   });
 });

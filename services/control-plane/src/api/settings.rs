@@ -1897,7 +1897,7 @@ pub fn markdown() -> String {
     }
     out.push_str(
         "\n## Before you rely on it\n\n\
-         - PowerShell and remote desktop sessions have never been run against a Windows guest. Terminal sessions have not been run against a real Incus cluster.\n\
+         - A Debian shell and Valkey CLI have run through the Studio on the test cluster. PowerShell and remote desktop sessions have not been tried on a Windows guest.\n\
          - Fencing through a BMC was tried in the lab with a provider that stops a virtual machine. The Redfish and IPMI providers were tried only against test servers, never real hardware.\n\
          - MAAS was used to list machines in the lab. Installing machines through it was not tried on hardware.\n\
          - Alerts have not been tried on the test cluster.\n\

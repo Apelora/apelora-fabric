@@ -345,7 +345,7 @@ fn ws_error(e: &tokio_tungstenite::tungstenite::Error) -> String {
 
 impl IncusClient {
     /// Starts `req.command` in a running, Apelora-owned instance with a terminal and returns the
-    /// channels of the session. Verified only against a contract fixture, not a real Incus.
+    /// channels of the session.
     pub async fn open_shell(&self, req: &ShellRequest) -> Result<ShellSession, AdapterError> {
         req.check()?;
         self.ws_target()?;

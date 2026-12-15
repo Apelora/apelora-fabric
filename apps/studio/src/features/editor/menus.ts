@@ -20,7 +20,7 @@ export interface RfActions {
 const item = (id: string, label: string, run: () => void, o: Partial<Extract<MenuItem, { type: "item" }>> = {}): MenuItem => ({ type: "item", id, label, run, ...o });
 const sep: MenuItem = { type: "separator" };
 /** Entries for a deployed application's instances, set apart from the design actions; nothing when there are none. */
-const withSeparator = (items: MenuItem[]): MenuItem[] => (items.length ? [sep, { type: "header", label: "Running instance" }, ...items] : []);
+const withSeparator = (items: MenuItem[]): MenuItem[] => (items.length ? [sep, { type: "header", label: "Instance access" }, ...items, sep] : []);
 
 /** Focuses a field in the inspector once React has rendered the selection. */
 function focusField(selector: string) {
@@ -47,6 +47,11 @@ export function buildMenu(api: StudioStore, target: MenuTarget, rf: RfActions): 
   const s = () => api.getState();
   const a = s().assembly;
   const sel = s().selection;
+
+  if (target.kind === "sessions") {
+    const name = a.spec.modules.find((m) => m.id === target.id)?.name;
+    return { title: `Instance access · ${name ?? target.id}`, items: sessionMenuItems(target.id) };
+  }
 
   if (target.kind === "node") {
     const multi = sel.nodes.length > 1 && sel.nodes.includes(target.id);
@@ -85,6 +90,7 @@ export function buildMenu(api: StudioStore, target: MenuTarget, rf: RfActions): 
       title: `${app.name} · ${cls?.displayName ?? app.classRef.name}`,
       items: [
         item("properties", "Properties…", () => s().openProps({ kind: "module", id: app.id }), { shortcut: "Enter" }),
+        ...withSeparator(sessionMenuItems(app.id)),
         item("rename", "Rename…", () => renameSelected(api), { shortcut: "F2" }),
         item("configure", "Configure…", () => openPropsAndFocus(api, "config", "[data-testid=config-form] input, [data-testid=config-form] select", app.id), { disabled: !hasProps }),
         item("reset-config", overrides ? `Reset configuration (${overrides} changed)` : "Reset configuration", () => s().resetCfg(app.id), { disabled: overrides === 0 }),
@@ -97,7 +103,6 @@ export function buildMenu(api: StudioStore, target: MenuTarget, rf: RfActions): 
         item("reset-size", "Reset size", () => s().resetSize(app.id), { disabled: !layout?.custom }),
         item("disconnect", cables ? `Unplug all cables (${cables})` : "Unplug all cables", () => s().disconnectAllCables(app.id), { disabled: cables === 0 }),
         item("zoom", "Zoom to module", () => rf.fitView({ nodes: [{ id: app.id }], padding: 0.8, maxZoom: 1.5, duration: ms(250) })),
-        ...withSeparator(sessionMenuItems(app.id)),
         sep,
         ...(cls?.composition ? [item("ungroup", "Ungroup component", () => s().ungroupSelection(app.id), { shortcut: "Ctrl+Shift+G" })] : []),
         item("save-class", "Save as custom module…", () => useCustomCatalog.getState().openDesigner(draftFromPorts(app.name, app.ports, app.resources, cls?.iconAssetPath ?? "generic-box", cls?.properties, app.config)), { disabled: !!cls?.composition }),

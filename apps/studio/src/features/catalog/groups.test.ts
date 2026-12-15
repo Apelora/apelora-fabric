@@ -52,10 +52,10 @@ describe("search", () => {
 
 describe("open state", () => {
   const tree = catalogTree(MODULE_CLASSES);
-  it("opens only the first category and the first subcategory of each by default", () => {
+  it("shows Custom and the first built-in group with tiles on first visit", () => {
     expect(isOpen({}, tree, "Custom")).toBe(true);
     for (const g of tree.slice(1)) {
-      expect(isOpen({}, tree, g.key), g.cat).toBe(false);
+      expect(isOpen({}, tree, g.key), g.cat).toBe(g.cat === "Networking");
       g.subs.forEach((s, i) => expect(isOpen({}, tree, s.key), s.key).toBe(i === 0));
     }
   });

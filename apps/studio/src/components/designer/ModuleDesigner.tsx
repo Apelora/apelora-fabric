@@ -15,7 +15,7 @@ function Preview({ d }: { d: Draft }) {
   const url = logoUrl(d.icon);
   const side = (list: DraftPort[], kind: "input" | "output") =>
     list.map((p, i) => (
-      <div key={p.key} className="absolute" style={{ top: portCenterY(i) - 5, [kind === "input" ? "left" : "right"]: -5, width: 10, height: 10, color: "color-mix(in oklab, var(--color-base-content) 70%, transparent)" }}>
+      <div key={p.key} className="absolute" style={{ top: portCenterY(i) - NODE.portMarker / 2, [kind === "input" ? "left" : "right"]: -NODE.portMarker / 2, width: NODE.portMarker, height: NODE.portMarker, color: "color-mix(in oklab, var(--color-base-content) 70%, transparent)" }}>
         <Jack kind={kind} />
         <span className="absolute top-1/2 -translate-y-1/2 overflow-hidden text-ellipsis whitespace-nowrap text-xs leading-none text-base-content/70" style={{ [kind === "input" ? "left" : "right"]: 14, maxWidth: 35, textAlign: kind === "input" ? "left" : "right" }}>{p.name || "…"}</span>
       </div>

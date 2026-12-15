@@ -7,8 +7,15 @@ import type { SessionKind, SessionTicket } from "@apelora/api-client";
 
 export type Kind = SessionKind;
 
-export const KIND_LABEL: Record<Kind, string> = { terminal: "Terminal", powershell: "PowerShell", rdp: "Remote desktop" };
-export const KIND_ACTION: Record<Kind, string> = { terminal: "Open terminal", powershell: "Open PowerShell", rdp: "Connect with RDP" };
+export const KIND_LABEL: Record<Kind, string> = { terminal: "Terminal", "valkey-cli": "Valkey CLI", psql: "PostgreSQL (psql)", mysql: "MySQL client", powershell: "PowerShell", rdp: "Remote desktop" };
+export const KIND_ACTION: Record<Kind, string> = { terminal: "Open terminal", "valkey-cli": "Open Valkey CLI", psql: "Open psql", mysql: "Open MySQL client", powershell: "Open PowerShell", rdp: "Connect with RDP" };
+
+/** A detected client can still need a login or a running local service. */
+export function clientHint(kind: Kind): string | undefined {
+  if (kind === "valkey-cli") return "Valkey CLI connects to this instance on port 6379.";
+  if (kind === "psql" || kind === "mysql") return "The client connects to the local database and asks for a password.";
+  return undefined;
+}
 
 /** The permission a kind of session needs; also the action of its approval request. */
 export const permissionOf = (kind: Kind): "instance.console" | "instance.desktop" => (kind === "rdp" ? "instance.desktop" : "instance.console");

@@ -1,6 +1,4 @@
-import type { InstanceAccess } from "@apelora/api-client";
-
-import { KIND_ACTION, instancesOf, kindOf, useSessions, type Kind } from "./sessions";
+import { KIND_ACTION, instancesOf, kindOf, unavailableReason, useSessions } from "./sessions";
 
 /** Menu entries (as the canvas menu models them) for sessions into one module's instances. */
 export interface SessionMenuItem {
@@ -21,26 +19,29 @@ export interface SessionMenuItem {
 export function sessionMenuItems(moduleId: string): SessionMenuItem[] {
   const { access, app, open } = useSessions.getState();
   const instances = instancesOf(access, moduleId);
-  if (!app || instances.length === 0) return [];
-  const kinds = [...new Set(instances.flatMap((i) => i.kinds.map((k) => k.kind)))] as Kind[];
-  return kinds.map((kind) => {
-    const entry = (i: InstanceAccess): SessionMenuItem => {
-      const k = kindOf(i, kind)!;
-      // A remote desktop runs in the person's own client through the desktop tunnel; the
-      // Fabric Console hands it over. The Studio's window is a terminal.
-      const elsewhere = kind === "rdp" && k.allowed;
-      const allowed = k.allowed && !elsewhere;
-      const suffix = allowed && k.approvalRequired ? " · needs approval" : "";
+  if (!app || !access?.observed || instances.length === 0) return [];
+  const kinds = [...new Set(instances.flatMap((i) => i.kinds.map((k) => k.kind)))];
+  return kinds.map((kind): SessionMenuItem => {
+    const offers = instances.flatMap((i) => {
+      const k = kindOf(i, kind);
+      return k ? [{ i, k }] : [];
+    });
+    const action = kind === "rdp" ? KIND_ACTION.rdp : `${KIND_ACTION[kind]}…`;
+    const entries = offers.map(({ i, k }): SessionMenuItem => {
+      const reason = unavailableReason(i, k);
+      const hint = [offers.length === 1 && i.instance, reason || (k.approvalRequired && "needs approval")].filter(Boolean).join(" · ");
       return {
         type: "item",
         id: `session-${kind}-${i.instance}`,
-        label: instances.length > 1 ? `${i.instance}${suffix}` : `${KIND_ACTION[kind]}… (${i.instance})${suffix}`,
-        hint: elsewhere ? "Open it from the Fabric Console: it uses the desktop tunnel on your computer" : allowed ? undefined : (k.reason ?? "Not available"),
-        disabled: !allowed,
-        run: () => open({ app, instance: i.instance, module: moduleId, kind, approvalRequired: k.approvalRequired }),
+        label: offers.length > 1 ? i.instance : action,
+        ...(hint && { hint }),
+        ...(reason ? { disabled: true } : {
+          disabled: false,
+          run: () => open({ app, instance: i.instance, module: moduleId, kind, approvalRequired: k.approvalRequired }),
+        }),
       };
-    };
-    if (instances.length === 1) return entry(instances[0]!);
-    return { type: "item", id: `session-${kind}`, label: `${KIND_ACTION[kind]}…`, children: instances.map(entry) } as SessionMenuItem;
+    });
+    if (entries.length === 1) return entries[0]!;
+    return { type: "item", id: `session-${kind}`, label: action, children: entries };
   });
 }

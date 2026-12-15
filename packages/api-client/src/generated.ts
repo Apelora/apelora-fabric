@@ -2451,7 +2451,7 @@ export type KindAccess = {
   allowed: boolean;
   /** Another person must approve first (production). The request goes through `/approvals`. */
   approvalRequired: boolean;
-  /** `terminal`, `powershell` or `rdp`. */
+  /** An access method for this instance. */
   kind: SessionKind;
   /** Why it is not available (permission, state, set-up). Absent when allowed. */
   reason?: string | null;
@@ -3179,7 +3179,7 @@ export type NewServiceIdentity = {
 export type NewSession = {
   /** The terminal's width in characters; 80 when omitted. */
   cols?: number;
-  /** `terminal` (Linux), `powershell` (Windows) or `rdp` (Windows, when the remote desktop gateway is on). */
+  /** One of the session kinds returned by the application access list. */
   kind: SessionKind;
   /** The terminal's height in lines; 24 when omitted. */
   rows?: number;
@@ -4304,7 +4304,7 @@ export type SessionInfo = {
   idleEndsAt: string;
   /** The instance it runs in. */
   instance: string;
-  /** `terminal`, `powershell` or `rdp`. */
+  /** An access method for this instance. */
   kind: SessionKind;
   /** When the person last typed (the start until they do). */
   lastActivityAt: string;
@@ -4317,7 +4317,7 @@ export type SessionInfo = {
 };
 
 /** What a person can open on a module. */
-export type SessionKind = "terminal" | "powershell" | "rdp";
+export type SessionKind = "terminal" | "valkey-cli" | "psql" | "mysql" | "powershell" | "rdp";
 
 /** Open sessions the caller may see: their own, and those on applications they operate. */
 export type SessionList = {

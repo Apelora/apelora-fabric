@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { SessionTicket } from "@apelora/api-client";
+import { clientHint } from "@apelora/terminal";
 import { TerminalScreen } from "@apelora/terminal/screen";
 
 import { messageOf } from "../../features/deploy/api";
@@ -68,9 +69,9 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
         {phase === "prepare" && (
           <div className="flex flex-col gap-3 text-sm" data-testid="session-prepare">
             <ul className="list-disc space-y-1 pl-6 text-xs text-base-content/80">
-              <li>The session runs as an unprivileged user inside the module, through the control plane. Nothing connects to the module directly.</li>
-              <li>It ends after a period without typing, and at a time limit.</li>
-              <li>Apelora records who opened it, when, and why it ended. It does not record what you type or see.</li>
+              <li>{clientHint(target.kind) ?? "Runs inside the module through the control plane."}</li>
+              <li>Idle and maximum session limits apply.</li>
+              <li>Apelora logs session details. It does not record what you type or see.</li>
             </ul>
             {target.approvalRequired && (
               <fieldset className="flex flex-col gap-2 rounded-box border border-warning/50 bg-warning/10 p-3" data-testid="session-approval">
@@ -119,7 +120,7 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
         <div ref={actions} className="modal-action mt-0">
           {phase === "prepare" ? (
             <>
-              <button type="button" className="btn btn-sm" onClick={onClose}>Cancel</button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
               <button type="button" className="btn btn-sm btn-primary" disabled={busy || (target.approvalRequired && !approval.trim())} onClick={() => void begin()} data-testid="session-open">{KIND_ACTION[target.kind]}</button>
             </>
           ) : connected ? (

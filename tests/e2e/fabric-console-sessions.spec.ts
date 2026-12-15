@@ -89,7 +89,7 @@ test.describe("terminal from the Console", () => {
     await page.goto("/#/instances");
     await page.getByTestId("terminal-open").click();
     const dialog = page.getByTestId("session-dialog");
-    await expect(dialog.getByTestId("session-prepare")).toContainText("what you type or see is not");
+    await expect(dialog.getByTestId("session-prepare")).toContainText("does not record what you type or see");
     await expect(dialog.getByTestId("session-prepare")).toContainText("15 minutes without typing");
     await expect(dialog.getByTestId("session-mock")).toBeVisible();
     await expect(dialog.getByTestId("session-approval")).toHaveCount(0);
@@ -229,6 +229,24 @@ test.describe("terminal from the Console", () => {
     await page.getByTestId("session-open").click();
     await expect(page.getByTestId("session-live")).toBeVisible();
     expect(r.headers[0]?.["apelora-approval"]).toBe(uid(802));
+  });
+
+  test("the Console offers installed clients when there is no shell", async ({ page }) => {
+    const linux = access({ allowed: false, reason: "No supported shell" });
+    for (const kind of ["mysql", "psql"]) linux.items[0]!.kinds.push({ kind, allowed: true, approvalRequired: false, reason: undefined });
+    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }), {
+      "GET /api/v1/applications/shop/access": { json: linux },
+      "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions": { status: 201, json: { ...TICKET, kind: "mysql" } },
+    });
+    await page.goto("/#/instances");
+    await page.getByTestId("terminal-open").first().click();
+    await expect(page.getByTestId("session-kind-psql")).toBeChecked();
+    await page.getByTestId("session-kind-mysql").check();
+    await expect(page.getByTestId("session-dialog")).toContainText("asks for a password");
+    const posted = page.waitForRequest((req) => req.url().endsWith("/remote-sessions") && req.method() === "POST");
+    await page.getByRole("button", { name: "Open MySQL client" }).click();
+    expect((await posted).postDataJSON().kind).toBe("mysql");
+    await expect(page.getByTestId("session-live")).toBeVisible();
   });
 
   test("a Windows module offers a remote desktop: the hand-over gives the tunnel command and the ticket, and the browser opens no socket", async ({ page }) => {

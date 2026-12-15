@@ -27,11 +27,12 @@ In an application's Designer, the header also shows the application's status and
 
 ## The canvas and the catalog
 
-- **Add a module.** Drag a tile from the catalog onto the canvas, or click a tile to place it. **Search modules** narrows the list. You can also right-click empty canvas and choose **Add module**.
+- **Add a module.** Drag a tile from the catalog onto the canvas, or click a tile to place it. **Search modules** narrows the list. Press ↓ to focus the first match, then Enter to add it. Escape clears the search. You can also right-click empty canvas and choose **Add module**.
 - **Select and move.** The **Select tool** (V) selects by click, or by dragging a box. The **Pan tool** (H), or holding Space, moves the view. Arrow keys nudge the selection. With Shift they move it ten times as far.
 - **Change the look.** The strip above the canvas has **Zones** and **Tidy**. **Tidy** (Shift+T) arranges modules from left to right along the cables. The strip also has switches for the grid, port and link labels, the patch-cable look, right-angle cables, the **Overview map** and snap to grid. **Compact**, **Comfortable** and **Expanded** in the header change how large modules are drawn.
 - **Find a module.** Ctrl+K opens **Find a module**.
-- **Right-click anything** for every action on it: a module, a port, a cable, a zone or empty canvas.
+- **Open a menu.** Right-click a module, port, cable, zone or empty canvas. To reach a port with the keyboard, select its module, Tab to the port and press Enter.
+- **Open a shell or application client.** On a deployed module, choose the terminal icon or right-click and look under **Instance access**. Each replica lists its available programs. See [Terminal sessions](terminal-sessions.md#open-a-terminal).
 
 How the design looks never changes what is deployed. That includes zones, density, layout and colours. Only modules, their settings and their cables are deployed.
 
@@ -50,7 +51,7 @@ A new module is named after its class with a number, for example `nginx-01`. Tha
 
 ## Cables and what they become
 
-To cable two modules, drag from an output to an input. While you drag, the compatible ports light up. A cable that cannot work is refused, and the message says why. For example: *Connections must run from an output port (right) to an input port (left).* or *web (http) cannot feed sql (postgres).*
+To cable two modules, drag from an output to an input. While you drag, a ring marks each port that can accept the cable. Ports that are full or already connected to the same endpoint stay dim. A cable that cannot work is refused, and the message says why. For example: *Connections must run from an output port (right) to an input port (left).* or *web (http) cannot feed sql (postgres).*
 
 To place a compatible module and cable it in one step, right-click a port. Choose **Add module that connects here** on an output, or **Add module that feeds this** on an input. Modules that speak the same protocol are listed first.
 
@@ -148,7 +149,7 @@ To define your own module, choose **Create module…** at the top of the catalog
 - Custom modules are kept in this browser.
 - They travel inside exported designs.
 - They have no runtime, so they are design only.
-- To move them between browsers, use **Export** and **Import** in the catalog's **Custom** group. They travel as a catalog file.
+- To move them between browsers, use **Export custom modules** and **Import custom modules** in the catalog's **Custom** group. They travel as a catalog file.
 
 ## Saving, undo, import and export
 

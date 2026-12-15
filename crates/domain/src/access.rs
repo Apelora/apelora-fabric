@@ -39,6 +39,10 @@ pub const RDP_RELAY: [&str; 6] = [
 pub enum SessionKind {
     /// A shell in a Linux module, through the Incus exec channel.
     Terminal,
+    /// Local clients, each started directly even on images without a shell.
+    ValkeyCli,
+    Psql,
+    Mysql,
     /// PowerShell in a Windows module, through the Incus exec channel (needs the guest agent).
     Powershell,
     /// A remote desktop, through the control plane's RDP gateway.
@@ -46,8 +50,11 @@ pub enum SessionKind {
 }
 
 impl SessionKind {
-    pub const ALL: [SessionKind; 3] = [
+    pub const ALL: [SessionKind; 6] = [
         SessionKind::Terminal,
+        SessionKind::ValkeyCli,
+        SessionKind::Psql,
+        SessionKind::Mysql,
         SessionKind::Powershell,
         SessionKind::Rdp,
     ];
@@ -55,6 +62,9 @@ impl SessionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             SessionKind::Terminal => "terminal",
+            SessionKind::ValkeyCli => "valkey-cli",
+            SessionKind::Psql => "psql",
+            SessionKind::Mysql => "mysql",
             SessionKind::Powershell => "powershell",
             SessionKind::Rdp => "rdp",
         }
@@ -67,7 +77,11 @@ impl SessionKind {
     /// The permission that opens this kind of session.
     pub fn permission(self) -> &'static str {
         match self {
-            SessionKind::Terminal | SessionKind::Powershell => "instance.console",
+            SessionKind::Terminal
+            | SessionKind::ValkeyCli
+            | SessionKind::Psql
+            | SessionKind::Mysql
+            | SessionKind::Powershell => "instance.console",
             SessionKind::Rdp => "instance.desktop",
         }
     }
@@ -75,7 +89,12 @@ impl SessionKind {
     /// The kinds a module with this guest operating system offers.
     pub fn offered_for(os: GuestOs) -> &'static [SessionKind] {
         match os {
-            GuestOs::Linux => &[SessionKind::Terminal],
+            GuestOs::Linux => &[
+                SessionKind::Terminal,
+                SessionKind::ValkeyCli,
+                SessionKind::Psql,
+                SessionKind::Mysql,
+            ],
             GuestOs::Windows => &[SessionKind::Powershell, SessionKind::Rdp],
         }
     }
@@ -85,6 +104,14 @@ impl SessionKind {
     pub fn command(self) -> Option<&'static [&'static str]> {
         match self {
             SessionKind::Terminal => Some(&["/bin/sh"]),
+            SessionKind::ValkeyCli => Some(&["/usr/local/bin/valkey-cli", "-h", "127.0.0.1"]),
+            SessionKind::Psql => Some(&["/usr/bin/psql", "-X", "-h", "127.0.0.1", "-W"]),
+            SessionKind::Mysql => Some(&[
+                "/usr/bin/mysql",
+                "--no-defaults",
+                "--host=127.0.0.1",
+                "--password",
+            ]),
             SessionKind::Powershell => Some(&["powershell.exe", "-NoLogo"]),
             SessionKind::Rdp => Some(&RDP_RELAY),
         }
@@ -163,7 +190,12 @@ mod tests {
     fn each_operating_system_offers_its_own_kinds() {
         assert_eq!(
             SessionKind::offered_for(GuestOs::Linux),
-            &[SessionKind::Terminal]
+            &[
+                SessionKind::Terminal,
+                SessionKind::ValkeyCli,
+                SessionKind::Psql,
+                SessionKind::Mysql
+            ]
         );
         assert_eq!(
             SessionKind::offered_for(GuestOs::Windows),
