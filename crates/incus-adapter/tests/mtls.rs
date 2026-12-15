@@ -23,10 +23,13 @@ const SERVER_JSON: &str = r#"{"type":"sync","status":"Success","status_code":200
 async fn tls_server(server: &Pem, trusted_client: &Pem) -> u16 {
     let mut roots = RootCertStore::empty();
     roots.add(trusted_client.der.clone()).expect("root");
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .expect("verifier");
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![server.der.clone()],

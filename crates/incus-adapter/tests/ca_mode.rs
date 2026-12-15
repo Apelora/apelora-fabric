@@ -65,11 +65,14 @@ type Shared = Arc<Mutex<Arc<rustls::ServerConfig>>>;
 fn server_config(server: &Pem, trusted_client: &Pem) -> Arc<rustls::ServerConfig> {
     let mut roots = RootCertStore::empty();
     roots.add(trusted_client.der.clone()).expect("root");
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .expect("verifier");
     Arc::new(
-        rustls::ServerConfig::builder()
+        rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
             .with_client_cert_verifier(verifier)
             .with_single_cert(
                 vec![server.der.clone()],

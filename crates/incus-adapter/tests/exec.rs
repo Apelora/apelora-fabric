@@ -275,10 +275,13 @@ async fn serve_one(
 async fn server(server: &Pem, trusted_client: &Pem, fx: Fixture) -> (u16, Arc<Mutex<Seen>>) {
     let mut roots = RootCertStore::empty();
     roots.add(trusted_client.der.clone()).expect("root");
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .expect("verifier");
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![server.der.clone()],
