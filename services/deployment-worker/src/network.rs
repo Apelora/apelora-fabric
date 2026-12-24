@@ -424,9 +424,16 @@ const RESOLVER_READS: usize = 3;
 /// The application network's first resolvers: the addresses it hands its instances while no
 /// resolver module is advertised. Recorded on the network once known
 /// (`user.apelora.dns.upstream`, written with the service names at the end of the sync), and
-/// until then read from the `resolv.conf` of an instance that has all its addresses. Empty
+/// until then read from the `resolv.conf` of instances that have all their addresses. Empty
 /// when nothing can say yet (no network, no such instance, no nameserver in the file): the
 /// rules are then written without name lookups and the sync goes on.
+///
+/// A `resolv.conf` is a file the module's own root user can change, and what is learned here
+/// becomes an egress rule in every module's ACL. So up to [`RESOLVER_READS`] instances are
+/// asked and only the addresses all of them name are used
+/// ([`apelora_domain::dns::agreed_resolvers`]), and the recorded value is never read from a
+/// guest again. The deploy identity cannot read the uplink network, where Incus takes the
+/// addresses from, so there is nothing else to compare with.
 async fn first_resolvers(
     provider: &Provider,
     s: &NetworkSync,
@@ -440,6 +447,8 @@ async fn first_resolvers(
     if !recorded.is_empty() {
         return recorded;
     }
+    let mut claims = Vec::new();
+    let mut said = Vec::new();
     for instance in settled.iter().take(RESOLVER_READS) {
         // Debian's resolv.conf names the stub (127.0.0.53). The servers it actually uses are
         // in the other file.
@@ -447,13 +456,32 @@ async fn first_resolvers(
             let text = read_resolv(provider, &s.project, instance, path).await;
             let found = apelora_domain::dns::handed_out_resolvers(&text, &network.config);
             if !found.is_empty() {
-                tracing::info!(application = %s.application, project = %s.project, %instance, path, resolvers = %apelora_domain::dns::address_list(&found), "network: learned the application network's first resolvers; every module may look names up there");
-                return found;
+                claims.push(found);
+                said.push(instance.as_str());
+                break;
             }
         }
     }
-    tracing::debug!(application = %s.application, project = %s.project, asked = settled.len().min(RESOLVER_READS), "network: the application network's first resolvers are not known yet; no rule for name lookups is written");
-    Vec::new()
+    if claims.is_empty() {
+        tracing::debug!(application = %s.application, project = %s.project, asked = settled.len().min(RESOLVER_READS), "network: the application network's first resolvers are not known yet; no rule for name lookups is written");
+        return Vec::new();
+    }
+    let agreed = apelora_domain::dns::agreed_resolvers(&claims);
+    let instances = said.join(",");
+    if claims.iter().flatten().any(|ip| !agreed.contains(ip)) {
+        // Addresses are parsed values, so nothing a guest wrote reaches the log as text.
+        let named = claims
+            .iter()
+            .map(|c| apelora_domain::dns::address_list(c))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        tracing::warn!(application = %s.application, project = %s.project, %instances, %named, used = %apelora_domain::dns::address_list(&agreed), "network: the instances do not name the same resolvers, or name one that cannot be used; only the addresses all of them name are allowed for name lookups. Check the modules' resolv.conf");
+    }
+    if agreed.is_empty() {
+        return Vec::new();
+    }
+    tracing::info!(application = %s.application, project = %s.project, %instances, resolvers = %apelora_domain::dns::address_list(&agreed), "network: learned the application network's first resolvers; every module may look names up there");
+    agreed
 }
 
 /// The application's service addresses during one sync.

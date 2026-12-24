@@ -1038,7 +1038,12 @@ impl Provider {
         valid_names(&[project, name])?;
         match self {
             // A resolver that has not taken over yet still uses this nameserver.
-            Provider::Mock(_) => Ok("nameserver 192.0.2.53\n".into()),
+            Provider::Mock(m) => Ok(m
+                .net()
+                .resolv_conf
+                .get(&format!("{project}/{name}"))
+                .cloned()
+                .unwrap_or_else(|| "nameserver 192.0.2.53\n".into())),
             Provider::Incus(c) => c.read_instance_file(project, name, path).await,
         }
     }
@@ -3097,6 +3102,9 @@ pub struct MockNetwork {
     /// Application networks get an IPv6 subnet and running instances an IPv6 address too, as
     /// Incus gives an OVN network one of its own (tests).
     pub ipv6: bool,
+    /// `project/instance` → the guest's `resolv.conf`, for an instance whose file differs from
+    /// the one every mock instance has (tests).
+    pub resolv_conf: std::collections::BTreeMap<String, String>,
     /// Instances whose IPv6 address has not arrived yet (it comes after IPv4) (tests).
     pub no_ipv6_yet: std::collections::BTreeSet<String>,
     /// Instances whose IPv4 lease has not arrived yet, as after a move on the test cluster (tests).

@@ -431,6 +431,50 @@ fn dns_name(name: &str) -> bool {
         })
 }
 
+/// The most first resolvers one network records. A `resolv.conf` is read for three; a network
+/// with both families hands out a few more.
+pub const MAX_FIRST_RESOLVERS: usize = 6;
+
+/// The first resolvers that the instances asked agree on. `claims` holds one list per instance
+/// ([`handed_out_resolvers`]); an instance that named none is not counted. An address is used
+/// only when every counted instance names it, in the first one's order, so one module whose
+/// `resolv.conf` was changed cannot add a destination to every module's name lookup rules: at
+/// most it removes one. Addresses that cannot be a resolver on another machine (unspecified,
+/// multicast, broadcast, link-local) are left out, and the list ends at
+/// [`MAX_FIRST_RESOLVERS`].
+pub fn agreed_resolvers(claims: &[Vec<IpAddr>]) -> Vec<IpAddr> {
+    let usable = |ip: &IpAddr| match ip {
+        IpAddr::V4(v4) => {
+            !(v4.is_unspecified()
+                || v4.is_loopback()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_link_local())
+        }
+        IpAddr::V6(v6) => {
+            !(v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80)
+        }
+    };
+    let mut counted = claims.iter().filter(|c| !c.is_empty());
+    let Some(first) = counted.next() else {
+        return Vec::new();
+    };
+    let mut out: Vec<IpAddr> = Vec::new();
+    for ip in first {
+        if usable(ip) && !out.contains(ip) {
+            out.push(*ip);
+        }
+    }
+    for other in counted {
+        out.retain(|ip| other.contains(ip));
+    }
+    out.truncate(MAX_FIRST_RESOLVERS);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,6 +658,53 @@ mod tests {
         assert!(first_resolvers(&network(&[("ipv4.address", "10.176.242.1/24")])).is_empty());
         assert!(first_resolvers(&network(&[(FIRST_RESOLVERS_KEY, "")])).is_empty());
         assert!(first_resolvers(&network(&[(FIRST_RESOLVERS_KEY, "soon")])).is_empty());
+    }
+
+    #[test]
+    fn only_resolvers_every_asked_instance_names_are_used() {
+        let uplink = addresses(&["10.8.171.1", "fd42:4c81:5770:1eaf::1"]);
+        // One instance: its word is all there is.
+        assert_eq!(agreed_resolvers(std::slice::from_ref(&uplink)), uplink);
+        // Instances that agree, and one that named nothing (it started under a resolver
+        // module): not counted.
+        assert_eq!(
+            agreed_resolvers(&[Vec::new(), uplink.clone(), uplink.clone()]),
+            uplink
+        );
+        // One instance names an address the others do not: it is not used, whichever instance
+        // is asked first.
+        let changed = addresses(&["203.0.113.9", "10.8.171.1", "fd42:4c81:5770:1eaf::1"]);
+        assert_eq!(agreed_resolvers(&[changed.clone(), uplink.clone()]), uplink);
+        assert_eq!(agreed_resolvers(&[uplink.clone(), changed]), uplink);
+        // Nothing in common: nothing is used, and the next sync asks again.
+        assert!(agreed_resolvers(&[addresses(&["203.0.113.9"]), uplink.clone()]).is_empty());
+        assert!(agreed_resolvers(&[]).is_empty());
+        assert!(agreed_resolvers(&[Vec::new()]).is_empty());
+        // Addresses that are no resolver on another machine, and a repeated one.
+        assert_eq!(
+            agreed_resolvers(&[addresses(&[
+                "0.0.0.0",
+                "255.255.255.255",
+                "224.0.0.251",
+                "169.254.1.1",
+                "127.0.0.53",
+                "::",
+                "::1",
+                "ff02::fb",
+                "fe80::1",
+                "10.8.171.1",
+                "10.8.171.1",
+            ])]),
+            addresses(&["10.8.171.1"])
+        );
+        // No more than the limit.
+        let many: Vec<IpAddr> = (1..=9)
+            .map(|n| format!("10.8.171.{n}").parse().expect("address"))
+            .collect();
+        assert_eq!(
+            agreed_resolvers(std::slice::from_ref(&many)),
+            many[..MAX_FIRST_RESOLVERS].to_vec()
+        );
     }
 
     #[test]

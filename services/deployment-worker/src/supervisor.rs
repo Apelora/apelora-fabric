@@ -2545,6 +2545,70 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_resolver_only_one_module_names_is_not_allowed_for_name_lookups(pool: Pool) {
+        use apelora_domain::plan::replica_name;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        // One module's file was changed inside the guest: it names an outside address too.
+        let changed = format!("{PROJECT}/{}", replica_name("shop", "db-01", 1));
+        mock.net().resolv_conf.insert(
+            changed.clone(),
+            "nameserver 203.0.113.9\nnameserver 192.0.2.53\n".into(),
+        );
+        let s = shop_without_services();
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        // Only the address every asked instance names is allowed and recorded.
+        assert_eq!(lookups(&mock, "web-01"), mock_lookups());
+        assert_eq!(lookups(&mock, "db-01"), mock_lookups());
+        assert_eq!(
+            mock.net().dns_upstream.values().collect::<Vec<_>>(),
+            ["192.0.2.53"]
+        );
+        // The recorded value is never read from a guest again.
+        for value in mock.net().resolv_conf.values_mut() {
+            *value = "nameserver 203.0.113.9\n".into();
+        }
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(lookups(&mock, "db-01"), mock_lookups());
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn instances_that_name_no_common_resolver_get_no_name_lookup_rule(pool: Pool) {
+        use apelora_domain::plan::replica_name;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let changed = format!("{PROJECT}/{}", replica_name("shop", "db-01", 1));
+        mock.net()
+            .resolv_conf
+            .insert(changed, "nameserver 203.0.113.9\n".into());
+        let s = shop_without_services();
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert!(lookups(&mock, "web-01").is_empty());
+        assert!(lookups(&mock, "db-01").is_empty());
+        assert!(mock.net().dns_upstream.is_empty());
+        // Once the file is as the network wrote it, the next sync learns them.
+        mock.net().resolv_conf.clear();
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(lookups(&mock, "db-01"), mock_lookups());
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn a_sync_waits_for_an_ipv6_address_that_comes_after_ipv4(pool: Pool) {
         use apelora_domain::network::SyncRequest;
         use apelora_domain::plan::replica_name;
