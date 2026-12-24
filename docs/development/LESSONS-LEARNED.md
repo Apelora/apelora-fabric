@@ -353,6 +353,8 @@ Read these first. Most entries below come from one of four causes:
 
 ## Secrets and evidence
 
+- **Three instances can all report the same module's settings** (2026-12-24, MOCK VERIFIED). The first three instances in a network sync can be replicas of one module. A test with three web replicas and one database showed the database accepting a resolver only the web replicas named. Sample different modules before extra replicas. Apply the same outbound and subnet checks to saved addresses and guest answers, including IPv4 embedded in IPv6.
+
 - **Tokens must never reach the transcript, logs or screenshots** → serve test tokens to the browser from a git-ignored file, revoke them when done, and delete any screenshot that shows one.
 - **A session token passed to the Playwright MCP's `browser_evaluate` lands in the transcript and in `.playwright-mcp/` logs in the main checkout** (2026-12-13) → the tool echoes the code it runs, and it cannot read files (`require` and dynamic `import` are refused). → For a signed-in check, run a small Playwright script that reads the token from a file and sets it with `addInitScript`, or sign in through the page; if a token did leak, make sure it dies (revoke it or drop the disposable database) and delete the `.playwright-mcp/` files of that run.
 - **The audit log is append-only** → when cleaning up test tokens, delete the token rows in their own statement. Never touch audit rows.

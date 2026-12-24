@@ -2581,6 +2581,34 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn resolver_reads_cover_other_modules_before_repeating_a_module(pool: Pool) {
+        use apelora_domain::plan::replica_name;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let web = desired("web-01", 3, Availability::Stateless);
+        provider
+            .create_instance(&deploy_spec("shop", PROJECT, &web, 3, None))
+            .await
+            .expect("third web replica");
+        let mut s = shop_without_services();
+        s.replicas.insert("web-01".into(), 3);
+        // All three web replicas name an extra address. The database does not.
+        for r in 1..=3 {
+            mock.net().resolv_conf.insert(
+                format!("{PROJECT}/{}", replica_name("shop", "web-01", r)),
+                "nameserver 203.0.113.9\nnameserver 192.0.2.53\n".into(),
+            );
+        }
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(lookups(&mock, "db-01"), mock_lookups());
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn instances_that_name_no_common_resolver_get_no_name_lookup_rule(pool: Pool) {
         use apelora_domain::plan::replica_name;
         use apelora_persistence::Outcome;

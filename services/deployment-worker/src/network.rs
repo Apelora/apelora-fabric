@@ -17,7 +17,7 @@
 //!
 //! Every module's ACL also allows name lookups (port 53, UDP and TCP) at the network's first
 //! resolvers: the addresses the network hands its instances while no resolver module is
-//! advertised. They are read once from the `resolv.conf` of an instance that has its addresses
+//! advertised. They are learned from up to three instances, preferring different modules,
 //! and recorded on the network (`user.apelora.dns.upstream`), where the Console reads them too.
 //!
 //! A replica joining a service address that other replicas already serve (one that moved back
@@ -313,7 +313,19 @@ async fn apply(
     // Instances that have every address they will get: only these can say which resolvers
     // the network hands out (the IPv6 resolver arrives with the IPv6 address).
     let mut settled = Vec::new();
+    let mut extra_replicas = Vec::new();
     for a in &s.modules {
+        // Replicas of a module may share a customised resolv.conf. Sample different
+        // modules first, then fill any remaining slots with additional replicas.
+        let mut sampled = false;
+        let mut sample = |instance: &str| {
+            if !sampled && settled.len() < RESOLVER_READS {
+                settled.push(instance.to_owned());
+                sampled = true;
+            } else if settled.len() + extra_replicas.len() < RESOLVER_READS {
+                extra_replicas.push(instance.to_owned());
+            }
+        };
         let name = acl_name(app, a);
         provider.ensure_acl(p, &name, app).await?;
         provider.ensure_address_set(p, &name, app).await?;
@@ -334,14 +346,14 @@ async fn apply(
                 let complete = !found.is_empty() && (!ipv6 || has_v6);
                 if complete {
                     forget_ipv6_wait(&key);
-                    settled.push(instance.clone());
+                    sample(instance);
                 } else if ipv6
                     && has_v4
                     && (skip_ipv6_wait(provider, instance)
                         || !ipv6_still_waiting_for(&key, IPV6_WAIT))
                 {
                     forget_ipv6_wait(&key);
-                    settled.push(instance.clone());
+                    sample(instance);
                     tracing::warn!(
                         instance = %format!("{p}/{instance}"),
                         "network: IPv6 address never arrived; the address set holds IPv4 only"
@@ -383,6 +395,11 @@ async fn apply(
     // Every module may look names up at the network's first resolvers. They are learned here,
     // before the rules are written, so a new application gets the rules from the sync that
     // first sees one of its instances with its addresses.
+    settled.extend(
+        extra_replicas
+            .into_iter()
+            .take(RESOLVER_READS - settled.len()),
+    );
     let resolvers = first_resolvers(provider, s, network.as_ref(), &settled).await;
     for a in s.intended_acls(&health_checks, &resolvers) {
         if observed.get(&a.acl).is_some_and(|o| {
@@ -449,7 +466,7 @@ async fn first_resolvers(
     }
     let mut claims = Vec::new();
     let mut said = Vec::new();
-    for instance in settled.iter().take(RESOLVER_READS) {
+    for instance in settled {
         // Debian's resolv.conf names the stub (127.0.0.53). The servers it actually uses are
         // in the other file.
         for path in ["/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"] {
@@ -463,7 +480,7 @@ async fn first_resolvers(
         }
     }
     if claims.is_empty() {
-        tracing::debug!(application = %s.application, project = %s.project, asked = settled.len().min(RESOLVER_READS), "network: the application network's first resolvers are not known yet; no rule for name lookups is written");
+        tracing::debug!(application = %s.application, project = %s.project, asked = settled.len(), "network: the application network's first resolvers are not known yet; no rule for name lookups is written");
         return Vec::new();
     }
     let agreed = apelora_domain::dns::agreed_resolvers(&claims);

@@ -232,7 +232,11 @@ pub const FIRST_RESOLVERS_KEY: &str = "user.apelora.dns.upstream";
 pub fn first_resolvers(network: &BTreeMap<String, String>) -> Vec<IpAddr> {
     network
         .get(FIRST_RESOLVERS_KEY)
-        .map(|list| parse_address_list(list))
+        .map(|list| {
+            let mut saved = remote_resolvers(parse_address_list(list), network);
+            saved.truncate(MAX_FIRST_RESOLVERS);
+            saved
+        })
         .unwrap_or_default()
 }
 
@@ -241,6 +245,12 @@ pub fn first_resolvers(network: &BTreeMap<String, String>) -> Vec<IpAddr> {
 /// own subnets other than its router's, because that is a resolver module's address, never one
 /// of the first resolvers.
 pub fn handed_out_resolvers(resolv_conf: &str, network: &BTreeMap<String, String>) -> Vec<IpAddr> {
+    remote_resolvers(resolv_nameservers(resolv_conf), network)
+}
+
+// Check both sources before their addresses become ACL destinations. An IPv6
+// representation of an IPv4 module must still count as part of the subnet.
+fn remote_resolvers(mut addresses: Vec<IpAddr>, network: &BTreeMap<String, String>) -> Vec<IpAddr> {
     let subnets: Vec<&str> = ["ipv4.address", "ipv6.address"]
         .iter()
         .filter_map(|key| network.get(*key).map(String::as_str))
@@ -256,9 +266,20 @@ pub fn handed_out_resolvers(resolv_conf: &str, network: &BTreeMap<String, String
             .iter()
             .any(|s| crate::network::ip_range_within(&host, s))
     };
-    let mut out = resolv_nameservers(resolv_conf);
-    out.retain(|ip| !ip.is_loopback() && (router(ip) || !inside(ip)));
-    out
+    addresses.retain(|ip| {
+        if crate::outbound::forbidden_address(*ip) {
+            return false;
+        }
+        let allowed = |addr: &IpAddr| router(addr) || !inside(addr);
+        allowed(ip)
+            && match ip {
+                IpAddr::V4(_) => true,
+                IpAddr::V6(v6) => {
+                    crate::outbound::embedded_ipv4(*v6).is_none_or(|v4| allowed(&IpAddr::V4(v4)))
+                }
+            }
+    });
+    addresses
 }
 
 /// Answers `query` from `records`, or says to forward it. `None` when the packet is not a
@@ -443,28 +464,13 @@ pub const MAX_FIRST_RESOLVERS: usize = 6;
 /// multicast, broadcast, link-local) are left out, and the list ends at
 /// [`MAX_FIRST_RESOLVERS`].
 pub fn agreed_resolvers(claims: &[Vec<IpAddr>]) -> Vec<IpAddr> {
-    let usable = |ip: &IpAddr| match ip {
-        IpAddr::V4(v4) => {
-            !(v4.is_unspecified()
-                || v4.is_loopback()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || v4.is_link_local())
-        }
-        IpAddr::V6(v6) => {
-            !(v6.is_unspecified()
-                || v6.is_loopback()
-                || v6.is_multicast()
-                || (v6.segments()[0] & 0xffc0) == 0xfe80)
-        }
-    };
     let mut counted = claims.iter().filter(|c| !c.is_empty());
     let Some(first) = counted.next() else {
         return Vec::new();
     };
     let mut out: Vec<IpAddr> = Vec::new();
     for ip in first {
-        if usable(ip) && !out.contains(ip) {
+        if !crate::outbound::forbidden_address(*ip) && !out.contains(ip) {
             out.push(*ip);
         }
     }
@@ -658,6 +664,33 @@ mod tests {
         assert!(first_resolvers(&network(&[("ipv4.address", "10.176.242.1/24")])).is_empty());
         assert!(first_resolvers(&network(&[(FIRST_RESOLVERS_KEY, "")])).is_empty());
         assert!(first_resolvers(&network(&[(FIRST_RESOLVERS_KEY, "soon")])).is_empty());
+    }
+
+    #[test]
+    fn guest_and_saved_resolvers_use_the_same_remote_address_checks() {
+        let net = network(&[
+            ("ipv4.address", "10.176.242.1/24"),
+            (
+                FIRST_RESOLVERS_KEY,
+                "0.1.2.3,::ffff:127.0.0.1,64:ff9b::a9fe:1,::ffff:10.176.242.7,10.8.171.1",
+            ),
+        ]);
+        let expected = addresses(&["10.8.171.1"]);
+        let conf = net[FIRST_RESOLVERS_KEY]
+            .split(',')
+            .map(|ip| format!("nameserver {ip}\n"))
+            .collect::<String>();
+        assert_eq!(handed_out_resolvers(&conf, &net), expected);
+        assert_eq!(first_resolvers(&net), expected);
+        assert_eq!(
+            agreed_resolvers(&[addresses(&[
+                "0.1.2.3",
+                "::ffff:127.0.0.1",
+                "64:ff9b::a9fe:1",
+                "10.8.171.1",
+            ])]),
+            expected
+        );
     }
 
     #[test]
