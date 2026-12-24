@@ -87,6 +87,10 @@ jobs:
       # GitHub rejects an invalid workflow file without running a job, so nothing else reports it.
       - name: Workflow files are valid (actionlint, with shellcheck on run steps)
         run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 -color
+      # The weekly mutation run is split into parts. A file added to stryker.config.mjs and to no part would
+      # never be mutated, and nothing else would say so.
+      - name: Every mutated file is in one part of the weekly mutation run
+        run: node scripts/ci/mutation-parts.mjs
       - name: Example systemd units and NGINX configuration parse
         run: |
           sudo apt-get update -qq

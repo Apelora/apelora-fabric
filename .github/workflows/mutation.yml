@@ -53,11 +53,30 @@ jobs:
           retention-days: 14
 
   typescript-rules:
-    name: TypeScript model rules (score reported)
+    name: TypeScript model rules, ${{ matrix.part.name }} (score reported)
     # Only the weekly and manual runs: the score is a trend, not a gate.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Each mutant runs the unit tests once (about four seconds), three at a time. The whole scope
+    # is about 2,600 mutants, close to an hour on one runner, so it never finished inside one
+    # job's limit: it runs as four parts, each a quarter of an hour or so, side by side.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - name: runtime and geometry
+            id: runtime
+            files: packages/assembly-model/src/runtime.ts,packages/assembly-model/src/cables.ts,packages/assembly-model/src/compat.ts,packages/assembly-model/src/geometry.ts
+          - name: edit operations and tags
+            id: ops
+            files: packages/assembly-model/src/ops.ts,packages/assembly-model/src/tags.ts
+          - name: network and validation
+            id: network
+            files: packages/assembly-model/src/network.ts,packages/assembly-model/src/validate.ts
+          - name: API client and apps
+            id: apps
+            files: packages/api-client/src/index.ts,apps/studio/src/log.ts,apps/studio/src/features/applications/model.ts,apps/fabric-console/src/log.ts,apps/fabric-console/src/lib/api.ts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -65,10 +84,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx stryker run --reporters clear-text,json
+      - name: The parts cover every file in stryker.config.mjs
+        run: node scripts/ci/mutation-parts.mjs
+      - env:
+          FILES: ${{ matrix.part.files }}
+        run: npx stryker run --mutate "$FILES" --reporters clear-text,json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutants-typescript
+          name: mutants-typescript-${{ matrix.part.id }}
           path: reports/mutation
           retention-days: 14
