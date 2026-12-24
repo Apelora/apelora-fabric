@@ -57,6 +57,15 @@ A newly added machine can start commissioning on its own. Release sends disk era
 
 **OpenLDAP dev image** (chosen 2026-10): the popular prebuilt OpenLDAP images are either unmaintained for years or no longer freely published, so we build a small image from Alpine's maintained packages (2.6.x). Facts that mattered: the `memberof` overlay does not run for `slapadd` (seed `memberOf` explicitly or load online); `security simple_bind=64` refuses simple binds without TLS (result 13); `entryUUID` is operational and must be requested by name; Alpine's `slappasswd` produces salted SHA-1 by default.
 
+**Incus 7.8** (read on the lab and in the source at tag `v7.8.0`, 2026-12-24; in our own words). Facts that mattered:
+
+- Instance ACL rules of direction "from the instance" are written to OVN with the option that applies them after the switch's load balancers, so that one table matches on the real (backend) destination. 7.7 has no such option. OVN exempts the reply to a load balancer health check from ACLs only in the stage before the load balancer, so with a default egress action of reject every health check fails unless the reply is allowed (Apelora adds that rule).
+- Name lookups are caught by the same stage: a module needs an explicit egress rule for DNS to the resolvers it uses, or instance names time out. The network's baseline DNS rule follows `dns.nameservers`, so instances that still use the resolvers they got at boot lose them when the setting changes.
+- The address a load balancer checks its backends from is the one below the last address of the network's subnet, in each family; `ipv4.address` may not be set to it.
+- `cluster evacuate` fails for an instance in a restricted project: the migration sets `volatile.<nic>.host_name`, which the restricted-project check forbids. An unrestricted project is not affected, and a single instance move works. Not reported upstream yet (the owner decides).
+- A release that changes the cluster database: the first member to run it waits for the others ("Wait for other cluster nodes to upgrade their versions"), and the package's restart waits with it up to the unit's start limit (10 minutes), after which the package is left half configured.
+- A relink to another member right after a fence can be refused with "Instance storage may still be in use by another cluster member" until the target's lock layer has seen the lease dead.
+
 ### General infrastructure concepts (no single source)
 
 - Separate networks by role: provisioning, management, storage, out-of-band power (BMC); VLANs or equivalent with access control.

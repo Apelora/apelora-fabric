@@ -85,6 +85,7 @@ After an evacuation and a restore, or after a failure, two replicas of a statele
 |---|---|---|
 | The evacuation is refused, or the dry run says it is blocked | No other server is Online, or none has the instance's architecture | Bring another server online, then try again. |
 | The confirmation says the replicas were not taken out of their service addresses first | The wait ran out (see Details), or Apelora could not read the instances | Expect failed requests to those replicas for up to about ten seconds, until the load balancer's health check removes them. |
+| After **Evacuate…** the server stays **Online** and its modules are stopped or still on it. On the server, `incus cluster evacuate` fails with `Setting "volatile.eth0.host_name" … is forbidden` | The cluster runs Incus 7.8. That release refuses to move an instance out of a restricted project during an evacuation, and Apelora's projects are restricted. | Start the stopped modules again from **Workloads → Instances**. Then move each module off the server yourself, as in [Move one module first](#move-one-module-first), and do the work without evacuating. Apelora is tested with Incus 7.7. |
 | A moved replica is still stopped | Incus moved it but has not started it yet | Wait. If it is still stopped 60 seconds later, the replica supervisor starts it. |
 | The `network.sync` job says `waiting for <replica> on <member> to answer <instance> on <member> at port <port>` | The moved replica runs, but an instance on another server cannot reach it yet. It stays out of its service address, and the other replicas serve | Wait up to two minutes. If it keeps appearing, check the network path between the two servers named ([A network incident](network-incident.md)). |
 
@@ -147,6 +148,7 @@ sequenceDiagram
 
 - Evacuating and restoring a server has been done on a test cluster of two servers, through the Fabric Console. Containers on local storage moved in about ten seconds and kept their addresses.
 - Moving one module first has also been done on a test cluster.
+- With Incus 7.8, the evacuation failed on a test cluster of four servers for every module in Apelora's projects (see the troubleshooting table). What this page describes was done with Incus 7.7 and earlier releases.
 
 ## Further reading
 

@@ -356,7 +356,12 @@ Do this on every server. It takes about two minutes.
    apt-cache policy incus | head -3
    ```
 
-   Good: `Client version: 7.7` and `Server version: 7.7`, and the installed package comes from `pkgs.zabbly.com/incus/stable`. On a new server `incus version` also suggests running `incus admin init` and launching a first container: ignore that, the next page initialises Incus. The `stable` channel keeps only its newest release, so a server installed days after a new release may get a newer one than the pin. That works: install the **same release on every server**, and the Fabric Console says it is newer than the tested one.
+   Good: `Client version: 7.7` and `Server version: 7.7`, and the installed package comes from `pkgs.zabbly.com/incus/stable`. On a new server `incus version` also suggests running `incus admin init` and launching a first container: ignore that, the next page initialises Incus. The `stable` channel keeps only its newest release, so a server installed days after a new release may get a newer one than the pin. Install the **same release on every server**. The Fabric Console says when it is newer than the tested one.
+
+   **If you get Incus 7.8,** know these before you go on:
+
+   - Evacuating a server fails for Apelora's modules on Incus 7.8, so maintenance needs each module moved by hand. See the troubleshooting table of [maintenance on a server](../runbooks/member-maintenance.md#if-something-goes-wrong).
+   - Apelora releases up to `v0.1.0-alpha.22` show every module behind a service address as failing its port check on Incus 7.8 and restart it, and their modules cannot look up names. Use a release after `v0.1.0-alpha.22` with Incus 7.8.
 
 5. Hold the packages, so that an unattended `apt upgrade` never upgrades one server alone:
 

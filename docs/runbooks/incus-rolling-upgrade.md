@@ -37,7 +37,7 @@ Warnings below the panel name voters that share one failure domain, a missing le
 1. **Open Servers → Upgrades.** It compares every member's Incus release with the pin in `upstream.lock.yaml`, and lists what must be fixed first.
 2. **Check that nothing blocks the upgrade.** You should see "Nothing blocks upgrading the next member." Every member must answer, because Incus cannot upgrade a cluster with members offline. If a blocker is listed under **Wait before upgrading**, fix it first.
 3. **Check that Servers → Members shows Majority safe.**
-4. **Read the release notes of the target release.**
+4. **Read the release notes of the target release.** Do not upgrade to Incus 7.8 if you rely on evacuating servers: on 7.8 an evacuation fails for Apelora's modules ([maintenance on a server](member-maintenance.md#if-something-goes-wrong)). Apelora releases up to `v0.1.0-alpha.22` also show healthy modules as failing their port check on 7.8 and restart them: upgrade Apelora first.
 5. **Update the pin** with `scripts/upstream/prepare-update.sh`. See [Upstream Incus](../development/UPSTREAM-INCUS.md).
 6. **Back up Apelora's database.** See [Back up and restore Apelora's own database](apelora-database-backup.md).
 
@@ -135,6 +135,7 @@ The **Upgrade assistant** on **Servers → Upgrades** walks the same steps and r
 - Reading quorum has been checked on a test cluster of four virtual machines: three voters and a stand-by.
 - The package upgrade has been run on that cluster several times, once with three applications answering requests. Each time the first upgraded member waited until the other three were upgraded. Then all four were Online.
 - In the run with applications, the upgrade command on the first server did not return, and its package was left half configured after 10 minutes. `dpkg --configure -a` finished it. How many requests failed during that upgrade was not measured, and the applications were not checked afterwards.
+- On Incus 7.8, evacuating a server failed on that cluster for every module in Apelora's projects. Moving a module by itself worked.
 - Evacuating during an upgrade has not been tried yet, and the upgrade was not run through the assistant. Try it first on a cluster you can afford to disturb.
 
 ## Further reading
