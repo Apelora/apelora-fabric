@@ -3,6 +3,7 @@
 // with its own list of files. This checks that the parts together are exactly the files in
 // stryker.config.mjs, each once, so a file added to the configuration is not silently left out
 // of the weekly run. Run from the repository root: node scripts/ci/mutation-parts.mjs
+/* global console, process */
 import { existsSync, readFileSync } from "node:fs";
 import config from "../../stryker.config.mjs";
 
