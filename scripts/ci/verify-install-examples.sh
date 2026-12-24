@@ -92,6 +92,13 @@ EOF
 sudo nginx -t -c "$tmp/nginx.conf" -e stderr
 echo "nginx example: ok"
 
+# The runner's outbound proxy can hold 127.0.0.2:443 for the whole job. After
+# parsing the unmodified example, bind the route test only to its own loopback
+# address. Keep the ports, TLS, server names and proxy rules from the example.
+sed -E '/^[[:space:]]*listen \[::\]:/d; s/listen (80|443)([ ;])/listen 127.0.0.1:\1\2/' \
+  "$root/infra/serve/apelora.conf" > "$tmp/routes.conf"
+sed -i "s|/etc/apelora/serve/apelora.conf|$tmp/routes.conf|" "$tmp/nginx.conf"
+
 # Which paths reach the control plane: /api/ and exactly /metrics go to it on both host names,
 # everything else is the screens. A stand-in on the control plane's address answers with the
 # path it was asked for. (A scrape of /metrics that got the screens' page with 200 went
@@ -110,21 +117,17 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", 8080), H).serve_forever()
 ' &
 stub=$!
-# A hosted runner has had something else on port 443 for a moment (seen once, and NGINX gives up
-# after 2.5 seconds): try for half a minute, and name the listener when it does not let go.
-started=0
-for _ in 1 2 3 4 5 6; do
-  if sudo nginx -c "$tmp/nginx.conf" -e stderr; then started=1; break; fi
-  echo "port 443 is taken; listeners now:" >&2
-  sudo ss -ltnp 'sport = :443' >&2 || true
-  sleep 5
-done
-[ "$started" = 1 ] || { kill "$stub" 2>/dev/null || true; echo "NGINX could not start: port 443 stayed taken" >&2; exit 1; }
+if ! sudo nginx -c "$tmp/nginx.conf" -e stderr; then
+  kill "$stub" 2>/dev/null || true
+  exit 1
+fi
 trap 'sudo nginx -c "$tmp/nginx.conf" -e stderr -s stop 2>/dev/null || true; kill $stub 2>/dev/null || true; if [ -d "$tmp" ]; then sudo rm -rf "$tmp"; fi' EXIT
 sleep 1
+kill -0 "$stub" 2>/dev/null || { echo "control plane stand-in failed to start on 127.0.0.1:8080" >&2; exit 1; }
 route() { # host path expected
   local got
-  got=$(curl -sk --max-time 5 --resolve "$1:443:127.0.0.1" "https://$1$2")
+  got=$(curl -fsS --noproxy '*' --cacert "$tmp/${1%%.*}.crt" --max-time 5 \
+    --resolve "$1:443:127.0.0.1" "https://$1$2")
   case "$got" in
     *"$3"*) ;;
     *) echo "https://$1$2: expected '$3', got '${got:0:80}'" >&2; exit 1 ;;
