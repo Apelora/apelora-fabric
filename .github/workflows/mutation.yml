@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Each mutant runs the unit tests once (about four seconds), three at a time. The whole scope
     # is about 2,600 mutants, close to an hour on one runner, so it never finished inside one
-    # job's limit: it runs as four parts, each a quarter of an hour or so, side by side.
+    # job's limit: it runs as five parts side by side, the longest about half an hour.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -68,9 +68,13 @@ jobs:
           - name: runtime and geometry
             id: runtime
             files: packages/assembly-model/src/runtime.ts,packages/assembly-model/src/cables.ts,packages/assembly-model/src/compat.ts,packages/assembly-model/src/geometry.ts
-          - name: edit operations and tags
+          # ops.ts and tags.ts together took 43 of the 45 minutes, so each is a part of its own.
+          - name: edit operations
             id: ops
-            files: packages/assembly-model/src/ops.ts,packages/assembly-model/src/tags.ts
+            files: packages/assembly-model/src/ops.ts
+          - name: tags
+            id: tags
+            files: packages/assembly-model/src/tags.ts
           - name: network and validation
             id: network
             files: packages/assembly-model/src/network.ts,packages/assembly-model/src/validate.ts

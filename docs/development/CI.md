@@ -14,7 +14,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 | `dependency-review.yml` | pull requests | refuses new dependencies with high-severity advisories | |
 | `dependabot-auto-merge.yml` | after CI finishes on a Dependabot pull request | merges passing patch and minor updates of CI actions | |
 | `incus-fork-sync.yml` | every six hours; by hand | Fast-forwards `Apelora/incus` main to `lxc/incus` main with the `APELORA_FORK_TOKEN` secret and lists the new commits and API extensions in the run's summary. Fails when the secret is missing or the fork's main has commits of its own ([staying in sync with upstream](UPSTREAM-INCUS.md#seeing-upstream-changes-before-a-release)) | under a minute |
-| `mutation.yml` | weekly; by hand | Mutation testing of the rules code: one Rust job, and the TypeScript files in four parts side by side. The score is a trend, not a gate, but a part that does not finish is a failure to act on ([mutation testing](MUTATION-TESTING.md)) | each TypeScript part under 45 minutes |
+| `mutation.yml` | weekly; by hand | Mutation testing of the rules code: one Rust job, and the TypeScript files in five parts side by side. The score is a trend, not a gate, but a part that does not finish is a failure to act on ([mutation testing](MUTATION-TESTING.md)) | each TypeScript part under 45 minutes |
 | `upstream-check.yml` | as described in the file | | |
 | `release.yml` | a version tag (`v*`) | checks the tag, that it is on `main` and that CI passed; builds each service for both architectures and each screen, plus one archive of install files, with checksums and a provenance attestation; publishes pre-releases, drafts final versions | [releasing](RELEASING.md) |
 
