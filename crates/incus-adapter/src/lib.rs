@@ -1381,6 +1381,20 @@ impl Provider {
         valid_member(target)?;
         match self {
             Provider::Mock(m) => {
+                if let Some(n) = m
+                    .move_refusals
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(name)
+                    .filter(|n| **n > 0)
+                {
+                    *n -= 1;
+                    return Err(AdapterError::Api {
+                        status: 500,
+                        message: "Instance storage may still be in use by another cluster member"
+                            .to_owned(),
+                    });
+                }
                 let offline: Vec<String> = m
                     .members
                     .lock()
@@ -2955,6 +2969,9 @@ pub struct MockIncus {
     /// Starts of an instance (by name) refused as Incus does while the shared storage's lock is
     /// still held by another host, this many times (tests).
     pub lock_refusals: Arc<Mutex<std::collections::BTreeMap<String, u32>>>,
+    /// Moves of an instance (by name) refused as Incus does while the shared storage may still
+    /// be in use by the member it is on, this many times (tests).
+    pub move_refusals: Arc<Mutex<std::collections::BTreeMap<String, u32>>>,
     /// What a readiness command inside an instance (by name) ends with (tests); unlisted
     /// instances exit 0. `Err` makes the command unable to run at all. A key `<name>@<argument>`
     /// applies only to commands with that argument (a reachability check of one address), and
@@ -3841,6 +3858,7 @@ impl Default for MockIncus {
             member_versions: Arc::default(),
             tenancy: Arc::new(Mutex::new(tenancy::MockTenancy::seeded())),
             lock_refusals: Arc::default(),
+            move_refusals: Arc::default(),
             probe_results: Arc::default(),
             probes_run: Arc::default(),
             started_meanwhile: Arc::default(),

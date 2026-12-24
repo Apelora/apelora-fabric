@@ -66,6 +66,24 @@ const REQUEUE_LIMIT: u32 = 12;
 /// How long one Incus operation of the job may take.
 const BUDGET: Duration = Duration::from_secs(300);
 
+/// How long ago the failure was fenced, when `error` is the shared storage's lock layer still
+/// counting the failed host's lease as held on the member that was asked, and the wait for it
+/// ([`LOCK_WAIT_SECS`]) is not over. Incus says so when it starts an instance ("locked by other
+/// host") and, before that, when it relinks one ("may still be in use by another cluster
+/// member"; REAL INCUS TESTED on 7.8). `None` for any other error, and once the wait is over.
+async fn lock_wait(pool: &Pool, failure: Uuid, error: &str) -> Result<Option<i64>, StoreError> {
+    if !error.contains("locked by other host")
+        && !error.contains("may still be in use by another cluster member")
+    {
+        return Ok(None);
+    }
+    Ok(store::failure(pool, failure)
+        .await?
+        .and_then(|f| f.fenced_at)
+        .map(|t| (OffsetDateTime::now_utc() - t).whole_seconds())
+        .filter(|s| *s <= LOCK_WAIT_SECS))
+}
+
 fn now() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
 }
@@ -770,24 +788,27 @@ pub async fn run(
                 .move_instance(&r.project, &r.name, &target, false)
                 .await
             {
-                Ok(op) => op,
-                Err(e) => {
-                    return Ok(Outcome::Failed(format!(
-                        "moving {} to {target}: {e}",
-                        r.name
-                    )));
+                Ok(op) => {
+                    wait(
+                        pool,
+                        provider,
+                        job,
+                        worker,
+                        &op,
+                        &format!("moving {} to {target}", r.name),
+                    )
+                    .await?
                 }
+                Err(e) => Err(format!("moving {} to {target}: {e}", r.name)),
             };
-            if let Err(e) = wait(
-                pool,
-                provider,
-                job,
-                worker,
-                &op,
-                &format!("moving {} to {target}", r.name),
-            )
-            .await?
-            {
+            if let Err(e) = op {
+                // The member that takes the instance may still count the failed host's lease
+                // as held a few seconds after the member that fenced it, and Incus then refuses
+                // the relink: wait without using up an attempt, as for a refused start below.
+                if let Some(fenced_for) = lock_wait(pool, r.failure, &e).await? {
+                    tracing::info!(instance = %id, member = %target, fenced_for, "recovery: the shared storage may still be in use by the failed member as this member sees it; waiting");
+                    return Ok(Outcome::Waiting(5));
+                }
                 return Ok(Outcome::Failed(e));
             }
             continue;
@@ -835,15 +856,9 @@ pub async fn run(
                 // of that host's lease, so the member that starts the instance may still see it
                 // alive a few seconds after the member that fenced it (REAL INCUS TESTED: 7 s).
                 // The lock layer refuses until then: wait without using up an attempt.
-                if e.contains("locked by other host") {
-                    let fenced_for = store::failure(pool, r.failure)
-                        .await?
-                        .and_then(|f| f.fenced_at)
-                        .map(|t| (OffsetDateTime::now_utc() - t).whole_seconds());
-                    if fenced_for.is_some_and(|s| s <= LOCK_WAIT_SECS) {
-                        tracing::info!(instance = %id, member = %now.location, ?fenced_for, "recovery: the shared storage lock is still held for the failed member as this member sees it; waiting");
-                        return Ok(Outcome::Waiting(5));
-                    }
+                if let Some(fenced_for) = lock_wait(pool, r.failure, &e).await? {
+                    tracing::info!(instance = %id, member = %now.location, fenced_for, "recovery: the shared storage lock is still held for the failed member as this member sees it; waiting");
+                    return Ok(Outcome::Waiting(5));
                 }
                 return Ok(Outcome::Failed(e));
             }
@@ -1872,6 +1887,69 @@ mod tests {
         assert_eq!(
             located(&provider, "shop-db"),
             ("mock-member-03".into(), "Running".into())
+        );
+    }
+
+    /// REAL INCUS TESTED (2026-12-24, Incus 7.8): the relink itself was refused three times,
+    /// seconds after another member had reported the failed host dead.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_move_refused_while_the_storage_may_still_be_in_use_is_waited_for_like_a_refused_start(
+        pool: Pool,
+    ) {
+        let mock = mock_with_shared_pool();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let mut s = Supervisor::new(Duration::from_secs(3600));
+        fail_confirm_and_fence(&pool, &mock, &provider, &mut s).await;
+        fenced_ago(&pool, 10).await;
+        mock.move_refusals
+            .lock()
+            .expect("lock")
+            .insert("shop-db".into(), 1);
+        drain(&pool, &provider).await;
+        let j = recover_jobs(&pool).await.remove(0);
+        assert_eq!(
+            (j.status.as_str(), j.attempts, j.last_error.as_deref()),
+            ("pending", 0, None),
+            "it waits, and the wait uses no attempt"
+        );
+        assert_eq!(located(&provider, "shop-db").0, "mock-member-01");
+        due_now(&pool).await;
+        drain(&pool, &provider).await;
+        let j = recover_jobs(&pool).await.remove(0);
+        assert_eq!(
+            (j.status.as_str(), j.attempts),
+            ("succeeded", 1),
+            "{:?}",
+            j.last_error
+        );
+        assert_eq!(
+            located(&provider, "shop-db"),
+            ("mock-member-03".into(), "Running".into())
+        );
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_move_still_refused_after_the_lock_wait_uses_an_attempt(pool: Pool) {
+        let mock = mock_with_shared_pool();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let mut s = Supervisor::new(Duration::from_secs(3600));
+        fail_confirm_and_fence(&pool, &mock, &provider, &mut s).await;
+        fenced_ago(&pool, LOCK_WAIT_SECS + 10).await;
+        mock.move_refusals
+            .lock()
+            .expect("lock")
+            .insert("shop-db".into(), 1);
+        drain(&pool, &provider).await;
+        let j = recover_jobs(&pool).await.remove(0);
+        assert_eq!(j.attempts, 1, "{:?}", j.last_error);
+        assert!(
+            j.last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("may still be in use by another cluster member")),
+            "{:?}",
+            j.last_error
         );
     }
 

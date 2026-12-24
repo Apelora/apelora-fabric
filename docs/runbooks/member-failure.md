@@ -59,7 +59,7 @@ What happens, in order (the measured times are in Details):
 3. sanlock on another member sees the lease's renewals stop (FAIL).
 4. A healthy member reports the lease DEAD. The supervisor records the evidence and its decision, and queues one restart job per module (`instance.recover`). The server now shows **Fenced**.
 5. The job moves the instance's record to another member. Incus moves the records only. Nothing is copied.
-6. The start on the new member may be refused while that member's sanlock still sees the lease as held ("LV locked by other host"). Each member judges the lease from its own readings. The job waits without using up its attempts (see Details for how long).
+6. The move or the start on the new member may be refused while that member's sanlock still sees the lease as held ("Instance storage may still be in use by another cluster member" for the move, "LV locked by other host" for the start). Each member judges the lease from its own readings. The job waits without using up its attempts (see Details for how long).
 7. The module runs on the other member, with the data written before the failure intact.
 
 A virtual machine module restarts the same way, as a cold start.
@@ -188,7 +188,7 @@ The fence probe is connection 22 in [connections and scale](../architecture/CONN
 | 3 | sanlock on another member sees the lease's renewals stop (FAIL) | 75–90 s |
 | 4 | A healthy member's sanlock reports the lease DEAD, 140 s after its last renewal. The supervisor records the evidence (`cluster.member.fenced`) and the decision, and queues one `instance.recover` job | 140–150 s |
 | 5 | The job moves the instance's record to another member (`POST /1.0/instances/<name>?target=`) | 140–150 s |
-| 6 | The start may be refused while that member's sanlock still sees the lease held ("LV locked by other host"). The job waits without using up attempts, for up to 200 s after the server was fenced | 0–7 s more |
+| 6 | The move or the start may be refused while that member's sanlock still sees the lease held ("Instance storage may still be in use by another cluster member", "LV locked by other host"). The job waits without using up attempts, for up to 200 s after the server was fenced | 0–7 s more |
 | 7 | The module runs on the other member, with its data intact (`application.instance.recovered`) | 145–155 s |
 
 A virtual machine module is reported Running about 140–145 seconds after the failure, and its guest answers some 15–20 seconds later. A returning server is Online within about 20 seconds. The worker reads Online members' leases once a minute, so it learns the new lease within a minute or two.
@@ -205,7 +205,7 @@ A virtual machine module is reported Running about 140–145 seconds after the f
 
 The metric `apelora_bmc_power_offs_total{outcome}` counts power-offs by outcome: success, failed, refused, unreadable.
 
-**How long a restart job waits for the storage lock.** The job tries the start every 5 seconds without using up an attempt, until 200 seconds after the server was fenced. That is the 140 seconds sanlock takes to call a lease dead, plus 60 seconds. A server that was switched off through its BMC, or confirmed by a person, may have renewed its lease until the moment it was fenced, so its lease is dead only 140 seconds after that. After the 200 seconds, a refused start counts as a failed attempt.
+**How long a restart job waits for the storage lock.** The job tries the move, and then the start, every 5 seconds without using up an attempt, until 200 seconds after the server was fenced. That is the 140 seconds sanlock takes to call a lease dead, plus 60 seconds. A server that was switched off through its BMC, or confirmed by a person, may have renewed its lease until the moment it was fenced, so its lease is dead only 140 seconds after that. After the 200 seconds, a refused move or start counts as a failed attempt.
 
 **When a restart job fails.** A job that has used up its attempts stays failed. While the failure is open and the server is fenced, Apelora queues one more job for the module 5 minutes after the last one failed, up to 12 more times. Each job checks the failure, the fence and the server again before it moves anything. Apelora does not queue another job after one that succeeded or that a person cancelled, or once the failure is closed. After that, open the failed job in **Operations** in the Fabric Console and retry it yourself.
 
