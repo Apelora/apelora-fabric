@@ -10,6 +10,8 @@ A container on local storage typically moves in about ten seconds and keeps its 
 - At least one other server is Online and has the same architecture as the instances on this one.
 - You know which applications have a single instance, or keep data on this server. They are down while they move, or until you restore the server. Plan that downtime.
 
+**On Incus 7.8, skip evacuation.** Even if the dry run succeeds, Incus can stop a module and then refuse to move it. [Move each module separately](#move-one-module-first). Check that the server is empty and the applications still answer before starting maintenance. The server stays Online and can receive new instances, so pause deployments during the work. Skip **Restore…** and go to [Check](#check) when the server is back.
+
 The names in the pictures are examples.
 
 ## Evacuate the server
@@ -85,7 +87,7 @@ After an evacuation and a restore, or after a failure, two replicas of a statele
 |---|---|---|
 | The evacuation is refused, or the dry run says it is blocked | No other server is Online, or none has the instance's architecture | Bring another server online, then try again. |
 | The confirmation says the replicas were not taken out of their service addresses first | The wait ran out (see Details), or Apelora could not read the instances | Expect failed requests to those replicas for up to about ten seconds, until the load balancer's health check removes them. |
-| After **Evacuate…** the server stays **Online** and its modules are stopped or still on it. On the server, `incus cluster evacuate` fails with `Setting "volatile.eth0.host_name" … is forbidden` | The cluster runs Incus 7.8. That release refuses to move an instance out of a restricted project during an evacuation, and Apelora's projects are restricted. | Start the stopped modules again from **Workloads → Instances**. Then move each module off the server yourself, as in [Move one module first](#move-one-module-first), and do the work without evacuating. Apelora is tested with Incus 7.7. |
+| After **Evacuate…** the server stays **Online** and its modules are stopped or still on it. On the server, `incus cluster evacuate` fails with `Setting "volatile.eth0.host_name" … is forbidden` | The cluster runs Incus 7.8. That release refuses to move an instance out of a restricted project during an evacuation, and Apelora's projects are restricted. | In **Workloads → Instances**, restart only the modules that were running before the evacuation. Then move each module off the server yourself, as in [Move one module first](#move-one-module-first), and do the work without evacuating. Apelora is tested with Incus 7.7. |
 | A moved replica is still stopped | Incus moved it but has not started it yet | Wait. If it is still stopped 60 seconds later, the replica supervisor starts it. |
 | The `network.sync` job says `waiting for <replica> on <member> to answer <instance> on <member> at port <port>` | The moved replica runs, but an instance on another server cannot reach it yet. It stays out of its service address, and the other replicas serve | Wait up to two minutes. If it keeps appearing, check the network path between the two servers named ([A network incident](network-incident.md)). |
 

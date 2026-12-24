@@ -281,6 +281,9 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
 
 ## Before you rely on it
 
+- On a four-server test cluster running Incus 7.8, a module on shared storage restarted on another server in 140 and 155 seconds. Its test data survived both runs.
+- Only simulations have covered a server returning and failing again between checks, a new job after a failed recovery, moving a deliberately stopped module, and the final check before a BMC power-off.
+
 - Substituting the replicas of a failed server has been tried several times on a test cluster of virtual machines. The service was whole again within about 1.5 to 3.5 minutes.
 - In a later run, Incus 7.0 refused every load balancer change for the whole outage. The substitute ran, but about half the requests failed until the server came back. That is the "Traffic stuck" case on this page.
 - With Incus 7.7, the server Apelora talked to was force-stopped three times on the test cluster, with the wait before a substitute set to 30 seconds. Apelora moved to another server's address within 30 seconds. The substitute received requests 70 to 82 seconds after the failure. Requests failed only in the first 25 seconds. When the server came back, the substitute was kept each time, and the service was whole on two replicas within 30 seconds, with no failed request.
