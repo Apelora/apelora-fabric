@@ -54,6 +54,9 @@
   "overrides": {
     "typed-rest-client": {
       "qs": "^6.16.0"
+    },
+    "@stryker-mutator/core": {
+      "minimatch": "^11.0.19"
     }
   }
 }
