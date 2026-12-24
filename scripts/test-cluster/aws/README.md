@@ -36,7 +36,7 @@ The scripts install nothing on the instances. Incus and Apelora are installed by
    scripts/test-cluster/aws/up.sh --apply --run-id "$RUN"
    ```
 
-   Add `--with-arm-metal` for the ARM64 virtual-machine member (`c7g.metal`, the most expensive instance), and `--with-restore-host` for the restore test's host. Start them only for the tests that need them.
+   Add `--with-arm-metal` for the ARM64 virtual-machine member (`c7g.metal`, the most expensive instance), and `--with-restore-host` for the restore test's host. Use the same options for the dry run and creation. Each selected host starts immediately. Stop it when idle and include its disks in the [cost estimate](../../../docs/development/PRODUCTION-LIKE-TESTS.md#cost-of-stage-2) until teardown.
 4. **Tear it down.** **Warning:** this deletes everything tagged with the run id in both regions. Run it without `--apply` first to see what it would delete:
 
    ```sh

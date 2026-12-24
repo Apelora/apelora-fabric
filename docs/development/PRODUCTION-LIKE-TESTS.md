@@ -154,7 +154,7 @@ flowchart TB
 | `plane` | A | 1 | `m7i.large` | x86-64 | Control plane, worker and PostgreSQL, from a published release |
 | `a-1`, `a-2`, `a-3` | A | 1, 2, 3 | `m8i.xlarge`, nested virtualization on | x86-64 | Home sector: three database voters |
 | `a-4` | A | 1 | `m7g.xlarge` | ARM64 | Home sector: standby. Runs containers only |
-| `a-5` (optional, `--with-arm-metal`) | A | 2 | `c7g.metal` | ARM64 | Home sector: ARM64 virtual machines. Started only for the hours of test T3 |
+| `a-5` (optional, `--with-arm-metal`) | A | 2 | `c7g.metal` | ARM64 | Home sector: ARM64 virtual machines. Stop when idle outside T3 |
 | `b-1`, `b-2` | B | 1, 2 | `m8i.large`, nested virtualization on | x86-64 | Second sector: database voters |
 | `b-3` | B | 3 | `m7g.large` | ARM64 | Second sector: database voter. Containers only |
 | `restore` (optional, `--with-restore-host`) | B | 1 | `m7g.large` | ARM64 | Empty host for test T11. ARM64, so the restore also tests the ARM64 release files |
@@ -225,7 +225,7 @@ Run the dry run first. It prints every AWS call and changes nothing.
    ```
 
    You should see `dry run: nothing was changed` at the end, and the run id it would use, for example `apelora-test=20261210-1432-ab12`. Without access to AWS, add `--offline`: the lookups are skipped and placeholders are printed instead.
-3. **Read the dry run.** Check the regions, the instance types and the count of instances.
+3. **Read the dry run.** Check the regions, the instance types and the count of instances. Include `--with-arm-metal` for the ARM64 virtual machine in T3 and `--with-restore-host` for T11 in both the dry run and the creation command. These options launch the extra hosts immediately. Check the [cost of Stage 2](#cost-of-stage-2) first.
 4. **Create the resources.** Use the run id from the dry run:
 
    ```sh
@@ -233,7 +233,7 @@ Run the dry run first. It prints every AWS call and changes nothing.
    scripts/test-cluster/aws/up.sh --apply --run-id "$RUN"
    ```
 
-   You should see each instance's name, id and addresses, and `created; tear down with: down.sh --apply --run-id 20261210-1432-ab12`. Write the run id down.
+   You should see each instance's name, id and addresses, and `created; tear down with: down.sh --apply --run-id 20261210-1432-ab12`. Write the run id down. Stop any optional hosts that you will use later. Their disks remain allocated.
 5. **Install the tested Incus release on every member.** Follow [Install Incus, step 4](../guides/install-incus.md#4-install-incus) on each new instance. Check that the release is available for both architectures before installing on either.
 6. **Form one cluster per region** by following [form the cluster](../guides/form-the-cluster.md). In region A, `a-1` to `a-3` are the voters. Enrol `a-4` later through Apelora. In region B, `b-1` to `b-3` form their own cluster.
 7. **Set up OVN in each region** by following [OVN networking](../guides/ovn-networking.md), with `incusbr0` as the uplink (the lab's layout).
@@ -407,39 +407,54 @@ Passes when the browser trusts both names and the replacement works without down
 
 ## Cost of Stage 2
 
-The AWS Pricing API was not available when this page was written, so **the prices are left blank for you to fill in**. Take the on-demand Linux price for each type in each region from AWS's price list. Stage 1 costs nothing beyond your own hardware and power.
+**Allow about $1.30 per hour for the eight default hosts**, before traffic, the extra resources in T12 and taxes. The estimate uses the default regions, Linux On-Demand instances with shared tenancy, standard `gp3` performance and one public IPv4 address per running host. It assumes 730 hours per month for storage. Stage 1 uses your own hardware and power.
 
 ### Instances, disks and addresses
 
-| Role | Type | Count | Region | On-demand $/hour | Subtotal $/hour |
+| Role | Type | Count | Region | USD per host per hour | USD per hour |
 |---|---|---|---|---|---|
-| Plane | `m7i.large` | 1 | `us-east-1` | **fill in** | |
-| Region A voters | `m8i.xlarge` | 3 | `us-east-1` | **fill in** | |
-| Region A standby, ARM64 | `m7g.xlarge` | 1 | `us-east-1` | **fill in** | |
-| Region B voters, x86 | `m8i.large` | 2 | `us-east-2` | **fill in** | |
-| Region B voter, ARM64 | `m7g.large` | 1 | `us-east-2` | **fill in** | |
-| Optional: ARM64 virtual machines | `c7g.metal` | 1 | `us-east-1` | **fill in** | Count only its hours (about 4) |
-| Optional: restore host | `m7g.large` | 1 | `us-east-2` | **fill in** | Count only its hours (about 4) |
-| `gp3` disks | 30 GiB × 8 + 50 GiB × 7 = 590 GiB | — | both | **fill in** $/GiB-month ÷ 730 | |
-| Public IPv4 addresses | 8 | — | both | **fill in** | |
+| Plane | `m7i.large` | 1 | `us-east-1` | 0.10080 | 0.10080 |
+| Region A voters | `m8i.xlarge` | 3 | `us-east-1` | 0.21168 | 0.63504 |
+| Region A standby, ARM64 | `m7g.xlarge` | 1 | `us-east-1` | 0.16320 | 0.16320 |
+| Region B voters, x86 | `m8i.large` | 2 | `us-east-2` | 0.10584 | 0.21168 |
+| Region B voter, ARM64 | `m7g.large` | 1 | `us-east-2` | 0.08160 | 0.08160 |
+| **Default compute** | | **8** | | | **1.19232** |
+| Optional ARM64 virtual machines | `c7g.metal` | 1 | `us-east-1` | 2.32000 | 2.32000 |
+| Optional restore host | `m7g.large` | 1 | `us-east-2` | 0.08160 | 0.08160 |
+
+In both regions, storage costs $0.08 per GiB-month and each public IPv4 address costs $0.005 per hour. The default layout has eight 30 GiB system disks and seven 50 GiB data disks, or 590 GiB. Storage adds about $0.06466 per hour and the eight addresses add $0.04 per hour.
+
+**Each optional host starts as soon as the script creates it.** The ARM64 member adds 80 GiB and the restore host adds 30 GiB. Stop each when idle. Its automatically assigned public address is released, but its disks still cost money until deleted. Check its address again after a restart.
 
 ### Hours
 
-| Run | Hours | Why |
-|---|---|---|
-| One-day run | 12 | Build, tests T1 to T9, T11 and T12, and teardown on the same day |
-| 72-hour soak | 78 | 72 hours of test T10, plus 6 hours to build and tear down |
+| Run | Hours including setup and teardown | Default eight | Both extras running for four hours each | All ten running throughout |
+|---|---|---|---|---|
+| One day | 12 | $15.56 | $25.35 | $44.65 |
+| 72-hour soak | 78 | $101.16 | $111.75 | $290.21 |
+
+The two columns with optional hosts include their disks for the whole run. The default eight cannot run the ARM64 virtual machine step of T3 or the separate restore host step of T11. For the soak alone, omit both options.
 
 ### Formula
 
+Use the hours each resource exists. For the default regions the estimate in US dollars is
+
 ```text
-cost = (sum of instance $/hour + 590 × gp3 $/GiB-month ÷ 730 + 8 × IPv4 $/hour) × hours
-     + metal hours × c7g.metal $/hour + restore hours × m7g.large $/hour
-     + GB between zones × 2 × $/GB + GB between regions × $/GB
-     + load balancer hours × $/hour (test T12 only)
+compute = 1.19232 × run hours + 2.32 × metal running hours + 0.0816 × restore running hours
+storage = (590 × run hours + 80 × metal disk hours + 30 × restore disk hours) × 0.08 ÷ 730
+addresses = (8 × run hours + metal running hours + restore running hours) × 0.005
+subtotal = compute + storage + addresses
 ```
 
-Keep the traffic between zones and regions small: the soak's requests are small, and test volumes stay under 1 GiB. Set the budget's alarms from this estimate, with 50 % head room for the soak.
+Add both sides of traffic between zones, data transfer between regions and internet egress at the applicable rates. For T12 include extra public addresses, the load balancer's hours and its capacity charges. Include any extra shared storage, snapshots and taxes. Add 50 % headroom for the soak and set the budget alerts in [Before you start](#before-you-start). Check the alert recipients yourself. The script checks only that a budget exists.
+
+### Price sources
+
+Check the rates again before each run, especially if you change the regions or instance types. The AWS regional price lists are large CSV downloads. Use the Linux `RunInstances` rows with shared tenancy and no extra software, and the `gp3` volume usage rows.
+
+- [EC2 and storage in Northern Virginia](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-1/index.csv)
+- [EC2 and storage in Ohio](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-2/index.csv)
+- [Public IPv4 addresses](https://aws.amazon.com/vpc/pricing/)
 
 ## Tear down
 

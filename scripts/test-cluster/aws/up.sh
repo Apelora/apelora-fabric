@@ -74,12 +74,13 @@ region_of() { if [ "$1" = A ]; then echo "$REGION_A"; else echo "$REGION_B"; fi;
 zone_of() { get "zones_$1" | cut -d' ' -f"$2"; } # zone_of <A|B> <1-3>
 
 # --- Read-only lookups (skipped with --offline) --------------------------------------------------
-root_device=/dev/xvda
 for r in A B; do
   region=$(region_of $r)
   put "zones_$r" "${region}a ${region}b ${region}c"
   put "ami_${r}_x86_64" "<debian-13-amd64-$region>"
   put "ami_${r}_arm64" "<debian-13-arm64-$region>"
+  put "root_${r}_x86_64" /dev/xvda
+  put "root_${r}_arm64" /dev/xvda
 done
 if [ -z "$offline" ]; then
   for r in A B; do
@@ -101,7 +102,8 @@ if [ -z "$offline" ]; then
       read -r ami dev <<<"$found"
       [[ ${ami:-} =~ ^ami- ]] || die "no Debian 13 $debarch image from Debian's account in $region"
       put "ami_${r}_$arch" "$ami"
-      root_device=$dev
+      [[ ${dev:-} =~ ^/dev/[a-zA-Z0-9]+$ ]] || die "no valid root device for $ami in $region"
+      put "root_${r}_$arch" "$dev"
     done
     say "$region: zones $(get "zones_$r"); images $(get "ami_${r}_x86_64") (amd64), $(get "ami_${r}_arm64") (arm64)"
   done
@@ -194,6 +196,7 @@ put members_A ""
 put members_B ""
 while read -r name r z type arch nested role; do
   region=$(region_of "$r")
+  root_device=$(get "root_${r}_$arch")
   disks="[{\"DeviceName\":\"$root_device\",\"Ebs\":{\"VolumeSize\":$ROOT_GIB,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true,\"Encrypted\":true}}"
   if [ "$role" = member ]; then
     disks+=",{\"DeviceName\":\"/dev/sdf\",\"Ebs\":{\"VolumeSize\":$DATA_GIB,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true,\"Encrypted\":true}}"
