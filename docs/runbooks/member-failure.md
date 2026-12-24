@@ -59,10 +59,12 @@ What happens, in order (the measured times are in Details):
 3. sanlock on another member sees the lease's renewals stop (FAIL).
 4. A healthy member reports the lease DEAD. The supervisor records the evidence and its decision, and queues one restart job per module (`instance.recover`). The server now shows **Fenced**.
 5. The job moves the instance's record to another member. Incus moves the records only. Nothing is copied.
-6. The start on the new member may be refused for a few seconds while that member's sanlock still sees the lease as held ("LV locked by other host"). Each member judges the lease from its own readings. The job waits without using up its attempts.
+6. The start on the new member may be refused while that member's sanlock still sees the lease as held ("LV locked by other host"). Each member judges the lease from its own readings. The job waits without using up its attempts (see Details for how long).
 7. The module runs on the other member, with the data written before the failure intact.
 
 A virtual machine module restarts the same way, as a cold start.
+
+A module that was stopped through Apelora before its server failed is moved to the other member and left stopped. Start it there when you want it to run.
 
 While one server is failing, Incus can briefly report healthy servers as Offline too. Apelora then opens failures for them, sees their leases LIVE, fences nothing and closes the failures again. This is why nothing restarts on Incus's word alone.
 
@@ -90,6 +92,8 @@ While one server is failing, Incus can briefly report healthy servers as Offline
 
 **When the server returns,** Incus marks it Online within about 20 seconds. The instances that restarted elsewhere are no longer recorded on it, so Incus does not start them there. Its sanlock rejoins at boot (`lvmlocks.service`) with a new lease generation. The worker learns that within a minute or two, and Apelora closes the failure. Nothing was evacuated, so there is nothing to restore in Incus. To move instances back, open each one in **Workloads → Instances** and choose **Move…**.
 
+**When the server returns and fails again before Apelora sees it Online,** Apelora closes the failure all the same and opens a new one. It can tell from the time in Incus's Offline message, which is when Incus last heard the server. A server that was heard after its failure began has been running since. The fence, a person's confirmation and the restart jobs of the closed failure do not count for the new one. The server shows **Waiting for fencing** again until there is new proof. If you had confirmed it, check it and confirm it again.
+
 ### A server cut off but still running: fencing through its BMC
 
 A server that is cut off from the other servers but still reaches the SAN keeps renewing its lease. Its lease stays LIVE, so it would never be fenced. A BMC (baseboard management controller, the server's out-of-band power and management card) settles this case.
@@ -104,6 +108,8 @@ Apelora never switches a server off when:
 - half or more of the members are Offline, which more likely means a problem with the control plane's own network;
 - Apelora already switched another server off and it is still down (confirm the second one yourself);
 - Apelora switched this server off in the last 10 minutes.
+
+Just before it switches a server off, Apelora reads the members from Incus again. It does not switch the server off if Incus no longer reports it Offline, if Incus heard it after the failure began, or if the members cannot be read. The next supervision pass decides again.
 
 Each refusal is audited once as `cluster.member.power_off` with outcome `denied` and the reason. A failed attempt is audited with outcome `failed` and its reason. A person's **Confirm powered off…** still works and wins. **Servers → Members** lists recent attempts under **Power-offs**.
 
@@ -149,6 +155,9 @@ Apelora does not remove an unreachable member. For a member that is evacuated an
 | The `network.sync` job says `waiting for <replica> on <member> to answer <instance> on <member> at port <port> …; it stays out of <module>'s service address until then, at most 120 s` | A replica that moved, a substitute or a returning replica does not answer from another member yet. Its own health check may still pass, because the load balancer checks it from its own member. The other replicas serve meanwhile. | Wait up to two minutes. If it keeps appearing, check the network path between the two members named (see [A network incident](network-incident.md)). After 120 s the replica joins anyway, and the worker logs `still does not answer from another member; it joins its service address anyway`. |
 | The audit log shows `application.replica.unreachable` for a replica | After it joined its service address, an instance on another server stopped getting an answer from it, while its own server still did and the same instance still reached another replica. Apelora took it out of the service address; the other replicas serve. The entry names the checking instance, its server, the port and the reason. | Nothing at first: it goes back by itself once the other servers reach it again (`application.replica.reachable`). If it stays out, check the network path between the two servers named (see [A network incident](network-incident.md)). Restarting the replica through Apelora also moves it back through the check. |
 | A server stays **Waiting for fencing** | See the reasons table under [Modules on shared storage](#modules-on-shared-storage). | As the table says. |
+| An `instance.recover` job failed with `LV locked by other host` | The start on the new member was still refused 200 seconds after the server was fenced. The storage lock layer on that member still counts the failed server's lease as held. The instance is on the new member, stopped. | Nothing at first: while the server stays failed and fenced, Apelora queues the job again 5 minutes after it failed (see Details, "When a restart job fails"). If it keeps failing, check that the failed server is really switched off. A server that still runs and reaches the SAN keeps its lease, and the lock stays held. |
+| An `instance.recover` job failed with `Incus heard <server> again after this failure began …; nothing was changed` | The server joined the cluster again and dropped off again after the job was queued. Its fence was about the server before that. | Nothing was moved. Look at the server in **Servers → Members**: it has a new failure and waits for fencing again. Follow [When a server waits for fencing](#when-a-server-waits-for-fencing). |
+| A server that showed **Fenced** shows **Waiting for fencing** again, and your confirmation is gone | Incus heard the server after the failure began, so Apelora closed that failure and opened a new one. | Check that the server is off, then confirm it again. |
 | `the BMC offers neither cipher suite 17 nor 3` | The IPMI BMC offers only weaker encryption. | Use Redfish or MAAS for that server. |
 
 ## Details
@@ -179,7 +188,7 @@ The fence probe is connection 22 in [connections and scale](../architecture/CONN
 | 3 | sanlock on another member sees the lease's renewals stop (FAIL) | 75–90 s |
 | 4 | A healthy member's sanlock reports the lease DEAD, 140 s after its last renewal. The supervisor records the evidence (`cluster.member.fenced`) and the decision, and queues one `instance.recover` job | 140–150 s |
 | 5 | The job moves the instance's record to another member (`POST /1.0/instances/<name>?target=`) | 140–150 s |
-| 6 | The start may be refused while that member's sanlock still sees the lease held ("LV locked by other host"). The job waits without using up attempts | 0–7 s more |
+| 6 | The start may be refused while that member's sanlock still sees the lease held ("LV locked by other host"). The job waits without using up attempts, for up to 200 s after the server was fenced | 0–7 s more |
 | 7 | The module runs on the other member, with its data intact (`application.instance.recovered`) | 145–155 s |
 
 A virtual machine module is reported Running about 140–145 seconds after the failure, and its guest answers some 15–20 seconds later. A returning server is Online within about 20 seconds. The worker reads Online members' leases once a minute, so it learns the new lease within a minute or two.
@@ -195,6 +204,10 @@ A virtual machine module is reported Running about 140–145 seconds after the f
 | +220 s | The instance runs on another member, with its data intact |
 
 The metric `apelora_bmc_power_offs_total{outcome}` counts power-offs by outcome: success, failed, refused, unreadable.
+
+**How long a restart job waits for the storage lock.** The job tries the start every 5 seconds without using up an attempt, until 200 seconds after the server was fenced. That is the 140 seconds sanlock takes to call a lease dead, plus 60 seconds. A server that was switched off through its BMC, or confirmed by a person, may have renewed its lease until the moment it was fenced, so its lease is dead only 140 seconds after that. After the 200 seconds, a refused start counts as a failed attempt.
+
+**When a restart job fails.** A job that has used up its attempts stays failed. While the failure is open and the server is fenced, Apelora queues one more job for the module 5 minutes after the last one failed, up to 12 more times. Each job checks the failure, the fence and the server again before it moves anything. Apelora does not queue another job after one that succeeded or that a person cancelled, or once the failure is closed. After that, open the failed job in **Operations** in the Fabric Console and retry it yourself.
 
 **An IPMI BMC (without Redfish).** Map it like this in `APELORA_BMC_MAP`:
 
@@ -260,9 +273,11 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
 | `application.replica.unreachable` | A replica was taken out of its service address because another server could not reach it |
 | `application.replica.reachable` | That replica went back (it rejoins after the check before joining) |
 | `cluster.member.failed` | A failure was opened for an Offline member |
+| `cluster.member.failure.resolved` | A failure was closed. Without a `reason`, the member is no longer Offline. With `reason` "heard again after this failure began", it is still Offline but Incus heard it in between, and a new failure follows |
 | `cluster.member.power_off` | A power-off through a BMC, with outcome (`denied`, `failed`) and reason |
 | `cluster.member.fenced` | The evidence that a server was fenced |
-| `application.instance.recovered` | A module restarted on another member |
+| `application.instance.recover` | A restart job was queued for a module. `retryOf` names the failed job it follows |
+| `application.instance.recovered` | A module was moved to another member. `running` says whether it was started there or left stopped (`leftStopped` says why) |
 
 ## Before you rely on it
 

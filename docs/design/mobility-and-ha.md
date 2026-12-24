@@ -89,8 +89,10 @@ sequenceDiagram
 | State | Means | Next |
 |---|---|---|
 | `waiting` | Offline, not fenced; the reason says why (lease still LIVE/FAIL; no fresh reading; lease never seen while Online; generation changed; no probe) | Lease DEAD → `fenced`; a person confirms → `fenced`; member Online → closed |
-| `fenced` | Evidence recorded (kind, who observed, host id, generation, when; or who confirmed) | Decision recorded once, jobs queued |
-| closed | Member Online again (`resolved_at`) | Mapping re-learned; a new failure opens a new row |
+| `fenced` | Evidence recorded (kind, who observed, host id, generation, when; or who confirmed) | Decision recorded once, jobs queued; member Online, or heard again → closed |
+| closed | Member Online again, or still Offline but heard by Incus after the failure began (`resolved_at`; the audit row's `reason` says which) | Mapping re-learned; a new failure opens a new row, with no fence, confirmation or decision |
+
+A failure is about one stretch of time in which Incus did not hear the member. The row keeps the time Incus last heard it when the failure was opened (`last_heartbeat`). When a later pass finds the member Offline with a later time in Incus's message, the member joined again and dropped off again between two passes: `apelora_domain::fencing::heard_since` says so, comparing with `detected_at` when no heartbeat was recorded (a confirmation opened the row). The supervisor closes the row and opens a new one in the same transaction. The lease readings it holds in memory that were not taken in that pass are dropped, because they may be older than the member's return.
 
 **Data (migration 0028).** `member_failures` (one open row per member: detected, Incus's last heartbeat, latest fencing state, fenced at and evidence, confirmation, decided at and decision, resolved at) and `member_lock_hosts` (member → lockspace, host id, generation, seen at; learned from each member's own lockspace line while it is Online).
 
@@ -98,9 +100,9 @@ sequenceDiagram
 
 **The job, step by step** (each step re-reads Incus, so a reclaimed or retried job continues):
 1. Instance gone → rejected. On another Online member and running → done.
-2. Still on the failed member: the failure must still be open and fenced, and the member still Offline (else rejected: nothing changes). Safe point (a cancellation stops here, nothing changed). Choose the member (§ ADR decision 5), relink (recorded Incus operation).
-3. On the new member, stopped: ownership marker checked (`user.apelora.managed`, readable again), start (recorded operation).
-4. Running there: audit `application.instance.recovered` with the failure, the evidence kind and the seconds since the failure was detected.
+2. Still on the failed member: the failure must still be open and fenced, the member still Offline, and Incus must not have heard it after the failure began (else rejected: nothing changes). Safe point (a cancellation stops here, nothing changed). Choose the member (§ ADR decision 5), relink (recorded Incus operation).
+3. On the new member, stopped: ownership marker checked (`user.apelora.managed`, readable again). When its latest lifecycle job is `instance.stop`, it was stopped through Apelora: it is left stopped. Otherwise start (recorded operation).
+4. Done: audit `application.instance.recovered` with the failure, the evidence kind, the seconds since the failure was detected and `running` (`false` when it was left stopped, with `leftStopped`).
 
 **Failure handling.**
 
@@ -111,7 +113,10 @@ sequenceDiagram
 | Failed server returns before fencing | Row closed; nothing was changed |
 | Failed server returns after relinking | Its instance records now point elsewhere; Incus does not start them there. The lockspace is rejoined at boot |
 | Relink refused (scriptlet, target offline) | Attempt fails, retried with back-off; the next attempt chooses again |
-| Start refused (lock still held: this member's sanlock does not see the host dead yet) | The job waits (5 s steps, no attempt used) for up to 120 s after fencing, then fails and is retried; data cannot be written twice |
+| Start refused (lock still held: this member's sanlock does not see the host dead yet) | The job waits (5 s steps, no attempt used) for up to 200 s after fencing: sanlock's 140 s (`fencing::HOST_DEAD_SECS`) plus 60 s, because a member fenced by its BMC or by a confirmation may have renewed its lease until then. After that it fails and is retried; data cannot be written twice |
+| The job fails for good (attempts used up) | While the failure is open and fenced, the supervisor queues one more job 300 s after the last one failed (key `recover:<failure>:<project>/<name>:<n>`), at most 12 more, for an instance still on the failed member and for one the job moved but could not start. Not after a job that succeeded or was cancelled. Each job checks the failure, the fence and the member itself |
+| The member returns and fails again between two passes | The failure is closed and a new one opened without a fence; a job of the closed failure is rejected, also when it runs before the next pass |
+| The member changes just before a BMC power-off | The members are read again right before the power-off; not Offline, heard again, or unreadable → `cluster.member.power_off` `denied`, nothing sent in this pass |
 | Worker dies mid-job | Lease expires, another worker resumes from the observed state |
 | Supervisor leader changes | The decision is in the row; jobs have idempotency keys: no second decision |
 

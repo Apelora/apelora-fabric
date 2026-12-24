@@ -49,7 +49,7 @@ use uuid::Uuid;
 use crate::health::HealthWatch;
 
 /// After a failed recreation, wait this long before trying again.
-const BACKOFF_SECS: i64 = 300;
+pub(crate) const BACKOFF_SECS: i64 = 300;
 
 /// A failed network sync is queued again after this many seconds.
 const SYNC_RETRY_SECS: f64 = 60.0;

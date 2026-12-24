@@ -594,6 +594,16 @@ pub fn last_heartbeat(message: &str) -> Option<i64> {
     )
 }
 
+/// Whether Incus heard the member again after its failure began: `heartbeat`, the time in its
+/// Offline message now ([`last_heartbeat`]), is later than the one `recorded` when the failure
+/// was opened or, when none was recorded (a person's confirmation opened it), later than
+/// `detected_at`. A member heard since then has been running since then, so a fence taken
+/// before proves nothing about it now. `false` without a `heartbeat`: the message gives no
+/// time, so it cannot be told. All three are Unix seconds.
+pub fn heard_since(recorded: Option<i64>, detected_at: i64, heartbeat: Option<i64>) -> bool {
+    heartbeat.is_some_and(|h| h > recorded.unwrap_or(detected_at))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -752,6 +762,26 @@ mod tests {
         );
         assert_eq!(last_heartbeat("Fully operational"), None);
         assert_eq!(last_heartbeat("No heartbeat (garbage)"), None);
+    }
+
+    #[test]
+    fn a_member_is_heard_again_only_when_the_heartbeat_is_later_than_the_failure_knew() {
+        // Later than the heartbeat recorded when the failure was opened: it ran in between.
+        assert!(heard_since(Some(1_000), 1_030, Some(1_001)));
+        assert!(heard_since(Some(1_000), 1_030, Some(5_000)));
+        // The same heartbeat, or an earlier one: the same failure goes on.
+        assert!(!heard_since(Some(1_000), 1_030, Some(1_000)));
+        assert!(!heard_since(Some(1_000), 1_030, Some(999)));
+        // The recorded heartbeat counts, not when the failure was detected: a heartbeat between
+        // the two is later than the recorded one.
+        assert!(heard_since(Some(1_000), 1_030, Some(1_020)));
+        // Nothing recorded (a confirmation opened the failure): the detection time stands in.
+        assert!(heard_since(None, 1_030, Some(1_031)));
+        assert!(!heard_since(None, 1_030, Some(1_030)));
+        assert!(!heard_since(None, 1_030, Some(1_000)));
+        // The message gives no time: it cannot be told, so nothing changes.
+        assert!(!heard_since(Some(1_000), 1_030, None));
+        assert!(!heard_since(None, 1_030, None));
     }
 
     fn cluster(statuses: &[(&str, &str)]) -> Vec<crate::ClusterMember> {
