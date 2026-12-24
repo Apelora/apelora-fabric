@@ -90,8 +90,13 @@ jobs:
       - run: npm ci
       - name: The parts cover every file in stryker.config.mjs
         run: node scripts/ci/mutation-parts.mjs
+      # The network and validation part lost its runner after four minutes twice in a row, with no
+      # log left. The cause is not known yet. This limit is the first thing tried: a mutant that
+      # makes a test allocate without end now ends that test process with an error (a caught
+      # mutant) instead of taking the runner down.
       - env:
           FILES: ${{ matrix.part.files }}
+          NODE_OPTIONS: --max-old-space-size=1536
         run: npx stryker run --mutate "$FILES" --reporters clear-text,json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
