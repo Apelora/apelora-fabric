@@ -184,9 +184,23 @@ test.describe("audit log", () => {
   const appList = { json: { items: [{ id: SHOP_APP, name: "shop", archived: false }], observedAt: "2026-10-20T09:00:00Z", stale: false } };
 
   test("the Scope column names an application the caller may list, archived ones included, and shows a deleted one's short id", async ({ page }) => {
-    // The page opens before `whoami` answers; organisations, projects and applications are named once it has.
-    const calls = await stub(page, { ...base(viewer("application.view")), "GET /api/v1/audit": items(scoped), "GET /api/v1/applications": appList });
-    await page.goto("/#/audit");
+    // Make the audit rows arrive before the permissions, even on a fast connection.
+    const me = viewer("application.view");
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const calls = await stub(page, {
+      ...base(me),
+      "GET /api/v1/whoami": async () => { await pending; return { json: me }; },
+      "GET /api/v1/audit": items(scoped),
+      "GET /api/v1/applications": appList,
+    });
+    try {
+      await page.goto("/#/audit");
+      await expect(scopeOf(page, 31)).toContainText("Application 00000000");
+      expect(calls.filter((c) => c.path === "/api/v1/applications")).toEqual([]);
+    } finally {
+      release();
+    }
     await expect(scopeOf(page, 31)).toHaveText("Acme Corp › acme / Shop › shop");
     await expect(scopeOf(page, 32)).toHaveText("Acme Corp › acme / Shop › Application 5d1c2b3a");
     const asked = calls.filter((c) => c.path === "/api/v1/applications");
