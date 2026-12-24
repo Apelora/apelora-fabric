@@ -227,8 +227,8 @@ pub struct EvacuationPreview {
 pub struct ConfirmMember {
     /// The member's name again, typed by the administrator.
     pub confirm: String,
-    /// Evacuate although the dry run found blockers (a workload may lose service). Needs the
-    /// unsafe-evacuation permission and an approval from another person.
+    /// Accept a possible loss of service with the unsafe-evacuation permission and another
+    /// person's approval. This cannot override the Incus 7.8 restriction on evacuation.
     #[serde(default)]
     pub force: bool,
 }
@@ -405,18 +405,56 @@ async fn drain_moving(
     (said, drains)
 }
 
-/// The dry run: what evacuating `member` does to each instance on it, with what blocks it
-/// and what to accept. Uses the admin identity when configured, so every project is seen.
-pub(super) async fn evacuation_plan(
+/// Incus 7.8 can stop an instance and then reject its volatile NIC settings during
+/// evacuation in a restricted project. Approval cannot make that operation succeed.
+async fn evacuation_incompatibility(
+    provider: &Provider,
+    plan: &apelora_domain::evacuation::EvacuationPlan,
+) -> Result<Option<String>, ApiError> {
+    if plan.items.is_empty() {
+        return Ok(None);
+    }
+    let version = provider
+        .member_server_info(&plan.member)
+        .await?
+        .server_version;
+    let reason = match version.as_deref() {
+        Some(v)
+            if v.trim_start_matches('v')
+                .split(['.', '-', '+'])
+                .take(2)
+                .eq(["7", "8"]) =>
+        {
+            "Incus 7.8 can leave instances in restricted projects stopped during evacuation."
+        }
+        None if provider.mode() == apelora_domain::ProviderMode::Incus => {
+            "The member's Incus release is unknown. Check it before evacuating a restricted project."
+        }
+        _ => return Ok(None),
+    };
+    let projects = provider.projects().await?;
+    let affected = plan.items.iter().find(|item| {
+        !projects
+            .iter()
+            .any(|p| p.name == item.project && !p.restricted)
+    });
+    Ok(affected.map(|item| format!(
+        "{reason} Move {}/{} and any other restricted instances separately before trying again.",
+        item.project, item.instance
+    )))
+}
+
+struct EvacuationCheck {
+    preview: EvacuationPreview,
+    can_force: bool,
+}
+
+/// Use the admin identity when configured, so every project is seen.
+async fn evacuation_plan(
     state: &AppState,
     member: &str,
-) -> Result<
-    (
-        apelora_domain::evacuation::EvacuationPlan,
-        apelora_domain::ProviderMode,
-    ),
-    ApiError,
-> {
+    force: bool,
+) -> Result<EvacuationCheck, ApiError> {
     use apelora_domain::evacuation::{Deployed, plan_evacuation};
     use apelora_domain::plan::DesiredModule;
     let provider: &Provider = state.admin.as_deref().unwrap_or(&state.provider);
@@ -450,8 +488,45 @@ pub(super) async fn evacuation_plan(
             "only the deploy projects are visible (no admin identity): instances of other projects are not listed".into(),
         );
     }
+    // A non-Online member is already blocked. Asking an offline member for its
+    // version would lose that explanation behind an Incus connection error. A
+    // forced request must still establish compatibility before it can proceed.
+    let online = members
+        .iter()
+        .any(|m| m.name == member && m.status == "Online");
+    let incompatible = if online || force {
+        evacuation_incompatibility(provider, &plan).await?
+    } else {
+        None
+    };
+    let can_force = incompatible.is_none();
+    plan.blocked.extend(incompatible);
     tracing::debug!(member, targets = ?plan.targets, instances = plan.items.len(), blocked = ?plan.blocked, warnings = plan.warnings.len(), "evacuation: plan");
-    Ok((plan, provider.mode()))
+    Ok(EvacuationCheck {
+        preview: EvacuationPreview {
+            source: source(provider.mode()),
+            plan,
+        },
+        can_force,
+    })
+}
+
+/// Direct requests and rolling upgrades must both recheck before taking any action.
+pub(super) async fn confirm_evacuation(
+    state: &AppState,
+    member: &str,
+    force: bool,
+) -> Result<apelora_domain::evacuation::EvacuationPlan, ApiError> {
+    let check = evacuation_plan(state, member, force).await?;
+    let plan = check.preview.plan;
+    if !plan.blocked.is_empty() && (!force || !check.can_force) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "evacuation_blocked",
+            format!("nothing was changed: {}", plan.blocked.join("; ")),
+        ));
+    }
+    Ok(plan)
 }
 
 /// Dry run of evacuating a cluster member: per instance, what Incus will do and what it means
@@ -468,11 +543,7 @@ pub(super) async fn preview_evacuation(
 ) -> Result<Json<EvacuationPreview>, ApiError> {
     require(&p, Permission::ReadInventory)?;
     member_name(&member)?;
-    let (plan, mode) = evacuation_plan(&state, &member).await?;
-    Ok(Json(EvacuationPreview {
-        source: source(mode),
-        plan,
-    }))
+    Ok(Json(evacuation_plan(&state, &member, false).await?.preview))
 }
 
 /// Checks the typed confirmation; returns whether the caller asked to go ahead despite blockers.
@@ -521,15 +592,8 @@ pub(super) async fn evacuate(
     )?;
     let pool = audit_store(&state)?;
     let provider = admin(&state)?;
-    let (plan, _) = evacuation_plan(&state, &member).await?;
+    let plan = confirm_evacuation(&state, &member, force).await?;
     let unsafe_run = !plan.blocked.is_empty();
-    if unsafe_run && !force {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "evacuation_blocked",
-            format!("nothing was changed: {}", plan.blocked.join("; ")),
-        ));
-    }
     let approval = guard(
         &state,
         &p,

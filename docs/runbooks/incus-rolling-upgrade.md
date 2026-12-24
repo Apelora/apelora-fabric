@@ -106,6 +106,7 @@ The **Upgrade assistant** on **Servers → Upgrades** walks the same steps and r
 
 | What you see | Why | What to do |
 |---|---|---|
+| “Incus 7.8 can leave instances in restricted projects stopped during evacuation.” | The assistant refuses to evacuate a server that still holds a module in a restricted project. The step stays pending. | [Move each module separately](member-maintenance.md#move-one-module-first), then retry the step. |
 | The member does not come back Online | The upgrade or the restart failed on that server. | Leave it evacuated. Read its Incus log. Do not start on another voter while **Members** says **One loss from stopping**. |
 | Two voters are down at once | The cluster has lost quorum and stops accepting changes. | Follow [The cluster loses quorum](quorum-loss.md). |
 | The upgrade command on the first server does not return | The new release changes the cluster database, and the member waits for the others. | Follow [The package upgrade does not return](#the-package-upgrade-does-not-return). |

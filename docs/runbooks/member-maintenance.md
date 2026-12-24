@@ -10,7 +10,9 @@ A container on local storage typically moves in about ten seconds and keeps its 
 - At least one other server is Online and has the same architecture as the instances on this one.
 - You know which applications have a single instance, or keep data on this server. They are down while they move, or until you restore the server. Plan that downtime.
 
-**On Incus 7.8, skip evacuation.** Even if the dry run succeeds, Incus can stop a module and then refuse to move it. [Move each module separately](#move-one-module-first). Check that the server is empty and the applications still answer before starting maintenance. The server stays Online and can receive new instances, so pause deployments during the work. Skip **Restore…** and go to [Check](#check) when the server is back.
+**On Incus 7.8, move each module separately.** Incus can stop a module in a restricted project and then refuse to move it. In Apelora `v0.1.0-alpha.22` and earlier, the dry run can miss this problem. Builds from `main` after that release block the evacuation before taking replicas out of service. The same check applies in the upgrade assistant. Even an approved request with `force` cannot override it.
+
+Pause deployments and [move each module separately](#move-one-module-first). Check that the server is empty and the applications still answer before starting maintenance. If you skip evacuation, the server stays Online and can receive new instances. Keep deployments paused during the work. Skip **Restore…** and go to [Check](#check) when the server is back.
 
 The names in the pictures are examples.
 
@@ -28,7 +30,7 @@ The names in the pictures are examples.
    |---|---|
    | **What Incus does** | Whether the instance moves to another server, or stops here until you restore the server |
    | **Effect** | Whether the service stays up. Replicas on other servers keep a service running. A single instance, or a module that keeps data, is down while it moves, or until restore if it only stops |
-   | Blocked | Nothing can be evacuated: no other server is Online, or none has the instance's architecture |
+   | Blocked | No suitable server can take an instance, or Incus 7.8 could leave a module stopped |
    | Warnings | For example, that replicas will share the remaining servers until you restore this one |
 
    If the dry run says the evacuation is blocked, fix that first. Apelora refuses the evacuation while anything blocks it.
@@ -85,7 +87,8 @@ After an evacuation and a restore, or after a failure, two replicas of a statele
 
 | What you see | Why | What to do |
 |---|---|---|
-| The evacuation is refused, or the dry run says it is blocked | No other server is Online, or none has the instance's architecture | Bring another server online, then try again. |
+| The dry run says no other member can take an instance | No other server is Online, or none has the instance's architecture | Bring another server with that architecture online, then try again. |
+| “Incus 7.8 can leave instances in restricted projects stopped during evacuation.” | The server has an instance in a restricted project. Apelora has left it in place. | [Move each module separately](#move-one-module-first), then repeat the dry run. |
 | The confirmation says the replicas were not taken out of their service addresses first | The wait ran out (see Details), or Apelora could not read the instances | Expect failed requests to those replicas for up to about ten seconds, until the load balancer's health check removes them. |
 | After **Evacuate…** the server stays **Online** and its modules are stopped or still on it. On the server, `incus cluster evacuate` fails with `Setting "volatile.eth0.host_name" … is forbidden` | The cluster runs Incus 7.8. That release refuses to move an instance out of a restricted project during an evacuation, and Apelora's projects are restricted. | In **Workloads → Instances**, restart only the modules that were running before the evacuation. Then move each module off the server yourself, as in [Move one module first](#move-one-module-first), and do the work without evacuating. Apelora is tested with Incus 7.7. |
 | A moved replica is still stopped | Incus moved it but has not started it yet | Wait. If it is still stopped 60 seconds later, the replica supervisor starts it. |
@@ -150,7 +153,7 @@ sequenceDiagram
 
 - Evacuating and restoring a server has been done on a test cluster of two servers, through the Fabric Console. Containers on local storage moved in about ten seconds and kept their addresses.
 - Moving one module first has also been done on a test cluster.
-- With Incus 7.8, the evacuation failed on a test cluster of four servers for every module in Apelora's projects (see the troubleshooting table). What this page describes was done with Incus 7.7 and earlier releases.
+- With Incus 7.8, the evacuation failed on a test cluster of four servers for every module in Apelora's projects (see the troubleshooting table). On the same cluster, the new check refused both an ordinary and a forced evacuation. The test container kept running on the same server. The full evacuation and restore procedure was tested with Incus 7.7 and earlier releases.
 
 ## Further reading
 

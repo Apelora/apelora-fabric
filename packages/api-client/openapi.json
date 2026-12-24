@@ -24680,7 +24680,7 @@
           },
           "force": {
             "type": "boolean",
-            "description": "Evacuate although the dry run found blockers (a workload may lose service). Needs the\nunsafe-evacuation permission and an approval from another person."
+            "description": "Accept a possible loss of service with the unsafe-evacuation permission and another\nperson's approval. This cannot override the Incus 7.8 restriction on evacuation."
           }
         }
       },

@@ -690,14 +690,7 @@ pub(super) async fn upgrade(
             }
             let mut approval = None;
             if cmd.action == "evacuate" {
-                let (plan, _) = super::cluster_admin::evacuation_plan(&state, &cmd.member).await?;
-                if !plan.blocked.is_empty() {
-                    return Err(ApiError::new(
-                        StatusCode::CONFLICT,
-                        "evacuation_blocked",
-                        format!("nothing was changed: {}", plan.blocked.join("; ")),
-                    ));
-                }
+                super::cluster_admin::confirm_evacuation(&state, &cmd.member, false).await?;
                 // The same approval as evacuating the member on its own, when a policy asks.
                 approval = guard(
                     &state,

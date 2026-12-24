@@ -1012,7 +1012,7 @@ export type Conditions = {
 export type ConfirmMember = {
   /** The member's name again, typed by the administrator. */
   confirm: string;
-  /** Evacuate although the dry run found blockers (a workload may lose service). Needs the unsafe-evacuation permission and an approval from another person. */
+  /** Accept a possible loss of service with the unsafe-evacuation permission and another person's approval. This cannot override the Incus 7.8 restriction on evacuation. */
   force?: boolean;
 };
 

@@ -472,6 +472,91 @@ async fn cluster_setting_changes_refuse_unknown_keys_bad_values_and_no_ops(pool:
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn incus_78_cannot_evacuate_a_restricted_instance_even_with_force(pool: Pool) {
+    let l = lab(pool.clone());
+    let (token, _) = apelora_persistence::create_token(&pool, "ops", "fabric-admin", None)
+        .await
+        .expect("token");
+    let Provider::Mock(mock) = &*l.state.provider else {
+        unreachable!("lab")
+    };
+    let member = "mock-member-02";
+    let base = format!("/api/v1/cluster/members/{member}");
+    let preview = format!("{base}/evacuation");
+    let version = |release: &str| {
+        mock.member_versions
+            .lock()
+            .unwrap()
+            .insert(member.into(), release.into());
+    };
+    version("7.8");
+    // The unrestricted default project still works on this release.
+    let (s, r) = l.req("GET", &preview, &token, None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["plan"]["blocked"], json!([]));
+    mock.instances
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|i| i.instance.name == "mock-web-02")
+        .unwrap()
+        .instance
+        .project = "apelora".into();
+    version("7.7");
+    let (s, r) = l.req("GET", &preview, &token, None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["plan"]["blocked"], json!([]));
+
+    // The member can change version between preview and confirmation.
+    version("7.8");
+    for force in [false, true] {
+        let (s, r) = l
+            .req(
+                "POST",
+                &format!("{base}/evacuate"),
+                &token,
+                Some(json!({ "confirm": member, "force": force })),
+            )
+            .await;
+        assert_eq!(
+            (s, code(&r)),
+            (StatusCode::CONFLICT, Some("evacuation_blocked")),
+            "{r}"
+        );
+    }
+    let (s, r) = l.req("GET", &preview, &token, None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let reasons = r["plan"]["blocked"].as_array().unwrap();
+    assert_eq!(reasons.len(), 1, "{r}");
+    let why = reasons[0].as_str().unwrap();
+    assert!(
+        why.contains("7.8") && why.contains("apelora/mock-web-02"),
+        "{why}"
+    );
+    assert!(
+        mock.members
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|m| m.status == "Online")
+    );
+    // Once the last restricted instance has been moved off, maintenance can proceed.
+    mock.instances
+        .lock()
+        .unwrap()
+        .retain(|i| i.instance.project != "apelora");
+    let (s, r) = l
+        .req(
+            "POST",
+            &format!("{base}/evacuate"),
+            &token,
+            Some(json!({ "confirm": member })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{r}");
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn an_upgrade_walks_evacuate_package_and_restore(pool: Pool) {
     use apelora_incus_adapter::Provider;
     let l = lab(pool.clone());
@@ -499,13 +584,40 @@ async fn an_upgrade_walks_evacuate_package_and_restore(pool: Pool) {
     assert_eq!(r["next"], "evacuate");
     let member = r["member"].as_str().expect("member").to_owned();
     assert_ne!(member, "mock-member-01", "the leader is last");
+    // The assistant must recheck the selected member, even if its version changed
+    // after the upgrade began. Refusing this step must leave it pending.
+    mock.instances
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|i| i.instance.location == member)
+        .unwrap()
+        .instance
+        .project = "apelora".into();
+    mock.member_versions
+        .lock()
+        .unwrap()
+        .insert(member.clone(), "7.8.0".into());
+    let evacuate = json!({ "action": "evacuate", "member": member, "confirm": member });
     let (st, r) = l
         .req(
             "POST",
             "/api/v1/cluster/upgrade",
             &token,
-            Some(json!({ "action": "evacuate", "member": member, "confirm": member })),
+            Some(evacuate.clone()),
         )
+        .await;
+    assert_eq!(
+        (st, code(&r)),
+        (StatusCode::CONFLICT, Some("evacuation_blocked")),
+        "{r}"
+    );
+    mock.member_versions
+        .lock()
+        .unwrap()
+        .insert(member.clone(), "7.0.1".into());
+    let (st, r) = l
+        .req("POST", "/api/v1/cluster/upgrade", &token, Some(evacuate))
         .await;
     assert_eq!(st, StatusCode::ACCEPTED, "{r}");
     assert_eq!(r["next"], "upgraded");
