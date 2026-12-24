@@ -604,6 +604,33 @@ async fn application_networks_show_the_compiled_rules_next_to_incus_and_flag_dri
             .all(|r| r["description"] != "health check reply"),
         "the database is not behind a service address: {db}"
     );
+    // Every module may look names up at the network's first resolvers, which the sync learned
+    // from an instance (192.0.2.53 on the mock) and recorded on the network: the page reads
+    // them there, so the rules are intended and applied, not unexpected.
+    for module in [&db, &web] {
+        let lookups: Vec<(&str, &str, &str, &str)> = module["egress"]
+            .as_array()
+            .expect("egress")
+            .iter()
+            .filter(|r| r["description"] == "name lookups")
+            .map(|r| {
+                (
+                    r["destination"].as_str().unwrap_or_default(),
+                    r["protocol"].as_str().unwrap_or_default(),
+                    r["port"].as_str().unwrap_or_default(),
+                    r["state"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            lookups,
+            vec![
+                ("192.0.2.53/32", "udp", "53", "applied"),
+                ("192.0.2.53/32", "tcp", "53", "applied")
+            ],
+            "{module}"
+        );
+    }
     let svc = app["services"]
         .as_array()
         .expect("services")
@@ -649,7 +676,16 @@ async fn application_networks_show_the_compiled_rules_next_to_incus_and_flag_dri
     assert_eq!(db["ingress"][0]["state"], json!("missing"));
     assert_eq!(db["ingress"][1]["state"], json!("unexpected"));
     assert_eq!(db["ingress"][1]["port"], json!("22"));
-    assert_eq!(db["drift"].as_array().map(Vec::len), Some(2), "{db}");
+    // The change by hand also dropped the database's egress rules (its name lookups).
+    assert_eq!(
+        db["drift"],
+        json!([
+            "1 ingress rule not in Incus",
+            "1 ingress rule in Incus that the design does not have",
+            "2 egress rules not in Incus"
+        ]),
+        "{db}"
+    );
 
     // Settings in effect for an administrator, with the deploy projects' limits.
     let (st, set) = l

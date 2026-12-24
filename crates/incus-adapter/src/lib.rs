@@ -980,6 +980,10 @@ impl Provider {
     /// `<application>.internal` and `user.apelora.dns` is one `name address` per line.
     /// The existing configuration is kept (a replace would drop the uplink and the addresses
     /// Incus recorded). REAL INCUS TESTED 2026-10-23 (`scripts/test-cluster/dns.sh`).
+    ///
+    /// `nameservers`: `None` leaves what the network advertises, an empty list removes a
+    /// resolver module's, a list advertises it. `upstream`: the network's first resolvers
+    /// (`user.apelora.dns.upstream`), recorded when given and never removed here.
     pub async fn publish_service_dns(
         &self,
         project: &str,
@@ -1000,14 +1004,13 @@ impl Provider {
                     None => {}
                     Some("") => {
                         net.dns_nameservers.remove(&key);
-                        net.dns_upstream.remove(&key);
                     }
                     Some(list) => {
                         net.dns_nameservers.insert(key.clone(), list.to_owned());
-                        if let Some(up) = upstream {
-                            net.dns_upstream.insert(key, up.to_owned());
-                        }
                     }
+                }
+                if let Some(up) = upstream {
+                    net.dns_upstream.insert(key, up.to_owned());
                 }
                 Ok(())
             }
@@ -2812,26 +2815,37 @@ impl Provider {
                     name: name.to_owned(),
                     kind: "ovn".into(),
                     status: "Created".into(),
-                    config: std::collections::BTreeMap::from([
-                        ("network".to_owned(), "mock-br0".to_owned()),
-                        ("ipv4.address".to_owned(), "10.99.0.1/24".to_owned()),
-                        (
-                            "ipv6.address".to_owned(),
-                            if net.ipv6 { "2001:db8:a::1/64" } else { "none" }.to_owned(),
-                        ),
-                        (
-                            "volatile.network.ipv4.address".to_owned(),
-                            "192.0.2.100".to_owned(),
-                        ),
-                        (apelora_domain::MANAGED_KEY.to_owned(), "true".to_owned()),
-                        (
-                            apelora_domain::APPLICATION_KEY.to_owned(),
-                            net.owners
-                                .get(&format!("Network:{key}"))
-                                .cloned()
-                                .unwrap_or_default(),
-                        ),
-                    ]),
+                    config: net
+                        .dns_upstream
+                        .get(&key)
+                        .map(|up| {
+                            (
+                                apelora_domain::dns::FIRST_RESOLVERS_KEY.to_owned(),
+                                up.clone(),
+                            )
+                        })
+                        .into_iter()
+                        .chain([
+                            ("network".to_owned(), "mock-br0".to_owned()),
+                            ("ipv4.address".to_owned(), "10.99.0.1/24".to_owned()),
+                            (
+                                "ipv6.address".to_owned(),
+                                if net.ipv6 { "2001:db8:a::1/64" } else { "none" }.to_owned(),
+                            ),
+                            (
+                                "volatile.network.ipv4.address".to_owned(),
+                                "192.0.2.100".to_owned(),
+                            ),
+                            (apelora_domain::MANAGED_KEY.to_owned(), "true".to_owned()),
+                            (
+                                apelora_domain::APPLICATION_KEY.to_owned(),
+                                net.owners
+                                    .get(&format!("Network:{key}"))
+                                    .cloned()
+                                    .unwrap_or_default(),
+                            ),
+                        ])
+                        .collect(),
                 }))
             }
             Provider::Incus(c) => c.network(project, name).await,
@@ -3073,7 +3087,8 @@ pub struct MockNetwork {
     pub dns: std::collections::BTreeMap<String, String>,
     /// `project/network` → the nameservers advertised to the application (`dns.nameservers`).
     pub dns_nameservers: std::collections::BTreeMap<String, String>,
-    /// `project/network` → where the resolver forwards names it does not hold.
+    /// `project/network` → the network's first resolvers (`user.apelora.dns.upstream`): where
+    /// every module may look names up and where a resolver module forwards.
     pub dns_upstream: std::collections::BTreeMap<String, String>,
     /// `project/instance` → the records installed into a resolver instance.
     pub dns_installed: std::collections::BTreeMap<String, String>,

@@ -15,6 +15,11 @@
 //! subnet is read once the network exists and service addresses are allocated before the rules
 //! are written, so one sync writes the rule and the load balancer.
 //!
+//! Every module's ACL also allows name lookups (port 53, UDP and TCP) at the network's first
+//! resolvers: the addresses the network hands its instances while no resolver module is
+//! advertised. They are read once from the `resolv.conf` of an instance that has its addresses
+//! and recorded on the network (`user.apelora.dns.upstream`), where the Console reads them too.
+//!
 //! A replica joining a service address that other replicas already serve (one that moved back
 //! after a restore, a substitute, a new replica) goes in only once an instance on another member
 //! reaches its port (`rejoin_check`, ADR 0021): OVN's health check runs on the replica's own
@@ -305,6 +310,9 @@ async fn apply(
             .is_some_and(|v| !v.is_empty() && v != "none")
     });
     let inv = Inventory::read(pool, provider).await?;
+    // Instances that have every address they will get: only these can say which resolvers
+    // the network hands out (the IPv6 resolver arrives with the IPv6 address).
+    let mut settled = Vec::new();
     for a in &s.modules {
         let name = acl_name(app, a);
         provider.ensure_acl(p, &name, app).await?;
@@ -326,12 +334,14 @@ async fn apply(
                 let complete = !found.is_empty() && (!ipv6 || has_v6);
                 if complete {
                     forget_ipv6_wait(&key);
+                    settled.push(instance.clone());
                 } else if ipv6
                     && has_v4
                     && (skip_ipv6_wait(provider, instance)
                         || !ipv6_still_waiting_for(&key, IPV6_WAIT))
                 {
                     forget_ipv6_wait(&key);
+                    settled.push(instance.clone());
                     tracing::warn!(
                         instance = %format!("{p}/{instance}"),
                         "network: IPv6 address never arrived; the address set holds IPv4 only"
@@ -370,7 +380,11 @@ async fn apply(
     {
         tracing::debug!(application = %app, project = %p, %module, "network: the application network's subnet is not known; no rule for the health check reply is written");
     }
-    for a in s.intended_acls(&health_checks) {
+    // Every module may look names up at the network's first resolvers. They are learned here,
+    // before the rules are written, so a new application gets the rules from the sync that
+    // first sees one of its instances with its addresses.
+    let resolvers = first_resolvers(provider, s, network.as_ref(), &settled).await;
+    for a in s.intended_acls(&health_checks, &resolvers) {
         if observed.get(&a.acl).is_some_and(|o| {
             o.application.as_deref() == Some(app) && o.ingress == a.ingress && o.egress == a.egress
         }) {
@@ -380,10 +394,66 @@ async fn apply(
             .set_acl_rules(p, &a.acl, &a.ingress, &a.egress, app)
             .await?;
     }
-    let (waiting, settling) = services(pool, provider, s, &inv, &addresses).await?;
+    let dns = NetworkDns {
+        resolvers,
+        gateway: network.as_ref().and_then(|n| {
+            n.config
+                .get("ipv4.address")
+                .and_then(|a| a.split('/').next())
+                .and_then(|a| a.parse::<IpAddr>().ok())
+                .filter(|ip| !ip.is_unspecified())
+        }),
+    };
+    let (waiting, settling) = services(pool, provider, s, &inv, &addresses, &dns).await?;
     missing.extend(waiting);
     remove_stale(provider, s).await?;
     Ok((missing, settling))
+}
+
+/// What one sync knows about name lookups on the application network.
+struct NetworkDns {
+    /// The network's first resolvers ([`first_resolvers`]); empty while not known.
+    resolvers: Vec<IpAddr>,
+    /// The network's own IPv4 router, where a resolver module forwards while they are not.
+    gateway: Option<IpAddr>,
+}
+
+/// How many instances a sync asks for their resolvers before it gives up until the next one.
+const RESOLVER_READS: usize = 3;
+
+/// The application network's first resolvers: the addresses it hands its instances while no
+/// resolver module is advertised. Recorded on the network once known
+/// (`user.apelora.dns.upstream`, written with the service names at the end of the sync), and
+/// until then read from the `resolv.conf` of an instance that has all its addresses. Empty
+/// when nothing can say yet (no network, no such instance, no nameserver in the file): the
+/// rules are then written without name lookups and the sync goes on.
+async fn first_resolvers(
+    provider: &Provider,
+    s: &NetworkSync,
+    network: Option<&apelora_incus_adapter::ObservedNetwork>,
+    settled: &[String],
+) -> Vec<IpAddr> {
+    let Some(network) = network else {
+        return Vec::new();
+    };
+    let recorded = apelora_domain::dns::first_resolvers(&network.config);
+    if !recorded.is_empty() {
+        return recorded;
+    }
+    for instance in settled.iter().take(RESOLVER_READS) {
+        // Debian's resolv.conf names the stub (127.0.0.53). The servers it actually uses are
+        // in the other file.
+        for path in ["/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"] {
+            let text = read_resolv(provider, &s.project, instance, path).await;
+            let found = apelora_domain::dns::handed_out_resolvers(&text, &network.config);
+            if !found.is_empty() {
+                tracing::info!(application = %s.application, project = %s.project, %instance, path, resolvers = %apelora_domain::dns::address_list(&found), "network: learned the application network's first resolvers; every module may look names up there");
+                return found;
+            }
+        }
+    }
+    tracing::debug!(application = %s.application, project = %s.project, asked = settled.len().min(RESOLVER_READS), "network: the application network's first resolvers are not known yet; no rule for name lookups is written");
+    Vec::new()
 }
 
 /// The application's service addresses during one sync.
@@ -445,6 +515,7 @@ async fn services(
     s: &NetworkSync,
     inv: &Inventory,
     addresses: &ServiceAddresses,
+    dns: &NetworkDns,
 ) -> Result<(Vec<String>, Vec<String>), SyncError> {
     let (p, app) = (&s.project, s.application.as_str());
     let network = network_name(app);
@@ -614,17 +685,17 @@ async fn services(
     if !s.modules.is_empty() {
         let records = apelora_domain::dns::records(app, &names);
         let text = apelora_domain::dns::records_text(&records);
-        let (nameservers, upstream) = match prepare_resolver(provider, s, inv, &text).await? {
+        let nameservers = match prepare_resolver(provider, s, inv, &text, dns).await? {
             ResolverDns::Wait(why) => {
                 waiting.push(why);
-                (None, None)
+                None
             }
-            ResolverDns::Clear => (Some(String::new()), None),
-            ResolverDns::Ready {
-                nameservers,
-                upstream,
-            } => (Some(nameservers), upstream),
+            ResolverDns::Clear => Some(String::new()),
+            ResolverDns::Ready { nameservers } => Some(nameservers),
         };
+        // Recorded with or without a resolver module: the rules above are built from them.
+        let upstream =
+            (!dns.resolvers.is_empty()).then(|| apelora_domain::dns::address_list(&dns.resolvers));
         provider
             .publish_service_dns(
                 p,
@@ -645,19 +716,16 @@ enum ResolverDns {
     Wait(String),
     /// The design has no resolver: remove one Apelora installed.
     Clear,
-    /// Advertise `nameservers` and, when `upstream` is set, remember where to forward.
-    Ready {
-        nameservers: String,
-        upstream: Option<String>,
-    },
+    /// Advertise `nameservers`.
+    Ready { nameservers: String },
 }
 
-/// Guest `resolv.conf` text, or empty when the instance does not have the file yet.
+/// Guest `resolv.conf` text, or empty when the instance does not have the file (yet).
 async fn read_resolv(provider: &Provider, project: &str, instance: &str, path: &str) -> String {
     match provider.read_instance_file(project, instance, path).await {
         Ok(text) => text,
         Err(e) => {
-            tracing::info!(error = %e, path, "network: the resolver has no resolv.conf yet");
+            tracing::debug!(error = %e, instance = %format!("{project}/{instance}"), path, "network: the instance's resolv.conf could not be read");
             String::new()
         }
     }
@@ -670,11 +738,12 @@ async fn prepare_resolver(
     s: &NetworkSync,
     inv: &Inventory,
     records: &str,
+    dns: &NetworkDns,
 ) -> Result<ResolverDns, SyncError> {
     if s.resolvers.is_empty() {
         return Ok(ResolverDns::Clear);
     }
-    let (p, app) = (&s.project, s.application.as_str());
+    let p = &s.project;
     let mut own = Vec::new();
     let mut instances = Vec::new();
     for module in &s.resolvers {
@@ -701,43 +770,13 @@ async fn prepare_resolver(
             }
         }
     }
-    let network = network_name(app);
-    let observed = provider.network(p, &network).await?;
-    let saved = observed
-        .as_ref()
-        .and_then(|n| n.config.get("user.apelora.dns.upstream"))
-        .filter(|v| !v.is_empty())
-        .cloned();
-    let gateway = observed.as_ref().and_then(|n| {
-        n.config
-            .get("ipv4.address")
-            .and_then(|a| a.split('/').next())
-            .and_then(|a| a.parse::<IpAddr>().ok())
-            .filter(|ip| !ip.is_unspecified())
-    });
-    let (forward, upstream) = if let Some(saved) = saved {
-        (apelora_domain::dns::parse_address_list(&saved), Some(saved))
+    // The resolver forwards to the network's first resolvers, which still know instance
+    // names. While they are not known it forwards to the network's router, and the next sync
+    // looks again.
+    let forward = if dns.resolvers.is_empty() {
+        apelora_domain::dns::forwarders("", &own, dns.gateway)
     } else {
-        let conf = read_resolv(provider, p, &instances[0], "/etc/resolv.conf").await;
-        let mut learned = apelora_domain::dns::forwarders(&conf, &own, None);
-        // Debian's resolv.conf names the stub (127.0.0.53). The servers it actually uses
-        // are in the other file, and those are the ones that still know instance names.
-        if learned.is_empty() {
-            let real = read_resolv(
-                provider,
-                p,
-                &instances[0],
-                "/run/systemd/resolve/resolv.conf",
-            )
-            .await;
-            learned = apelora_domain::dns::forwarders(&real, &own, None);
-        }
-        if learned.is_empty() {
-            (apelora_domain::dns::forwarders("", &own, gateway), None)
-        } else {
-            let text = apelora_domain::dns::address_list(&learned);
-            (learned, Some(text))
-        }
+        dns.resolvers.clone()
     };
     let binary = match provider {
         Provider::Mock(_) => None,
@@ -753,7 +792,6 @@ async fn prepare_resolver(
     }
     Ok(ResolverDns::Ready {
         nameservers: apelora_domain::dns::address_list(&own),
-        upstream,
     })
 }
 

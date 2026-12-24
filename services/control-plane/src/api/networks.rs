@@ -570,6 +570,8 @@ pub(super) async fn applications(
         // Where each service address's health check comes from, as the sync works it out: from
         // the network's subnets. Empty while the network is not read, like the sync's.
         let mut health_checks = BTreeMap::new();
+        // The network's first resolvers, as the sync recorded them on the network.
+        let mut resolvers = Vec::new();
         let (network_observed, lbs): (
             Option<NetObservedNetwork>,
             Option<Vec<ObservedLoadBalancer>>,
@@ -584,6 +586,7 @@ pub(super) async fn applications(
                         }
                         if let Some(n) = &n {
                             health_checks = health_check_sources(&n.config, &addresses);
+                            resolvers = apelora_domain::dns::first_resolvers(&n.config);
                         }
                         (
                             n.map(|n| NetObservedNetwork {
@@ -607,7 +610,7 @@ pub(super) async fn applications(
             _ => (None, None),
         };
         let modules: Vec<NetModule> = if enforced {
-            sync.intended_acls(&health_checks)
+            sync.intended_acls(&health_checks, &resolvers)
                 .into_iter()
                 .map(|a| {
                     let mut mdrift = Vec::new();

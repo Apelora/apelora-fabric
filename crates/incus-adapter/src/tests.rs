@@ -1015,6 +1015,122 @@ async fn network_objects_are_created_once_never_adopted_and_addresses_are_read()
     );
 }
 
+/// The network's first resolvers (`user.apelora.dns.upstream`) are recorded whether or not the
+/// application has a resolver module, and stay when a resolver module is removed: every
+/// module's name lookup rules are built from them.
+#[tokio::test]
+async fn the_first_resolvers_are_recorded_without_a_resolver_and_kept_when_one_leaves() {
+    let put = "PUT /1.0/networks/shop?project=apelora";
+    let get = "GET /1.0/networks/shop?project=apelora";
+    let written = |seen: &Recorded| {
+        let log = seen.lock().expect("log").clone();
+        log.iter()
+            .rev()
+            .find(|(k, _)| k == put)
+            .map(|(_, body)| body["config"].clone())
+            .expect("put")
+    };
+    // No resolver module: the resolvers learned from an instance are recorded.
+    let (base, seen) = recording_server(vec![
+        (
+            get,
+            sync(
+                json!({ "name": "shop", "description": "Apelora application network",
+                "config": { "network": "incusbr0", "ipv4.address": "10.176.242.1/24" } }),
+            ),
+        ),
+        (put, sync(json!({}))),
+    ])
+    .await;
+    let c = IncusClient::plain_for_tests(&base);
+    c.publish_service_dns(
+        "apelora",
+        "shop",
+        "shop",
+        "",
+        Some(""),
+        Some("10.8.171.1,fd42::1"),
+    )
+    .await
+    .expect("published");
+    let config = written(&seen);
+    assert_eq!(
+        config["user.apelora.dns.upstream"],
+        json!("10.8.171.1,fd42::1"),
+        "{config}"
+    );
+    assert!(config.get("dns.nameservers").is_none(), "{config}");
+    assert_eq!(config["ipv4.address"], json!("10.176.242.1/24"));
+    // While the resolver is not ready (`None`), they are recorded all the same.
+    c.publish_service_dns("apelora", "shop", "shop", "", None, Some("10.8.171.1"))
+        .await
+        .expect("published");
+    assert_eq!(
+        written(&seen)["user.apelora.dns.upstream"],
+        json!("10.8.171.1")
+    );
+
+    // A resolver module was advertised and is removed: its nameservers go, the first
+    // resolvers stay, also when this sync did not learn them again.
+    let (base, seen) = recording_server(vec![
+        (
+            get,
+            sync(
+                json!({ "name": "shop", "description": "Apelora application network",
+                "config": { "network": "incusbr0", "dns.nameservers": "10.176.242.7",
+                    "user.apelora.dns.via": "resolver",
+                    "user.apelora.dns.upstream": "10.8.171.1" } }),
+            ),
+        ),
+        (put, sync(json!({}))),
+    ])
+    .await;
+    let c = IncusClient::plain_for_tests(&base);
+    c.publish_service_dns("apelora", "shop", "shop", "", Some(""), None)
+        .await
+        .expect("published");
+    let config = written(&seen);
+    assert!(config.get("dns.nameservers").is_none(), "{config}");
+    assert!(config.get("user.apelora.dns.via").is_none(), "{config}");
+    assert_eq!(
+        config["user.apelora.dns.upstream"],
+        json!("10.8.171.1"),
+        "{config}"
+    );
+}
+
+/// The mock reports the recorded first resolvers on the network, as Incus does, so the sync
+/// and the Console's Networks page read them from the same place.
+#[tokio::test]
+async fn the_mock_network_reports_its_recorded_first_resolvers() {
+    let p = Provider::Mock(MockIncus::default());
+    p.ensure_network("apelora", "shop", "incusbr0", "shop")
+        .await
+        .expect("network");
+    let recorded = async || {
+        p.network("apelora", "shop")
+            .await
+            .expect("read")
+            .expect("network")
+            .config
+            .get("user.apelora.dns.upstream")
+            .cloned()
+    };
+    assert_eq!(recorded().await, None);
+    p.publish_service_dns("apelora", "shop", "shop", "", Some(""), Some("192.0.2.53"))
+        .await
+        .expect("published");
+    assert_eq!(recorded().await.as_deref(), Some("192.0.2.53"));
+    p.publish_service_dns("apelora", "shop", "shop", "", Some(""), None)
+        .await
+        .expect("published");
+    assert_eq!(
+        recorded().await.as_deref(),
+        Some("192.0.2.53"),
+        "kept without a resolver module"
+    );
+}
+
 /// The health check reply rule is the one rule with a source port. It is read back as it was
 /// written, so a sync sees it unchanged; Incus reports the field empty, or not at all, on the
 /// other rules, and both read as no source port.

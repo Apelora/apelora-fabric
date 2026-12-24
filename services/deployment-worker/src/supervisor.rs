@@ -2201,8 +2201,8 @@ mod tests {
         };
         assert_eq!(
             sync(&s).await,
-            2,
-            "web-01 and db-01 have rules; cache-01 has none"
+            3,
+            "web-01 and db-01 have their connection; all three may look names up"
         );
         assert_eq!(sync(&s).await, 0, "nothing changed");
         s.connections.push(Connection {
@@ -2252,10 +2252,14 @@ mod tests {
             internet: Default::default(),
             resolvers: Vec::new(),
         };
-        let egress = |module: &str| {
+        // Without the name lookups every module has (tested on their own).
+        let egress = |module: &str| -> Vec<AclRule> {
             mock.net().acls[&format!("{PROJECT}/shop-{module}")]
                 .1
-                .clone()
+                .iter()
+                .filter(|r| r.description != "name lookups")
+                .cloned()
+                .collect()
         };
         let writes = || {
             let net = mock.net();
@@ -2326,6 +2330,218 @@ mod tests {
             Outcome::Succeeded
         );
         assert!(egress("web-01").is_empty(), "{:?}", egress("web-01"));
+    }
+
+    /// The name lookup rules of a module: `(destination, protocol, port)`.
+    fn lookups(mock: &MockIncus, module: &str) -> Vec<(String, String, String)> {
+        mock.net()
+            .acls
+            .get(&format!("{PROJECT}/shop-{module}"))
+            .map(|(_, egress)| {
+                egress
+                    .iter()
+                    .filter(|r| r.description == "name lookups")
+                    .map(|r| {
+                        (
+                            r.destination.clone(),
+                            r.protocol.clone(),
+                            r.destination_port.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Both lookups at the mock's first resolver: its instances' `resolv.conf` names 192.0.2.53.
+    fn mock_lookups() -> Vec<(String, String, String)> {
+        ["udp", "tcp"]
+            .map(|protocol| {
+                (
+                    "192.0.2.53/32".to_owned(),
+                    protocol.to_owned(),
+                    "53".to_owned(),
+                )
+            })
+            .to_vec()
+    }
+
+    fn shop_without_services() -> apelora_domain::network::SyncRequest {
+        apelora_domain::network::SyncRequest {
+            project: PROJECT.into(),
+            application: "shop".into(),
+            uplink: "incusbr0".into(),
+            modules: vec!["web-01".into(), "db-01".into()],
+            connections: vec![apelora_domain::network::Connection {
+                from: "web-01".into(),
+                to: "db-01".into(),
+                transport: "tcp".into(),
+                port: Some(5432),
+            }],
+            replicas: [("web-01".to_owned(), 2)].into(),
+            stateless: Vec::new(),
+            service_range: None,
+            published: Vec::new(),
+            internet: Default::default(),
+            resolvers: Vec::new(),
+        }
+    }
+
+    /// Incus 7.8 applies a module's egress rules where its own baseline no longer lets a name
+    /// lookup through, so the default egress action rejected lookups at the resolvers the
+    /// network hands out (REAL INCUS TESTED by hand; this test is MOCK VERIFIED: it shows the
+    /// rules are written, not that OVN honours them).
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_lets_every_module_look_names_up_at_the_networks_first_resolvers(pool: Pool) {
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        let s = shop_without_services();
+        let recorded = || {
+            mock.net()
+                .dns_upstream
+                .get(&format!("{PROJECT}/shop"))
+                .cloned()
+        };
+        // Nothing runs yet, so nothing can say which resolvers the network hands out: the
+        // rules are written without lookups, and the sync waits for the instances as before.
+        match crate::network::sync(&pool, &provider, &s).await {
+            Outcome::Retry(_) | Outcome::Waiting(_) => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            mock.net()
+                .acls
+                .contains_key(&format!("{PROJECT}/shop-web-01"))
+        );
+        assert!(lookups(&mock, "web-01").is_empty());
+        assert_eq!(recorded(), None);
+
+        // The instances run: one sync learns the resolvers from an instance, writes the rules
+        // for every module, connected or not, and records the resolvers on the network.
+        deploy(&pool, &provider).await;
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(lookups(&mock, "web-01"), mock_lookups());
+        assert_eq!(lookups(&mock, "db-01"), mock_lookups());
+        assert_eq!(recorded().as_deref(), Some("192.0.2.53"));
+        // Nothing changed: the rules compare equal, so nothing is written again.
+        let writes = mock.net().acl_writes;
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(mock.net().acl_writes, writes);
+
+        // An application synced before the rules existed gets them on its next sync, by one
+        // write of that ACL and without a restart.
+        mock.net()
+            .acls
+            .get_mut(&format!("{PROJECT}/shop-db-01"))
+            .expect("acl")
+            .1
+            .clear();
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(lookups(&mock, "db-01"), mock_lookups());
+        assert_eq!(mock.net().acl_writes, writes + 1);
+        assert!(mock.net().restarts.is_empty());
+    }
+
+    /// With a resolver module the first resolvers are learned before the rules are written, in
+    /// the same sync that advertises the resolver, and they stay when the module leaves: the
+    /// instances that started under it no longer show them.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_resolver_module_keeps_the_first_resolvers_reachable_for_every_module(pool: Pool) {
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let network = format!("{PROJECT}/shop");
+        let with = apelora_domain::network::SyncRequest {
+            resolvers: vec!["db-01".into()],
+            ..shop_without_services()
+        };
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &with).await,
+            Outcome::Succeeded
+        );
+        {
+            let net = mock.net();
+            assert!(
+                net.dns_nameservers
+                    .get(&network)
+                    .is_some_and(|n| n.starts_with("198.51.100.")),
+                "the resolver is advertised: {:?}",
+                net.dns_nameservers
+            );
+            assert_eq!(
+                net.dns_upstream.get(&network).map(String::as_str),
+                Some("192.0.2.53")
+            );
+            assert!(
+                net.dns_installed
+                    .contains_key(&format!("{PROJECT}/shop-db-01"))
+            );
+        }
+        assert_eq!(lookups(&mock, "web-01"), mock_lookups());
+        assert_eq!(
+            lookups(&mock, "db-01"),
+            mock_lookups(),
+            "the resolver forwards to them"
+        );
+        // The resolver leaves the design: what it advertised goes, the first resolvers stay.
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &shop_without_services()).await,
+            Outcome::Succeeded
+        );
+        {
+            let net = mock.net();
+            assert!(!net.dns_nameservers.contains_key(&network));
+            assert_eq!(
+                net.dns_upstream.get(&network).map(String::as_str),
+                Some("192.0.2.53")
+            );
+        }
+        assert_eq!(lookups(&mock, "web-01"), mock_lookups());
+    }
+
+    /// On a network with an IPv6 subnet the IPv6 resolver reaches an instance with its IPv6
+    /// address. An instance still waiting for that address is not asked: its list would lack
+    /// the IPv6 resolver, and what is recorded is not learned again.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn the_first_resolvers_are_read_only_from_an_instance_with_all_its_addresses(pool: Pool) {
+        use apelora_domain::plan::replica_name;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        mock.net().ipv6 = true;
+        for instance in [
+            replica_name("shop", "web-01", 1),
+            replica_name("shop", "web-01", 2),
+            replica_name("shop", "db-01", 1),
+        ] {
+            mock.net().no_ipv6_yet.insert(instance);
+        }
+        deploy(&pool, &provider).await;
+        let s = shop_without_services();
+        match crate::network::sync(&pool, &provider, &s).await {
+            Outcome::Retry(_) => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(lookups(&mock, "web-01").is_empty());
+        assert!(mock.net().dns_upstream.is_empty());
+        mock.net().no_ipv6_yet.clear();
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(lookups(&mock, "web-01"), mock_lookups());
+        assert_eq!(lookups(&mock, "db-01"), mock_lookups());
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
@@ -3480,6 +3696,7 @@ mod tests {
         let replies: Vec<(String, String)> = mock.net().acls[&format!("{PROJECT}/shop-web-01")]
             .1
             .iter()
+            .filter(|r| r.description == "health check reply")
             .map(|r| (r.destination.clone(), r.source_port.clone()))
             .collect();
         assert_eq!(

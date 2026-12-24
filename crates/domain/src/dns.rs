@@ -9,6 +9,7 @@
 //! answers them inside the application; it forwards every other name, and the environment
 //! variable stays the contract.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// `<module>.<application>.internal`, the name the compiler already gives a service.
@@ -218,6 +219,45 @@ pub fn parse_address_list(text: &str) -> Vec<IpAddr> {
             out.push(ip);
         }
     }
+    out
+}
+
+/// Where an application network records its first resolvers (see [`first_resolvers`]).
+pub const FIRST_RESOLVERS_KEY: &str = "user.apelora.dns.upstream";
+
+/// The application network's first resolvers: the addresses it hands its instances while no
+/// resolver module is advertised. `network.sync` reads them once from an instance and records
+/// them on the network (`network` is its configuration as Incus reports it). Every module may
+/// ask them, and a resolver module forwards to them. Empty while they are not known.
+pub fn first_resolvers(network: &BTreeMap<String, String>) -> Vec<IpAddr> {
+    network
+        .get(FIRST_RESOLVERS_KEY)
+        .map(|list| parse_address_list(list))
+        .unwrap_or_default()
+}
+
+/// The resolvers the application network handed an instance, from the instance's
+/// `resolv.conf`. Left out: loopback (a stub listener), and any address inside the network's
+/// own subnets other than its router's, because that is a resolver module's address, never one
+/// of the first resolvers.
+pub fn handed_out_resolvers(resolv_conf: &str, network: &BTreeMap<String, String>) -> Vec<IpAddr> {
+    let subnets: Vec<&str> = ["ipv4.address", "ipv6.address"]
+        .iter()
+        .filter_map(|key| network.get(*key).map(String::as_str))
+        .collect();
+    let router = |ip: &IpAddr| {
+        subnets
+            .iter()
+            .any(|s| s.split('/').next().and_then(|a| a.parse().ok()) == Some(*ip))
+    };
+    let inside = |ip: &IpAddr| {
+        let host = format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 });
+        subnets
+            .iter()
+            .any(|s| crate::network::ip_range_within(&host, s))
+    };
+    let mut out = resolv_nameservers(resolv_conf);
+    out.retain(|ip| !ip.is_loopback() && (router(ip) || !inside(ip)));
     out
 }
 
@@ -543,5 +583,81 @@ mod tests {
             ]
         );
         assert_eq!(servfail(0x1234)[3] & 0x0f, 2);
+    }
+
+    fn network(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    fn addresses(list: &[&str]) -> Vec<IpAddr> {
+        list.iter().map(|a| a.parse().expect("address")).collect()
+    }
+
+    #[test]
+    fn the_first_resolvers_are_the_ones_recorded_on_the_network() {
+        assert_eq!(FIRST_RESOLVERS_KEY, "user.apelora.dns.upstream");
+        assert_eq!(
+            first_resolvers(&network(&[(
+                FIRST_RESOLVERS_KEY,
+                "10.8.171.1,fd42:4c81:5770:1eaf::1"
+            )])),
+            addresses(&["10.8.171.1", "fd42:4c81:5770:1eaf::1"])
+        );
+        assert_eq!(
+            first_resolvers(&network(&[(FIRST_RESOLVERS_KEY, "10.8.171.1")])),
+            addresses(&["10.8.171.1"])
+        );
+        // Not recorded yet, empty, or not addresses: not known.
+        assert!(first_resolvers(&network(&[("ipv4.address", "10.176.242.1/24")])).is_empty());
+        assert!(first_resolvers(&network(&[(FIRST_RESOLVERS_KEY, "")])).is_empty());
+        assert!(first_resolvers(&network(&[(FIRST_RESOLVERS_KEY, "soon")])).is_empty());
+    }
+
+    #[test]
+    fn handed_out_resolvers_leave_out_the_stub_and_resolver_modules() {
+        let net = network(&[
+            ("ipv4.address", "10.176.242.1/24"),
+            ("ipv6.address", "fd42:4c81:5770:1eaf::1/64"),
+        ]);
+        // What the network hands out by itself: the uplink's resolver, and its own router's
+        // IPv6 address.
+        let conf = "# managed\nnameserver 10.8.171.1\nnameserver fd42:4c81:5770:1eaf::1\nsearch shop.internal incus\n";
+        assert_eq!(
+            handed_out_resolvers(conf, &net),
+            addresses(&["10.8.171.1", "fd42:4c81:5770:1eaf::1"])
+        );
+        // The network's own IPv4 router counts too.
+        assert_eq!(
+            handed_out_resolvers("nameserver 10.176.242.1\n", &net),
+            addresses(&["10.176.242.1"])
+        );
+        // The stub listener says nothing about the network.
+        assert!(handed_out_resolvers("nameserver 127.0.0.53\noptions edns0\n", &net).is_empty());
+        // An instance that started after a resolver module was advertised holds that module's
+        // address, of either family: not a first resolver.
+        assert!(
+            handed_out_resolvers(
+                "nameserver 10.176.242.7\nnameserver fd42:4c81:5770:1eaf:1266:6aff:fe01:2\n",
+                &net
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            handed_out_resolvers("nameserver 10.176.242.7\nnameserver 10.8.171.1\n", &net),
+            addresses(&["10.8.171.1"])
+        );
+        // A network without an IPv6 subnet.
+        let v4 = network(&[
+            ("ipv4.address", "10.176.242.1/24"),
+            ("ipv6.address", "none"),
+        ]);
+        assert_eq!(
+            handed_out_resolvers("nameserver 10.8.171.1\nnameserver fd00::53\n", &v4),
+            addresses(&["10.8.171.1", "fd00::53"])
+        );
+        assert!(handed_out_resolvers("", &net).is_empty());
     }
 }

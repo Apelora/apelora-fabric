@@ -1667,13 +1667,22 @@ async fn connections_become_an_application_network_with_acls_on_both_sides(pool:
         ),
         ("$shop-db-01", "5432")
     );
+    // Besides its connections, a module may only look names up at the network's first
+    // resolvers (192.0.2.53 on the mock), as Incus's own baseline rules let it up to 7.7.
+    let only_lookups = |egress: &[apelora_domain::network::AclRule]| {
+        egress.iter().all(|r| {
+            r.description == "name lookups"
+                && r.destination == "192.0.2.53/32"
+                && r.destination_port == "53"
+        })
+    };
     let (db_in, db_out) = &net.acls["apelora/shop-db-01"];
     assert_eq!(db_in[0].source, "$shop-web-01");
-    assert!(db_out.is_empty());
+    assert!(db_out.len() == 2 && only_lookups(db_out), "{db_out:?}");
     let (cache_in, cache_out) = &net.acls["apelora/shop-cache-01"];
     assert!(
-        cache_in.is_empty() && cache_out.is_empty(),
-        "unconnected modules are isolated"
+        cache_in.is_empty() && cache_out.len() == 2 && only_lookups(cache_out),
+        "unconnected modules are isolated: {cache_out:?}"
     );
     assert!(net.address_sets["apelora/shop-web-01"][0].starts_with("198.51.100."));
 }
@@ -2437,7 +2446,10 @@ async fn internet_access_opens_only_external_destinations(pool: Pool) {
             "never an any-destination egress rule"
         );
         let (_, db_out) = &net.acls["apelora/shop-db-01"];
-        assert!(db_out.is_empty(), "no internet unless asked for");
+        assert!(
+            db_out.iter().all(|r| r.description == "name lookups"),
+            "no internet unless asked for: {db_out:?}"
+        );
     }
     // Without an uplink nothing is enforced, and the plan says so.
     let plain = AppState::new(provider, Auth::Tokens(pool.clone()));

@@ -2012,7 +2012,6 @@ impl IncusClient {
                 if config.get("user.apelora.dns.via").and_then(Value::as_str) == Some("resolver") {
                     config.remove("dns.nameservers");
                     config.remove("user.apelora.dns.via");
-                    config.remove("user.apelora.dns.upstream");
                 }
             }
             Some(list) => {
@@ -2021,13 +2020,16 @@ impl IncusClient {
                     "user.apelora.dns.via".into(),
                     Value::String("resolver".into()),
                 );
-                if let Some(up) = upstream {
-                    config.insert(
-                        "user.apelora.dns.upstream".into(),
-                        Value::String(up.to_owned()),
-                    );
-                }
             }
+        }
+        // The network's first resolvers, once known: recorded with or without a resolver
+        // module and kept when one leaves. Every module's name lookup rules are built from
+        // them, and instances that started under a resolver no longer show them.
+        if let Some(up) = upstream {
+            config.insert(
+                apelora_domain::dns::FIRST_RESOLVERS_KEY.into(),
+                Value::String(up.to_owned()),
+            );
         }
         config.insert(MANAGED_KEY.into(), Value::String("true".into()));
         config.insert(

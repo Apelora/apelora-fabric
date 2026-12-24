@@ -14,6 +14,9 @@
 //! balancer translates the address before ACLs are evaluated, so the address-set rules above
 //! already cover traffic to it. The health check itself comes from an address Incus reserves
 //! on the network, and the module's ACL lets the reply to it out ([`health_check_address`]).
+//!
+//! Every module's ACL also lets it ask the network's first resolvers on port 53
+//! ([`crate::dns::first_resolvers`]): the lookups Incus's baseline rules allowed up to 7.7.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -646,6 +649,33 @@ fn health_check_reply(from: IpAddr, ports: &[(String, u16)]) -> Option<AclRule> 
     })
 }
 
+/// Egress rules that let a module ask the application network's first resolvers
+/// ([`crate::dns::first_resolvers`]) on port 53, over UDP and TCP. Incus's own baseline rules
+/// gave every instance this up to 7.7. From 7.8 the module's default egress action rejects the
+/// lookup, so the names of other instances stop resolving, and an instance that still uses the
+/// resolvers it got when it started loses every name once a resolver module is advertised.
+fn name_lookup_rules(resolvers: &[IpAddr]) -> Vec<AclRule> {
+    let mut rules: Vec<AclRule> = Vec::new();
+    for resolver in resolvers {
+        for protocol in ["udp", "tcp"] {
+            let rule = AclRule {
+                action: "allow".into(),
+                source: String::new(),
+                destination: format!("{resolver}/{}", if resolver.is_ipv4() { 32 } else { 128 }),
+                protocol: protocol.into(),
+                destination_port: "53".into(),
+                source_port: String::new(),
+                state: "enabled".into(),
+                description: "name lookups".into(),
+            };
+            if !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
+    }
+    rules
+}
+
 /// One module's ACL as Apelora intends it: exactly the rules `network.sync` writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntendedAcl {
@@ -658,11 +688,17 @@ pub struct IntendedAcl {
 
 impl SyncRequest {
     /// Every module's ACL rules: the connections (both sides), published ports, internet
-    /// access and, for a module behind a service address, the reply to its health check
-    /// (`health_checks`, from [`health_check_sources`]). `network.sync` writes these and the
-    /// Console compares them with Incus.
-    pub fn intended_acls(&self, health_checks: &BTreeMap<String, IpAddr>) -> Vec<IntendedAcl> {
+    /// access, name lookups at the network's first resolvers (`resolvers`, from
+    /// [`crate::dns::first_resolvers`]) and, for a module behind a service address, the reply
+    /// to its health check (`health_checks`, from [`health_check_sources`]). `network.sync`
+    /// writes these and the Console compares them with Incus.
+    pub fn intended_acls(
+        &self,
+        health_checks: &BTreeMap<String, IpAddr>,
+        resolvers: &[IpAddr],
+    ) -> Vec<IntendedAcl> {
         let app = self.application.as_str();
+        let lookups = name_lookup_rules(resolvers);
         // Only a module that gets a service address has a load balancer checking it.
         let services = match &self.service_range {
             Some(_) => self.services(),
@@ -679,6 +715,7 @@ impl SyncRequest {
                 egress.extend(internet_rules(
                     self.internet.get(a).copied().unwrap_or_default(),
                 ));
+                egress.extend(lookups.iter().cloned());
                 egress.extend(
                     health_checks
                         .get(a)
@@ -865,7 +902,7 @@ mod tests {
             internet: BTreeMap::from([("web".to_owned(), Internet::Web)]),
             resolvers: vec![],
         };
-        let acls = s.intended_acls(&BTreeMap::new());
+        let acls = s.intended_acls(&BTreeMap::new(), &[]);
         let web = acls.iter().find(|a| a.module == "web").expect("web");
         assert_eq!(web.acl, "shop-web");
         assert_eq!(web.egress.len(), 1 + 3, "to db, plus web internet access");
@@ -899,7 +936,7 @@ mod tests {
             internet: BTreeMap::new(),
             resolvers: vec!["dns".into()],
         };
-        let acls = s.intended_acls(&BTreeMap::new());
+        let acls = s.intended_acls(&BTreeMap::new(), &[]);
         let web = acls.iter().find(|a| a.module == "web").expect("web");
         assert_eq!(web.egress.len(), 2, "udp and tcp to the resolver");
         assert_eq!(web.egress[0].destination, "$shop-dns");
@@ -914,7 +951,7 @@ mod tests {
         );
         s.resolvers.clear();
         assert!(
-            s.intended_acls(&BTreeMap::new())
+            s.intended_acls(&BTreeMap::new(), &[])
                 .iter()
                 .all(|a| a.ingress.is_empty() && a.egress.is_empty())
         );
@@ -1037,7 +1074,7 @@ mod tests {
         // Every module is offered a source, as if each had a service address.
         let everyone: BTreeMap<String, IpAddr> =
             s.modules.iter().map(|m| (m.clone(), from)).collect();
-        let acls = s.intended_acls(&everyone);
+        let acls = s.intended_acls(&everyone, &[]);
         let replies = |module: &str| -> Vec<AclRule> {
             let acl = acls.iter().find(|a| a.module == module).expect("module");
             assert!(
@@ -1084,7 +1121,7 @@ mod tests {
 
         // IPv6: one address is /128.
         let v6: IpAddr = "fd42:1:2:3:ffff:ffff:ffff:fffe".parse().expect("address");
-        let acls6 = s.intended_acls(&BTreeMap::from([("web".to_owned(), v6)]));
+        let acls6 = s.intended_acls(&BTreeMap::from([("web".to_owned(), v6)]), &[]);
         let web6 = acls6.iter().find(|a| a.module == "web").expect("web");
         assert_eq!(
             web6.egress.last().map(|r| r.destination.as_str()),
@@ -1092,7 +1129,7 @@ mod tests {
         );
 
         // The source is not known (the subnet could not be read): the rules are as before.
-        let plain = s.intended_acls(&BTreeMap::new());
+        let plain = s.intended_acls(&BTreeMap::new(), &[]);
         assert!(
             plain
                 .iter()
@@ -1104,7 +1141,7 @@ mod tests {
             service_range: None,
             ..s.clone()
         };
-        assert_eq!(no_range.intended_acls(&everyone), plain);
+        assert_eq!(no_range.intended_acls(&everyone, &[]), plain);
         // A published module has a service address even when it is not stateless.
         let published = SyncRequest {
             published: vec![Published {
@@ -1114,7 +1151,7 @@ mod tests {
             }],
             ..s
         };
-        let acls = published.intended_acls(&everyone);
+        let acls = published.intended_acls(&everyone, &[]);
         let db = acls.iter().find(|a| a.module == "db").expect("db");
         assert_eq!(
             db.egress
@@ -1126,10 +1163,88 @@ mod tests {
     }
 
     #[test]
+    fn every_module_may_ask_the_first_resolvers_of_its_network() {
+        let s = checked();
+        let resolvers: Vec<IpAddr> = ["10.8.171.1", "fd42:4c81:5770:1eaf::1"]
+            .iter()
+            .map(|a| a.parse().expect("address"))
+            .collect();
+        let from: IpAddr = "10.176.242.254".parse().expect("address");
+        let health = BTreeMap::from([("web".to_owned(), from)]);
+        let acls = s.intended_acls(&health, &resolvers);
+        let lookup = |destination: &str, protocol: &str| AclRule {
+            action: "allow".into(),
+            source: String::new(),
+            destination: destination.into(),
+            protocol: protocol.into(),
+            destination_port: "53".into(),
+            source_port: String::new(),
+            state: "enabled".into(),
+            description: "name lookups".into(),
+        };
+        let expected = vec![
+            lookup("10.8.171.1/32", "udp"),
+            lookup("10.8.171.1/32", "tcp"),
+            lookup("fd42:4c81:5770:1eaf::1/128", "udp"),
+            lookup("fd42:4c81:5770:1eaf::1/128", "tcp"),
+        ];
+        assert_eq!(acls.len(), 4);
+        for acl in &acls {
+            let lookups: Vec<AclRule> = acl
+                .egress
+                .iter()
+                .filter(|r| r.description == "name lookups")
+                .cloned()
+                .collect();
+            assert_eq!(lookups, expected, "{}: connected or not", acl.module);
+            assert!(
+                acl.ingress.iter().all(|r| r.description != "name lookups"),
+                "{}: lookups go out only",
+                acl.module
+            );
+        }
+        // The rules a module already had keep their place: the lookups come after them, and
+        // the health check reply stays last.
+        let plain = s.intended_acls(&health, &[]);
+        for (with, without) in acls.iter().zip(&plain) {
+            assert_eq!(with.ingress, without.ingress);
+            let rest: Vec<&AclRule> = with
+                .egress
+                .iter()
+                .filter(|r| r.description != "name lookups")
+                .collect();
+            assert_eq!(rest, without.egress.iter().collect::<Vec<_>>());
+        }
+        let web = acls.iter().find(|a| a.module == "web").expect("web");
+        assert_eq!(
+            web.egress.last().map(|r| r.description.as_str()),
+            Some("health check reply")
+        );
+        assert_eq!(web.egress[web.egress.len() - 2].description, "name lookups");
+        // The resolvers are not known: no rule, and nothing else changes.
+        assert!(
+            plain
+                .iter()
+                .flat_map(|a| &a.egress)
+                .all(|r| r.description != "name lookups")
+        );
+        // One address listed twice is still one pair of rules.
+        let twice = [resolvers[0], resolvers[0]];
+        let db = &s.intended_acls(&BTreeMap::new(), &twice)[3];
+        assert_eq!(
+            db.egress
+                .iter()
+                .filter(|r| r.description == "name lookups")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn drift_tells_rules_apart_by_their_source_port() {
         let s = checked();
         let from: IpAddr = "10.176.242.254".parse().expect("address");
-        let acls = s.intended_acls(&BTreeMap::from([("web".to_owned(), from)]));
+        let acls = s.intended_acls(&BTreeMap::from([("web".to_owned(), from)]), &[]);
         let web = acls.iter().find(|a| a.module == "web").expect("web");
         assert_eq!(rule_drift(&web.egress, &web.egress), (vec![], vec![]));
         // Incus holds the rule for other ports (the design's ports changed since).
