@@ -1,9 +1,9 @@
 import { DatabaseBackupsSection } from "./DatabaseBackups";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { SystemInfo, TokenCreated, TokenInfo, TokenList, TokenRoleName, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Section, SectionHeader, TableFrame, sentence } from "../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, FormDialog, MissingNote, Section, SectionHeader, TableFrame, sentence, useMissing } from "../components/ui";
 import { client, messageOf, useLoad } from "../lib/api";
 import { holdsPlatform } from "../lib/identity";
 import { CertificatesList } from "./Certificates";
@@ -104,6 +104,10 @@ function CreateTokenForm({ onClose, onCreated }: { onClose: () => void; onCreate
   const about = useRoleDescriptions();
   const id = useId();
   const needsApproval = role === "fabric-administrator";
+  const nameRef = useRef<HTMLInputElement>(null);
+  const daysRef = useRef<HTMLInputElement>(null);
+  const daysBad = !Number.isInteger(days) || days < 1 || days > 365;
+  const missing = useMissing([!name.trim() && "Type a name.", daysBad && "Type a whole number of days from 1 to 365."]);
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -119,11 +123,17 @@ function CreateTokenForm({ onClose, onCreated }: { onClose: () => void; onCreate
     }
   };
   return (
-    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form className="flex flex-col gap-3" noValidate onSubmit={(e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!missing.check()) { (name.trim() ? daysRef : nameRef).current?.focus(); return; }
+      missing.reset();
+      void submit();
+    }}>
       <p className="text-sm text-base-content/70">API tokens are being retired. For new automation, use a service identity (Identity &amp; Access → Service identities): it takes any role at any scope.</p>
       <label className="flex flex-col gap-1 text-sm">
         <span>Name</span>
-        <input className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" maxLength={64} autoComplete="off" data-testid="token-name" />
+        <input ref={nameRef} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" maxLength={64} autoComplete="off" data-testid="token-name" />
         <span className="text-xs text-base-content/70">Who or what will use it.</span>
       </label>
       <fieldset className="flex flex-col gap-2 text-sm" data-testid="token-role">
@@ -155,12 +165,13 @@ function CreateTokenForm({ onClose, onCreated }: { onClose: () => void; onCreate
       )}
       <label className="flex flex-col gap-1 text-sm">
         <span>Expires after (days)</span>
-        <input type="number" min={1} max={365} className="input input-sm w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} data-testid="token-days" />
+        <input ref={daysRef} type="number" min={1} max={365} className="input input-sm w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} data-testid="token-days" />
       </label>
       {error && <ErrorPanel message={error} testId="token-error" />}
+      <MissingNote items={missing.items} testId="token-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !name.trim() || days < 1 || days > 365} data-testid="token-submit">{busy ? "Creating…" : "Create token"}</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="token-submit">{busy ? "Creating…" : "Create token"}</button>
       </div>
     </form>
   );

@@ -121,8 +121,13 @@ test("setting a quota sends whole numbers, empty for no limit, and reports what 
   await expect(dialog.getByTestId("quota-in-use")).toContainText("In use now: 3 instances, 6 CPUs, 6 GiB memory, 30 GiB disk.");
   await dialog.getByTestId("quota-instances").fill("-1");
   await expect(dialog.getByTestId("quota-instances")).toHaveAttribute("aria-invalid", "true");
-  await expect(dialog.getByTestId("quota-save")).toBeDisabled();
+  await dialog.getByTestId("quota-disk").focus();
+  await dialog.getByTestId("quota-save").click();
+  await expect(dialog.getByTestId("quota-missing")).toHaveText("Correct Instances: the hint under it says what it takes.");
+  await expect(dialog.getByTestId("quota-instances")).toBeFocused();
+  expect(bodyOf(calls, `PUT /api/v1/identity/quotas/organization/${ACME.id}`)).toEqual([]);
   await dialog.getByTestId("quota-instances").fill("12");
+  await expect(dialog.getByTestId("quota-missing")).toHaveCount(0);
   await dialog.getByTestId("quota-disk").fill("");
   await dialog.getByTestId("quota-save").click();
   await expect(dialog).toBeHidden();

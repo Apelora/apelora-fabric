@@ -30,7 +30,7 @@ export function SettingsTab({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: str
           <p className="text-sm text-base-content/70">
             {canChange
               ? "Each change is reviewed first, needs another person's approval, and is audited."
-              : <>Read-only here. Changing them needs the cluster.sensitive_change permission, or <code className="rounded bg-base-200 px-1 py-1 text-xs">incus config set</code> on a member.</>}
+              : "Read-only here. Ask an administrator who may change sensitive cluster settings."}
           </p>
           <dl className="divide-y divide-base-300 rounded-box border border-base-300 text-sm">
             {s.items.map((i) => (

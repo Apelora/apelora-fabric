@@ -1,8 +1,8 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 import type { PermissionDto, RoleDto, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog } from "../../components/ui";
+import { Badge, ErrorPanel, FormDialog, MissingNote, useMissing } from "../../components/ui";
 import { client } from "../../lib/api";
 import { CLASS_LABEL, CLASS_NOTE, CLASS_ORDER, LEVEL_LABEL, customRoleLevels, holdsPlatform, useRun } from "../../lib/identity";
 
@@ -21,17 +21,34 @@ function Form({ catalogue, roles, me, onAuth, onClose, onCreated }: { catalogue:
   const taken = roles.some((r) => r.name.toLowerCase() === trimmed.toLowerCase() || (r.reference.type === "builtin" && r.reference.key === trimmed.toLowerCase()));
   const nameError = !trimmed ? null : trimmed.length > 60 ? "At most 60 characters." : !NAME_OK.test(trimmed) ? "Letters, digits, spaces, hyphens and underscores only." : taken ? "A role with that name already exists." : null;
   const nameOk = !!trimmed && !nameError;
+  const nameRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const missing = useMissing([
+    !trimmed ? "Type a name." : !!nameError && "Correct the name: the note under it says what is wrong.",
+    picked.length === 0 && "Tick at least one permission.",
+  ]);
   const levels = useMemo(() => customRoleLevels(picked, catalogue), [picked, catalogue]);
   const q = filter.trim().toLowerCase();
   const toggle = (id: string, on: boolean) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
   const submit = () => void run(async () => onCreated(await client.request("create_role", { body: { name: trimmed, description: description.trim(), permissions: [...picked].sort() } })));
   return (
-    <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (nameOk && picked.length > 0 && !busy) submit(); }}>
+    <form className="flex flex-col gap-4" onSubmit={(e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!missing.check()) {
+        // The name first; otherwise the first permission that can be ticked, or the list when the filter hides them all.
+        if (!nameOk) nameRef.current?.focus();
+        else (listRef.current?.querySelector<HTMLInputElement>("input:not(:disabled)") ?? listRef.current)?.focus();
+        return;
+      }
+      missing.reset();
+      submit();
+    }}>
       <p className="text-sm text-base-content/70">A custom role is exactly the permissions you tick. You can only include permissions you hold yourself.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={nameId}>Name</label>
-          <input id={nameId} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="off" aria-invalid={!!nameError} data-testid="role-name" />
+          <input ref={nameRef} id={nameId} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="off" aria-invalid={!!nameError} data-testid="role-name" />
           {nameError && <span className="text-xs text-error" role="alert">{nameError}</span>}
         </div>
         <div className="flex flex-col gap-1 text-sm">
@@ -45,7 +62,7 @@ function Form({ catalogue, roles, me, onAuth, onClose, onCreated }: { catalogue:
         <input id={filterId} type="search" className="input input-sm w-full max-w-sm" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="e.g. application" autoComplete="off" data-testid="role-filter" />
       </div>
 
-      <div className="scroll-cue flex max-h-72 flex-col gap-3 overflow-y-auto rounded-box border border-base-300 p-3" tabIndex={0} aria-label="Permissions to include" data-testid="role-permissions">
+      <div ref={listRef} className="scroll-cue flex max-h-72 flex-col gap-3 overflow-y-auto rounded-box border border-base-300 p-3" tabIndex={0} aria-label="Permissions to include" data-testid="role-permissions">
         {CLASS_ORDER.map((c) => {
           const items = catalogue.filter((p) => p.class === c && (!q || p.id.includes(q) || p.description.toLowerCase().includes(q)));
           if (items.length === 0) return null;
@@ -60,7 +77,7 @@ function Form({ catalogue, roles, me, onAuth, onClose, onCreated }: { catalogue:
                     <span>
                       <span className="font-mono text-xs">{p.id}</span> <span className="text-base-content/70">{p.description}</span>
                       {p.needsApproval && <> <Badge tone="warn">Needs approval</Badge></>}
-                      {!held && <span className="block text-xs">You do not hold this permission, so you cannot include it.</span>}
+                      {!held && <span className="block text-xs text-base-content/70">You do not hold this permission, so you cannot include it.</span>}
                     </span>
                   </label>
                 );
@@ -79,9 +96,10 @@ function Form({ catalogue, roles, me, onAuth, onClose, onCreated }: { catalogue:
       </div>
 
       {error && <ErrorPanel message={error} testId="role-error" />}
+      <MissingNote items={missing.items} testId="role-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !nameOk || picked.length === 0} data-testid="role-submit">{busy ? "Creating…" : "Create role"}</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="role-submit">{busy ? "Creating…" : "Create role"}</button>
       </div>
     </form>
   );

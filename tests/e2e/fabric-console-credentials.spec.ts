@@ -86,8 +86,13 @@ test.describe("Your tokens", () => {
 
     await page.getByTestId("personal-token-open").click();
     const dialog = page.getByTestId("personal-token-dialog");
-    await expect(dialog.getByTestId("personal-token-submit")).toBeDisabled();
+    await dialog.getByTestId("personal-token-days").focus();
+    await dialog.getByTestId("personal-token-submit").click();
+    await expect(dialog.getByTestId("personal-token-missing")).toHaveText("Type a name.");
+    await expect(dialog.getByTestId("personal-token-name")).toBeFocused();
+    expect(calls.filter((c) => c.method === "POST" && c.path === "/api/v1/me/tokens")).toHaveLength(0);
     await dialog.getByTestId("personal-token-name").fill("Backup script");
+    await expect(dialog.getByTestId("personal-token-missing")).toHaveCount(0);
     await dialog.getByTestId("personal-token-days").selectOption("90");
     await dialog.getByTestId("personal-token-submit").click();
     await expect(page.getByTestId("secret-value")).toHaveValue(SECRET);

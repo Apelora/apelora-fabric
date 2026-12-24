@@ -102,9 +102,19 @@ test.describe("fabric console API tokens", () => {
     await expect(dialog.getByTestId("token-approval")).toHaveCount(0);
     expect((await new AxeBuilder({ page }).include("[data-testid=token-dialog]").analyze()).violations).toEqual([]);
 
+    // Create token says what is missing when pressed, and sends nothing.
+    await dialog.getByTestId("token-days").fill("0");
+    await dialog.getByTestId("token-submit").click();
+    await expect(dialog.getByTestId("token-missing")).toHaveText("Type a name. Type a whole number of days from 1 to 365.");
+    await expect(dialog.getByTestId("token-name")).toBeFocused();
     await dialog.getByTestId("token-name").fill("deployer");
+    await expect(dialog.getByTestId("token-missing")).toHaveText("Type a whole number of days from 1 to 365.");
+    await dialog.getByTestId("token-submit").click();
+    await expect(dialog.getByTestId("token-days")).toBeFocused();
+    expect(body).toBeNull();
     await dialog.getByRole("radio", { name: /^Application Operator/ }).check();
     await dialog.getByTestId("token-days").fill("30");
+    await expect(dialog.getByTestId("token-missing")).toHaveCount(0);
     await dialog.getByTestId("token-submit").click();
     expect(body).toEqual({ name: "deployer", role: "application-operator", expiresInDays: 30 });
     await expect(page.getByTestId("new-token-value")).toHaveValue("apl_" + "c".repeat(64));

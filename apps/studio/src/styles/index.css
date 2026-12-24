@@ -177,10 +177,14 @@ body[data-menu="open"] .apl-port-tip { display: none; }
 /* ---- link tags and network interface ---- */
 .apl-tag {
   position: absolute; top: 50%; transform: translateY(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 3px; cursor: pointer;
-  font-size: 9px; line-height: 1; padding: 2px 5px; border-radius: 4px; white-space: nowrap; max-width: 90px; overflow: hidden; text-overflow: ellipsis;
+  font-size: 9px; line-height: 1; padding: 2px 5px; border-radius: 4px; white-space: nowrap; max-width: 90px;
   color: var(--color-base-content); background: color-mix(in oklab, var(--apl-tag) 16%, var(--color-base-100)); border: 1px solid var(--apl-tag);
   transition: box-shadow var(--apl-dur-fast) ease;
 }
+/* The pointer target spans the 18px port pitch, like a port's; the name is what clips. */
+.apl-tag::before { content: ""; position: absolute; inset: -1.5px 0; }
+.apl-tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.apl-tag:focus-visible { outline: 2px solid var(--color-base-content); outline-offset: 2px; }
 .apl-tag[data-side="input"] { right: 20px; }
 .apl-tag[data-side="output"] { left: 20px; }
 .apl-tag[data-hot="true"] { box-shadow: 0 0 0 2px color-mix(in oklab, var(--apl-tag) 45%, transparent); }

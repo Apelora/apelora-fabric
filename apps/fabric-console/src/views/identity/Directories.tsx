@@ -1,8 +1,8 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import type { DirectoryCheck, DirectoryInput, DirectoryProblem, DirectoryView } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Notice, TableFrame, sentence } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, FormDialog, MissingNote, Notice, TableFrame, sentence, useMissing } from "../../components/ui";
 import { client } from "../../lib/api";
 import { useRun } from "../../lib/identity";
 
@@ -135,6 +135,15 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
   const urlProblem = addressProblem(f.url, f.startTls);
   const templateProblem = f.bindTemplate.trim() && !f.bindTemplate.includes("{username}") ? "Put {username} where the person's username goes." : null;
   const ok = !!f.name.trim() && !!f.url.trim() && !urlProblem && !!f.bindTemplate.trim() && !templateProblem;
+  const nameRef = useRef<HTMLInputElement>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const bindRef = useRef<HTMLInputElement>(null);
+  const missing = useMissing([
+    !f.name.trim() && "Type a name.",
+    !f.url.trim() ? "Type the directory's address." : !!urlProblem && "Correct the address: the note under it says how.",
+    !f.bindTemplate.trim() ? "Type the sign-in name." : !!templateProblem && "Correct the sign-in name: the note under it says how.",
+  ]);
+  const close = () => { missing.reset(); onClose(); };
   const submit = () => void save.run(async () => {
     if (editing) await client.request("update_directory", { params: { id: editing.id }, body: inputOf(f) });
     else await client.request("create_directory", { body: inputOf(f) });
@@ -150,17 +159,23 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
   );
 
   return (
-    <FormDialog open={open} title={editing ? `Edit ${editing.name}` : "Add a directory"} onClose={onClose} testId="directory-dialog" wide>
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ok && !save.busy) submit(); }}>
+    <FormDialog open={open} title={editing ? `Edit ${editing.name}` : "Add a directory"} onClose={close} testId="directory-dialog" wide>
+      <form className="flex flex-col gap-3" onSubmit={(e) => {
+        e.preventDefault();
+        if (save.busy) return;
+        if (!missing.check()) { (!f.name.trim() ? nameRef : !f.url.trim() || urlProblem ? urlRef : bindRef).current?.focus(); return; }
+        missing.reset();
+        submit();
+      }}>
         <p className="text-sm text-base-content/70">Apelora signs in to the directory as the person, over TLS, and stores no directory password.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor={`${id}-name`}>Name on the sign-in form</label>
-            <input id={`${id}-name`} className="input input-sm w-full" value={f.name} onChange={(e) => set("name")(e.target.value)} maxLength={60} placeholder="Staff directory" data-testid="directory-name" />
+            <input ref={nameRef} id={`${id}-name`} className="input input-sm w-full" value={f.name} onChange={(e) => set("name")(e.target.value)} maxLength={60} placeholder="Staff directory" data-testid="directory-name" />
           </div>
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor={`${id}-url`}>Address</label>
-            <input id={`${id}-url`} className="input input-sm w-full font-mono" value={f.url} onChange={(e) => set("url")(e.target.value)} placeholder="ldaps://ldap.example.org" spellCheck={false} autoComplete="off"
+            <input ref={urlRef} id={`${id}-url`} className="input input-sm w-full font-mono" value={f.url} onChange={(e) => set("url")(e.target.value)} placeholder="ldaps://ldap.example.org" spellCheck={false} autoComplete="off"
               aria-invalid={!!urlProblem} aria-describedby={urlProblem ? `${id}-url-error` : undefined} data-testid="directory-url" />
             {urlProblem && <span id={`${id}-url-error`} className="text-xs text-error" data-testid="directory-url-error">{urlProblem}</span>}
           </div>
@@ -173,7 +188,7 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
         )}
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={`${id}-bind`}>Sign-in name</label>
-          <input id={`${id}-bind`} className="input input-sm w-full font-mono" value={f.bindTemplate} onChange={(e) => set("bindTemplate")(e.target.value)} placeholder="uid={username},ou=people,dc=example,dc=org" spellCheck={false} autoComplete="off"
+          <input ref={bindRef} id={`${id}-bind`} className="input input-sm w-full font-mono" value={f.bindTemplate} onChange={(e) => set("bindTemplate")(e.target.value)} placeholder="uid={username},ou=people,dc=example,dc=org" spellCheck={false} autoComplete="off"
             aria-invalid={!!templateProblem} aria-describedby={`${id}-bind-hint`} data-testid="directory-bind" />
           <span id={`${id}-bind-hint`} className={`text-xs ${templateProblem ? "text-error" : "text-base-content/60"}`}>
             {templateProblem ?? "{username} is what the person types. For {username}@example.org, also set where to find people."}
@@ -211,9 +226,10 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
         </label>
         {open && <CheckPanel settings={() => inputOf(f)} directory={editing?.id ?? null} onAuth={onAuth} ready={ok} />}
         {save.error && <ErrorPanel message={save.error} testId="directory-save-error" />}
+        <MissingNote items={missing.items} testId="directory-missing" />
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-sm btn-primary" disabled={!ok || save.busy} data-testid="directory-save">{save.busy ? "Saving…" : editing ? "Save changes" : "Add directory"}</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Cancel</button>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={save.busy} data-testid="directory-save">{save.busy ? "Saving…" : editing ? "Save changes" : "Add directory"}</button>
         </div>
       </form>
     </FormDialog>

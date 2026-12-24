@@ -1,8 +1,8 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { ApprovalDto, PermissionDto, PolicyDto, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame, type Tone } from "../../components/ui";
+import { Badge, ErrorPanel, FormDialog, LearnMore, MissingNote, Notice, Section, SectionHeader, TableFrame, useMissing, type Tone } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { actorLabel, actorRef, fmtTime, holds, holdsPlatform, useDirectory, useRun } from "../../lib/identity";
 
@@ -39,14 +39,27 @@ function RequestForm({ actions, onAuth, onClose, onRequested }: { actions: strin
   const reasonId = useId();
   const t = target.trim();
   const targetBad = !!t && !TARGET.test(t);
-  const ok = !!action && !!t && !targetBad && reason.length <= 300 && !busy;
+  const actionRef = useRef<HTMLSelectElement>(null);
+  const targetRef = useRef<HTMLInputElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const missing = useMissing([
+    !action && "Choose an action.",
+    !t ? "Type a target." : targetBad && "Correct the target: the hint under it says what it may contain.",
+    reason.length > 300 && "Shorten the reason to 300 characters.",
+  ]);
   const submit = () => void run(async () => onRequested(await client.request("request_approval", { body: { action, target: t, reason: reason.trim() } })));
   return (
-    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ok) submit(); }}>
+    <form className="flex flex-col gap-3" onSubmit={(e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!missing.check()) { (!action ? actionRef : !t || targetBad ? targetRef : reasonRef).current?.focus(); return; }
+      missing.reset();
+      submit();
+    }}>
       <p className="text-sm text-base-content/70">Ask another person with approval rights to approve one risky action on one target. You must be allowed to do the action yourself.</p>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={actionId}>Action</label>
-        <select id={actionId} className="select select-sm w-full" value={action} onChange={(e) => setAction(e.target.value)} data-testid="approval-action">
+        <select ref={actionRef} id={actionId} className="select select-sm w-full" value={action} onChange={(e) => setAction(e.target.value)} data-testid="approval-action">
           <option value="">Choose an action…</option>
           {actions.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
@@ -54,17 +67,18 @@ function RequestForm({ actions, onAuth, onClose, onRequested }: { actions: strin
       </div>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={targetId}>Target</label>
-        <input id={targetId} className="input input-sm w-full font-mono" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="machine:rack1-07" autoComplete="off" spellCheck={false} aria-invalid={targetBad} data-testid="approval-target" />
+        <input ref={targetRef} id={targetId} className="input input-sm w-full font-mono" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="machine:rack1-07" autoComplete="off" spellCheck={false} aria-invalid={targetBad} data-testid="approval-target" />
         <span className={`text-xs ${targetBad ? "text-error" : "text-base-content/60"}`}>What it will be done to, such as machine:rack1-07 or evacuate:node-3 (letters, digits and : . _ - /).</span>
       </div>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={reasonId}>Reason (optional)</label>
-        <textarea id={reasonId} className="textarea textarea-sm w-full" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} data-testid="approval-reason" />
+        <textarea ref={reasonRef} id={reasonId} className="textarea textarea-sm w-full" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} data-testid="approval-reason" />
       </div>
       {error && <ErrorPanel message={error} testId="approval-request-error" />}
+      <MissingNote items={missing.items} testId="approval-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={!ok} data-testid="approval-submit">{busy ? "Requesting…" : "Request approval"}</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="approval-submit">{busy ? "Requesting…" : "Request approval"}</button>
       </div>
     </form>
   );
@@ -106,7 +120,11 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
             <button type="button" className="btn btn-sm btn-ghost" onClick={reload}>Refresh</button>
             {canRequest && <button type="button" className="btn btn-sm btn-primary" onClick={() => setRequesting(true)} data-testid="approval-open">Request approval</button>}
           </SectionHeader>
-          <p className="text-sm text-base-content/70">Some actions are carried out only after a second person approves them. An approval is good once, for 30 minutes, for exactly the action and target requested. You see your own requests{seesAll ? " and every open one" : canDecide ? ", and the open ones on applications you may approve for" : ""}.</p>
+          <p className="text-sm text-base-content/70">Some actions are carried out only after a second person approves them.</p>
+          <LearnMore summary="How an approval works" testId="approvals-more">
+            <p className="text-base-content/70">An approval is good once, for 30 minutes, for exactly the action and target requested.</p>
+            <p className="text-base-content/70">You see your own requests{seesAll ? " and every open one" : canDecide ? ", and the open ones on applications you may approve for" : ""}.</p>
+          </LearnMore>
           {notice && <Notice tone="ok" testId="approvals-notice">{notice}</Notice>}
           {error && <ErrorPanel message={error} testId="approvals-error" />}
           {items.length === 0 ? <p className="text-sm text-base-content/70" data-testid="approvals-empty">No approval requests.</p> : (

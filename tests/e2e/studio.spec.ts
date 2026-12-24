@@ -519,6 +519,16 @@ test.describe("network interface and link tags", () => {
     await page.getByTestId("props-close").click();
     await stubs(page, "cache").first().hover();
     await expect(stubs(page, "cache").nth(1)).toHaveAttribute("data-hot", "true");
+    // The same highlight follows keyboard focus, and the pointer target spans the 18px port pitch.
+    await page.mouse.move(0, 0);
+    await expect(stubs(page, "cache").nth(1)).toHaveAttribute("data-hot", "false");
+    await stubs(page, "cache").first().focus();
+    await expect(stubs(page, "cache").nth(1)).toHaveAttribute("data-hot", "true");
+    const target = await stubs(page, "cache").first().evaluate((el) => {
+      const before = getComputedStyle(el, "::before");
+      return (el as HTMLElement).offsetHeight - parseFloat(before.top) - parseFloat(before.bottom);
+    });
+    expect(target).toBe(18);
     // selecting the tag shows its members; convert to a cable
     await stubs(page, "cache").first().click();
     await expect(page.getByTestId("inspector-tag")).toBeVisible();

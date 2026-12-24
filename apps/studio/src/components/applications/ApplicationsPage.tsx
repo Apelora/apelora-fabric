@@ -89,10 +89,7 @@ export function ApplicationsPage() {
   return (
     <PageShell data-testid="applications-page">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">Applications</h1>
-          <p className="text-sm text-base-content/60">Design, deploy, and manage your application assemblies.</p>
-        </div>
+        <h1 className="text-2xl font-semibold">Applications</h1>
         <div className="flex items-center gap-2">
           <span title={waitReason}><button type="button" className="btn btn-sm" disabled={detecting} onClick={() => file.current?.click()} data-testid="import-application"><IconUpload size={14} />Import</button></span>
           <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-application-input" onChange={(e) => { const f = e.target.files?.[0]; if (f && !detecting) void doImport(f); e.target.value = ""; }} />

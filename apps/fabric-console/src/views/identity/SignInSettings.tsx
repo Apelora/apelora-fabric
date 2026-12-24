@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { ProviderCheck, ProviderInput, ProviderView, SignInSettings } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, DocsLink, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { Badge, ConfirmDialog, DocsLink, ErrorPanel, FormDialog, MissingNote, Notice, Section, SectionHeader, TableFrame, useMissing } from "../../components/ui";
 import { settingDoc } from "../../lib/docs";
 import { client, useLoad } from "../../lib/api";
 import { useRun } from "../../lib/identity";
@@ -43,7 +43,15 @@ function ProviderDialog({ open, editing, onAuth, onClose, onSaved }: { open: boo
   }, [open, editing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const issuerOk = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)/.test(issuer.trim());
-  const ok = !!name.trim() && issuerOk && list(audiences).length > 0 && !save.busy;
+  const nameRef = useRef<HTMLInputElement>(null);
+  const issuerRef = useRef<HTMLInputElement>(null);
+  const audiencesRef = useRef<HTMLInputElement>(null);
+  const missing = useMissing([
+    !name.trim() && "Type a name.",
+    !issuer.trim() ? "Type the issuer URL." : !issuerOk && "Correct the issuer URL: the note under it says how.",
+    list(audiences).length === 0 && "Type an audience.",
+  ]);
+  const close = () => { missing.reset(); onClose(); };
   const body = (): ProviderInput => ({
     name: name.trim(), issuer: issuer.trim(), audiences: list(audiences), clientId: clientId.trim() || null,
     scopes: list(scopes), groupsClaim: groupsClaim.trim() || null, usernameClaim: usernameClaim.trim() || null,
@@ -59,18 +67,24 @@ function ProviderDialog({ open, editing, onAuth, onClose, onSaved }: { open: boo
   });
 
   return (
-    <FormDialog open={open} title={editing ? `Edit ${editing.name}` : "Add an identity provider"} onClose={onClose} testId="provider-dialog" wide>
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ok) submit(); }}>
+    <FormDialog open={open} title={editing ? `Edit ${editing.name}` : "Add an identity provider"} onClose={close} testId="provider-dialog" wide>
+      <form className="flex flex-col gap-3" onSubmit={(e) => {
+        e.preventDefault();
+        if (save.busy) return;
+        if (!missing.check()) { (!name.trim() ? nameRef : !issuerOk ? issuerRef : audiencesRef).current?.focus(); return; }
+        missing.reset();
+        submit();
+      }}>
         <p className="text-sm text-base-content/70">Any OpenID Connect provider works. Roles are still given in Apelora.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor={ids[0]}>Name on the sign-in button</label>
-            <input id={ids[0]} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Example Corp" data-testid="provider-name" />
+            <input ref={nameRef} id={ids[0]} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Example Corp" data-testid="provider-name" />
           </div>
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor={ids[1]}>Issuer URL</label>
             <div className="flex gap-2 max-sm:flex-col">
-              <input id={ids[1]} className="input input-sm w-full font-mono" value={issuer} onChange={(e) => { setIssuer(e.target.value); setChecked(null); }} placeholder="https://id.example.com/realms/main" spellCheck={false} aria-invalid={!!issuer && !issuerOk} data-testid="provider-issuer" />
+              <input ref={issuerRef} id={ids[1]} className="input input-sm w-full font-mono" value={issuer} onChange={(e) => { setIssuer(e.target.value); setChecked(null); }} placeholder="https://id.example.com/realms/main" spellCheck={false} aria-invalid={!!issuer && !issuerOk} data-testid="provider-issuer" />
               <button type="button" className="btn btn-sm btn-outline shrink-0" disabled={!issuerOk || check.busy} onClick={runCheck} data-testid="provider-check">{check.busy ? "Checking…" : "Check connection"}</button>
             </div>
             {!!issuer && !issuerOk && <span className="text-xs text-error">Use https:// (plain http only for a provider on this computer).</span>}
@@ -81,7 +95,7 @@ function ProviderDialog({ open, editing, onAuth, onClose, onSaved }: { open: boo
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 text-sm">
             <label htmlFor={ids[2]}>Audience</label>
-            <input id={ids[2]} className="input input-sm w-full font-mono" value={audiences} onChange={(e) => setAudiences(e.target.value)} placeholder="apelora-api" spellCheck={false} data-testid="provider-audiences" />
+            <input ref={audiencesRef} id={ids[2]} className="input input-sm w-full font-mono" value={audiences} onChange={(e) => setAudiences(e.target.value)} placeholder="apelora-api" spellCheck={false} data-testid="provider-audiences" />
             <span className="text-xs text-base-content/60">Tokens must be issued for this name. Separate several with commas.</span>
           </div>
           <div className="flex flex-col gap-1 text-sm">
@@ -124,9 +138,10 @@ function ProviderDialog({ open, editing, onAuth, onClose, onSaved }: { open: boo
           Accept sign-ins from this provider
         </label>
         {save.error && <ErrorPanel message={save.error} testId="provider-save-error" />}
+        <MissingNote items={missing.items} testId="provider-missing" />
         <div className="modal-action mt-0">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-sm btn-primary" disabled={!ok} data-testid="provider-save">{save.busy ? "Saving…" : editing ? "Save changes" : "Add provider"}</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Cancel</button>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={save.busy} data-testid="provider-save">{save.busy ? "Saving…" : editing ? "Save changes" : "Add provider"}</button>
         </div>
       </form>
     </FormDialog>

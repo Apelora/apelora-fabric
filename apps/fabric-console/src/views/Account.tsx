@@ -109,7 +109,16 @@ export function UserMenu({ me, onSignOut, onAuth }: { me: WhoAmI; onSignOut: () 
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setOpen(false); button.current?.focus(); return; }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      const items = [...(root.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+      if (items.length === 0) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    };
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", key);
     root.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();

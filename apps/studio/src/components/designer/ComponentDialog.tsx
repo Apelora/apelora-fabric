@@ -46,7 +46,7 @@ function GroupDialog({ ids }: { ids: string[] }) {
                 <ul className="flex flex-col gap-1">
                   {rs.map((r) => (
                     <li key={r.key} className="flex items-center gap-2 rounded-box border border-base-300 px-2 py-1" data-testid="component-port" data-external={r.c.external}>
-                      <input type="checkbox" className="checkbox checkbox-xs" aria-label={`Expose ${app.name} ${r.c.port.name}`} checked={r.on} disabled={r.c.external} onChange={(e) => patch(r.key, { on: e.target.checked })} />
+                      <label className="flex min-h-6 min-w-6 cursor-pointer items-center justify-center"><input type="checkbox" className="checkbox checkbox-xs" aria-label={`Expose ${app.name} ${r.c.port.name}`} checked={r.on} disabled={r.c.external} onChange={(e) => patch(r.key, { on: e.target.checked })} /></label>
                       <span className={`badge badge-xs ${r.c.port.direction === "input" ? "" : "badge-neutral"}`}>{r.c.port.direction === "input" ? "in" : "out"}</span>
                       <span className="w-20 truncate text-xs">{r.c.port.name}</span>
                       <span className="text-xs text-base-content/70">{r.c.port.type}</span>

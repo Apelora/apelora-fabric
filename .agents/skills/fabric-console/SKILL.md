@@ -50,7 +50,7 @@ The console is a thin, honest client of the Rust API: every action goes through 
 
 - A page is offered when the caller holds one of its permissions *somewhere* (`whoami.capabilities`); buttons use `capabilities` for scope-level permissions and `platformPermissions` for platform-only ones. The server still decides: show its message (403 as "Not allowed: …") and never rely on the UI check.
 - Lists the caller may not read are "off", not empty (`useDirectory`); application scopes need a pasted application id because the API does not list ids yet.
-- `AssignmentDialog` calls `preview_assignment` (debounced) and enables Save only when the preview for the current form says `allowed`; every effective permission shows its origin (role, scope, group, emergency).
+- `AssignmentDialog` calls `preview_assignment` (debounced). Save is enabled while a choice is still missing (pressing it lists what is missing, rule 11); once the form is complete it is enabled only when the preview for the current form says `allowed`; every effective permission shows its origin (role, scope, group, emergency).
 - Secrets shown once (automation tokens) use `SecretOnceDialog`: the value lives only in the opener's state while the dialog is open.
 - The client takes `query` for routes with query strings (`lookup_user`, `identity_audit`, `assignments`, `projects`).
 - Tests: `tests/e2e/fabric-console-identity.spec.ts` with the stub in `tests/e2e/identity-fixtures.ts`.

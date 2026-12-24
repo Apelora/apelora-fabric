@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import { ApiRequestError, type AssignmentPreview, type EnvKind, type NewAssignment, type PrincipalRef, type RoleDto, type Scope, type WhoAmI } from "@apelora/api-client";
 
-import { ErrorPanel, FormDialog, Notice } from "../../components/ui";
+import { ErrorPanel, FormDialog, MissingNote, Notice, useMissing } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import {
   ENV_KINDS, ENV_LABEL, LEVEL_LABEL, UUID, describeError, personName, useDebounced, useDirectory, useRun, type Directory,
@@ -47,7 +47,8 @@ function parseExpiry(value: string): { iso: string | null; error: string | null 
   return { iso: t.toISOString(), error: null };
 }
 
-function PrincipalFields({ ptype, setPtype, person, setPerson, groupId, setGroupId, serviceId, setServiceId, dir, onAuth }: {
+function PrincipalFields({ box, ptype, setPtype, person, setPerson, groupId, setGroupId, serviceId, setServiceId, dir, onAuth }: {
+  box: RefObject<HTMLDivElement | null>;
   ptype: PrincipalRef["type"]; setPtype: (t: PrincipalRef["type"]) => void;
   person: { id: string; label: string } | null; setPerson: (p: { id: string; label: string } | null) => void;
   groupId: string; setGroupId: (v: string) => void; serviceId: string; setServiceId: (v: string) => void;
@@ -55,7 +56,7 @@ function PrincipalFields({ ptype, setPtype, person, setPerson, groupId, setGroup
 }) {
   const automation = dir.services.kind === "ok" ? { kind: "ok" as const, data: dir.services.data.filter((s) => s.apiAccess && !s.disabled) } : dir.services;
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={box} className="flex flex-col gap-3">
       <Segmented legend="Who" value={ptype} onChange={setPtype} options={[{ value: "user", label: "A person" }, { value: "group", label: "A group" }, { value: "service", label: "An automation identity" }]} />
       {ptype === "user" && (person ? (
         <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="assignment-person">
@@ -77,7 +78,8 @@ function PrincipalFields({ ptype, setPtype, person, setPerson, groupId, setGroup
   );
 }
 
-function ScopeFields({ scopeType, setScopeType, orgId, setOrgId, projectId, setProjectId, appId, setAppId, pool, setPool, dir, role }: {
+function ScopeFields({ box, scopeType, setScopeType, orgId, setOrgId, projectId, setProjectId, appId, setAppId, pool, setPool, dir, role }: {
+  box: RefObject<HTMLDivElement | null>;
   scopeType: Scope["type"]; setScopeType: (t: Scope["type"]) => void;
   orgId: string; setOrgId: (v: string) => void; projectId: string; setProjectId: (v: string) => void;
   appId: string; setAppId: (v: string) => void; pool: string; setPool: (v: string) => void;
@@ -88,7 +90,7 @@ function ScopeFields({ scopeType, setScopeType, orgId, setOrgId, projectId, setP
   const poolInput = useId();
   const allowed = role?.scopes.includes(scopeType);
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={box} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={typeId}>Where</label>
         <select id={typeId} className="select select-sm w-full" value={scopeType} onChange={(e) => setScopeType(e.target.value as Scope["type"])} data-testid="assignment-scope-type">
@@ -185,28 +187,58 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
   const where = scope ? dir.names.scope(scope) : "this scope";
   const canSave = !!body && !!fresh && preview.status === "ok" && preview.data.allowed && !busy;
 
+  const whoBox = useRef<HTMLDivElement>(null);
+  const roleRef = useRef<HTMLSelectElement>(null);
+  const whereBox = useRef<HTMLDivElement>(null);
+  const expiresRef = useRef<HTMLInputElement>(null);
+  // What Save still needs from the form. What the server's preview says (still checking, refused) is
+  // not a missing field: the preview area says it, and Save waits for it.
+  const missing = useMissing([
+    !principal && (ptype === "user" ? "Choose a person." : ptype === "group" ? "Choose a group." : "Choose an automation identity."),
+    !role && "Choose a role.",
+    !scope && (scopeType === "organization" ? "Choose an organization."
+      : scopeType === "project" ? "Choose a project."
+        : scopeType === "application" ? (appId.trim() ? "Correct the application id: paste the whole id." : "Paste the application id.")
+          : pool ? "Correct the hardware pool name: the hint under it says what it may contain." : "Type the hardware pool name."),
+    !!expiry.error && "Correct the expiry: the note under it says what is wrong.",
+  ]);
+
   const save = () => {
-    if (!body || !role) return;
+    if (busy) return;
+    if (!missing.check()) {
+      // The first field that needs attention: the person search or the list under Who (the chosen
+      // radio when that list cannot be used), the role, the field under Where (the level when it
+      // has no usable list), then the expiry.
+      const usable = "input:not([type=radio]):not(:disabled), select:not(:disabled)";
+      const target = !principal ? whoBox.current?.querySelector<HTMLElement>(usable) ?? whoBox.current?.querySelector<HTMLElement>("input:checked")
+        : !role ? roleRef.current
+          : !scope ? [...(whereBox.current?.querySelectorAll<HTMLElement>(usable) ?? [])].at(-1)
+            : expiresRef.current;
+      target?.focus();
+      return;
+    }
+    if (!body || !role || !canSave) return;
+    missing.reset();
     void run(async () => {
       await client.request("create_assignment", { body });
       onSaved(`${role.name} assigned to ${who ?? "the selected principal"} at ${where}.`);
     });
   };
 
-  const missing: string[] = [];
-  if (!principal) missing.push("who gets it");
-  if (!role) missing.push("a role");
-  if (!scope) missing.push("where it applies");
-  const missingText = missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0] ?? "";
+  const unchosen: string[] = [];
+  if (!principal) unchosen.push("who gets it");
+  if (!role) unchosen.push("a role");
+  if (!scope) unchosen.push("where it applies");
+  const missingText = unchosen.length > 1 ? `${unchosen.slice(0, -1).join(", ")} and ${unchosen[unchosen.length - 1]}` : unchosen[0] ?? "";
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-base-content/70">Choose who gets which role, and where; the preview shows exactly what would change before you choose Save assignment.</p>
-      <PrincipalFields ptype={ptype} setPtype={setPtype} person={person} setPerson={setPerson} groupId={groupId} setGroupId={setGroupId} serviceId={serviceId} setServiceId={setServiceId} dir={dir} onAuth={onAuth} />
+      <PrincipalFields box={whoBox} ptype={ptype} setPtype={setPtype} person={person} setPerson={setPerson} groupId={groupId} setGroupId={setGroupId} serviceId={serviceId} setServiceId={setServiceId} dir={dir} onAuth={onAuth} />
 
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={roleSel}>Role</label>
-        <select id={roleSel} className="select select-sm w-full" value={roleId} onChange={(e) => setRoleId(e.target.value)} disabled={roles.kind !== "ok"} data-testid="assignment-role">
+        <select ref={roleRef} id={roleSel} className="select select-sm w-full" value={roleId} onChange={(e) => setRoleId(e.target.value)} disabled={roles.kind !== "ok"} data-testid="assignment-role">
           <option value="">{roles.kind === "loading" ? "Loading…" : "Choose a role…"}</option>
           <optgroup label="Predefined roles">{roleList.filter((r) => r.builtin).map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</optgroup>
           {roleList.some((r) => !r.builtin) && <optgroup label="Custom roles">{roleList.filter((r) => !r.builtin).map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</optgroup>}
@@ -219,7 +251,7 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
         )}
       </div>
 
-      <ScopeFields scopeType={scopeType} setScopeType={setScopeType} orgId={orgId} setOrgId={setOrgId} projectId={projectId} setProjectId={setProjectId} appId={appId} setAppId={setAppId} pool={pool} setPool={setPool} dir={dir} role={role} />
+      <ScopeFields box={whereBox} scopeType={scopeType} setScopeType={setScopeType} orgId={orgId} setOrgId={setOrgId} projectId={projectId} setProjectId={setProjectId} appId={appId} setAppId={setAppId} pool={pool} setPool={setPool} dir={dir} role={role} />
 
       <fieldset className="flex flex-col gap-2 rounded-box border border-base-300 p-3">
         <legend className="px-1 text-sm font-medium">Conditions (optional)</legend>
@@ -242,7 +274,7 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={expiresId}>Expires (optional)</label>
-          <input id={expiresId} type="datetime-local" className="input input-sm w-full" value={expires} onChange={(e) => setExpires(e.target.value)} aria-invalid={!!expiry.error} data-testid="assignment-expires" />
+          <input ref={expiresRef} id={expiresId} type="datetime-local" className="input input-sm w-full" value={expires} onChange={(e) => setExpires(e.target.value)} aria-invalid={!!expiry.error} data-testid="assignment-expires" />
           {expiry.error && <span className="text-xs text-error" role="alert">{expiry.error}</span>}
         </div>
         <div className="flex flex-col gap-1 text-sm">
@@ -259,9 +291,10 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
       </div>
 
       {error && <ErrorPanel message={error} testId="assignment-error" />}
+      <MissingNote items={missing.items} testId="assignment-missing" />
       <div className="modal-action sticky bottom-0 mt-0 border-t border-base-300 bg-base-100 pt-3">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-sm btn-primary" disabled={!canSave} onClick={save} data-testid="assignment-save">{busy ? "Saving…" : "Save assignment"}</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={busy || (!!body && !canSave)} onClick={save} data-testid="assignment-save">{busy ? "Saving…" : "Save assignment"}</button>
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import type {
 } from "@apelora/api-client";
 import { ApiRequestError } from "@apelora/api-client";
 
-import { Badge, ErrorPanel, FormDialog, Notice, Section, SectionHeader, Slug, sentence, type Tone } from "../../components/ui";
+import { Badge, ErrorPanel, FormDialog, MissingNote, Notice, Section, SectionHeader, Slug, sentence, useMissing, type Tone } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { ENV_LABEL, describeError, useRun } from "../../lib/identity";
 import { Meter } from "../Health";
@@ -145,14 +145,22 @@ function QuotaForm({ target, onAuth, onClose, onSaved }: { target: Target; onAut
     const n = raw === "" ? null : Number(raw);
     return { ...x, raw, n, bad: raw !== "" && (!Number.isInteger(n) || (n ?? 0) < 0) };
   });
-  const invalid = parsed.some((p) => p.bad);
+  const bad = parsed.filter((p) => p.bad);
+  const missing = useMissing([bad.length > 0 && `Correct ${bad.map((p) => p.label).join(", ")}: the hint under ${bad.length === 1 ? "it" : "each"} says what it takes.`]);
   const submit = () => void run(async () => {
     const body: QuotaLimits = Object.fromEntries(parsed.map((p) => [p.field, p.n]));
     const r = await client.request("set_quota", { params: { scope: target.kind, id: target.id }, body });
     onSaved(r);
   });
   return (
-    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (!invalid) submit(); }}>
+    <form className="flex flex-col gap-3" onSubmit={(e) => {
+      e.preventDefault();
+      // Nothing to save until the quota in force has been read; the button waits for it too.
+      if (busy || !view) return;
+      if (!missing.check()) { e.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(); return; }
+      missing.reset();
+      submit();
+    }}>
       <p className="text-sm text-base-content/70">Totals for the whole {SCOPE_NOUN[target.kind]}. Leave a field empty for no limit.</p>
       {loadError && <ErrorPanel message={loadError} testId="quota-load-error" />}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -173,9 +181,10 @@ function QuotaForm({ target, onAuth, onClose, onSaved }: { target: Target; onAut
       {view?.usage && <p className="text-xs text-base-content/70" data-testid="quota-in-use">In use now: {view.usage.instances} {noun("instances", view.usage.instances)}, {view.usage.cpu} {noun("cpu", view.usage.cpu)}, {gib(view.usage.memoryBytes)} memory, {gib(view.usage.diskBytes)} disk.</p>}
       {view?.usageError && <p className="text-xs text-base-content/70">Use could not be read: {view.usageError}</p>}
       {error && <ErrorPanel message={error} testId="quota-error" />}
+      <MissingNote items={missing.items} testId="quota-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={busy || invalid || !view} data-testid="quota-save">{busy ? "Saving…" : "Save quota"}</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !view} data-testid="quota-save">{busy ? "Saving…" : "Save quota"}</button>
       </div>
     </form>
   );

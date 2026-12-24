@@ -1,9 +1,9 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { ServiceIdentityDto, ServiceKind } from "@apelora/api-client";
 
 import { SecretOnceDialog, type OneTimeSecret } from "../../components/SecretOnce";
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, LearnMore, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, FormDialog, LearnMore, MissingNote, Notice, Section, SectionHeader, TableFrame, useMissing } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { fmtDate, fmtTime, useRun } from "../../lib/identity";
 
@@ -37,16 +37,31 @@ function CreateForm({ onAuth, onClose, onCreated }: { onAuth: (m: string) => voi
     } catch { restrictionError = "That is not valid JSON."; }
   }
   const daysOk = !automation || (Number.isInteger(days) && days >= 1 && days <= 365);
-  const ok = !!name.trim() && !credentialBad && !restrictionError && daysOk && !busy;
+  const nameRef = useRef<HTMLInputElement>(null);
+  const daysRef = useRef<HTMLInputElement>(null);
+  const credentialRef = useRef<HTMLInputElement>(null);
+  const restrictionsRef = useRef<HTMLTextAreaElement>(null);
+  const missing = useMissing([
+    !name.trim() && "Type a name.",
+    !daysOk && "Type a whole number of days from 1 to 365.",
+    credentialBad && "Correct the credential name: the hint under it says what it may contain.",
+    !!restrictionError && "Correct the restrictions: the note under them says what is wrong.",
+  ]);
   const submit = () => void run(async () => {
     const r = await client.request("create_service_identity", { body: { name: name.trim(), kind, credentialRef: !automation && credential.trim() ? credential.trim() : null, expiresInDays: automation ? days : null, restrictions: parsed ?? {} } });
     onCreated({ identity: r.identity, token: r.token ?? null });
   });
   return (
-    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ok) submit(); }}>
+    <form className="flex flex-col gap-3" noValidate onSubmit={(e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!missing.check()) { (!name.trim() ? nameRef : !daysOk ? daysRef : credentialBad ? credentialRef : restrictionsRef).current?.focus(); return; }
+      missing.reset();
+      submit();
+    }}>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={ids[0]}>Name</label>
-        <input id={ids[0]} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid="service-name" />
+        <input ref={nameRef} id={ids[0]} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid="service-name" />
       </div>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={ids[1]}>Kind</label>
@@ -58,25 +73,26 @@ function CreateForm({ onAuth, onClose, onCreated }: { onAuth: (m: string) => voi
       {automation ? (
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={ids[2]}>Token expires after (days, 1–365)</label>
-          <input id={ids[2]} type="number" min={1} max={365} className="input input-sm w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-invalid={!daysOk} data-testid="service-days" />
+          <input ref={daysRef} id={ids[2]} type="number" min={1} max={365} className="input input-sm w-32" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-invalid={!daysOk} data-testid="service-days" />
           <span className="text-xs text-base-content/60" data-testid="service-days-note">Shown once, when you create it, and kept only as a hash. Give it roles on the Project memberships or Users pages.</span>
         </div>
       ) : (
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={ids[3]}>Credential name in the secret store</label>
-          <input id={ids[3]} className="input input-sm w-full font-mono" value={credential} onChange={(e) => setCredential(e.target.value)} placeholder="incus/deploy-client" autoComplete="off" spellCheck={false} aria-invalid={credentialBad} data-testid="service-credential" />
+          <input ref={credentialRef} id={ids[3]} className="input input-sm w-full font-mono" value={credential} onChange={(e) => setCredential(e.target.value)} placeholder="incus/deploy-client" autoComplete="off" spellCheck={false} aria-invalid={credentialBad} data-testid="service-credential" />
           <span className={`text-xs ${credentialBad ? "text-error" : "text-base-content/60"}`}>The name only (letters, digits and . _ - /), never the secret itself.</span>
         </div>
       )}
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={ids[4]}>Restrictions (optional JSON)</label>
-        <textarea id={ids[4]} className="textarea textarea-sm w-full font-mono text-xs" rows={2} value={restrictions} onChange={(e) => setRestrictions(e.target.value)} placeholder={'{"projects": ["acme-prod"]}'} spellCheck={false} aria-invalid={!!restrictionError} data-testid="service-restrictions" />
+        <textarea ref={restrictionsRef} id={ids[4]} className="textarea textarea-sm w-full font-mono text-xs" rows={2} value={restrictions} onChange={(e) => setRestrictions(e.target.value)} placeholder={'{"projects": ["acme-prod"]}'} spellCheck={false} aria-invalid={!!restrictionError} data-testid="service-restrictions" />
         {restrictionError && <span className="text-xs text-error" role="alert">{restrictionError}</span>}
       </div>
       {error && <ErrorPanel message={error} testId="service-error" />}
+      <MissingNote items={missing.items} testId="service-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={!ok} data-testid="service-submit">{busy ? "Creating…" : "Create identity"}</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="service-submit">{busy ? "Creating…" : "Create identity"}</button>
       </div>
     </form>
   );

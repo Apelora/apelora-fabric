@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import type { PersonalToken, PersonalTokenList, WhoAmI } from "@apelora/api-client";
 
 import { SecretOnceDialog, type OneTimeSecret } from "../../components/SecretOnce";
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Heading, Notice, Section, SectionHeader, TableFrame, type Tone } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Heading, MissingNote, Notice, Section, SectionHeader, TableFrame, useMissing, type Tone } from "../../components/ui";
 import { client, useLoad, useRefresh } from "../../lib/api";
 import { fmtDate, fmtTime, useRun } from "../../lib/identity";
 import { credentialOf } from "./pages";
@@ -73,13 +73,16 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
   const [days, setDays] = useState(30);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const missing = useMissing([!name.trim() && "Type a name."]);
+  const close = () => { missing.reset(); onClose(); };
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
       const r = await client.request("create_my_token", { body: { name: name.trim(), expiresInDays: days } });
       setName("");
-      onClose();
+      close();
       onCreated({ title: `Token “${r.info.name}” created`, what: "token", value: r.token, note: <>Copy it now and keep it in your secret store. It works until {fmtDate(r.info.expiresAt)}; Apelora cannot show it again.</> });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -88,12 +91,18 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
     }
   };
   return (
-    <FormDialog open={open} title="Create a personal token" onClose={onClose} testId="personal-token-dialog">
+    <FormDialog open={open} title="Create a personal token" onClose={close} testId="personal-token-dialog">
       {open && (
-        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <form className="flex flex-col gap-3" onSubmit={(e) => {
+          e.preventDefault();
+          if (busy) return;
+          if (!missing.check()) { nameRef.current?.focus(); return; }
+          missing.reset();
+          void submit();
+        }}>
           <label className="flex flex-col gap-1 text-sm">
             <span>Name</span>
-            <input className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="Backup script on my laptop" maxLength={64} autoComplete="off" autoFocus data-testid="personal-token-name" />
+            <input ref={nameRef} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="Backup script on my laptop" maxLength={64} autoComplete="off" autoFocus data-testid="personal-token-name" />
             <span className="text-xs text-base-content/60">What will use it, so you recognise it later.</span>
           </label>
           <label className="flex flex-col gap-1 text-sm">
@@ -104,9 +113,10 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
           </label>
           <p className="text-xs text-base-content/60">It can do what you can, while you can. It cannot open terminals, create tokens or approve requests.</p>
           {error && <ErrorPanel message={error} testId="personal-token-error" />}
+          <MissingNote items={missing.items} testId="personal-token-missing" />
           <div className="modal-action mt-0">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !name.trim()} data-testid="personal-token-submit">{busy ? "Creating…" : "Create token"}</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Cancel</button>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="personal-token-submit">{busy ? "Creating…" : "Create token"}</button>
           </div>
         </form>
       )}

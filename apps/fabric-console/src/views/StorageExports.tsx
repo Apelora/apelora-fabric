@@ -223,7 +223,7 @@ export function ExportStep({ target, backup, exports, onBack, onDone }: { target
   const until = retainedUntilFor(exports?.retainDays);
   const where = exports?.target === "object-store"
     ? `It goes to the object store, where nobody can delete or change it until ${until ? `about ${until}` : "its retention ends"}.`
-    : "It goes to your organisation's export directory.";
+    : "It goes to your organization's export directory.";
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!missing.check()) { field.current?.focus(); return; }
@@ -248,10 +248,10 @@ export function ExportStep({ target, backup, exports, onBack, onDone }: { target
   return (
     <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)} data-testid="export-step">
       <p className="text-sm">
-        The backup from {fmtTime(backup.takenAt)} is encrypted to your organisation's keys. {where} The volume and the backup do not change.
+        The backup from {fmtTime(backup.takenAt)} is encrypted to your organization's keys. {where} The volume and the backup do not change.
       </p>
       <LearnMore summary="Who can read an export">
-        <p>Only someone who holds your organisation's private key. Apelora never has it, so it cannot read the export either, and neither can anyone who only has the storage.</p>
+        <p>Only someone who holds your organization's private key. Apelora never has it, so it cannot read the export either, and neither can anyone who only has the storage.</p>
         <p><DocsLink href={SETUP_DOC}>How exports are set up</DocsLink></p>
       </LearnMore>
       {approval !== null && <ApprovalRequest message={approval} verb="export the backup" onChange={setRequest} field={field} disabled={busy || running} />}
@@ -317,7 +317,7 @@ export function ImportStep({ target, item, onBack, onDone }: { target: ExportTar
       <LearnMore summary="Before you import" testId="import-before">
         <ol className="list-decimal pl-6">
           {item.target === "object-store" && <li>Download version <span className="break-all font-mono text-xs">{item.versionId ?? "—"}</span> of the export from bucket {item.bucket ?? "—"}, with its checksum file.</li>}
-          <li>Decrypt it on the machine that holds your organisation's private key. Its SHA-256 must be <span className="break-all font-mono text-xs">{item.archiveSha256}</span>.</li>
+          <li>Decrypt it on the machine that holds your organization's private key. Its SHA-256 must be <span className="break-all font-mono text-xs">{item.archiveSha256}</span>.</li>
           <li>Copy the decrypted file, named <span className="break-all font-mono text-xs">{name.replace(/\.age$/, "")}</span>, into the import folder of the server that runs the worker, readable by the worker only.</li>
           <li>Import it here, then restore the volume from the new backup.</li>
         </ol>
@@ -358,7 +358,7 @@ export function ExportsList({ exports, error, canImport, canExport, onImport }: 
       )}
       {exports && exports.configured && (
         <p className="text-sm text-base-content/80" data-testid="exports-intro">
-          Encrypted copies outside the cluster that only your organisation's key opens{exports.target === "object-store" && exports.retainDays ? `, each kept write-once for ${plural(exports.retainDays, "day")}` : ""}.
+          Encrypted copies outside the cluster that only your organization's key opens{exports.target === "object-store" && exports.retainDays ? `, each kept write-once for ${plural(exports.retainDays, "day")}` : ""}.
         </p>
       )}
       {exports && exports.items.length > 0 && (

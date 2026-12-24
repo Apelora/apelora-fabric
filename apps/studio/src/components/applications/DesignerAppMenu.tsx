@@ -132,10 +132,10 @@ export function DesignerAppMenu({ app }: { app: AppView }) {
                       aria-disabled={it.disabled}
                       aria-describedby={it.reason ? reasonId : undefined}
                       data-testid={`designer-action-${it.id}`}
-                      className={`flex w-full min-h-11 pointer-fine:min-h-8 items-start gap-2 rounded-field px-2 py-1.5 text-left text-sm outline-none focus:bg-base-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary ${it.disabled ? "cursor-not-allowed text-base-content/50" : `hover:bg-base-200 ${it.danger ? "text-error" : ""}`}`}
+                      className={`flex w-full min-h-11 pointer-fine:min-h-8 items-start gap-2 rounded-field px-2 py-2 text-left text-sm outline-none focus:bg-base-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary ${it.disabled ? "cursor-not-allowed text-base-content/50" : `hover:bg-base-200 ${it.danger ? "text-error" : ""}`}`}
                       onClick={() => { if (it.disabled) return; close(false); it.choose(); }}
                     >
-                      <span className="mt-0.5 shrink-0">{it.icon}</span>
+                      <span className="mt-1 shrink-0">{it.icon}</span>
                       <span className="min-w-0">
                         <span className="block">{it.label}</span>
                         {it.reason && <span id={reasonId} className="block text-xs text-base-content/70">{it.reason}</span>}

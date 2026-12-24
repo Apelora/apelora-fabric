@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 
 import type { AssignmentDto, Scope, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, LearnMore, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { ENV_LABEL, LEVEL_LABEL, LEVEL_ORDER, PRINCIPAL_LABEL, UUID, actorLabel, dataOf, fmtTime, holds, scopeKey, useDirectory, useRun, type Names } from "../../lib/identity";
 import { AssignmentDialog, type AssignPreset } from "./AssignmentDialog";
@@ -106,7 +106,10 @@ export function MembershipsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m:
               <SectionHeader title="Project memberships" level={1} count={shown.length}>
                 {canAssign && <button type="button" className="btn btn-sm btn-primary" onClick={() => setAssign(selected ? { scope: selected } : {})} data-testid="assign-open">Assign a role…</button>}
               </SectionHeader>
-              <p className="text-sm text-base-content/70">Who holds which role where. A role given at a higher level applies to everything below it, so those entries are shown with the narrower scope.</p>
+              <p className="text-sm text-base-content/70">Who holds which role where.</p>
+              <LearnMore summary="Why some entries come from a higher level" testId="memberships-more">
+                <p className="text-base-content/70">A role given at a higher level applies to everything below it, so those entries are shown with the narrower scope.</p>
+              </LearnMore>
 
               <div className="grid items-start gap-3 rounded-box border border-base-300 p-4 sm:grid-cols-2" data-testid="membership-scope">
                 <div className="flex flex-col gap-1 text-sm">

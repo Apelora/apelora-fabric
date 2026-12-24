@@ -57,7 +57,7 @@ export function PortSection({ appId, ports, direction }: { appId: string; ports:
   return (
     <section aria-label={direction === "input" ? "Input ports" : "Output ports"}>
       <div className="mb-1 flex items-center justify-between">
-        <h4 className="text-xs font-semibold text-base-content/70">{direction === "input" ? "Inputs (left)" : "Outputs (right)"}</h4>
+        <h3 className="text-xs font-semibold text-base-content/70">{direction === "input" ? "Inputs (left)" : "Outputs (right)"}</h3>
         <button className="btn btn-ghost btn-xs" data-testid={`add-${direction}`} onClick={() => api.getState().addPortTo(appId, direction)}><IconPlus size={12} />Add</button>
       </div>
       <ul className="flex flex-col gap-2">

@@ -1,8 +1,8 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { GroupDto, GroupList, GroupSource, UserDto, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, FormDialog, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, FormDialog, MissingNote, Notice, Section, SectionHeader, TableFrame, useMissing } from "../../components/ui";
 import { client, useLoad, type Load } from "../../lib/api";
 import { holds, holdsPlatform, personName, useDirectory, useRun, type Directory } from "../../lib/identity";
 import { AssignmentDialog, type AssignPreset } from "./AssignmentDialog";
@@ -63,6 +63,9 @@ function CreateGroupForm({ me, dir, sources, onAuth, onClose, onCreated }: { me:
   const orgs = dir.orgs.kind === "ok" ? dir.orgs.data : [];
   const nameOk = name.trim().length >= 1 && name.trim().length <= 80;
   const orgChosen = orgId !== "-";
+  const nameRef = useRef<HTMLInputElement>(null);
+  const orgRef = useRef<HTMLSelectElement>(null);
+  const missing = useMissing([!nameOk && "Type a name.", !orgChosen && "Choose an organization."]);
   const mapped = platform && source !== "" && external.trim() !== "";
   const submit = () => {
     void run(async () => {
@@ -71,10 +74,16 @@ function CreateGroupForm({ me, dir, sources, onAuth, onClose, onCreated }: { me:
     });
   };
   return (
-    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (nameOk && orgChosen) submit(); }}>
+    <form className="flex flex-col gap-3" onSubmit={(e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!missing.check()) { (nameOk ? orgRef : nameRef).current?.focus(); return; }
+      missing.reset();
+      submit();
+    }}>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={nameId}>Name</label>
-        <input id={nameId} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid="group-name" />
+        <input ref={nameRef} id={nameId} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid="group-name" />
       </div>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={descId}>Description (optional)</label>
@@ -82,7 +91,7 @@ function CreateGroupForm({ me, dir, sources, onAuth, onClose, onCreated }: { me:
       </div>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={orgSel}>Belongs to</label>
-        <select id={orgSel} className="select select-sm w-full" value={orgId} onChange={(e) => setOrgId(e.target.value)} data-testid="group-org">
+        <select ref={orgRef} id={orgSel} className="select select-sm w-full" value={orgId} onChange={(e) => setOrgId(e.target.value)} data-testid="group-org">
           {!platform && <option value="-">Choose an organization…</option>}
           {platform && <option value="">Platform (no organization)</option>}
           {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -97,9 +106,10 @@ function CreateGroupForm({ me, dir, sources, onAuth, onClose, onCreated }: { me:
         <p className="text-xs text-base-content/60">Taking a group&apos;s members from an identity provider or directory is for platform administrators.</p>
       )}
       {error && <ErrorPanel message={error} testId="group-error" />}
+      <MissingNote items={missing.items} testId="group-missing" />
       <div className="modal-action mt-0">
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !nameOk || !orgChosen} data-testid="group-submit">{busy ? "Creating…" : "Create group"}</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy} data-testid="group-submit">{busy ? "Creating…" : "Create group"}</button>
       </div>
     </form>
   );

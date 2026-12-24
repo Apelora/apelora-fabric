@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 
 import type { Class, PermissionDto, RoleDto, WhoAmI } from "@apelora/api-client";
 
-import { Badge, ConfirmDialog, ErrorPanel, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
+import { Badge, ConfirmDialog, ErrorPanel, LearnMore, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { CLASS_LABEL, CLASS_ORDER, LEVEL_LABEL, holdsPlatform, useRun } from "../../lib/identity";
 import { CreateRoleDialog } from "./CreateRoleDialog";
@@ -70,7 +70,10 @@ function Catalogue({ items }: { items: PermissionDto[] }) {
           </select>
         </div>
       </div>
-      <p className="text-sm text-base-content/70">Every protected action names one permission. Only tenant permissions can be granted below the platform; the narrowest scope is the lowest level at which a grant takes effect.</p>
+      <p className="text-sm text-base-content/70">Every protected action names one permission.</p>
+      <LearnMore summary="Where a permission can be granted" testId="catalogue-more">
+        <p className="text-base-content/70">Only tenant permissions can be granted below the platform; the narrowest scope is the lowest level at which a grant takes effect.</p>
+      </LearnMore>
       <TableFrame>
         <thead><tr><th>Permission</th><th>Class</th><th className="max-sm:hidden">Narrowest scope</th><th>Approval</th><th className="max-md:hidden">What it allows</th></tr></thead>
         <tbody>
@@ -122,7 +125,10 @@ export function RolesView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: strin
               <SectionHeader title="Roles & permissions" level={1}>
                 {canManage && <button type="button" className="btn btn-sm btn-primary" onClick={() => setCreating(true)} data-testid="role-open">Create custom role</button>}
               </SectionHeader>
-              <p className="text-sm text-base-content/70">A role is a set of permissions. Assign roles to people, groups or automation identities at a scope; permissions only count at or below the narrowest scope they allow.</p>
+              <p className="text-sm text-base-content/70">A role is a set of permissions.</p>
+              <LearnMore summary="How roles are assigned" testId="roles-more">
+                <p className="text-base-content/70">Assign roles to people, groups or automation identities at a scope; permissions only count at or below the narrowest scope they allow.</p>
+              </LearnMore>
               {notice && <Notice tone="ok" testId="roles-notice">{notice}</Notice>}
               {error && <ErrorPanel message={error} testId="roles-error" />}
 

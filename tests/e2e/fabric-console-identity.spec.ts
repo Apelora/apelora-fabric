@@ -154,11 +154,20 @@ test.describe("assignment dialog", () => {
       "POST /api/v1/identity/assignments": (c) => ({ status: 201, json: assignment(1, (c.body as { principal: unknown }).principal, "Application Operator", { type: "organization", id: ACME.id }) }),
     });
     await expect(dialog.getByTestId("preview-waiting")).toHaveText("To see what this would grant, choose a role and where it applies.");
-    await expect(dialog.getByTestId("assignment-save")).toBeDisabled();
+    // Save says what is missing when pressed, instead of being disabled without a reason.
+    await expect(dialog.getByTestId("assignment-missing")).toHaveCount(0);
+    await dialog.getByTestId("assignment-save").click();
+    await expect(dialog.getByTestId("assignment-missing")).toHaveText("Choose a role. Choose an organization.");
+    await expect(dialog.getByTestId("assignment-role")).toBeFocused();
     await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
     await expect(dialog.getByTestId("assignment-role-note")).toContainText("Can be assigned at: Project, Application");
+    await expect(dialog.getByTestId("assignment-missing")).toHaveText("Choose an organization.");
+    await dialog.getByTestId("assignment-save").click();
+    await expect(dialog.getByTestId("assignment-org")).toBeFocused();
     await dialog.getByTestId("assignment-scope-type").selectOption("organization");
     await dialog.getByTestId("assignment-org").selectOption({ label: "Acme Corp" });
+    await expect(dialog.getByTestId("assignment-missing")).toHaveCount(0);
+    expect(countOf(calls, "POST /api/v1/identity/assignments")).toBe(0);
 
     const preview = dialog.getByTestId("assignment-preview");
     await expect(preview.getByTestId("preview-allowed")).toHaveText("You can save this assignment.");
@@ -224,13 +233,16 @@ test.describe("assignment dialog", () => {
   });
 
   test("an expiry in the past is refused before anything is sent", async ({ page }) => {
-    const { dialog } = await open(page, {});
+    const { calls, dialog } = await open(page, {});
     await dialog.getByTestId("assignment-role").selectOption({ label: "Viewer" });
     await dialog.getByTestId("assignment-scope-type").selectOption("platform");
     await dialog.getByTestId("assignment-expires").fill("2020-01-01T10:00");
     await expect(dialog.getByText("The expiry must be in the future.")).toBeVisible();
     await expect(dialog.getByTestId("preview-waiting")).toContainText("Fix the expiry");
-    await expect(dialog.getByTestId("assignment-save")).toBeDisabled();
+    await dialog.getByTestId("assignment-save").click();
+    await expect(dialog.getByTestId("assignment-missing")).toHaveText("Correct the expiry: the note under it says what is wrong.");
+    await expect(dialog.getByTestId("assignment-expires")).toBeFocused();
+    expect(countOf(calls, "POST /api/v1/identity/assignments")).toBe(0);
   });
 
   test("Escape closes it and the form starts fresh next time", async ({ page }) => {
@@ -385,10 +397,16 @@ test.describe("groups", () => {
     await page.getByTestId("group-open").click();
     await expect(dialog.getByTestId("group-external")).toHaveCount(0);
     await expect(dialog.getByTestId("group-source")).toHaveCount(0);
-    await expect(dialog.getByTestId("group-submit")).toBeDisabled();
+    await dialog.getByTestId("group-submit").click();
+    await expect(dialog.getByTestId("group-missing")).toHaveText("Type a name. Choose an organization.");
+    await expect(dialog.getByTestId("group-name")).toBeFocused();
     await dialog.getByTestId("group-name").fill("Team");
-    await expect(dialog.getByTestId("group-submit")).toBeDisabled();
+    await expect(dialog.getByTestId("group-missing")).toHaveText("Choose an organization.");
+    await dialog.getByTestId("group-submit").click();
+    await expect(dialog.getByTestId("group-org")).toBeFocused();
+    expect(countOf(calls2, "POST /api/v1/identity/groups")).toBe(0);
     await dialog.getByTestId("group-org").selectOption({ label: "Globex" });
+    await expect(dialog.getByTestId("group-missing")).toHaveCount(0);
     await dialog.getByTestId("group-submit").click();
     await expect(dialog.getByTestId("group-error")).toHaveText("Not allowed: you may not do this (group.manage)");
     expect(bodyOf(calls2, "POST /api/v1/identity/groups")).toEqual([{ name: "Team", description: "", organizationId: GLOBEX.id, externalName: null, externalSource: null }]);
@@ -674,11 +692,19 @@ test.describe("roles and permissions", () => {
     await expect(dialog.getByTestId("role-summary")).toContainText("Tick at least one permission");
     // The permission list scrolls inside the dialog and says so with a scrollbar that stays.
     expect(await dialog.getByTestId("role-permissions").evaluate((el) => [getComputedStyle(el).scrollbarGutter, getComputedStyle(el).scrollbarColor])).toEqual(["stable", "auto"]);
-    await expect(dialog.getByTestId("role-submit")).toBeDisabled();
+    await dialog.getByTestId("role-submit").click();
+    await expect(dialog.getByTestId("role-missing")).toHaveText("Type a name. Tick at least one permission.");
+    await expect(dialog.getByTestId("role-name")).toBeFocused();
     await dialog.getByTestId("role-name").fill("Platform Super Admin");
     await expect(dialog.getByText("A role with that name already exists.")).toBeVisible();
+    await expect(dialog.getByTestId("role-missing")).toHaveText("Correct the name: the note under it says what is wrong. Tick at least one permission.");
     await dialog.getByTestId("role-name").fill("Shop viewer");
+    // With the name right, Create role moves to the first permission that can be ticked.
+    await dialog.getByTestId("role-submit").click();
+    await expect(dialog.getByTestId("role-permissions").locator("input:not(:disabled)").first()).toBeFocused();
+    expect(countOf(calls, "POST /api/v1/identity/roles")).toBe(0);
     await dialog.getByTestId("perm-application.view").check();
+    await expect(dialog.getByTestId("role-missing")).toHaveCount(0);
     await expect(dialog.getByTestId("role-levels")).toHaveText("Platform, Organization, Project, Application");
     await expectTargets(dialog);
     await dialog.getByTestId("perm-role.assign").check();
@@ -768,8 +794,16 @@ test.describe("service identities", () => {
     // The page already says secrets are never stored: the dialog says it at the field (Better Design review item 11).
     await expect(dialog.getByTestId("no-secrets-dialog")).toHaveCount(0);
     await expect(dialog.getByTestId("service-days-note")).toHaveText("Shown once, when you create it, and kept only as a hash. Give it roles on the Project memberships or Users pages.");
+    await dialog.getByTestId("service-days").fill("0");
+    await dialog.getByTestId("service-submit").click();
+    await expect(dialog.getByTestId("service-missing")).toHaveText("Type a name. Type a whole number of days from 1 to 365.");
+    await expect(dialog.getByTestId("service-name")).toBeFocused();
     await dialog.getByTestId("service-name").fill("deploy-bot");
+    await dialog.getByTestId("service-submit").click();
+    await expect(dialog.getByTestId("service-days")).toBeFocused();
+    expect(countOf(calls, "POST /api/v1/identity/service-identities")).toBe(0);
     await dialog.getByTestId("service-days").fill("30");
+    await expect(dialog.getByTestId("service-missing")).toHaveCount(0);
     await dialog.getByTestId("service-submit").click();
 
     const secret = page.getByRole("dialog", { name: "API token for deploy-bot" });
@@ -814,7 +848,10 @@ test.describe("service identities", () => {
     await expect(dialog.getByTestId("service-kind-note")).toHaveText("Manages networks, ACLs (access control lists) and load balancers.");
     await expect(dialog.getByTestId("service-days")).toHaveCount(0);
     await dialog.getByTestId("service-credential").fill("my secret value");
-    await expect(dialog.getByTestId("service-submit")).toBeDisabled();
+    await dialog.getByTestId("service-submit").click();
+    await expect(dialog.getByTestId("service-missing")).toHaveText("Correct the credential name: the hint under it says what it may contain.");
+    await expect(dialog.getByTestId("service-credential")).toBeFocused();
+    expect(countOf(calls, "POST /api/v1/identity/service-identities")).toBe(0);
     await dialog.getByTestId("service-credential").fill("incus/network-client");
     await dialog.getByTestId("service-restrictions").fill("[1]");
     await expect(dialog.getByText("Restrictions must be a JSON object")).toBeVisible();
@@ -902,13 +939,20 @@ test.describe("sign-in settings", () => {
     await dialog.getByTestId("provider-issuer").fill("http://id.globex.example/oidc");
     await expect(dialog.getByText("Use https://")).toBeVisible();
     await expect(dialog.getByTestId("provider-check")).toBeDisabled();
-    await expect(dialog.getByTestId("provider-save")).toBeDisabled();
+    await expect(dialog.getByTestId("provider-missing")).toHaveCount(0);
+    await dialog.getByTestId("provider-save").click();
+    await expect(dialog.getByTestId("provider-missing")).toHaveText("Correct the issuer URL: the note under it says how. Type an audience.");
+    await expect(dialog.getByTestId("provider-issuer")).toBeFocused();
     await dialog.getByTestId("provider-issuer").fill("https://id.globex.example/oidc");
     await dialog.getByTestId("provider-check").click();
     await expect(dialog.getByTestId("provider-check-ok")).toContainText("2 signing keys");
     await expect(dialog.getByTestId("provider-check-ok")).toContainText("id.globex.example");
-    await expect(dialog.getByTestId("provider-save")).toBeDisabled();
+    await expect(dialog.getByTestId("provider-missing")).toHaveText("Type an audience.");
+    await dialog.getByTestId("provider-save").click();
+    await expect(dialog.getByTestId("provider-audiences")).toBeFocused();
+    expect(countOf(calls, "POST /api/v1/identity/sign-in/providers")).toBe(0);
     await dialog.getByTestId("provider-audiences").fill("apelora-api, apelora-cli");
+    await expect(dialog.getByTestId("provider-missing")).toHaveCount(0);
     await dialog.getByTestId("provider-client").fill("apelora-console");
     await dialog.getByTestId("provider-save").click();
     await expect(dialog).toBeHidden();
@@ -1141,7 +1185,10 @@ test.describe("access policies and approvals", () => {
     });
     await page.goto("/#/identity/policies");
     await expect(page.getByTestId("tab-policies")).toHaveCount(0);
-    await expect(page.getByTestId("approvals")).toContainText("the open ones on applications you may approve for");
+    await expect(page.getByTestId("approvals-more").getByText("the open ones on applications you may approve for")).toBeHidden();
+    await page.getByTestId("approvals-more").locator("summary").click();
+    await expect(page.getByTestId("approvals-more")).toContainText("An approval is good once, for 30 minutes, for exactly the action and target requested.");
+    await expect(page.getByTestId("approvals-more").getByText("the open ones on applications you may approve for")).toBeVisible();
     const row = page.getByTestId("approval-row");
     await expect(row).toContainText("volume.export on volume:shop/shop-db-01-data/shop-db-01-data-bk-20261212120000");
     await row.getByRole("button", { name: /^Approve volume.export/ }).click();
@@ -1165,7 +1212,10 @@ test.describe("access policies and approvals", () => {
     await expect(dialog.getByTestId("approval-action").locator("option")).toHaveText(["Choose an action…", "cluster.evacuate_unsafe", "hardware.power"]);
     await dialog.getByTestId("approval-action").selectOption("hardware.power");
     await dialog.getByTestId("approval-target").fill("machine rack 7");
-    await expect(dialog.getByTestId("approval-submit")).toBeDisabled();
+    await dialog.getByTestId("approval-submit").click();
+    await expect(dialog.getByTestId("approval-missing")).toHaveText("Correct the target: the hint under it says what it may contain.");
+    await expect(dialog.getByTestId("approval-target")).toBeFocused();
+    expect(countOf(calls, "POST /api/v1/approvals")).toBe(0);
     await dialog.getByTestId("approval-target").fill("machine:rack1-07");
     await dialog.getByTestId("approval-reason").fill("Replace the fan");
     await dialog.getByTestId("approval-submit").click();

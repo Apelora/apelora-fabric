@@ -22,6 +22,8 @@ export function TagStub({ side, tag, hot, onSelect, onHover }: { side: "input" |
       onPointerDown={(e) => e.stopPropagation()}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-    >{tag.name}{tag.members > 2 && <span className="apl-tag-n">{tag.members}</span>}</button>
+      onFocus={() => onHover(true)}
+      onBlur={() => onHover(false)}
+    ><span className="apl-tag-name">{tag.name}</span>{tag.members > 2 && <span className="apl-tag-n">{tag.members}</span>}</button>
   );
 }

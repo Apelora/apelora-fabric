@@ -46,7 +46,7 @@ function Field({ app, prop, note }: { app: ModuleInstance; prop: Property; note:
     <div className="flex flex-col gap-1" data-testid="cfg-field" data-prop-id={prop.id} data-modified={modified}>
       <div className="flex items-center justify-between gap-2">
         <label htmlFor={uid} className="text-xs font-semibold">{prop.label}{prop.required && <span className="text-error" aria-hidden="true"> *</span>}{modified && <span className="ml-1 text-base-content/70" title="Changed from the default">•</span>}</label>
-        {modified && <button type="button" className="link text-xs" data-testid={`cfg-reset-${prop.id}`} onClick={() => api.getState().setCfg(app.id, prop.id, undefined)}>reset</button>}
+        {modified && <button type="button" className="link inline-flex min-h-6 items-center text-xs" data-testid={`cfg-reset-${prop.id}`} onClick={() => api.getState().setCfg(app.id, prop.id, undefined)}>reset</button>}
       </div>
       {prop.type === "bool" ? <div>{control}</div> : control}
       <p id={`${uid}-d`} className={`text-xs leading-snug ${problem ? "text-error" : "text-base-content/70"}`} role={problem ? "alert" : undefined} data-testid={problem ? "cfg-error" : undefined}>
@@ -71,7 +71,7 @@ export function ConfigForm({ app }: { app: ModuleInstance }) {
   return (
     <section aria-label="Configuration" data-testid="config-form">
       <div className="mb-1 flex items-center justify-between">
-        <h4 className="text-xs font-semibold text-base-content/70">Configuration</h4>
+        <h3 className="text-xs font-semibold text-base-content/70">Configuration</h3>
         <button type="button" className="btn btn-ghost btn-xs" data-testid="cfg-reset-all" disabled={overrides === 0} onClick={() => api.getState().resetCfg(app.id)}>Reset all</button>
       </div>
       {deployable && <p className="mb-2 text-xs text-base-content/70" data-testid="cfg-applied-summary">{changing === 0 ? "None of these settings changes the running module yet." : `${changing} of ${props.length} ${props.length === 1 ? "setting changes" : "settings change"} the running module; the others are kept in the design.`}</p>}

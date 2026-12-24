@@ -43,7 +43,7 @@ export function MetricsSection({ cls, app }: { cls: ModuleClass; app: ModuleInst
   return (
     <section data-testid="metrics-section" aria-label="Metrics">
       <div className="mb-2 flex items-center justify-between">
-        <h4 className="text-xs font-semibold text-base-content/70">Metrics</h4>
+        <h3 className="text-xs font-semibold text-base-content/70">Metrics</h3>
         {confidence}
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">

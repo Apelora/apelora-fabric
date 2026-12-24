@@ -106,6 +106,13 @@ test("without MAAS the section says how to connect it", async ({ page }) => {
   await expect(page.getByTestId("maas-not-configured")).not.toContainText("APELORA_");
   await expect(page.getByTestId("maas-not-configured").getByRole("link", { name: /Connect MAAS/ })).toHaveAttribute("href", /\/docs\/install\/settings\/#apelora_maas_url$/);
   await expect(page.getByTestId("maas-not-configured")).not.toContainText("secret");
+  // The intro is one sentence and the link; the rest is behind the disclosure.
+  const more = page.getByTestId("maas-more");
+  await expect(more.getByText("Servers you install by hand are added under Machines.")).toBeHidden();
+  await more.locator("summary").click();
+  await expect(more).toContainText("To see the machines it manages here, whoever runs Apelora gives the control plane MAAS's address and an API key.");
+  await expect(more.getByText("Servers you install by hand are added under Machines.")).toBeVisible();
+  await expect(more).not.toContainText("APELORA_");
   await expect(page.getByTestId("maas-row")).toHaveCount(0);
 });
 

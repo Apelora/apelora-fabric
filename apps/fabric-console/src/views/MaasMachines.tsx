@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ApiRequestError, type MaasMachineView, type MaasMachines, type WhoAmI } from "@apelora/api-client";
 
-import { DocsLink, ErrorPanel, FormDialog, MissingNote, Section, SectionHeader, TableFrame, useMissing } from "../components/ui";
+import { DocsLink, ErrorPanel, FormDialog, LearnMore, MissingNote, Section, SectionHeader, TableFrame, useMissing } from "../components/ui";
 import { settingDoc } from "../lib/docs";
 import { client, messageOf, useLoad } from "../lib/api";
 import { holdsPlatform } from "../lib/identity";
@@ -92,10 +92,16 @@ export function MaasMachinesSection({ me, onAuth, onChanged }: { me: WhoAmI | nu
         <>
           <SectionHeader title="Machines MAAS manages" count={l.configured ? l.items.length : undefined} source={l.source} />
           {!l.configured ? (
-            <p className="text-sm text-base-content/70" data-testid="maas-not-configured">
-              MAAS (Metal as a Service) is not connected. To see the machines it manages here, whoever runs Apelora gives the control plane MAAS's address and an API key. Servers you install by hand are added under Machines.{" "}
-              <DocsLink href={settingDoc("APELORA_MAAS_URL")}>Connect MAAS</DocsLink>
-            </p>
+            <>
+              <p className="text-sm text-base-content/70" data-testid="maas-not-configured">
+                MAAS (Metal as a Service) is not connected.{" "}
+                <DocsLink href={settingDoc("APELORA_MAAS_URL")}>Connect MAAS</DocsLink>
+              </p>
+              <LearnMore summary="How to connect it" testId="maas-more">
+                <p className="text-base-content/70">To see the machines it manages here, whoever runs Apelora gives the control plane MAAS's address and an API key.</p>
+                <p className="text-base-content/70">Servers you install by hand are added under Machines.</p>
+              </LearnMore>
+            </>
           ) : (
             <>
               <p className="text-sm text-base-content/70">What MAAS reports. Register a machine to enrol it in the cluster; its BMC credentials stay in MAAS. Commissioning, hardware tests (burn-in) and installing an operating system are done by MAAS.</p>

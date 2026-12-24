@@ -62,15 +62,24 @@ test("adding refuses plain LDAP, checks a test sign-in without saving the passwo
   await dialog.getByTestId("directory-name").fill("Staff directory");
   await dialog.getByTestId("directory-url").fill("ldap://ldap.example.org");
   await expect(dialog.getByTestId("directory-url-error")).toContainText("Plain LDAP sends passwords unencrypted");
-  await expect(dialog.getByTestId("directory-save")).toBeDisabled();
+  // Add directory says what is missing when pressed, instead of being disabled without a reason.
+  await expect(dialog.getByTestId("directory-missing")).toHaveCount(0);
+  await dialog.getByTestId("directory-save").click();
+  await expect(dialog.getByTestId("directory-missing")).toHaveText("Correct the address: the note under it says how. Type the sign-in name.");
+  await expect(dialog.getByTestId("directory-url")).toBeFocused();
   await dialog.getByTestId("directory-start-tls").check();
   await expect(dialog.getByTestId("directory-url-error")).toHaveCount(0);
   await dialog.getByTestId("directory-url").fill("ldaps://ldap.example.org");
   await expect(dialog.getByTestId("directory-start-tls")).toHaveCount(0);
   await dialog.getByTestId("directory-bind").fill("uid=fixed,ou=people,dc=example,dc=org");
   await expect(dialog.getByText("Put {username} where the person's username goes.")).toBeVisible();
-  await expect(dialog.getByTestId("directory-save")).toBeDisabled();
+  await expect(dialog.getByTestId("directory-missing")).toHaveText("Correct the sign-in name: the note under it says how.");
+  await dialog.getByTestId("directory-name").focus();
+  await dialog.getByTestId("directory-save").click();
+  await expect(dialog.getByTestId("directory-bind")).toBeFocused();
+  expect(countOf(calls, "POST /api/v1/identity/sign-in/directories")).toBe(0);
   await dialog.getByTestId("directory-bind").fill("uid={username},ou=people,dc=example,dc=org");
+  await expect(dialog.getByTestId("directory-missing")).toHaveCount(0);
 
   // The test sign-in: Enter in the password field runs the check, not the save.
   await expect(dialog.getByTestId("directory-check-run")).toBeDisabled();

@@ -333,6 +333,19 @@ test.describe("user menu", () => {
     await page.goto("/");
     await page.getByTestId("user-menu").click();
     await expect(page.getByRole("menuitem")).toHaveText(["Your tokens", "Your sign-ins", "Sign out"]);
+    // The menu moves with the arrow keys, Home and End, and wraps at both ends.
+    const items = page.getByRole("menuitem");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(items.first()).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("user-menu-list")).toHaveCount(0);
     await expect(page.getByTestId("user-menu")).toBeFocused();
