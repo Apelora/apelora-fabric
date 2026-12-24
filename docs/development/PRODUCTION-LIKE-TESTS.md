@@ -2,17 +2,17 @@
 
 This page is the plan for testing Apelora outside the Mac lab, in two stages. Stage 1 is a lab of virtual machines on your own x86 servers. Stage 2 is two AWS regions, each holding one Incus cluster that Apelora uses as a sector. After reading it you can prepare both environments, run each test, and know when a test has passed.
 
-Nothing on this page has been run yet. The scripts it names print what they would do and change nothing unless you add `--apply`.
+Neither stage has run yet. The AWS provisioning scripts default to a dry run. The installation and failure tests change the guests. Run them only in a dedicated disposable lab.
 
 ## Why we test outside the Mac lab
 
 The [disposable test cluster](TEST-CLUSTER.md) runs four ARM64 virtual machines on one workstation. It proves a lot about Incus and Apelora, but it cannot prove these things:
 
-- **Real x86 servers.** Every lab member is ARM64. Disk speed, memory use and CPU figures from one laptop say nothing about servers ([lab sizing](../design/capacity-lab-sizing.md)).
-- **Real layer-2 networking.** The lab has one network card per member and a NAT bridge that Incus manages as the uplink. VLANs, a bridge on a server's own card, and a separate uplink card have never been tried (issues #11 and #12).
-- **Mixed architectures.** No cluster has mixed x86-64 and ARM64 members (issue #15).
+- **Real x86 servers.** The four main lab members are ARM64 guests on one workstation. Their [sizing figures](../design/capacity-lab-sizing.md) cannot predict server performance.
+- **Physical network cards.** Separate test VMs passed the [one-card and two-card layouts](../guides/servers-and-network.md#make-the-uplink). Test the uplink on the server's own switch and cards before relying on it. A pass with virtual cards still leaves issue #12 open.
+- **Mixed architectures.** The mixed lab emulates x86-64. Stage 2 tests placement with native x86-64 and ARM64 members.
 - **Distance.** All lab members sit on one host. Nothing has run across data centres, Availability Zones or regions.
-- **A published release on a clean host.** The install guide has been followed from a draft release on a lab member only (issue #17).
+- **A published release on a clean host.** Published releases have run on lab members. Issue #17 needs a separate clean host, real DNS names and trusted certificates.
 - **Time.** No test has run for days under load while failures were injected.
 - **Losing more than one server at once**, as when a data centre or an Availability Zone goes down.
 
@@ -20,7 +20,7 @@ The [disposable test cluster](TEST-CLUSTER.md) runs four ARM64 virtual machines 
 
 You need all of the following for either stage:
 
-- Owner or maintainer access to the repository, and the newest published release tag (for example `v0.1.0-alpha.12`) and the one before it.
+- Owner or maintainer access to the repository, and the newest published release tag (for example `v0.1.0-alpha.22`) and the one before it.
 - A workstation with `git`, `bash`, `jq`, `curl` and `openssl`.
 - One free day for the first run of a stage, and three more days for the soak test.
 
@@ -98,7 +98,7 @@ Do not restore a hypervisor snapshot of one member on its own. Incus's cluster d
 
 1. **Create the VLANs and port groups** on your hypervisor with the settings in the table above.
 2. **Create the seven guests** with Debian 13, static addresses and the sizes above.
-3. **Install Incus on `hv-m1` to `hv-m4`.** Copy `scripts/test-cluster/install-incus.sh` from the repository to each member, and run it there as root with the channel set: `sudo APELORA_INCUS_CHANNEL=stable bash install-incus.sh`. Use the channel that `upstream.lock.yaml` names. The script checks the package signing key before it installs anything. You should see the Incus version it installed.
+3. **Install the tested Incus release on `hv-m1` to `hv-m4`.** Follow [Install Incus, step 4](../guides/install-incus.md#4-install-incus). Check the package versions on all four fresh guests and preview the exact versions before installing. The newest package in the stable channel can be newer than the pin. Incus 7.8 can leave modules stopped during evacuation. Do not downgrade an existing member.
 4. **Form the cluster** on `hv-m1` to `hv-m3` by following [form the cluster](../guides/form-the-cluster.md). Keep `hv-m4` out for now.
 5. **Set up the uplink and OVN** by following [OVN networking](../guides/ovn-networking.md). For the first round use the two-card layout: card 2 is the uplink.
 6. **Set up the shared pool** on `hv-san` and the members by following [Incus storage](../guides/incus-storage.md). The steps `scripts/test-cluster/shared-storage.sh` runs are the lab's version: it uses `limactl` to reach the members, so run the same commands over SSH instead.
@@ -234,7 +234,7 @@ Run the dry run first. It prints every AWS call and changes nothing.
    ```
 
    You should see each instance's name, id and addresses, and `created; tear down with: down.sh --apply --run-id 20261210-1432-ab12`. Write the run id down.
-5. **Install Incus on every member.** Copy `scripts/test-cluster/install-incus.sh` to each member over SSH, as user `admin`, and run it there: `sudo APELORA_INCUS_CHANNEL=stable bash install-incus.sh`.
+5. **Install the tested Incus release on every member.** Follow [Install Incus, step 4](../guides/install-incus.md#4-install-incus) on each new instance. Check that the release is available for both architectures before installing on either.
 6. **Form one cluster per region** by following [form the cluster](../guides/form-the-cluster.md). In region A, `a-1` to `a-3` are the voters. Enrol `a-4` later through Apelora. In region B, `b-1` to `b-3` form their own cluster.
 7. **Set up OVN in each region** by following [OVN networking](../guides/ovn-networking.md), with `incusbr0` as the uplink (the lab's layout).
 8. **Install Apelora on `plane`** as test T1 describes. Point it at region A.
@@ -265,6 +265,14 @@ Each result goes into [current state](../architecture/current-state.md) with its
 2. **Follow [install Apelora Fabric](../guides/installing-apelora.md) word for word**, from "Before you start" to "Deploy a first application". Use the newest published release. Run the services under systemd with a dedicated account, and the web server example.
 3. **Time each numbered section.** Write down every place where the page and the host differ.
 4. **Fix the page** for each difference, in the same change as the result.
+5. **Check the running processes and both sites.** Copy `scripts/test-cluster/check-install.sh` to the Apelora host. Run it there as root with Bash, Python 3 and curl installed. Use the tag and host names from the installation. The script reads the certificates under `/etc/apelora/tls` and connects to the local NGINX listener.
+
+   ```sh
+   TAG=v0.1.0-alpha.22
+   STUDIO_HOST=studio.example.internal CONSOLE_HOST=console.example.internal bash check-install.sh "$TAG"
+   ```
+
+   Both services should report `active as apelora` at the chosen release. Both sites report `the API is connected to Incus`. If a check fails, follow [the install guide's troubleshooting table](../guides/installing-apelora.md#if-something-goes-wrong) and repeat it. The check uses loopback, so still sign in from another machine to test DNS and certificate trust.
 
 Passes when every step worked as written, or the page was corrected. Both services are active under their own account, the Studio and the Fabric Console load through the example web server, preflight passes, and a first application runs.
 
@@ -272,8 +280,16 @@ Passes when every step worked as written, or the page was corrected. Both servic
 
 1. **Run `measure.sh`'s two shapes**: 4 applications of 10 modules with one worker, and 8 of 15 with four workers. Inside Stage 1 run its steps over SSH.
 2. **Add two shapes the lab never ran**: modules under load (the soak's traffic), and 10 virtual machines.
-3. **Record for each run**: memory and disk per container and per virtual machine, time until all instances run, `network.sync` duration (p95), ACL write time, supervisor pass time, the control plane's and the workers' memory, and PostgreSQL's growth.
-4. **Write the results** as a capacity page per environment, following the capacity-estimation method: assumptions with units and sources, arithmetic, decision, threshold and the metric to watch.
+3. **Record memory** and disk per container and per virtual machine, time until all instances run, `network.sync` duration (p95), ACL write time, supervisor pass time, the control plane's and the workers' memory, and PostgreSQL's growth for each run.
+4. **Measure time to sync.** On the test database host, run the following as a user with read access to `jobs` and `job_attempts`. Copy `scripts/test-cluster/measure-jobs.sql` there first. Use a database dedicated to one test. Replace the example UTC times with the start and end of the run, before cleanup.
+
+   ```sh
+   psql -X -d apelora -v since=2026-01-01T10:00:00Z -v until=2026-01-01T11:00:00Z -f measure-jobs.sql
+   ```
+
+   The `network.sync` row for `succeeded` should show the number of attempts and two times in milliseconds. The first is the 95th percentile of successful attempt durations. The second includes queueing and retries from the creation of the job. The query counts attempts that ended at or after the start and before the end. Failed attempts have their own row. If there is no success row, check the time window and the job outcomes. Never report a missing sample as zero.
+
+5. **Write the results** as a capacity page per environment. Give assumptions with units and sources, arithmetic, decision, threshold and the metric to watch.
 
 Passes when [servers and network](../guides/servers-and-network.md) gives sizing rules from measured x86 and ARM64 figures, each labelled with where it was measured.
 
@@ -292,7 +308,7 @@ Passes when every step behaves as described and the guide's "Clusters that mix x
 
 1. **One card (#11).** On each member, put the server's own address on a bridge over card 1, and give that bridge to Incus as the OVN uplink. Leave card 2 disconnected.
 2. **Check application networks and service addresses**: deploy the demonstration, reach a service address from another member and from `hv-plane`, and reach a published port from outside the cluster.
-3. **Two cards (#12).** Move the uplink to card 2. Try it once as an unused physical interface and once as a bridge. Write down the exact Incus uplink settings for each.
+3. **Two cards (#12).** Move the uplink to card 2. Follow [Make the uplink](../guides/servers-and-network.md#make-the-uplink) for both parents, first the unused interface and then a bridge over it. For each run, record the parent on each member, gateway, address ranges, routes, DNS servers, project restrictions and reachability after a restart. Identify the cards as virtual or physical.
 4. **Repeat step 2.**
 5. **VLANs.** Put the uplink on a tagged VLAN on card 2, and repeat step 2.
 6. **A storage network.** Move iSCSI to card 3 on VLAN 30, and repeat the shared-pool part of test T7.

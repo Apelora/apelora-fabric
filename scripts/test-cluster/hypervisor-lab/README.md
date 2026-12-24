@@ -1,6 +1,6 @@
 # Stage 1 test environment: a hypervisor lab
 
-Stage 1 of the production-like tests runs on your own x86 server, under a type-1 hypervisor with nested virtualization, for example the one you already run. Each guest stands in for a physical server. The plan, the tests and their pass criteria are in [production-like tests](../../../docs/development/PRODUCTION-LIKE-TESTS.md). There is no script here: you create the guests with your hypervisor's own tools.
+Stage 1 of the production-like tests runs on your own x86 server, under a type-1 hypervisor with nested virtualization, for example the one you already run. Each guest stands in for a physical server. The plan, the tests and their pass criteria are in [production-like tests](../../../docs/development/PRODUCTION-LIKE-TESTS.md). Create the guests with your hypervisor's own tools.
 
 ## Guests
 
@@ -30,7 +30,9 @@ Do not restore a snapshot of one member on its own: Incus's cluster database can
 
 | Step | What to use |
 |---|---|
-| Install Incus | `scripts/test-cluster/install-incus.sh` runs on any Debian host. Copy it to each member and run it as root with `APELORA_INCUS_CHANNEL` set |
+| Install Incus | Follow [Install Incus, step 4](../../../docs/guides/install-incus.md#4-install-incus) on each new guest. Preview the exact tested versions before installing. The stable channel can select a newer release |
+| Check a published installation on `hv-plane` | Run `scripts/test-cluster/check-install.sh` as described in [T1](../../../docs/development/PRODUCTION-LIKE-TESTS.md#t1-install-from-a-published-release-17) |
+| Measure sync times | Run `scripts/test-cluster/measure-jobs.sql` as described in [T2](../../../docs/development/PRODUCTION-LIKE-TESTS.md#t2-sizing-measurements-16) |
 | Add a member through Apelora | `scripts/enrol/enrol-member.sh` runs on the new member as it is |
 | OVN, shared storage, placement, fence probe, measurements, the demonstration, Incus upgrades | `ovn.sh`, `shared-storage.sh`, `placement.sh`, `fence-probe.sh`, `measure.sh`, `demo.sh` and `upgrade-incus.sh` reach the members through `limactl`. Run the same commands on the guests over SSH, following the guides each script names |
 | A second sector | Follow the steps of `site-b.sh` on one more guest with its own standalone Incus |

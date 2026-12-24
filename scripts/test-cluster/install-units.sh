@@ -5,10 +5,10 @@
 # from the same commit, including GET /api/v1/sign-in) and a Lima VM standing in for a server.
 # Dry-run unless APPLY=1. Does not close #17: that needs a published release on a
 # production-like host. Certificates stay under /etc/apelora on the VM (ProtectHome=true).
-# Do not install v0.1.0-alpha.1: its screens predate the sign-in page and its control plane
-# has no GET /api/v1/sign-in.
+# Requires a release with a signed install-files archive.
 #
 #   bash scripts/test-cluster/install-units.sh          # print the plan
+#   bash scripts/test-cluster/install-units.sh --check  # check the running installation only
 #   APPLY=1 bash scripts/test-cluster/install-units.sh  # install, start, check, leave running
 #   APPLY=1 STOP=1 bash scripts/test-cluster/install-units.sh  # stop and disable the units
 set -euo pipefail
@@ -22,14 +22,23 @@ DIR=${APELORA_TEST_DIR:-$HOME/.config/apelora/test-cluster}
 CACHE="$DIR/release-$TAG"
 PROJECT=${APELORA_TEST_PROJECT:-apelora}
 
+[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]] || { echo "invalid release tag" >&2; exit 1; }
+[[ $ARCH == aarch64 || $ARCH == x86_64 ]] || { echo "invalid release architecture" >&2; exit 1; }
+[[ $PROJECT =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo "invalid project" >&2; exit 1; }
+
 on() { limactl shell --workdir / "$VM" sudo bash -s; }
-run() {
-  if [ "$APPLY" = 1 ]; then
-    "$@"
-  else
-    printf 'DRY-RUN %s\n' "$*"
-  fi
+here=$(cd "$(dirname "$0")" && pwd)
+check_install() {
+  limactl shell --workdir / "$VM" sudo bash -s -- "$TAG" < "$here/check-install.sh"
 }
+if [ "$#" -gt 0 ]; then
+  if [ "$#" -ne 1 ] || [ "$1" != --check ]; then
+    echo "usage: install-units.sh [--check]" >&2
+    exit 2
+  fi
+  check_install
+  exit 0
+fi
 
 echo "Install units plan: $TAG linux-$ARCH on $VM; systemd User=apelora; NGINX example"
 [ "$APPLY" = 1 ] || echo "Dry-run. APPLY=1 to change $VM."
@@ -58,8 +67,8 @@ echo "release artefacts $TAG ($ARCH) → $CACHE"
 if [ "$APPLY" = 1 ]; then
   umask 077
   mkdir -p "$CACHE"
-  if [ ! -s "$CACHE/SHA256SUMS-services-$ARCH" ]; then
-    gh release download "$TAG" --repo Apelora/apelora-fabric --dir "$CACHE" \
+  if [ ! -s "$CACHE/SHA256SUMS-services-$ARCH" ] || [ ! -s "$CACHE/apelora-install-files-$TAG.tar.gz" ]; then
+    gh release download "$TAG" --repo Apelora/apelora-fabric --dir "$CACHE" --clobber \
       --pattern "*-linux-$ARCH.tar.gz" \
       --pattern "SHA256SUMS-services-$ARCH" \
       --pattern "apelora-studio-*.tar.gz" \
@@ -69,77 +78,95 @@ if [ "$APPLY" = 1 ]; then
       --pattern "SHA256SUMS-apps"
   fi
   (cd "$CACHE" && sha256sum -c "SHA256SUMS-services-$ARCH" SHA256SUMS-apps)
+  for file in "apelora-control-plane-$TAG-linux-$ARCH" "apelora-deployment-worker-$TAG-linux-$ARCH" \
+    "apelora-studio-$TAG" "apelora-fabric-console-$TAG" "apelora-install-files-$TAG"; do
+    gh attestation verify "$CACHE/$file.tar.gz" --repo Apelora/apelora-fabric \
+      --source-ref "refs/tags/$TAG" --signer-workflow Apelora/apelora-fabric/.github/workflows/release.yml
+  done
 else
-  echo "DRY-RUN gh release download $TAG (linux-$ARCH + apps) && sha256sum --check"
+  echo "DRY-RUN gh release download $TAG (linux-$ARCH + apps) && sha256sum --check, then verify all five build attestations for refs/tags/$TAG"
 fi
 
 echo "on $VM: apelora account, PostgreSQL, binaries, units, NGINX, /etc/apelora"
 if [ "$APPLY" != 1 ]; then
-  echo "DRY-RUN useradd apelora; apt-get install postgresql nginx"
+  echo "DRY-RUN useradd apelora; apt-get install postgresql nginx python3"
   echo "DRY-RUN install binaries under /usr/local/bin and screens under /srv/apelora"
   echo "DRY-RUN copy Incus client certificates into /etc/apelora (not a home directory)"
   echo "DRY-RUN systemctl enable nginx and both units; restart the units (an upgrade replaces running ones)"
-  echo "DRY-RUN GET /api/v1/health and https://studio.example.internal/"
+  echo "DRY-RUN check both processes and both sites, including /api/v1/health over HTTPS"
   exit 0
 fi
 
-repo=$(cd "$(dirname "$0")/../.." && pwd)
-# Copy artefacts and example files onto the VM.
-limactl copy "$CACHE/apelora-control-plane-$TAG-linux-$ARCH.tar.gz" "$VM:/tmp/cp.tgz"
-limactl copy "$CACHE/apelora-deployment-worker-$TAG-linux-$ARCH.tar.gz" "$VM:/tmp/worker.tgz"
-limactl copy "$CACHE/apelora-studio-$TAG.tar.gz" "$VM:/tmp/studio.tgz"
-limactl copy "$CACHE/apelora-fabric-console-$TAG.tar.gz" "$VM:/tmp/console.tgz"
-limactl copy "$repo/infra/systemd/apelora-control-plane.service" "$VM:/tmp/apelora-control-plane.service"
-limactl copy "$repo/infra/systemd/apelora-deployment-worker.service" "$VM:/tmp/apelora-deployment-worker.service"
-limactl copy "$repo/infra/serve/apelora.conf" "$VM:/tmp/apelora.conf"
-limactl copy "$repo/infra/serve/api-proxy.conf" "$VM:/tmp/api-proxy.conf"
-limactl copy "$repo/infra/serve/web-security-headers.conf" "$VM:/tmp/web-security-headers.conf"
-limactl copy "$repo/docs/guides/installing-apelora.md" "$VM:/tmp/installing-apelora.md"
-limactl copy "$DIR/client.crt" "$VM:/tmp/deploy.crt"
-limactl copy "$DIR/client.key" "$VM:/tmp/deploy.key"
-limactl copy "$DIR/admin.crt" "$VM:/tmp/admin.crt"
-limactl copy "$DIR/admin.key" "$VM:/tmp/admin.key"
-limactl copy "$DIR/server.crt" "$VM:/tmp/cluster.crt"
+# Stage only in private directories. Never overwrite or remove unrelated files in /tmp.
+stage=$(mktemp -d)
+guest=""
+cleanup() {
+  rm -rf "$stage"
+  if [[ $guest =~ ^/tmp/apelora-install\.[A-Za-z0-9]+$ ]]; then
+    limactl shell --workdir / "$VM" sudo rm -rf -- "$guest"
+  fi
+}
+trap cleanup EXIT
+tar -xzf "$CACHE/apelora-install-files-$TAG.tar.gz" -C "$stage"
+src="$stage/apelora-install-files-$TAG"
+guest=$(limactl shell --workdir / "$VM" mktemp -d /tmp/apelora-install.XXXXXXXXXX)
+[[ $guest =~ ^/tmp/apelora-install\.[A-Za-z0-9]+$ ]] || { echo "invalid staging path" >&2; exit 1; }
+limactl copy "$CACHE/apelora-control-plane-$TAG-linux-$ARCH.tar.gz" "$VM:$guest/cp.tgz"
+limactl copy "$CACHE/apelora-deployment-worker-$TAG-linux-$ARCH.tar.gz" "$VM:$guest/worker.tgz"
+limactl copy "$CACHE/apelora-studio-$TAG.tar.gz" "$VM:$guest/studio.tgz"
+limactl copy "$CACHE/apelora-fabric-console-$TAG.tar.gz" "$VM:$guest/console.tgz"
+for file in "$src"/infra/systemd/apelora-{control-plane,deployment-worker}.service \
+  "$src"/infra/serve/{apelora,api-proxy,web-security-headers}.conf "$src/docs/guides/installing-apelora.md"; do
+  limactl copy "$file" "$VM:$guest/${file##*/}"
+done
+limactl copy "$DIR/client.crt" "$VM:$guest/deploy.crt"
+limactl copy "$DIR/client.key" "$VM:$guest/deploy.key"
+limactl copy "$DIR/admin.crt" "$VM:$guest/admin.crt"
+limactl copy "$DIR/admin.key" "$VM:$guest/admin.key"
+limactl copy "$DIR/server.crt" "$VM:$guest/cluster.crt"
 
 pw=$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)
 # The password lives only in /etc/apelora/apelora.env on the VM (0600, root:root; systemd reads it).
-echo "
+printf '%s\n' "
 set -euo pipefail
+cd $guest
 export DEBIAN_FRONTEND=noninteractive
 if ! getent passwd apelora >/dev/null; then
   useradd --system --no-create-home --shell /usr/sbin/nologin apelora
 fi
-apt-get install -yq postgresql nginx >/dev/null
+apt-get install -yq postgresql nginx python3 >/dev/null
 install -d -m 0755 /usr/local/bin /usr/local/share/doc/apelora /etc/apelora /etc/apelora/serve /etc/apelora/tls \\
   /srv/apelora/studio /srv/apelora/console
-tar -xzf /tmp/cp.tgz -C /tmp
-tar -xzf /tmp/worker.tgz -C /tmp
-install -m 0755 /tmp/apelora-control-plane-$TAG-linux-$ARCH/apelora-control-plane /usr/local/bin/apelora-control-plane
-install -m 0755 /tmp/apelora-deployment-worker-$TAG-linux-$ARCH/apelora-deployment-worker /usr/local/bin/apelora-deployment-worker
-if [ -f /tmp/apelora-deployment-worker-$TAG-linux-$ARCH/apelora-dns ]; then
-  install -m 0755 /tmp/apelora-deployment-worker-$TAG-linux-$ARCH/apelora-dns /usr/local/bin/apelora-dns
+tar -xzf ./cp.tgz -C .
+tar -xzf ./worker.tgz -C .
+install -m 0755 ./apelora-control-plane-$TAG-linux-$ARCH/apelora-control-plane /usr/local/bin/apelora-control-plane
+install -m 0755 ./apelora-deployment-worker-$TAG-linux-$ARCH/apelora-deployment-worker /usr/local/bin/apelora-deployment-worker
+if [ -f ./apelora-deployment-worker-$TAG-linux-$ARCH/apelora-dns ]; then
+  install -m 0755 ./apelora-deployment-worker-$TAG-linux-$ARCH/apelora-dns /usr/local/bin/apelora-dns
 fi
-rm -rf /tmp/apelora-control-plane-$TAG-linux-$ARCH /tmp/apelora-deployment-worker-$TAG-linux-$ARCH /tmp/cp.tgz /tmp/worker.tgz
-tar -xzf /tmp/studio.tgz -C /srv/apelora/studio
-tar -xzf /tmp/console.tgz -C /srv/apelora/console
-rm -f /tmp/studio.tgz /tmp/console.tgz
-install -m 0644 /tmp/installing-apelora.md /usr/local/share/doc/apelora/installing-apelora.md
-install -m 0644 /tmp/apelora.conf /tmp/api-proxy.conf /tmp/web-security-headers.conf /etc/apelora/serve/
-install -m 0644 /tmp/apelora-control-plane.service /tmp/apelora-deployment-worker.service /etc/systemd/system/
-install -m 0644 /tmp/deploy.crt /tmp/admin.crt /tmp/cluster.crt /etc/apelora/
-install -m 0600 /tmp/deploy.key /tmp/admin.key /etc/apelora/
+
+tar -xzf ./studio.tgz -C /srv/apelora/studio
+tar -xzf ./console.tgz -C /srv/apelora/console
+
+install -m 0644 ./installing-apelora.md /usr/local/share/doc/apelora/installing-apelora.md
+install -m 0644 ./apelora.conf ./api-proxy.conf ./web-security-headers.conf /etc/apelora/serve/
+install -m 0644 ./apelora-control-plane.service ./apelora-deployment-worker.service /etc/systemd/system/
+install -m 0644 ./deploy.crt ./admin.crt ./cluster.crt /etc/apelora/
+install -m 0600 ./deploy.key ./admin.key /etc/apelora/
 chown root:apelora /etc/apelora/deploy.crt /etc/apelora/deploy.key /etc/apelora/admin.crt /etc/apelora/admin.key /etc/apelora/cluster.crt
 chmod 0640 /etc/apelora/deploy.crt /etc/apelora/admin.crt /etc/apelora/cluster.crt
 chmod 0640 /etc/apelora/deploy.key /etc/apelora/admin.key
-rm -f /tmp/deploy.crt /tmp/deploy.key /tmp/admin.crt /tmp/admin.key /tmp/cluster.crt /tmp/*.service /tmp/*.conf /tmp/installing-apelora.md
+
+cd /
 # One role that owns the database, and the services apply migrations when they start
 # (APELORA_DATABASE_MIGRATE_ON_START defaults to on in the alphas). Releases up to
 # v0.1.0-alpha.13 need this; from v0.1.0-alpha.14 the guide's two roles and
 # 'apelora-control-plane migrate' work too, but this script has not been switched or run with them.
 if ! sudo -u postgres psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='apelora'\" | grep -q 1; then
-  sudo -u postgres psql -c \"CREATE ROLE apelora LOGIN PASSWORD '$pw'\"
+  sudo -u postgres psql -X -c 'CREATE ROLE apelora LOGIN'
 fi
-sudo -u postgres psql -c \"ALTER ROLE apelora PASSWORD '$pw'\"
+# Pass the password on standard input so it stays out of the psql command line.
+printf '%s\\n' \"ALTER ROLE apelora PASSWORD '$pw';\" | sudo -u postgres psql -X -v ON_ERROR_STOP=1
 sudo -u postgres psql -tc \"SELECT 1 FROM pg_database WHERE datname='apelora'\" | grep -q 1 || sudo -u postgres createdb --owner apelora apelora
 umask 077
 cat >/etc/apelora/apelora.env <<ENV
@@ -184,9 +211,10 @@ systemctl restart apelora-control-plane apelora-deployment-worker
 # This installation has a database of its own against the lab cluster: take the plane over
 # (ADR 0027), or its worker stops on the record another lab run left. Releases before ADR 0027
 # have no plane command; the services migrate at start, so retry while that runs.
-if ! /usr/local/bin/apelora-control-plane plane 2>&1 | grep -q 'unknown arguments'; then
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
+if ! { /usr/local/bin/apelora-control-plane plane 2>&1 || true; } | grep -q 'unknown arguments'; then
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
     bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane plane advance --take-over' && break
+    [ \$attempt -lt 10 ] || { echo 'could not take over the disposable lab plane' >&2; exit 1; }
     sleep 3
   done
 fi
@@ -194,11 +222,7 @@ fi
 systemctl reload nginx
 " | on
 
-echo 'sleep 3
-systemctl is-active apelora-control-plane apelora-deployment-worker nginx
-curl -sS -m 10 http://127.0.0.1:8080/api/v1/health
-echo
-curl -sS -m 10 -o /dev/null -w "studio %{http_code}\\n" -k --resolve studio.example.internal:443:127.0.0.1 https://studio.example.internal/
-curl -sS -m 10 -o /dev/null -w "console %{http_code}\\n" -k --resolve console.example.internal:443:127.0.0.1 https://console.example.internal/
-' | on
+# Give the services time to start. A failing unit or proxy must fail the drill.
+sleep 3
+check_install
 echo "done: units started on $VM from $TAG. Issue #17 stays open until a published release on a production host."
