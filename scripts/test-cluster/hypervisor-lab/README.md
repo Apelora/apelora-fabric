@@ -26,6 +26,41 @@ All guests run Debian 13 with static addresses. VLAN 10 is management, VLAN 20 t
 
 Do not restore a snapshot of one member on its own: Incus's cluster database cannot go back in time on one member.
 
+## Check the seven guests before installing Incus
+
+Use the seven-guest layout above with `hv-san`. On the workstation you need Node.js and OpenSSH. The check runs as an ordinary user on each Debian 13 guest. It needs Bash, the standard Linux tools including `findmnt` and `lsblk`, and `timedatectl`. It reads the guest inventory without changing the guest.
+
+1. **Preview the allocation** from the repository root.
+
+   ```sh
+   node scripts/test-cluster/hypervisor-lab/preflight.mjs --plan
+   ```
+
+   You should see seven names, 22 vCPUs, 78 GiB of memory and 760 GiB of disk. The host still needs at least 24 CPU threads, 96 GiB and 1 TB free. The plan makes no connections.
+
+2. **Set up SSH** to the seven names in the table. Use each name as the guest's short hostname and as its SSH alias. Check the SSH host key fingerprints against the hypervisor console before trusting them. Use a jump host with access to VLAN 30 for `hv-san` if needed. Keep the storage network isolated.
+
+3. **Check the designated disposable guests** from the workstation.
+
+   ```sh
+   node scripts/test-cluster/hypervisor-lab/preflight.mjs --check
+   ```
+
+   Expect `7/7 guest checks passed.` A failed check names the guest and exits with status 1 after checking the other guests. If members have just two cards for the first rehearsal, add `--two-cards`. Repeat without that option after attaching card 3 on VLAN 30.
+
+4. **Compare with the hypervisor console.** Verify the exact memory allocation, CPU settings, time source and switch policies above. Map each guest interface to its port group by MAC address. Confirm the second disk belongs to the lab and is safe to use before preparing a pool. Verify the power controls without switching off a guest.
+
+### If something goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| `SSH failed` | The alias, key, route or non-interactive login failed, or the check timed out | Try `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes hv-m1 hostname -s` with the affected name. Verify any changed key at the console |
+| `wrong hostname` | The alias reached a differently named guest | Check the alias and the guest's short hostname before installing anything |
+| `guest inventory failed` | A command failed or the root file system spans several disks | Run `ssh hv-m1 bash -s < scripts/test-cluster/hypervisor-lab/guest.sh` with the affected name. Check `timedatectl` and `lsblk` there |
+| `check VMX/SVM` | A CPU flag or the KVM device is missing | Check CPU passthrough and nested virtualization on the hypervisor, then the KVM driver in the member |
+| `separate disk` | The largest disk outside the system disk is too small or missing | Check that the guest has a separate 100 GiB disk. A second partition on the system disk does not count |
+| `clock not synchronized` | The guest has not synchronized its clock | Check the time service and its source on the guest, then repeat the check |
+
 ## Using the Mac lab's steps inside the guests
 
 | Step | What to use |
@@ -39,6 +74,28 @@ Do not restore a snapshot of one member on its own: Incus's cluster database can
 
 Never point the Mac lab's scripts at anything other than a disposable lab.
 
+## Record the Stage 1 run
+
+Copy this table to local notes. Record the date, UTC start and end, host CPU, memory, hypervisor, guest OS, Incus and Apelora versions. For each row, record the result and the observations below. Use the [test plan](../../../docs/development/PRODUCTION-LIKE-TESTS.md#the-tests) for the pass criteria. Leave an unrun test marked `Not run`.
+
+| Test | Result | What to record |
+|---|---|---|
+| T1 | Not run | Minutes per install step, corrections, service accounts, external DNS and HTTPS, preflight and first deployment |
+| T2 | Not run | Each workload, workers, RAM and disk per instance, job counts, p95 sync times, database growth and load |
+| T4, one card | Not run | Bridge, server address, routes and reachability from the member, plane and outside |
+| T4, two cards | Not run | Both uplink parents, exact Incus settings per member, DNS and reachability after restart |
+| T4, VLANs | Not run | Tagged uplink traffic on card 2, iSCSI path on card 3, shared-pool T7 result |
+| T6 | Not run | Live voter roles, pair switched off, shared module's owner, remaining majority, fence and restart times, failed requests |
+| T7 | Not run | Last lease renewal, fence, single writer, replica recovery and any separate Redfish run |
+| T8 | Not run | Version before and after each member, skew, failed and total requests, recovery time |
+| T9 | Not run | Release tags, backup, upgrade and rollback times, application checks and requests throughout |
+| T10 | Not run | Continuous 72-hour timeline, each six-hour fault, alert and recovery times, failures outside fault windows, longest job and memory and database growth |
+| T11 | Not run | Restore drill, time to recover on `hv-restore`, identity rotation, rejected old credentials and jobs checked |
+
+Publish only the verified results in [current state](../../../docs/architecture/current-state.md). Remove credentials, tokens and identifying machine details from the notes before sharing them.
+
 ## Before you rely on it
 
-- Nothing here has been built or run yet.
+- The preflight checks guest-visible capacity. It warns below 90 % of planned RAM because Linux reserves some memory. Check the exact amount in the hypervisor.
+- Counting cards cannot verify VLAN tags or MAC learning. Seeing a KVM device cannot prove a nested VM starts.
+- The full x86 lab has yet to run. The two-card rehearsal omits the third card check. Neither rehearsal verifies physical cards for issue #12.

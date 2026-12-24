@@ -94,10 +94,30 @@ All guests run Debian 13. Give every guest a static address. The example plan in
 
 Do not restore a hypervisor snapshot of one member on its own. Incus's cluster database cannot go back in time on one member. Snapshot all members together, while they are stopped, or not at all.
 
+### Check the Stage 1 guests
+
+Run this check between steps 2 and 3 of [Build Stage 1](#build-stage-1). It covers the seven guests with an iSCSI target. Use Node.js and OpenSSH on the workstation. The preview makes no connections.
+
+```sh
+node scripts/test-cluster/hypervisor-lab/preflight.mjs --plan
+```
+
+The seven guests need 22 vCPUs, 78 GiB of memory and 760 GiB of disk in total. Check the host minimum separately. Set up SSH aliases matching the seven short hostnames in the table. Verify the host keys against the hypervisor console. Use an ordinary account with non-interactive login. If the workstation cannot reach `hv-san`, use an SSH jump host on the storage network.
+
+Run the read-only check only against the designated disposable guests.
+
+```sh
+node scripts/test-cluster/hypervisor-lab/preflight.mjs --check
+```
+
+Expect `7/7 guest checks passed.` For an initial rehearsal with two cards per member, add `--two-cards`. Repeat without it before the storage test. A failure names the guest. Correct it and run the check again.
+
+The check reads the hostname, OS, CPU architecture, online CPUs, memory, disk sizes, network card count and clock synchronization. On the members it also checks the CPU virtualization flags and `/dev/kvm`. Linux reserves some memory, so the warning threshold is 90 % of the planned allocation. Check the exact allocation, switch settings and time source at the hypervisor. The check cannot prove VLAN isolation, safe use of a disk, nested VM startup, fencing or recovery.
+
 ### Build Stage 1
 
 1. **Create the VLANs and port groups** on your hypervisor with the settings in the table above.
-2. **Create the seven guests** with Debian 13, static addresses and the sizes above.
+2. **Create the seven guests** with Debian 13, static addresses and the sizes above. Run [the guest checks](#check-the-stage-1-guests) before installing Incus.
 3. **Install the tested Incus release on `hv-m1` to `hv-m4`.** Follow [Install Incus, step 4](../guides/install-incus.md#4-install-incus). Check the package versions on all four fresh guests and preview the exact versions before installing. The newest package in the stable channel can be newer than the pin. Incus 7.8 can leave modules stopped during evacuation. Do not downgrade an existing member.
 4. **Form the cluster** on `hv-m1` to `hv-m3` by following [form the cluster](../guides/form-the-cluster.md). Keep `hv-m4` out for now.
 5. **Set up the uplink and OVN** by following [OVN networking](../guides/ovn-networking.md). For the first round use the two-card layout: card 2 is the uplink.
@@ -327,14 +347,16 @@ Passes when step 1 to 3 work, region A's timings are not slower while region B i
 
 ### T6. Losing an Availability Zone
 
-Run the demonstration's traffic against a service address during the whole test.
+Run the demonstration's traffic against a service address during the whole test. For Stage 1 go directly to step 6.
 
 1. **Partition zone 2 in region A** for 20 minutes: add a network ACL that denies all traffic to and from zone 2's subnet. Tag it with the run's tag.
 2. **Watch**: the cluster keeps its majority (two of three voters), Apelora replaces the replicas on `a-2`, and the service becomes whole again.
 3. **Remove the network ACL.** `a-2` returns Online, and no module runs twice.
 4. **Power-loss variant**: stop `a-2` with force instead, and repeat steps 2 and 3.
 5. **Zone 1 (the plane's zone)**: stop `plane` and `a-1` with force. The cluster keeps its majority without them. Restore the plane on a host in zone 2, as test T11 does.
-6. **Shared storage (Stage 1)**: switch off two members of four at once, one of them holding a module on the shared pool, and check that the module restarts only after it is fenced.
+6. **Shared storage (Stage 1 only).** [Read quorum](../runbooks/incus-rolling-upgrade.md#read-quorum) immediately before the test. Confirm all four members are online with three voters and a standby. Choose the standby and one voter, including the member holding the shared module. Two voters must stay online. If the roles differ or the pair would lose quorum, stop.
+
+   **Warning.** This interrupts applications. On the disposable lab only, preview the selected pair and confirm how to power both back on. Switch both off together. Record the surviving voters, the fence and the restart. The shared module must have only one writer and restart only after fencing. Power both members back on and verify all four are online.
 
 Passes when the cluster keeps its majority, failed requests stop within the recovery time measured in the lab (84 to 206 s for replicas, about 140 s after the last lease renewal for the shared pool), no module runs twice, and every member returns. Write down how long service addresses were unreachable from outside while the route or the secondary address had to move.
 
@@ -349,7 +371,7 @@ Passes when the module on the shared pool restarts only after the fence or the c
 
 ### T8. Rolling Incus upgrade
 
-1. **Install the Incus release before the newest** on every member, if the package repository still offers it. If it does not, run this test when the next Incus release comes out.
+1. **Check both Incus versions** against [the rolling upgrade prerequisites](../runbooks/incus-rolling-upgrade.md#get-ready). Start on the release immediately before the target. Use fresh guests if the lab already runs a newer release. If the packages are unavailable or the target release blocks evacuation, defer T8 and record why. Do not downgrade an existing member or force an evacuation.
 2. **Run the demonstration's traffic** against a service address.
 3. **Upgrade one member at a time** by following [a rolling Incus upgrade](../runbooks/incus-rolling-upgrade.md): the standby, then the voters, the database leader last.
 
