@@ -15,6 +15,7 @@ use tracing_subscriber::layer::SubscriberExt;
 pub struct Captured {
     out: Arc<Mutex<Vec<u8>>>,
     _guard: tracing::subscriber::DefaultGuard,
+    _silent: tracing::Dispatch,
 }
 
 /// Captures every line `filter` lets through (a `RUST_LOG` expression such as `debug`).
@@ -28,8 +29,14 @@ pub fn capture(filter: &str) -> Captured {
                 .with_span_list(true)
                 .with_writer(Shared(out.clone())),
         );
+    // With only one registered subscriber, tracing can cache the interest of
+    // whichever thread first reaches a log statement. An unrelated test with
+    // no subscriber can then silence that statement here. Keep a second
+    // dispatcher registered for the capture's lifetime, without installing it.
+    let silent = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     Captured {
         out,
+        _silent: silent,
         _guard: tracing::subscriber::set_default(subscriber),
     }
 }
@@ -79,4 +86,17 @@ impl<'a> MakeWriter<'a> for Shared {
     fn make_writer(&'a self) -> Self::Writer {
         self.clone()
     }
+}
+
+#[test]
+fn another_thread_can_reach_a_log_statement_first() {
+    fn emit() {
+        tracing::debug!("capture thread check");
+    }
+
+    let logs = capture("debug");
+    std::thread::spawn(emit).join().expect("other thread");
+    assert!(logs.lines().is_empty());
+    emit();
+    assert_eq!(logs.with_message("capture thread check").len(), 1);
 }
