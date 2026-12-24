@@ -96,7 +96,7 @@ grep -q '"verdict":"pass"' /srv/apelora-backups/restore-drill-last-verified.json
 systemctl enable --now apelora-db-backup.timer apelora-db-restore-drill.timer
 [[ $(systemctl is-active apelora-db-backup.timer) == active ]] || { echo "error: the backup timer is not active" >&2; exit 1; }
 [[ $(systemctl is-active apelora-db-restore-drill.timer) == active ]] || { echo "error: the drill timer is not active" >&2; exit 1; }
-systemctl show apelora-db-backup.timer -p TimersCalendar --value | grep -q '02:15:00' || { echo "error: the backup timer is not set for 02:15 UTC" >&2; exit 1; }
-systemctl show apelora-db-restore-drill.timer -p TimersCalendar --value | grep -q 'Sun' || { echo "error: the drill timer is not set for Sunday" >&2; exit 1; }
+systemctl show apelora-db-backup.timer -p TimersCalendar --value | grep -c '02:15:00' >/dev/null || { echo "error: the backup timer is not set for 02:15 UTC" >&2; exit 1; }
+systemctl show apelora-db-restore-drill.timer -p TimersCalendar --value | grep -c 'Sun' >/dev/null || { echo "error: the drill timer is not set for Sunday" >&2; exit 1; }
 
 echo "systemd units: backup written, drill passed, both timers active"

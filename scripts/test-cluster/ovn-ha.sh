@@ -53,7 +53,7 @@ issue() {
   local key="$PKI/$name.key" crt="$PKI/$name.crt"
   # Debian OpenSSL 3 refuses SHA-1 signatures (ca md too weak). macOS LibreSSL's
   # `openssl x509 -req` defaults to SHA-1 unless -sha256 is set.
-  if [ -s "$key" ] && [ -s "$crt" ] && openssl x509 -in "$crt" -noout -text | grep -q 'sha256\|SHA256'; then
+  if [ -s "$key" ] && [ -s "$crt" ] && openssl x509 -in "$crt" -noout -text | grep -c 'sha256\|SHA256' >/dev/null; then
     return 0
   fi
   rm -f "$key" "$crt"

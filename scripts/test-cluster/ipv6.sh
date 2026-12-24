@@ -140,7 +140,7 @@ done
 svc=$(api "$API/applications/$APP/status" | jq -r '.services[0].address // empty')
 [[ $svc == *:* ]] && pass "service address is IPv6 $svc" || fail "service address is not IPv6: ${svc:-none}"
 lb=$(incus_ network load-balancer show "$APP" "$svc" --project apelora)
-echo "$lb" | grep -q "$web6" && pass "load balancer backend is IPv6 $web6" || fail "load balancer lacks IPv6 backend: $lb"
+echo "$lb" | grep -c "$web6" >/dev/null && pass "load balancer backend is IPv6 $web6" || fail "load balancer lacks IPv6 backend: $lb"
 r=$(reach "$APP-client-01" "$svc")
 [ "$r" = OPEN ] && pass "client-01 reaches the IPv6 service address on port 80" || fail "client-01 → service $svc:80 is $r"
 r=$(reach "$APP-other-01" "$svc")

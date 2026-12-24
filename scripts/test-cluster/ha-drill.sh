@@ -71,7 +71,7 @@ check() {
     # Lima makes new SSH host keys at every boot: a VM restarted since `fence-probe.sh apply`
     # fails the pinned host key, and the worker could not read its lease.
     probes=$("$here/fence-probe.sh" status 2>&1 || true)
-    echo "$probes" | grep -q "probe failed" && { echo "NOT READY: the fence probe fails on a member (run fence-probe.sh apply again):"; echo "$probes" | grep -B1 "probe failed"; ok=0; }
+    echo "$probes" | grep -c "probe failed" >/dev/null && { echo "NOT READY: the fence probe fails on a member (run fence-probe.sh apply again):"; echo "$probes" | grep -B1 "probe failed"; ok=0; }
   else
     echo "NOT READY: no fence probe (fence-probe.sh apply)"; ok=0
   fi
@@ -184,9 +184,9 @@ cleanup() {
     api -X POST -H "Idempotency-Key: $APP-cleanup" \
       -d '{"project":"apelora","document":{"apiVersion":"fabric.apelora/v1alpha1"},"modules":[],"connections":[],"removeMissing":true}' \
       "$API/applications/$APP/deployments" >/dev/null
-    for _ in $(seq 1 30); do incus_ list --project apelora -c n -f csv | grep -q "^$INST\$" || break; sleep 2; done
+    for _ in $(seq 1 30); do incus_ list --project apelora -c n -f csv | grep -c "^$INST\$" >/dev/null || break; sleep 2; done
   fi
-  incus_ list --project apelora -c n -f csv | grep -q "^$INST\$" && incus_ delete --force "$INST" --project apelora
+  incus_ list --project apelora -c n -f csv | grep -c "^$INST\$" >/dev/null && incus_ delete --force "$INST" --project apelora
   incus_ storage volume delete "$POOL" "$INST-data" --project apelora 2>/dev/null
   [ -n "$worker_pid" ] && kill "$worker_pid" 2>/dev/null
   [ -n "$cp_pid" ] && kill "$cp_pid" 2>/dev/null

@@ -109,7 +109,7 @@ fingerprint_of() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -
 identity() {
   local stem=$1 name=$2 crt="$DIR/$1.crt" key="$DIR/$1.key"
   shift 2
-  if [ -s "$crt" ] && { [ ! -s "$key" ] || ! openssl x509 -in "$crt" -noout -text | grep -q 'Version: 3'; }; then
+  if [ -s "$crt" ] && { [ ! -s "$key" ] || ! openssl x509 -in "$crt" -noout -text | grep -c 'Version: 3' >/dev/null; }; then
     incus config trust remove "$(fingerprint_of "$crt")" 2>/dev/null || true
     rm -f "$crt" "$key"
   fi
@@ -120,7 +120,7 @@ identity() {
   fi
   local fp
   fp=$(fingerprint_of "$crt")
-  if ! incus config trust list --format csv --columns f | grep -q "^${fp:0:12}"; then
+  if ! incus config trust list --format csv --columns f | grep -c "^${fp:0:12}" >/dev/null; then
     put "$crt" "/tmp/apelora-$stem.crt"
     incus config trust add-certificate "/tmp/apelora-$stem.crt" --name "$name" "$@"
     vm sudo rm -f "/tmp/apelora-$stem.crt"

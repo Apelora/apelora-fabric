@@ -339,6 +339,8 @@ Passes when the module on the shared pool restarts only after the fence or the c
 
 Passes when every member returns Online with the database roles as before, failed requests are counted and stay within what the runbook says, the Fabric Console shows the version skew during the upgrade and clears it after, and the demonstration's checks pass afterwards.
 
+To rehearse it on the Mac lab first: `DRILL_PHASES=incus bash scripts/test-cluster/upgrade-drill.sh run` ([test cluster](TEST-CLUSTER.md)).
+
 ### T9. Apelora upgrade from the previous alpha, and rollback (#17)
 
 1. **Install the previous published alpha** on the plane host, and deploy the demonstration and two more applications.
@@ -349,6 +351,8 @@ Passes when every member returns Online with the database roles as before, faile
 6. **Check again** on the previous release.
 
 Passes when applications keep serving throughout, each step worked as written, and each step is timed.
+
+To rehearse it on the Mac lab first: `bash scripts/test-cluster/upgrade-drill.sh run` ([test cluster](TEST-CLUSTER.md)).
 
 ### T10. 72-hour soak under load, with failures injected (#16)
 

@@ -67,7 +67,7 @@ fi
 trusted=0
 if [ -s "$crt" ]; then
   fp=$(fingerprint_of "$crt")
-  if incus_ config trust list --format csv --columns f | grep -q "^${fp:0:12}"; then
+  if incus_ config trust list --format csv --columns f | grep -c "^${fp:0:12}" >/dev/null; then
     trusted=1
   fi
 fi
@@ -121,7 +121,7 @@ for m in $MEMBERS; do
     exit 1
   }
   echo "rm -f /tmp/apelora-$STEM.crt /tmp/apelora-$STEM.key" | on "$m"
-  echo "$body" | grep -q '^incus_' || { echo "FAIL  $m metrics are not Incus exposition" >&2; exit 1; }
+  echo "$body" | grep -c '^incus_' >/dev/null || { echo "FAIL  $m metrics are not Incus exposition" >&2; exit 1; }
   echo "$body" >"$tmp/$m.txt"
   echo "PASS  $m /1.0/metrics ($(echo "$body" | grep -c '^incus_') families)"
   pass=$((pass + 1))

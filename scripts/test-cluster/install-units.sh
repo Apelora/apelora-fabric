@@ -46,7 +46,9 @@ fi
 need() { command -v "$1" >/dev/null || { echo "missing: $1" >&2; exit 1; }; }
 need gh
 need limactl
-vm_state=$(limactl list --format '{{.Name}} {{.Status}}' | awk -v n="$VM" '$1 == n { print $2; exit }')
+# No `exit` in awk: leaving before limactl has printed every VM ends limactl with SIGPIPE, which
+# pipefail turns into a failure of this script (seen about one run in four with five VMs).
+vm_state=$(limactl list --format '{{.Name}} {{.Status}}' | awk -v n="$VM" '$1 == n { print $2 }')
 [ "$vm_state" = Running ] || {
   echo "$VM is ${vm_state:-missing}" >&2
   exit 1

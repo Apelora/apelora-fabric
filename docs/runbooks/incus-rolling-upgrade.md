@@ -46,9 +46,10 @@ Warnings below the panel name voters that share one failure domain, a missing le
 Take the spares and stand-bys first, and the database leader last. For each member:
 
 1. **Evacuate it.** On **Servers → Members**, choose **Evacuate…** and read the dry run first. See [Maintenance on a server](member-maintenance.md). You should see the member as **Evacuated**.
-2. **Upgrade the Incus package** on that server, and restart the Incus daemon.
+2. **Upgrade the Incus package** on that server, as root. The package restarts the Incus daemon itself.
+   - If the command has not returned after two minutes, go to [The package upgrade does not return](#the-package-upgrade-does-not-return). Leave that shell open.
 3. **Wait until the member is Online again** and **Servers → Upgrades** shows the new release for it.
-   - If the member shows **Blocked**, the new release changes the cluster database or the API. Blocked members stop answering the API until every member runs the new release. Their instances keep running. Upgrade the remaining members without waiting. Evacuate each one first only while the cluster still accepts changes.
+   - If the member shows **Blocked**, or **Upgrades** says "The Incus release of some members could not be read.", the new release changes the cluster database or the API. Such a member stops answering the API until every member runs the new release. Its instances keep running. Upgrade the remaining members without waiting. Evacuate each one first only while the cluster still accepts changes.
 4. **Restore it.** On **Servers → Members**, choose **Restore…**. Check that its instances are back.
 5. **Go back to step 1 for the next member.**
 
@@ -57,6 +58,38 @@ When every member is done, check that:
 - **Servers → Upgrades** shows **Up to date**;
 - **Servers → Preflight** passes;
 - **Workloads → Operations** shows queued jobs completing.
+
+### The package upgrade does not return
+
+A release that changes the cluster database is applied by the first member that runs it. That member's daemon then waits until every other member runs the new release, and the package's restart waits with it. So the upgrade command on the first server stays in its last step. This is expected, and its instances keep running.
+
+1. **Check that this is the cause.** In a second root shell on the same server, run:
+
+   ```sh
+   journalctl -u incus.service -n 5 --no-pager
+   ```
+
+   Good: a line with `Wait for other cluster nodes to upgrade their versions, cluster not started yet`.
+
+   If the log shows another error, stop here and follow [If something goes wrong](#if-something-goes-wrong).
+2. **Upgrade the remaining members now,** in the same order, without waiting for this one. Do not wait for a member to be Online before you start the next. Evacuate each one first only while the cluster still accepts changes.
+3. **Wait until every member is Online** on **Servers → Members**. The command on the first server then returns.
+4. **Check the packages on every server,** as root:
+
+   ```sh
+   dpkg --audit
+   ```
+
+   Good: no output.
+
+   If it lists `incus` or `incus-base` as "only half configured" or "unpacked but not yet configured", the command on that server waited longer than Incus's start limit of 10 minutes and gave up. The daemon runs the new release all the same. Finish the package, which restarts the daemon on that server once more:
+
+   ```sh
+   dpkg --configure -a
+   ```
+
+   Good: `Setting up incus …`, and `dpkg --audit` prints nothing afterwards.
+5. **Restore the members you evacuated,** as in step 4 above.
 
 ### With the upgrade assistant
 
@@ -75,6 +108,8 @@ The **Upgrade assistant** on **Servers → Upgrades** walks the same steps and r
 |---|---|---|
 | The member does not come back Online | The upgrade or the restart failed on that server. | Leave it evacuated. Read its Incus log. Do not start on another voter while **Members** says **One loss from stopping**. |
 | Two voters are down at once | The cluster has lost quorum and stops accepting changes. | Follow [The cluster loses quorum](quorum-loss.md). |
+| The upgrade command on the first server does not return | The new release changes the cluster database, and the member waits for the others. | Follow [The package upgrade does not return](#the-package-upgrade-does-not-return). |
+| `dpkg --audit` lists `incus` or `incus-base` as "only half configured" | The package's restart waited more than 10 minutes for the other members. | When every member runs the new release, run `dpkg --configure -a` on that server as root. |
 | A member stays **Blocked** after all are upgraded | One member still runs the old release. | Compare the releases on **Upgrades**, and upgrade the member that still runs the old one. |
 | **Record the package upgrade** is refused: "… still runs Incus …" | The member reports the old release. | Upgrade Incus on that server and restart it. |
 | **Record the package upgrade** is refused: "… does not report its Incus release yet" | The member's daemon does not answer yet. | Wait until it answers. |
@@ -98,7 +133,9 @@ The **Upgrade assistant** on **Servers → Upgrades** walks the same steps and r
 ## Before you rely on it
 
 - Reading quorum has been checked on a test cluster of four virtual machines: three voters and a stand-by.
-- The package upgrade has been run on that cluster with no instances on it. The first upgraded member was Blocked until the other three were upgraded. Then all four were Online. Evacuating during an upgrade has not been tried yet, and the upgrade was not run through the assistant. Try it first on a cluster you can afford to disturb.
+- The package upgrade has been run on that cluster several times, once with three applications answering requests. Each time the first upgraded member waited until the other three were upgraded. Then all four were Online.
+- In the run with applications, the upgrade command on the first server did not return, and its package was left half configured after 10 minutes. `dpkg --configure -a` finished it. How many requests failed during that upgrade was not measured, and the applications were not checked afterwards.
+- Evacuating during an upgrade has not been tried yet, and the upgrade was not run through the assistant. Try it first on a cluster you can afford to disturb.
 
 ## Further reading
 

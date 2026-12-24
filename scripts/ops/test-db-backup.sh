@@ -40,7 +40,7 @@ expect 1 "backup refuses a missing backup directory" env -u APELORA_BACKUP_DIR "
 expect 1 "backup refuses a relative directory" "${backup[@]}" --dir relative/path
 if [[ -n $OPS_REPO_ROOT ]]; then
   expect 1 "backup refuses a directory inside the repository" "${backup[@]}" --dir "$OPS_REPO_ROOT/scripts/ops"
-  if tail -n 1 "$log" | grep -q 'inside the Apelora repository'; then
+  if tail -n 1 "$log" | grep -c 'inside the Apelora repository' >/dev/null; then
     pass "the refusal names the repository as the reason"
   else
     flunk "the refusal names the repository as the reason"

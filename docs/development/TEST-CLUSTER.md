@@ -202,6 +202,20 @@ scripts/test-cluster/egress.sh unblock   # remove them
 - Then point both services at the mirror (`APELORA_IMAGE_MIRRORS`, `APELORA_IMAGE_SERVERS=mirrors-only`) and run the real-Incus tests; ADR 0010 asks for them to pass like this before a release is called ready for installations without internet access.
 - Evidence so far: `plan` produced rules that `nft --check` accepted on all four members, and `status` showed egress open (the upstream simplestreams index answered HTTP 200). `block` and `unblock` have **not** been run, no mirror runs in the lab yet, and the real-Incus tests have not been run with egress blocked.
 
+Upgrade drill: a rehearsal on the lab of tests T8 and T9 of the [production-like tests](PRODUCTION-LIKE-TESTS.md). It is lab evidence, not the production-like run those tests ask for.
+
+```sh
+bash scripts/test-cluster/upgrade-drill.sh        # plan (default): read the lab, print every step, change nothing
+bash scripts/test-cluster/upgrade-drill.sh run    # the Apelora phase
+DRILL_PHASES="apelora incus" bash scripts/test-cluster/upgrade-drill.sh run   # then the rolling Incus upgrade
+```
+
+- It works on the installation that `install-units.sh` makes on the first lab member: published release archives, systemd units, PostgreSQL on that member. **`run` drops that member's database `apelora` and makes it again.**
+- A client in the cluster sends five requests a second to a service address for the whole run, so each step is counted in failed requests.
+- The Apelora phase (T9) installs `DRILL_FROM` (default `v0.1.0-alpha.21`), deploys three applications, takes a backup, upgrades to `DRILL_TO` (default `v0.1.0-alpha.22`) by the guide's route by hand, scales a module with the new release, goes back without a restore, goes back with a restore, and upgrades again.
+- The Incus phase (T8) runs `upgrade-incus.sh` under the same traffic and reads `GET /api/v1/cluster/members` every 20 s. It measures an upgrade only when the `stable` channel holds a release newer than the lab's, so it can be run once per Incus release.
+- It removes its applications and its token at the end, and leaves the installation on the last release it installed. Results and dates are in [current state](../architecture/current-state.md).
+
 ### A second sector
 
 `site-b.sh` makes a second, standalone Incus in its own Lima VM, `apelora-site-b`, to register as another sector and deploy into ([ADR 0018](../adr/0018-deploying-into-a-sector.md)). It never joins the test cluster, and `up.sh`, `add-member.sh` and `down.sh` never touch it. Without `--apply` it only prints what it would do; on a running VM it reads each setting and says which are in place. `up` can be run again: it changes only what is missing or different.
@@ -318,7 +332,7 @@ The guides and runbooks describe real servers and no longer name the lab's scrip
 ## Limits
 
 - Four members (three database voters and a standby, since the fourth was enrolled through Apelora), all aarch64. Mixed architectures are tried on a separate two-member cluster ([above](#a-cluster-with-two-architectures)), with the x86-64 member emulated. With two members the second was only a database standby; with three, the cluster keeps quorum when one member is lost.
-- The `stable` channel offers only its newest release, which can be ahead of `pinned_tag`; `up.sh` prints the running version, and evidence names the version it was produced with. A running lab is moved to a newer release with `upgrade-incus.sh` (dry run by default; stand-by, voters, database leader last). Incus upgrades its cluster database one way, so an older release means rebuilding the lab.
+- The `stable` channel offers only its newest release, which can be ahead of `pinned_tag`; `up.sh` prints the running version, and evidence names the version it was produced with. A running lab is moved to a newer release with `upgrade-incus.sh` (dry run by default; stand-by, voters, database leader last). It starts each member's package upgrade as a job of its own, because the first member to run a release that changes the cluster database waits for the others and its package command does not return until they are upgraded. Incus upgrades its cluster database one way, so an older release means rebuilding the lab.
 - Clock drift and member latency are not measurable through the Incus API; preflight reports them as not checked.
 - Public image servers keep only recent builds: a fingerprint pin of an image they have dropped fails to download, and the job retries until it gives up. Pin images from a server you control (or mirror them) for anything that must keep working.
 - **OVN findings (Incus 7.0.1, OVN 25.03, two members):** instances on different members reach each other by name (`<instance>.incus`) on an OVN network. ACL rules whose source or destination is *another ACL* (subject selectors) work only between instances on the same member: across members the destination member rejects the connection although `ovn-trace` allows it (`ovn-monitor-all` did not change that). Rules on IP addresses (and so address sets) work across members. Once an ACL is on a NIC, unmatched traffic is rejected in both directions, so consumers need egress rules; a consumer's egress allow and a provider's ingress allow combine with OR, so Apelora writes both sides; setting a NIC's default egress to allow overrides the provider's ingress rejection and must not be used.

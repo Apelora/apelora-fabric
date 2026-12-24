@@ -30,7 +30,7 @@ forward_incusbr0() {
 
 if command -v incus >/dev/null; then
   v=$(incus version)
-  echo "$v" | grep -qE '7\.[0-9]+' || { echo "need Incus 7, got: $v" >&2; exit 1; }
+  echo "$v" | grep -cE '7\.[0-9]+' >/dev/null || { echo "need Incus 7, got: $v" >&2; exit 1; }
   forward_incusbr0
   incus version
   exit 0

@@ -7,10 +7,14 @@
 # member, what would be installed; it changes nothing. See docs/development/TEST-CLUSTER.md and
 # docs/development/UPSTREAM-INCUS.md.
 #
-# Incus upgrades its cluster database schema on the first member to run the new release and
-# blocks the others until they match, so a member is not upgraded until the one before it is
-# Online again. The schema change is one way: the lab cannot go back to an older release
-# (rebuild it with down.sh and up.sh).
+# Incus upgrades its cluster database schema on the first member to run the new release. That
+# member then waits for the others: its daemon does not finish starting, so the package's own
+# restart does not return, until every member runs the new release (seen from 7.7 to 7.8). The
+# package upgrade is therefore started on each member as a job of its own, and this script goes
+# on to the next member when the job has ended or when the member's log says it is waiting for
+# the others. A job that waits longer than Incus's start limit (10 minutes) fails and leaves the
+# package half configured: `dpkg --configure -a` on that member finishes it. The schema change
+# is one way: the lab cannot go back to an older release (rebuild it with down.sh and up.sh).
 set -euo pipefail
 
 APPLY=${APPLY:-0}
@@ -36,7 +40,7 @@ fi
 vm_of() {
   local ip=$1 v
   for v in $vms; do
-    if sh_in "$v" ip -4 -o addr show dev eth0 | grep -q " ${ip}/"; then echo "$v"; return 0; fi
+    if sh_in "$v" ip -4 -o addr show dev eth0 | grep -c " ${ip}/" >/dev/null; then echo "$v"; return 0; fi
   done
   return 1
 }
@@ -73,9 +77,44 @@ wait_online() {  # <member> <vm> <version>
   return 1
 }
 
+JOB=apelora-incus-upgrade
+WAITING='Wait for other cluster nodes to upgrade their versions'
+
+# The state of a member's upgrade job: running, done, failed or none.
+job_state() {  # <vm>
+  sh_in "$1" sudo systemctl show "$JOB.service" -p LoadState,ActiveState,SubState,Result 2>/dev/null |
+    awk -F= '{ f[$1] = $2 }
+      END { if (f["LoadState"] != "loaded") print "none"
+            else if (f["ActiveState"] == "failed" || (f["Result"] != "" && f["Result"] != "success")) print "failed"
+            else if (f["SubState"] == "exited") print "done"
+            else print "running" }'
+}
+job_log() { sh_in "$1" sudo journalctl -u "$JOB.service" --no-pager -n 20 >&2 || true; }
+
+# Goes on when the member's package upgrade has ended, or when its daemon says it waits for the
+# other members (they must then be upgraded before this one can finish).
+wait_started() {  # <member> <vm> <since>
+  local member=$1 vm=$2 since=$3 end=$((SECONDS + WAIT)) state
+  while [ "$SECONDS" -lt "$end" ]; do
+    state=$(job_state "$vm")
+    case $state in
+      done) echo "$member: package upgraded"; return 0 ;;
+      failed|none) echo "$member: the package upgrade failed" >&2; job_log "$vm"; return 1 ;;
+    esac
+    # grep -c reads to the end: grep -q would leave early and fail the pipe under pipefail.
+    if sh_in "$vm" sudo journalctl -u incus.service --since "$since" --no-pager 2>/dev/null | grep -c "$WAITING" >/dev/null; then
+      echo "$member: runs the new release and waits for the other members"; return 0
+    fi
+    sleep 5
+  done
+  echo "$member: the package upgrade neither ended nor reached the new daemon within ${WAIT}s" >&2
+  job_log "$vm"; return 1
+}
+
 while read -r rank name ip; do
   v=$(vm_of "$ip")
   echo "== $name ($v)"
+  since=$(sh_in "$v" date '+%Y-%m-%d %H:%M:%S')
   sh_in "$v" sudo bash -c "set -e
     rm -f /etc/apt/sources.list.d/zabbly-incus-*.sources
     cat >/etc/apt/sources.list.d/zabbly-incus-$CHANNEL.sources <<EOF
@@ -88,13 +127,35 @@ Architectures: $arch
 Signed-By: /etc/apt/keyrings/zabbly.asc
 EOF
     DEBIAN_FRONTEND=noninteractive apt-get update -q
-    DEBIAN_FRONTEND=noninteractive apt-get install -yq incus incus-base incus-client"
-  # The first member to restart blocks the others until they match, so only this member's own
-  # answer and the cluster's agreement at the end are asserted.
-  sh_in "$v" sudo incus info >/dev/null
-  echo "$name now runs $(sh_in "$v" sudo incus version | awk '/Server version/ {print $3}')"
+    systemctl stop $JOB.service 2>/dev/null || true
+    systemctl reset-failed $JOB.service 2>/dev/null || true
+    systemd-run --quiet --unit $JOB -p RemainAfterExit=yes -E DEBIAN_FRONTEND=noninteractive \\
+      apt-get install -yq incus incus-base incus-client"
+  wait_started "$name" "$v" "$since"
 done <<<"$order"
 
 echo "== waiting for every member to be Online on $want"
 while read -r rank name ip; do wait_online "$name" "$(vm_of "$ip")" "$want"; done <<<"$order"
+
+# Every job must have ended well: a member can answer on the new release while its package is
+# still half configured, when its job waited longer than Incus's start limit.
+echo "== checking that every member's package upgrade ended well"
+bad=0
+while read -r rank name ip; do
+  v=$(vm_of "$ip"); end=$((SECONDS + WAIT)); state=running
+  while [ "$SECONDS" -lt "$end" ]; do
+    state=$(job_state "$v"); [ "$state" = running ] || break; sleep 5
+  done
+  pkgs=$(sh_in "$v" dpkg-query -W -f '${Package}=${db:Status-Abbrev} ' incus incus-base incus-client)
+  if [ "$state" = "done" ] && ! grep -qE '=[^i]|=i[^i]' <<<"$pkgs"; then
+    echo "  $name: ok"
+    sh_in "$v" sudo systemctl stop "$JOB.service"
+  else
+    bad=1
+    echo "  $name: job $state, packages $pkgs" >&2
+    echo "  finish it on $v with: sudo dpkg --configure -a" >&2
+    job_log "$v"
+  fi
+done <<<"$order"
 sh_in "$first" sudo incus cluster list
+[ "$bad" = 0 ] || exit 1

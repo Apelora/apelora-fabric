@@ -120,7 +120,7 @@ svc=$(api "$API/applications/$APP/status" | jq -r '.services[0].address // empty
 domain=$(incus_ network get "$APP" dns.domain --project apelora)
 [ "$domain" = "$APP.internal" ] && pass "dns.domain is $domain" || fail "dns.domain is ${domain:-empty}"
 records=$(incus_ network get "$APP" user.apelora.dns --project apelora)
-echo "$records" | grep -q "web-01.$APP.internal $svc" && pass "user.apelora.dns names web-01 at $svc" || fail "user.apelora.dns is ${records:-empty}"
+echo "$records" | grep -c "web-01.$APP.internal $svc" >/dev/null && pass "user.apelora.dns names web-01 at $svc" || fail "user.apelora.dns is ${records:-empty}"
 
 name=$(incus_ config get "$APP-client-01" environment.APELORA_SERVICE_NAME_WEB_01 --project apelora)
 [ "$name" = "web-01.$APP.internal" ] && pass "client has APELORA_SERVICE_NAME_WEB_01=$name" || fail "APELORA_SERVICE_NAME_WEB_01 is ${name:-empty}"
@@ -131,7 +131,7 @@ r=$(reach "$APP-client-01" "$svc")
 [ "$r" = OPEN ] && pass "client-01 reaches the service address on port 80" || fail "client-01 → $svc:80 is $r"
 
 hosts=$(lookup "$APP-web-01")
-echo "$hosts" | grep -q . && pass "the instance name resolves: $hosts" || fail "the instance name does not resolve"
+echo "$hosts" | grep -c . >/dev/null && pass "the instance name resolves: $hosts" || fail "the instance name does not resolve"
 # The client booted before dns.nameservers pointed at the resolver, so it keeps the
 # resolvers it was given until it starts again (the same rule as the discovery environment).
 incus_ restart "$APP-client-01" --project apelora >/dev/null
@@ -142,9 +142,9 @@ for _ in $(seq 1 30); do
 done
 [ "$st" = RUNNING ] || fail "client did not come back ($st)"
 ns=$(incus_ network get "$APP" dns.nameservers --project apelora)
-echo "$ns" | grep -q . && pass "dns.nameservers is $ns" || fail "dns.nameservers is empty"
+echo "$ns" | grep -c . >/dev/null && pass "dns.nameservers is $ns" || fail "dns.nameservers is empty"
 svc_hosts=$(lookup "web-01.$APP.internal")
-echo "$svc_hosts" | grep -q "$svc" && pass "client resolves the service name: $svc_hosts" || fail "web-01.$APP.internal resolved to ${svc_hosts:-nothing}, wanted $svc"
+echo "$svc_hosts" | grep -c "$svc" >/dev/null && pass "client resolves the service name: $svc_hosts" || fail "web-01.$APP.internal resolved to ${svc_hosts:-nothing}, wanted $svc"
 again=$(lookup "$APP-web-01")
-echo "$again" | grep -q . && pass "the instance name still resolves: $again" || fail "the instance name stopped resolving"
+echo "$again" | grep -c . >/dev/null && pass "the instance name still resolves: $again" || fail "the instance name stopped resolving"
 say "done: the resolver answers the service name; instance names still resolve"

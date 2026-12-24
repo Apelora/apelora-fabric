@@ -116,7 +116,7 @@ fi
 
 expect 1 "a second restore into the now-populated database is refused" \
   env APELORA_RESTORE_DATABASE_URL="$restore_url" "${restore[@]}" --dir "$dir"
-if tail -n 20 "$log" | grep -q 'not empty'; then
+if tail -n 20 "$log" | grep -c 'not empty' >/dev/null; then
   pass "the refusal says the target is not empty"
 else
   flunk "the refusal says the target is not empty"

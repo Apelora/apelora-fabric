@@ -9,7 +9,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 arch=${LAB_ARCH:-$(limactl shell --workdir / "${LAB_MEMBER_VM:-apelora-incus}" uname -m)}
 target="$arch-unknown-linux-musl"
-if ! rustup target list --installed | grep -qx "$target"; then rustup target add "$target" >&2; fi
+if ! rustup target list --installed | grep -cx "$target" >/dev/null; then rustup target add "$target" >&2; fi
 host=$(rustc -vV | awk '/^host:/{print $2}')
 linker=$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld
 [ -x "$linker" ] || linker=$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld/ld.lld

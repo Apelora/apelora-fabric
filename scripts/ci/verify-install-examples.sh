@@ -110,7 +110,16 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", 8080), H).serve_forever()
 ' &
 stub=$!
-sudo nginx -c "$tmp/nginx.conf" -e stderr
+# A hosted runner has had something else on port 443 for a moment (seen once, and NGINX gives up
+# after 2.5 seconds): try for half a minute, and name the listener when it does not let go.
+started=0
+for _ in 1 2 3 4 5 6; do
+  if sudo nginx -c "$tmp/nginx.conf" -e stderr; then started=1; break; fi
+  echo "port 443 is taken; listeners now:" >&2
+  sudo ss -ltnp 'sport = :443' >&2 || true
+  sleep 5
+done
+[ "$started" = 1 ] || { kill "$stub" 2>/dev/null || true; echo "NGINX could not start: port 443 stayed taken" >&2; exit 1; }
 trap 'sudo nginx -c "$tmp/nginx.conf" -e stderr -s stop 2>/dev/null || true; kill $stub 2>/dev/null || true; if [ -d "$tmp" ]; then sudo rm -rf "$tmp"; fi' EXIT
 sleep 1
 route() { # host path expected
