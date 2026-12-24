@@ -314,7 +314,7 @@ pub(crate) struct Volume {
 }
 
 /// A network ACL (`/1.0/network-acls/<name>`). Rule fields Apelora does not write
-/// (`source_port`, `icmp_type`, `icmp_code`) are ignored.
+/// (`icmp_type`, `icmp_code`) are ignored.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Acl {
@@ -332,6 +332,8 @@ pub(crate) struct AclRuleWire {
     pub destination: String,
     pub protocol: String,
     pub destination_port: String,
+    /// Empty, or absent, on a rule without one.
+    pub source_port: String,
     pub state: String,
     pub description: String,
 }

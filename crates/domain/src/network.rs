@@ -12,7 +12,8 @@
 //! balancer on the application's network, listening on an address from a routed range and
 //! spreading each connected port over the module's replicas, with health checks. The load
 //! balancer translates the address before ACLs are evaluated, so the address-set rules above
-//! already cover traffic to it.
+//! already cover traffic to it. The health check itself comes from an address Incus reserves
+//! on the network, and the module's ACL lets the reply to it out ([`health_check_address`]).
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -85,6 +86,7 @@ pub fn internet_rules(level: Internet) -> Vec<AclRule> {
         destination: "@external".into(),
         protocol: protocol.into(),
         destination_port: ports.into(),
+        source_port: String::new(),
         state: "enabled".into(),
         description: description.into(),
     };
@@ -193,6 +195,7 @@ pub fn published_rules(module: &str, published: &[Published]) -> Vec<AclRule> {
             destination: String::new(),
             protocol: p.transport.clone(),
             destination_port: p.port.to_string(),
+            source_port: String::new(),
             state: "enabled".into(),
             description: "published".into(),
         })
@@ -228,6 +231,9 @@ pub struct AclRule {
     pub protocol: String,
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub destination_port: String,
+    /// The ports the traffic comes from; empty: any. Only the health check reply rule sets it.
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    pub source_port: String,
     pub state: String,
     pub description: String,
 }
@@ -264,6 +270,7 @@ pub fn acl_rules(
         destination,
         protocol: c.transport.clone(),
         destination_port: c.port.map(|p| p.to_string()).unwrap_or_default(),
+        source_port: String::new(),
         state: "enabled".into(),
         description,
     };
@@ -549,6 +556,7 @@ fn dns_rules(
         destination,
         protocol: protocol.into(),
         destination_port: "53".into(),
+        source_port: String::new(),
         state: "enabled".into(),
         description: "dns".into(),
     };
@@ -572,6 +580,72 @@ fn dns_rules(
     (ingress, egress)
 }
 
+/// The address OVN checks a load balancer's backends from on a network whose subnet is `subnet`
+/// (the network's `ipv4.address` or `ipv6.address`, `<gateway>/<length>`). Incus reserves it
+/// itself: the address one below the last of the subnet (for IPv4, one below the broadcast
+/// address). `None` when `subnet` is not a subnet (`none`, `auto`, empty) or is too small to
+/// have that address besides its first one (/31, /32, /127, /128).
+pub fn health_check_address(subnet: &str) -> Option<IpAddr> {
+    let (address, length) = subnet.trim().split_once('/')?;
+    let length: u32 = length.parse().ok()?;
+    match address.parse().ok()? {
+        IpAddr::V4(a) if length <= 30 => {
+            let hosts = u32::MAX.checked_shr(length).unwrap_or(0);
+            Some(IpAddr::V4(Ipv4Addr::from((u32::from(a) | hosts) - 1)))
+        }
+        IpAddr::V6(a) if length <= 126 => {
+            let hosts = u128::MAX.checked_shr(length).unwrap_or(0);
+            Some(IpAddr::V6(Ipv6Addr::from((u128::from(a) | hosts) - 1)))
+        }
+        _ => None,
+    }
+}
+
+/// Where each module's health check comes from: for every module with a service address
+/// (`service_addresses`, module → address), the [`health_check_address`] of the application
+/// network's subnet in that address's family, since a service address reaches its replicas over
+/// its own family. `network` is the network's configuration as Incus reports it. A module is
+/// left out while the subnet of its family is not known.
+pub fn health_check_sources(
+    network: &BTreeMap<String, String>,
+    service_addresses: &BTreeMap<String, String>,
+) -> BTreeMap<String, IpAddr> {
+    let of = |key: &str| network.get(key).and_then(|v| health_check_address(v));
+    let (v4, v6) = (of("ipv4.address"), of("ipv6.address"));
+    service_addresses
+        .iter()
+        .filter_map(|(module, address)| {
+            let from = match address.parse().ok()? {
+                IpAddr::V4(_) => v4,
+                IpAddr::V6(_) => v6,
+            };
+            Some((module.clone(), from?))
+        })
+        .collect()
+}
+
+/// The egress rule that lets a module answer the health check of its service address: OVN
+/// connects from `from` to each TCP port of `ports`, and the reply leaves from that port. The
+/// module's default egress action would reject it (Incus 7.8 applies egress rules where OVN no
+/// longer exempts the reply). `None` without a TCP port: only TCP ports are checked this way.
+fn health_check_reply(from: IpAddr, ports: &[(String, u16)]) -> Option<AclRule> {
+    let tcp: Vec<String> = ports
+        .iter()
+        .filter(|(transport, _)| transport == "tcp")
+        .map(|(_, port)| port.to_string())
+        .collect();
+    (!tcp.is_empty()).then(|| AclRule {
+        action: "allow".into(),
+        source: String::new(),
+        destination: format!("{from}/{}", if from.is_ipv4() { 32 } else { 128 }),
+        protocol: "tcp".into(),
+        destination_port: String::new(),
+        source_port: tcp.join(","),
+        state: "enabled".into(),
+        description: "health check reply".into(),
+    })
+}
+
 /// One module's ACL as Apelora intends it: exactly the rules `network.sync` writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntendedAcl {
@@ -583,10 +657,17 @@ pub struct IntendedAcl {
 }
 
 impl SyncRequest {
-    /// Every module's ACL rules: the connections (both sides), published ports and internet
-    /// access. `network.sync` writes these and the Console compares them with Incus.
-    pub fn intended_acls(&self) -> Vec<IntendedAcl> {
+    /// Every module's ACL rules: the connections (both sides), published ports, internet
+    /// access and, for a module behind a service address, the reply to its health check
+    /// (`health_checks`, from [`health_check_sources`]). `network.sync` writes these and the
+    /// Console compares them with Incus.
+    pub fn intended_acls(&self, health_checks: &BTreeMap<String, IpAddr>) -> Vec<IntendedAcl> {
         let app = self.application.as_str();
+        // Only a module that gets a service address has a load balancer checking it.
+        let services = match &self.service_range {
+            Some(_) => self.services(),
+            None => Vec::new(),
+        };
         self.modules
             .iter()
             .map(|a| {
@@ -598,6 +679,12 @@ impl SyncRequest {
                 egress.extend(internet_rules(
                     self.internet.get(a).copied().unwrap_or_default(),
                 ));
+                egress.extend(
+                    health_checks
+                        .get(a)
+                        .filter(|_| services.contains(a))
+                        .and_then(|from| health_check_reply(*from, &self.ports_of(a))),
+                );
                 IntendedAcl {
                     module: a.clone(),
                     acl: acl_name(app, a),
@@ -619,6 +706,7 @@ pub fn rule_drift(intended: &[AclRule], observed: &[AclRule]) -> (Vec<AclRule>, 
             r.destination.clone(),
             r.protocol.clone(),
             r.destination_port.clone(),
+            r.source_port.clone(),
             r.state.clone(),
         )
     };
@@ -777,7 +865,7 @@ mod tests {
             internet: BTreeMap::from([("web".to_owned(), Internet::Web)]),
             resolvers: vec![],
         };
-        let acls = s.intended_acls();
+        let acls = s.intended_acls(&BTreeMap::new());
         let web = acls.iter().find(|a| a.module == "web").expect("web");
         assert_eq!(web.acl, "shop-web");
         assert_eq!(web.egress.len(), 1 + 3, "to db, plus web internet access");
@@ -811,7 +899,7 @@ mod tests {
             internet: BTreeMap::new(),
             resolvers: vec!["dns".into()],
         };
-        let acls = s.intended_acls();
+        let acls = s.intended_acls(&BTreeMap::new());
         let web = acls.iter().find(|a| a.module == "web").expect("web");
         assert_eq!(web.egress.len(), 2, "udp and tcp to the resolver");
         assert_eq!(web.egress[0].destination, "$shop-dns");
@@ -826,7 +914,7 @@ mod tests {
         );
         s.resolvers.clear();
         assert!(
-            s.intended_acls()
+            s.intended_acls(&BTreeMap::new())
                 .iter()
                 .all(|a| a.ingress.is_empty() && a.egress.is_empty())
         );
@@ -845,6 +933,238 @@ mod tests {
         assert!(!ipv6_range_within("fd42::/64", "fd42::/124"));
         assert!(ip_range_within("fd42::/124", "fd42::/64"));
         assert!(!ip_range_within("fd42::/124", "198.18.100.0/24"));
+    }
+
+    #[test]
+    fn the_health_check_comes_from_the_address_below_the_last_of_the_subnet() {
+        for (subnet, expected) in [
+            ("10.176.242.1/24", Some("10.176.242.254")),
+            ("10.20.16.1/20", Some("10.20.31.254")),
+            ("192.0.2.1/30", Some("192.0.2.2")),
+            ("10.0.0.1/8", Some("10.255.255.254")),
+            (" 10.176.242.1/24 ", Some("10.176.242.254")),
+            (
+                "fd42:4c81:5770:1eaf::1/64",
+                Some("fd42:4c81:5770:1eaf:ffff:ffff:ffff:fffe"),
+            ),
+            ("fd42::1/126", Some("fd42::2")),
+            ("fd42::1/112", Some("fd42::fffe")),
+            // Too small to have the address besides its first one.
+            ("192.0.2.0/31", None),
+            ("192.0.2.1/32", None),
+            ("fd42::/127", None),
+            ("fd42::1/128", None),
+            // Not a subnet.
+            ("none", None),
+            ("auto", None),
+            ("", None),
+            ("10.176.242.1", None),
+            ("10.176.242.1/33", None),
+            ("fd42::1/129", None),
+            ("10.176.242.1/x", None),
+        ] {
+            assert_eq!(
+                health_check_address(subnet).map(|a| a.to_string()),
+                expected.map(str::to_owned),
+                "{subnet:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_health_check_source_is_of_the_service_address_family() {
+        let network = BTreeMap::from([
+            ("ipv4.address".to_owned(), "10.176.242.1/24".to_owned()),
+            ("ipv6.address".to_owned(), "fd42:1:2:3::1/64".to_owned()),
+        ]);
+        let services = BTreeMap::from([
+            ("web".to_owned(), "198.18.100.1".to_owned()),
+            ("api".to_owned(), "fd42:ffff::2".to_owned()),
+            ("odd".to_owned(), "not an address".to_owned()),
+        ]);
+        let v4: IpAddr = "10.176.242.254".parse().expect("v4");
+        let v6: IpAddr = "fd42:1:2:3:ffff:ffff:ffff:fffe".parse().expect("v6");
+        assert_eq!(
+            health_check_sources(&network, &services),
+            BTreeMap::from([("api".to_owned(), v6), ("web".to_owned(), v4)])
+        );
+        // No IPv6 subnet (`none`), or the network was not read: no source for that family.
+        let v4_only = BTreeMap::from([
+            ("ipv4.address".to_owned(), "10.176.242.1/24".to_owned()),
+            ("ipv6.address".to_owned(), "none".to_owned()),
+        ]);
+        assert_eq!(
+            health_check_sources(&v4_only, &services),
+            BTreeMap::from([("web".to_owned(), v4)])
+        );
+        assert!(health_check_sources(&BTreeMap::new(), &services).is_empty());
+        assert!(health_check_sources(&network, &BTreeMap::new()).is_empty());
+    }
+
+    /// web: stateless, reached on tcp 80 and 443 and udp 53; dns: stateless, reached on udp 53
+    /// only; db: connected but stateful; lb: nobody connects to it.
+    fn checked() -> SyncRequest {
+        let udp = |from: &str, to: &str| Connection {
+            transport: "udp".into(),
+            ..c(from, to, Some(53))
+        };
+        SyncRequest {
+            project: "apelora".into(),
+            application: "shop".into(),
+            uplink: "br0".into(),
+            modules: ["lb", "web", "dns", "db"].map(String::from).to_vec(),
+            connections: vec![
+                c("lb", "web", Some(443)),
+                c("lb", "web", Some(80)),
+                udp("lb", "web"),
+                udp("web", "dns"),
+                c("web", "db", Some(5432)),
+            ],
+            replicas: BTreeMap::new(),
+            stateless: ["lb", "web", "dns"].map(String::from).to_vec(),
+            service_range: Some("198.18.100.0/28".into()),
+            published: vec![],
+            internet: BTreeMap::from([("web".to_owned(), Internet::Web)]),
+            resolvers: vec![],
+        }
+    }
+
+    #[test]
+    fn a_module_behind_a_service_address_may_answer_its_health_check() {
+        let s = checked();
+        assert_eq!(s.services(), vec!["web".to_owned(), "dns".to_owned()]);
+        let from: IpAddr = "10.176.242.254".parse().expect("address");
+        // Every module is offered a source, as if each had a service address.
+        let everyone: BTreeMap<String, IpAddr> =
+            s.modules.iter().map(|m| (m.clone(), from)).collect();
+        let acls = s.intended_acls(&everyone);
+        let replies = |module: &str| -> Vec<AclRule> {
+            let acl = acls.iter().find(|a| a.module == module).expect("module");
+            assert!(
+                acl.ingress.iter().all(|r| r.source_port.is_empty()),
+                "{module}: the reply is an egress rule"
+            );
+            acl.egress
+                .iter()
+                .filter(|r| !r.source_port.is_empty() || r.description.contains("health"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(
+            replies("web"),
+            vec![AclRule {
+                action: "allow".into(),
+                source: String::new(),
+                destination: "10.176.242.254/32".into(),
+                protocol: "tcp".into(),
+                destination_port: String::new(),
+                source_port: "80,443".into(),
+                state: "enabled".into(),
+                description: "health check reply".into(),
+            }],
+            "one rule, from its TCP ports only, to the one address"
+        );
+        let web = acls.iter().find(|a| a.module == "web").expect("web");
+        assert_eq!(
+            web.egress.last().map(|r| r.description.as_str()),
+            Some("health check reply"),
+            "after the other rules, so those keep their order"
+        );
+        assert_eq!(
+            web.egress.len(),
+            2 + 3 + 1,
+            "to dns and db, internet, reply"
+        );
+        assert!(
+            replies("dns").is_empty(),
+            "reached on UDP only: no TCP check"
+        );
+        assert!(replies("db").is_empty(), "stateful: no service address");
+        assert!(replies("lb").is_empty(), "nobody connects to it");
+
+        // IPv6: one address is /128.
+        let v6: IpAddr = "fd42:1:2:3:ffff:ffff:ffff:fffe".parse().expect("address");
+        let acls6 = s.intended_acls(&BTreeMap::from([("web".to_owned(), v6)]));
+        let web6 = acls6.iter().find(|a| a.module == "web").expect("web");
+        assert_eq!(
+            web6.egress.last().map(|r| r.destination.as_str()),
+            Some("fd42:1:2:3:ffff:ffff:ffff:fffe/128")
+        );
+
+        // The source is not known (the subnet could not be read): the rules are as before.
+        let plain = s.intended_acls(&BTreeMap::new());
+        assert!(
+            plain
+                .iter()
+                .flat_map(|a| a.ingress.iter().chain(&a.egress))
+                .all(|r| r.source_port.is_empty() && r.description != "health check reply")
+        );
+        // Without a service range there are no load balancers, so nothing to answer.
+        let no_range = SyncRequest {
+            service_range: None,
+            ..s.clone()
+        };
+        assert_eq!(no_range.intended_acls(&everyone), plain);
+        // A published module has a service address even when it is not stateless.
+        let published = SyncRequest {
+            published: vec![Published {
+                module: "db".into(),
+                transport: "tcp".into(),
+                port: 5432,
+            }],
+            ..s
+        };
+        let acls = published.intended_acls(&everyone);
+        let db = acls.iter().find(|a| a.module == "db").expect("db");
+        assert_eq!(
+            db.egress
+                .iter()
+                .map(|r| (r.destination.as_str(), r.source_port.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("10.176.242.254/32", "5432")]
+        );
+    }
+
+    #[test]
+    fn drift_tells_rules_apart_by_their_source_port() {
+        let s = checked();
+        let from: IpAddr = "10.176.242.254".parse().expect("address");
+        let acls = s.intended_acls(&BTreeMap::from([("web".to_owned(), from)]));
+        let web = acls.iter().find(|a| a.module == "web").expect("web");
+        assert_eq!(rule_drift(&web.egress, &web.egress), (vec![], vec![]));
+        // Incus holds the rule for other ports (the design's ports changed since).
+        let mut held = web.egress.clone();
+        held.last_mut().expect("reply").source_port = "80".into();
+        let (missing, extra) = rule_drift(&web.egress, &held);
+        assert_eq!(
+            (
+                missing
+                    .iter()
+                    .map(|r| r.source_port.as_str())
+                    .collect::<Vec<_>>(),
+                extra
+                    .iter()
+                    .map(|r| r.source_port.as_str())
+                    .collect::<Vec<_>>()
+            ),
+            (vec!["80,443"], vec!["80"])
+        );
+        // A rule read from Incus without the field is the same as one with it empty.
+        let read: AclRule = serde_json::from_value(serde_json::json!({
+            "action": "allow", "destination": "$shop-db", "protocol": "tcp",
+            "destination_port": "5432", "state": "enabled", "description": "to db" }))
+        .expect("rule");
+        assert_eq!(read.source_port, "");
+        assert!(web.egress.contains(&read));
+        let written = serde_json::to_value(&web.egress).expect("json");
+        assert!(written[0].get("source_port").is_none(), "{written}");
+        assert_eq!(
+            written
+                .as_array()
+                .and_then(|r| r.last())
+                .and_then(|r| r.get("source_port")),
+            Some(&serde_json::json!("80,443"))
+        );
     }
 
     fn c(from: &str, to: &str, port: Option<u16>) -> Connection {

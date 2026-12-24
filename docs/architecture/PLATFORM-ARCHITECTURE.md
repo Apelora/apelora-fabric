@@ -138,7 +138,7 @@ Three properties hold for every application network:
 
 - **Stable service names.** Apelora manages names that point at healthy replicas. Replacing or moving an instance never breaks its consumers.
 - **Compile, compare, apply.** The rules are compiled the same way every time, compared with what Incus holds, and applied. Everything is denied unless a rule allows it. Rules are scoped by Incus project.
-- **One OVN network per application.** Incus manages the OVN objects: an ACL and an address set per module, load balancers with health checks for service addresses, and outbound access to `@external` for modules that may reach the internet. A module's internet access is `none`, `web` (web and DNS) or `any`.
+- **One OVN network per application.** Incus manages the OVN objects: an ACL and an address set per module, load balancers with health checks for service addresses, and outbound access to `@external` for modules that may reach the internet. A module's internet access is `none`, `web` (web and DNS) or `any`. A module behind a service address may also answer the load balancer's health check. The check comes from an address that Incus reserves on the application's network, the one below the last address of the subnet. The module's ACL allows the reply to that address only, and only from the ports of the service.
 
 OVN runs its own services. It needs an uplink network that spans the members. In the lab a bridge (`incusbr0`) plays that uplink.
 

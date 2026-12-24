@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use apelora_auth::Resource;
 use apelora_domain::network::{
-    AclRule, Connection, Internet, Published, SyncRequest, ip_range_within, network_name,
-    rule_drift, service_addresses,
+    AclRule, Connection, Internet, Published, SyncRequest, health_check_sources, ip_range_within,
+    network_name, rule_drift, service_addresses,
 };
 use apelora_incus_adapter::{AdapterError, ObservedAcl, ObservedAddressSet, ObservedLoadBalancer};
 use axum::extract::State;
@@ -567,6 +567,9 @@ pub(super) async fn applications(
         } else {
             None
         };
+        // Where each service address's health check comes from, as the sync works it out: from
+        // the network's subnets. Empty while the network is not read, like the sync's.
+        let mut health_checks = BTreeMap::new();
         let (network_observed, lbs): (
             Option<NetObservedNetwork>,
             Option<Vec<ObservedLoadBalancer>>,
@@ -578,6 +581,9 @@ pub(super) async fn applications(
                     (Ok(n), Ok(l)) => {
                         if n.is_none() {
                             drift.push(format!("network {network} is not in Incus"));
+                        }
+                        if let Some(n) = &n {
+                            health_checks = health_check_sources(&n.config, &addresses);
                         }
                         (
                             n.map(|n| NetObservedNetwork {
@@ -601,7 +607,7 @@ pub(super) async fn applications(
             _ => (None, None),
         };
         let modules: Vec<NetModule> = if enforced {
-            sync.intended_acls()
+            sync.intended_acls(&health_checks)
                 .into_iter()
                 .map(|a| {
                     let mut mdrift = Vec::new();

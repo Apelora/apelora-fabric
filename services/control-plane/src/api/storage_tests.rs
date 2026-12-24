@@ -577,6 +577,33 @@ async fn application_networks_show_the_compiled_rules_next_to_incus_and_flag_dri
         .find(|m| m["module"] == "web-01")
         .expect("web");
     assert_eq!(web["internet"], json!("web"));
+    // web-01 is behind a service address: the rule that lets it answer its health check (from
+    // the address Incus reserves on the mock network 10.99.0.1/24) is intended too, so the page
+    // does not call the rule the sync wrote unexpected.
+    assert_eq!(web["drift"], json!([]), "{web}");
+    let reply = web["egress"]
+        .as_array()
+        .expect("egress")
+        .iter()
+        .find(|r| r["description"] == "health check reply")
+        .unwrap_or_else(|| panic!("no health check reply rule: {web}"));
+    assert_eq!(
+        (
+            reply["destination"].as_str(),
+            reply["protocol"].as_str(),
+            reply["state"].as_str()
+        ),
+        (Some("10.99.0.254/32"), Some("tcp"), Some("applied")),
+        "{reply}"
+    );
+    assert!(
+        db["egress"]
+            .as_array()
+            .expect("egress")
+            .iter()
+            .all(|r| r["description"] != "health check reply"),
+        "the database is not behind a service address: {db}"
+    );
     let svc = app["services"]
         .as_array()
         .expect("services")
@@ -602,6 +629,7 @@ async fn application_networks_show_the_compiled_rules_next_to_incus_and_flag_dri
                 destination: String::new(),
                 protocol: "tcp".into(),
                 destination_port: "22".into(),
+                source_port: String::new(),
                 state: "enabled".into(),
                 description: "added by hand".into(),
             }],

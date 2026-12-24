@@ -1015,6 +1015,69 @@ async fn network_objects_are_created_once_never_adopted_and_addresses_are_read()
     );
 }
 
+/// The health check reply rule is the one rule with a source port. It is read back as it was
+/// written, so a sync sees it unchanged; Incus reports the field empty, or not at all, on the
+/// other rules, and both read as no source port.
+#[tokio::test]
+async fn an_acl_rule_keeps_its_source_port_when_written_and_read() {
+    use apelora_domain::network::AclRule;
+    let reply = AclRule {
+        action: "allow".into(),
+        source: String::new(),
+        destination: "10.176.242.254/32".into(),
+        protocol: "tcp".into(),
+        destination_port: String::new(),
+        source_port: "80,443".into(),
+        state: "enabled".into(),
+        description: "health check reply".into(),
+    };
+    let to_db = AclRule {
+        destination: "$shop-db-01".into(),
+        destination_port: "5432".into(),
+        source_port: String::new(),
+        description: "to db-01".into(),
+        ..reply.clone()
+    };
+    let (base, seen) = recording_server(vec![
+        (
+            "PUT /1.0/network-acls/shop-web-01?project=apelora",
+            sync(json!({})),
+        ),
+        (
+            "GET /1.0/network-acls?recursion=1&project=apelora",
+            sync(json!([{ "name": "shop-web-01",
+                "config": { "user.apelora.managed": "true", "user.apelora.application": "shop" },
+                "ingress": [],
+                "egress": [
+                    { "action": "allow", "destination": "$shop-db-01", "protocol": "tcp",
+                      "destination_port": "5432", "source_port": "", "icmp_type": "", "icmp_code": "",
+                      "state": "enabled", "description": "to db-01" },
+                    { "action": "allow", "destination": "10.176.242.254/32", "protocol": "tcp",
+                      "source_port": "80,443", "state": "enabled", "description": "health check reply" }
+                ] }])),
+        ),
+    ])
+    .await;
+    let c = IncusClient::plain_for_tests(&base);
+    let egress = [to_db, reply];
+    c.set_acl_rules("apelora", "shop-web-01", &[], &egress, "shop")
+        .await
+        .expect("written");
+    let log = seen.lock().expect("log").clone();
+    assert_eq!(
+        log[0].1["egress"],
+        json!([
+            { "action": "allow", "destination": "$shop-db-01", "protocol": "tcp",
+              "destination_port": "5432", "state": "enabled", "description": "to db-01" },
+            { "action": "allow", "destination": "10.176.242.254/32", "protocol": "tcp",
+              "source_port": "80,443", "state": "enabled", "description": "health check reply" }
+        ]),
+        "a rule without a source port does not send the field"
+    );
+    let acls = c.network_acls("apelora").await.expect("acls");
+    assert_eq!(acls[0].egress, egress, "read back as written");
+}
+
 /// The load balancer's state (`backend_health`, each backend's ports with a status): a backend
 /// OVN has not checked yet is `unknown`; one without ports says nothing either; and a state with
 /// no health at all (`backend_health: null`) leaves every backend out rather than failing, so

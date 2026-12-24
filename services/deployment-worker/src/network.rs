@@ -10,6 +10,11 @@
 //! traffic. If IPv4 has been there for [`IPV6_WAIT`] and IPv6 never arrives (the image ignores
 //! router advertisements, or IPv6 is off inside it), the set keeps IPv4 and the sync succeeds.
 //!
+//! A module behind a service address also gets an egress rule for the reply to the load
+//! balancer's health check, which comes from an address of the network's own subnet. The
+//! subnet is read once the network exists and service addresses are allocated before the rules
+//! are written, so one sync writes the rule and the load balancer.
+//!
 //! A replica joining a service address that other replicas already serve (one that moved back
 //! after a restore, a substitute, a new replica) goes in only once an instance on another member
 //! reaches its port (`rejoin_check`, ADR 0021): OVN's health check runs on the replica's own
@@ -23,8 +28,8 @@ use std::time::{Duration, Instant};
 
 use apelora_domain::Instance;
 use apelora_domain::network::{
-    Backend, LoadBalancer, SyncRequest, acl_name, member_at, network_name, offline_member_blocking,
-    service_addresses, traffic_blocked_reason,
+    Backend, LoadBalancer, SyncRequest, acl_name, health_check_sources, member_at, network_name,
+    offline_member_blocking, service_addresses, traffic_blocked_reason,
 };
 use apelora_domain::plan::{replica_name, slot_instances};
 use apelora_incus_adapter::{AdapterError, NetworkObject, ObservedAcl, Provider};
@@ -287,15 +292,18 @@ async fn apply(
             .ensure_network(p, &network_name(app), &s.uplink, app)
             .await?;
     }
-    let ipv6 = !s.modules.is_empty()
-        && provider
-            .network(p, &network_name(app))
-            .await?
-            .is_some_and(|n| {
-                n.config
-                    .get("ipv6.address")
-                    .is_some_and(|v| !v.is_empty() && v != "none")
-            });
+    // Read after it is created: Incus has chosen its subnets by then (`ipv4.address`,
+    // `ipv6.address`), which the IPv6 wait and the health check reply rules below need.
+    let network = if s.modules.is_empty() {
+        None
+    } else {
+        provider.network(p, &network_name(app)).await?
+    };
+    let ipv6 = network.as_ref().is_some_and(|n| {
+        n.config
+            .get("ipv6.address")
+            .is_some_and(|v| !v.is_empty() && v != "none")
+    });
     let inv = Inventory::read(pool, provider).await?;
     for a in &s.modules {
         let name = acl_name(app, a);
@@ -346,7 +354,23 @@ async fn apply(
         .into_iter()
         .map(|a| (a.name.clone(), a))
         .collect();
-    for a in s.intended_acls() {
+    // Service addresses are allocated before the rules are written: a module behind one must
+    // be allowed to answer its health check, which comes from an address of the network's
+    // subnet in the service address's family. Known here, the rule and the load balancer are
+    // written by the same sync.
+    let addresses = allocate_service_addresses(pool, s).await?;
+    let health_checks = network
+        .as_ref()
+        .map(|n| health_check_sources(&n.config, &addresses.listen))
+        .unwrap_or_default();
+    for module in addresses
+        .listen
+        .keys()
+        .filter(|m| !health_checks.contains_key(*m))
+    {
+        tracing::debug!(application = %app, project = %p, %module, "network: the application network's subnet is not known; no rule for the health check reply is written");
+    }
+    for a in s.intended_acls(&health_checks) {
         if observed.get(&a.acl).is_some_and(|o| {
             o.application.as_deref() == Some(app) && o.ingress == a.ingress && o.egress == a.egress
         }) {
@@ -356,10 +380,58 @@ async fn apply(
             .set_acl_rules(p, &a.acl, &a.ingress, &a.egress, app)
             .await?;
     }
-    let (waiting, settling) = services(pool, provider, s, &inv).await?;
+    let (waiting, settling) = services(pool, provider, s, &inv, &addresses).await?;
     missing.extend(waiting);
     remove_stale(provider, s).await?;
     Ok((missing, settling))
+}
+
+/// The application's service addresses during one sync.
+struct ServiceAddresses {
+    application_id: uuid::Uuid,
+    /// The modules that get one.
+    wanted: Vec<String>,
+    /// Each module's address. A wanted module without one: no address of the range is free.
+    listen: BTreeMap<String, String>,
+}
+
+/// Gives every module that gets a service address its address: taken from the range the first
+/// time and kept from then on.
+async fn allocate_service_addresses(
+    pool: &Pool,
+    s: &NetworkSync,
+) -> Result<ServiceAddresses, SyncError> {
+    let application_id = apelora_persistence::ensure_application(pool, &s.application)
+        .await?
+        .id;
+    let mut addresses = ServiceAddresses {
+        application_id,
+        wanted: Vec::new(),
+        listen: BTreeMap::new(),
+    };
+    let Some(range) = &s.service_range else {
+        return Ok(addresses);
+    };
+    let candidates: Vec<String> = service_addresses(range)
+        .map_err(|e| {
+            SyncError::Incus(AdapterError::Api {
+                status: 400,
+                message: e,
+            })
+        })?
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    addresses.wanted = s.services();
+    for a in &addresses.wanted {
+        if let Some(address) =
+            apelora_persistence::service_address(pool, application_id, &s.project, a, &candidates)
+                .await?
+        {
+            addresses.listen.insert(a.clone(), address);
+        }
+    }
+    Ok(addresses)
 }
 
 /// Gives every connected stateless module a service address: an OVN load balancer over its
@@ -372,27 +444,11 @@ async fn services(
     provider: &Provider,
     s: &NetworkSync,
     inv: &Inventory,
+    addresses: &ServiceAddresses,
 ) -> Result<(Vec<String>, Vec<String>), SyncError> {
     let (p, app) = (&s.project, s.application.as_str());
     let network = network_name(app);
-    let application_id = apelora_persistence::ensure_application(pool, app).await?.id;
-    let wanted = match &s.service_range {
-        Some(_) => s.services(),
-        None => Vec::new(),
-    };
-    let candidates: Vec<String> = match &s.service_range {
-        Some(r) => service_addresses(r)
-            .map_err(|e| {
-                SyncError::Incus(AdapterError::Api {
-                    status: 400,
-                    message: e,
-                })
-            })?
-            .iter()
-            .map(ToString::to_string)
-            .collect(),
-        None => Vec::new(),
-    };
+    let (application_id, wanted) = (addresses.application_id, &addresses.wanted);
     let mut waiting = Vec::new();
     let mut settling = Vec::new();
     let mut kept: Vec<String> = Vec::new();
@@ -404,10 +460,8 @@ async fn services(
     } else {
         provider.load_balancers(p, &network).await?
     };
-    for a in &wanted {
-        let Some(address) =
-            apelora_persistence::service_address(pool, application_id, p, a, &candidates).await?
-        else {
+    for a in wanted {
+        let Some(address) = addresses.listen.get(a) else {
             waiting.push(format!(
                 "a free service address for {a} (range {} is exhausted)",
                 s.service_range.as_deref().unwrap_or("")
@@ -556,7 +610,7 @@ async fn services(
                 .await?;
         }
     }
-    apelora_persistence::release_service_addresses(pool, application_id, p, &wanted).await?;
+    apelora_persistence::release_service_addresses(pool, application_id, p, wanted).await?;
     if !s.modules.is_empty() {
         let records = apelora_domain::dns::records(app, &names);
         let text = apelora_domain::dns::records_text(&records);

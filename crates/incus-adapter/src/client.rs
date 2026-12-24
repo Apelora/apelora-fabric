@@ -1876,6 +1876,7 @@ impl IncusClient {
                     destination: r.destination,
                     protocol: r.protocol,
                     destination_port: r.destination_port,
+                    source_port: r.source_port,
                     state: r.state,
                     description: r.description,
                 })

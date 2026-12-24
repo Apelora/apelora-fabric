@@ -2223,6 +2223,111 @@ mod tests {
         assert_eq!(sync(&s).await, 0);
     }
 
+    /// Incus 7.8 applies a module's egress rules where OVN no longer exempts the reply to a load
+    /// balancer's health check, so the default egress action rejected it and every backend stayed
+    /// unchecked (REAL INCUS TESTED by hand; this test is MOCK VERIFIED: it shows the rule
+    /// is written, not that OVN honours it).
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_lets_a_module_behind_a_service_address_answer_its_health_check(pool: Pool) {
+        use apelora_domain::network::{AclRule, Connection, SyncRequest, network_name};
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let s = SyncRequest {
+            project: PROJECT.into(),
+            application: "shop".into(),
+            uplink: "incusbr0".into(),
+            modules: vec!["web-01".into(), "db-01".into()],
+            connections: vec![Connection {
+                from: "db-01".into(),
+                to: "web-01".into(),
+                transport: "tcp".into(),
+                port: Some(80),
+            }],
+            replicas: [("web-01".to_owned(), 2)].into(),
+            stateless: vec!["web-01".into()],
+            service_range: Some("198.18.100.0/28".into()),
+            published: Vec::new(),
+            internet: Default::default(),
+            resolvers: Vec::new(),
+        };
+        let egress = |module: &str| {
+            mock.net().acls[&format!("{PROJECT}/shop-{module}")]
+                .1
+                .clone()
+        };
+        let writes = || {
+            let net = mock.net();
+            (net.acl_writes, net.load_balancer_writes)
+        };
+        // A new application: the network, its subnet, the rule and the load balancer in one sync.
+        assert!(!mock.net().networks.contains(&format!("{PROJECT}/shop")));
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        // The mock's application network is 10.99.0.1/24: the check comes from 10.99.0.254.
+        let reply = AclRule {
+            action: "allow".into(),
+            source: String::new(),
+            destination: "10.99.0.254/32".into(),
+            protocol: "tcp".into(),
+            destination_port: String::new(),
+            source_port: "80".into(),
+            state: "enabled".into(),
+            description: "health check reply".into(),
+        };
+        assert_eq!(egress("web-01"), vec![reply.clone()]);
+        assert_eq!(
+            egress("db-01")
+                .iter()
+                .map(|r| (r.destination.as_str(), r.source_port.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("$shop-web-01", "")],
+            "not behind a service address: only its connection"
+        );
+        let lbs = provider
+            .load_balancers(PROJECT, &network_name("shop"))
+            .await
+            .expect("lbs");
+        assert_eq!(lbs.len(), 1, "{lbs:?}");
+        assert_eq!(writes(), (2, 1));
+        // Nothing changed: the rule compares equal, so nothing is written again.
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(writes(), (2, 1));
+
+        // An application synced before the rule existed gets it on its next sync, by one ACL
+        // write: no instance is restarted and the load balancer is not touched.
+        mock.net()
+            .acls
+            .get_mut(&format!("{PROJECT}/shop-web-01"))
+            .expect("acl")
+            .1
+            .clear();
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &s).await,
+            Outcome::Succeeded
+        );
+        assert_eq!(egress("web-01"), vec![reply]);
+        assert_eq!(writes(), (3, 1));
+        assert!(mock.net().restarts.is_empty());
+
+        // The module is no longer behind a service address: the rule goes with it.
+        let alone = SyncRequest {
+            stateless: Vec::new(),
+            ..s
+        };
+        assert_eq!(
+            crate::network::sync(&pool, &provider, &alone).await,
+            Outcome::Succeeded
+        );
+        assert!(egress("web-01").is_empty(), "{:?}", egress("web-01"));
+    }
+
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn a_sync_waits_for_an_ipv6_address_that_comes_after_ipv4(pool: Pool) {
         use apelora_domain::network::SyncRequest;
@@ -3370,6 +3475,19 @@ mod tests {
                 .all(|b| b.target_address.contains(':')),
             "IPv6 listen takes only IPv6 backends: {:?}",
             lbs[0].backends
+        );
+        // The check comes over IPv6 too, from the IPv6 subnet (2001:db8:a::1/64 on the mock).
+        let replies: Vec<(String, String)> = mock.net().acls[&format!("{PROJECT}/shop-web-01")]
+            .1
+            .iter()
+            .map(|r| (r.destination.clone(), r.source_port.clone()))
+            .collect();
+        assert_eq!(
+            replies,
+            vec![(
+                "2001:db8:a:0:ffff:ffff:ffff:fffe/128".to_owned(),
+                "80".to_owned()
+            )]
         );
         let records = mock
             .net()
