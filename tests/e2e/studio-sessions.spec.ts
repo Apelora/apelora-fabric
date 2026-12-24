@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect as baseExpect, test, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 
+import { waitForDialogTransitions } from "./helpers";
+
 // The session dialog loads the terminal code on first use; on a cold dev server that compile can
 // take longer than the default five seconds, whichever test happens to open it first.
 const expect = baseExpect.configure({ timeout: 15_000 });
@@ -226,6 +228,7 @@ test.describe("sessions on the Monitoring page", () => {
     await page.goto("/studio/applications/shop/monitoring");
     await page.getByTestId("replica-row").first().getByTestId("open-terminal").click();
     await expect(page.getByTestId("session-dialog")).toBeVisible();
+    await waitForDialogTransitions(page.getByTestId("session-dialog"));
     const results = await new AxeBuilder({ page }).include("[data-testid=session-dialog]").analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
   });

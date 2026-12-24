@@ -2,6 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect as baseExpect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
+import { waitForDialogTransitions } from "./helpers";
 import { ME, auditItem, base, error, items, stub, uid, whoami, type Call, type Handler, type Result } from "./identity-fixtures";
 
 // Terminal sessions from the Fabric Console (a second door into the Studio's brokered sessions)
@@ -302,9 +303,7 @@ test.describe("terminal from the Console", () => {
     await page.goto("/#/instances");
     await page.getByTestId("terminal-open").click();
     await expect(page.getByTestId("session-approval")).toBeVisible();
-    // Scan only once the dialog has finished fading in: mid-transition text measures half transparent.
-    await page.getByTestId("session-dialog").evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
-      .filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
+    await waitForDialogTransitions(page.getByTestId("session-dialog"));
     const results = await new AxeBuilder({ page }).include("[data-testid=session-dialog]").analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
   });

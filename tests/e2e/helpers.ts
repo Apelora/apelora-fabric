@@ -1,5 +1,13 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
+/** Axe measures partial opacity during the opening fade. Ignore continuous animations. */
+export async function waitForDialogTransitions(dialog: Locator) {
+  await dialog.evaluate(async (el) => {
+    const finite = el.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations !== Infinity);
+    await Promise.allSettled(finite.map((a) => a.finished));
+  });
+}
+
 export async function open(page: Page, opts: { fresh?: boolean } = { fresh: true }) {
   if (opts.fresh) await page.addInitScript(() => { if (!sessionStorage.getItem("__seeded")) { localStorage.clear(); localStorage.setItem("apelora.studio.tour.v1", "1"); sessionStorage.setItem("__seeded", "1"); } });
   await page.goto("/");

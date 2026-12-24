@@ -21,6 +21,8 @@ Read these first. Most entries below come from one of four causes:
 
 ## Front end and browser
 
+- **An accessibility scan caught a dialog halfway through opening** (2026-12-24). The Studio session dialog was visible with opacity 0.49 and its contents at 0.61. The scan reported a contrast ratio of 3.92. Both layers reach full opacity after the transition. Use `waitForDialogTransitions` before scanning a session dialog in either app. It waits for finite animations and leaves the contrast rules enabled.
+
 - **The lab stopped before opening a terminal after the Console renamed Sign-in to Sign-in methods** (2026-12-14). The browser tests with a simulated API still passed. When changing a navigation label, check the sign-in steps in `tests/lab/ui.spec.ts` too.
 
 - **The provider's sign-in code was exchanged twice in development and the sign-in failed** (2026-10-21) → React StrictMode runs mount effects twice. The second run found the pending sign-in already used, failed, and triggered a request with no token. → Do one-shot side effects (code exchange, one-time tokens, POSTs on mount) once per page load through a shared promise (`finishOidcSignIn` in `apps/fabric-console/src/App.tsx`). Guard: the e2e test delays the token endpoint by 400 ms and expects exactly one exchange.
