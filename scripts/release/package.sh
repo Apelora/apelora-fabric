@@ -15,8 +15,8 @@
 # apps:     apelora-studio-<tag>.tar.gz and apelora-fabric-console-<tag>.tar.gz (each app's
 #           dist/), apelora-install-files-<tag>.tar.gz (the systemd units, the NGINX files,
 #           the alert rules for a metrics collector,
-#           the database backup scripts, the upgrade scripts (scripts/ops/upgrade.sh and
-#           scripts/release/verify.sh) and the install guide, at their paths in the
+#           the database backup scripts, the upgrade scripts (scripts/ops/apelora-upgrade.sh,
+#           scripts/ops/upgrade.sh and scripts/release/verify.sh) and the install guide, at their paths in the
 #           repository), and SHA256SUMS-apps for all three.
 #
 # Output goes to APELORA_RELEASE_OUT (default dist/, which git ignores). Publishes nothing.
@@ -33,6 +33,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$ROOT"
 OUT=${APELORA_RELEASE_OUT:-$ROOT/dist}
 mkdir -p "$OUT"
+# shellcheck source=scripts/release/install-files.sh
+. scripts/release/install-files.sh
 # No macOS metadata files (._*) in archives packed on a Mac.
 export COPYFILE_DISABLE=1
 # Files owned by root:root in the archive, not by the build account (GNU tar, as on the runner):
@@ -70,36 +72,15 @@ services() {
   )
 }
 
-# What an installation needs besides the programs and the screens, at the same paths as in
-# the repository, so a checkout of the tag is the same tree.
-INSTALL_FILES=(
-  LICENSE
-  docs/guides/installing-apelora.md
-  infra/systemd/*.service
-  infra/systemd/*.timer
-  infra/serve/*.conf
-  infra/observe/alerts.yml
-  scripts/ops/db-*.sh
-  scripts/ops/db-verify.sql
-  scripts/ops/wal-*.sh
-  scripts/ops/upgrade.sh
-  scripts/release/verify.sh
-)
-
 apps() {
-  local app name dir f
+  local app name dir
   for app in studio fabric-console; do
     [[ -f apps/$app/dist/index.html ]] || die "apps/$app/dist is missing; run npm run build first"
     tar -czf "$OUT/apelora-$app-$TAG.tar.gz" -C "apps/$app/dist" .
   done
   name=apelora-install-files-$TAG
   dir=$(stage "$name")
-  for f in "${INSTALL_FILES[@]}"; do
-    [[ -f $f ]] || die "$f is missing"
-    mkdir -p "$dir/$(dirname "$f")"
-    cp "$f" "$dir/$f"
-    case $f in *.sh) chmod 0755 "$dir/$f" ;; *) chmod 0644 "$dir/$f" ;; esac
-  done
+  copy_install_files "$dir"
   tar -C "$OUT/.stage" -czf "$OUT/$name.tar.gz" "$name"
   (cd "$OUT" && sums "apelora-studio-$TAG.tar.gz" "apelora-fabric-console-$TAG.tar.gz" "$name.tar.gz" > SHA256SUMS-apps)
 }

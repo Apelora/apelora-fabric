@@ -514,7 +514,8 @@ pub async fn deployments_of(
     application_id: Uuid,
 ) -> Result<Vec<crate::DeploymentRecord>> {
     Ok(sqlx::query_as::<_, crate::DeploymentRecord>(
-        "SELECT d.application_id, a.name AS application, d.project, d.revision, d.desired, d.connections, d.uplink, d.service_range, d.published
+        "SELECT d.application_id, a.name AS application, d.project, d.revision, d.desired, d.connections, d.uplink, d.service_range, d.published,
+                d.network_synced_version
          FROM application_deployments d JOIN applications a ON a.id = d.application_id WHERE d.application_id = $1 ORDER BY d.project",
     )
     .bind(application_id)

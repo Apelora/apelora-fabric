@@ -39,8 +39,8 @@ Warnings below the panel name voters that share one failure domain, a missing le
 3. **Check that Servers → Members shows Majority safe.**
 4. **Read the release notes of the target release.** Do not upgrade to Incus 7.8 if you rely on evacuating servers: on 7.8 an evacuation fails for Apelora's modules ([maintenance on a server](member-maintenance.md#if-something-goes-wrong)).
 5. **Before Incus 7.8, bring Apelora and its applications up to date.** Skip this step for any other Incus release. Apelora up to `v0.1.0-alpha.22` shows healthy modules as failing their port check on 7.8, and restarts them.
-   1. Upgrade Apelora to `v0.1.0-alpha.23` or later ([upgrading Apelora](../guides/installing-apelora.md#upgrading-apelora)).
-   2. Deploy the current version of each application again ([deploying applications](../guides/deploying-applications.md)). This gives its modules the network rules that 7.8 needs.
+   1. Upgrade Apelora to `v0.1.0-alpha.23` or later ([upgrade Apelora](upgrade-apelora.md)).
+   2. With a release after `v0.1.0-alpha.23`, wait a few minutes: the worker gives every deployed application the network rules that 7.8 needs. With `v0.1.0-alpha.23`, deploy the current version of each application again instead ([deploying applications](../guides/deploying-applications.md)).
    3. Open **Networks** in the Console. No application should show **Differences from the design**.
 6. **Update the pin** with `scripts/upstream/prepare-update.sh`. See [Upstream Incus](../development/UPSTREAM-INCUS.md).
 7. **Back up Apelora's database.** See [Back up and restore Apelora's own database](apelora-database-backup.md).

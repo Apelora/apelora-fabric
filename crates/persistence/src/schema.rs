@@ -196,7 +196,7 @@ pub async fn status(pool: &PgPool) -> Result<Status> {
         .collect();
     let blocking: Vec<i64> = unknown
         .iter()
-        .filter(|v| !Change::of(&applied[*v].1).is_some_and(|c| c.allows(newest)))
+        .filter(|v| !allows(&applied[*v].1, newest))
         .copied()
         .collect();
     if !blocking.is_empty() {
@@ -417,6 +417,47 @@ async fn not_granted(pool: &PgPool, missing: &[String]) -> Result<StoreError> {
     Ok(StoreError::Schema(format!(
         "the database role {role} cannot read and write the table(s) {shown}{more}. Run `apelora-control-plane migrate` as the database owner with {SERVICE_ROLE}={role}, which grants them"
     )))
+}
+
+/// What [`migrate`] would do, read without changing anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    /// The migrations it would apply, oldest first.
+    pub pending: Vec<i64>,
+    /// Whether the release that made the schema what it is now still runs on it afterwards
+    /// (ADR 0025), so an upgrade can be undone without restoring the database.
+    pub previous_release_runs: bool,
+}
+
+/// Compares the schema with this build for `migrate --plan`. Refuses what [`migrate`] refuses.
+pub async fn plan(pool: &PgPool) -> Result<Planned> {
+    match status(pool).await? {
+        Status::Current { .. } | Status::Compatible { .. } => Ok(Planned {
+            pending: Vec::new(),
+            previous_release_runs: true,
+        }),
+        Status::Behind { applied, pending } => Ok(Planned {
+            previous_release_runs: applied.is_none_or(|known| {
+                MIGRATOR
+                    .iter()
+                    .filter(|m| pending.contains(&m.version))
+                    .all(|m| allows(&m.description, known))
+            }),
+            pending,
+        }),
+        Status::Ahead {
+            unknown,
+            known,
+            blocking,
+        } => Err(ahead(&unknown, known, &blocking)),
+        Status::Damaged(why) => Err(StoreError::Schema(why)),
+    }
+}
+
+/// Whether a program whose newest migration is `known` runs on a schema with the migration
+/// described so. One that does not say (before the rule) counts as breaking.
+fn allows(description: &str, known: i64) -> bool {
+    Change::of(description).is_some_and(|c| c.allows(known))
 }
 
 /// What [`migrate`] did.

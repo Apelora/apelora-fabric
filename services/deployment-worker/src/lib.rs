@@ -137,7 +137,11 @@ async fn handle(
             return Ok(Outcome::Succeeded);
         }
         return Ok(match network::from_payload(&job.payload) {
-            Ok(s) => network::sync(pool, provider, &s).await,
+            Ok(s) => {
+                let outcome = network::sync(pool, provider, &s).await;
+                record_synced(pool, &s, &outcome).await?;
+                outcome
+            }
             Err(msg) => Outcome::Rejected(msg),
         });
     }
@@ -405,6 +409,25 @@ async fn release_leases(pool: &Pool, worker: &str) {
     }
 }
 
+/// Records which Apelora version completed the network sync, for the supervisor's sync after an
+/// upgrade.
+async fn record_synced(
+    pool: &Pool,
+    s: &network::NetworkSync,
+    outcome: &Outcome,
+) -> Result<(), StoreError> {
+    if *outcome == Outcome::Succeeded {
+        apelora_persistence::record_network_synced(
+            pool,
+            &s.application,
+            &s.project,
+            apelora_domain::VERSION,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Syncs an application's networks from its recorded deployments (`{"application": …}`), e.g.
 /// after the control plane drained replicas before an evacuation. Succeeds when there is nothing
 /// to sync (no deployment, or one that does not enforce connections).
@@ -427,6 +450,7 @@ async fn resync(
             continue;
         };
         let outcome = network::sync(pool, provider, &s).await;
+        record_synced(pool, &s, &outcome).await?;
         if outcome != Outcome::Succeeded {
             return Ok(outcome);
         }

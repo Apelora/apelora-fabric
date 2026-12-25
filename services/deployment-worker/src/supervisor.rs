@@ -54,6 +54,14 @@ pub(crate) const BACKOFF_SECS: i64 = 300;
 /// A failed network sync is queued again after this many seconds.
 const SYNC_RETRY_SECS: f64 = 60.0;
 
+/// After an upgrade, how many deployments one pass syncs because another Apelora version synced
+/// them last: a large installation is worked through over several passes.
+const VERSION_SYNCS_PER_PASS: usize = 20;
+
+/// The least time between two such syncs of one deployment. While two versions run together, the
+/// older worker may run the sync and record itself.
+const VERSION_SYNC_AGAIN: Duration = Duration::from_secs(300);
+
 /// A condition that persists across passes (a missing stateful instance) is logged again at
 /// most this often, and at once when it changes.
 const REPEAT_LOG_AFTER: Duration = Duration::from_secs(600);
@@ -90,6 +98,8 @@ pub struct Supervisor {
     /// replica that moved, a member that came back and a drain that started or ended re-sync
     /// its service addresses.
     layouts: HashMap<(uuid::Uuid, String), String>,
+    /// When each deployment was last synced because another Apelora version synced it last.
+    version_syncs: HashMap<(uuid::Uuid, String), Instant>,
     /// Since when each stopped replica that Incus moved (`project/name`) has been seen stopped,
     /// so Incus gets [`MOVE_START_GRACE`] to start it before the supervisor does.
     moved_stopped_since: HashMap<String, Instant>,
@@ -257,12 +267,13 @@ async fn queue_network_sync(
     lease: Option<&Leadership>,
     application_id: Uuid,
     sync: &apelora_domain::network::SyncRequest,
+    priority: Priority,
 ) -> Result<(), StoreError> {
     let payload = serde_json::to_value(sync).map_err(|e| StoreError::Conflict(e.to_string()))?;
     let mut tx = begin_fenced(pool, lease).await?;
     enqueue_at(
         &mut tx,
-        Priority::Recovery,
+        priority,
         ("network.sync", Some(application_id), &payload),
     )
     .await?;
@@ -294,6 +305,7 @@ impl Supervisor {
             reported: HashMap::new(),
             members_unreadable: false,
             layouts: HashMap::new(),
+            version_syncs: HashMap::new(),
             moved_stopped_since: HashMap::new(),
             move_grace: MOVE_START_GRACE,
             leadership: None,
@@ -478,6 +490,7 @@ impl Supervisor {
             self.moved_stopped_since.entry(k).or_insert(now);
         }
         let mut recreated = std::mem::take(&mut recovered);
+        let mut version_syncs = 0;
         for d in &deployments {
             let desired = match serde_json::from_value::<Vec<DesiredModule>>(d.desired.clone()) {
                 Ok(desired) => desired,
@@ -837,7 +850,44 @@ impl Supervisor {
                 && let Some(sync) = &sync
                 && !in_flight
             {
-                queue_network_sync(pool, self.leadership.as_ref(), d.application_id, sync).await?;
+                queue_network_sync(
+                    pool,
+                    self.leadership.as_ref(),
+                    d.application_id,
+                    sync,
+                    Priority::Recovery,
+                )
+                .await?;
+                sync_queued = true;
+            }
+            // A release can change the rules a sync writes, and nothing else syncs an
+            // application that nobody touches: after an upgrade each deployment is synced once.
+            // Not urgent, so behind recovery, and not during a rolling update or while a member is
+            // unavailable. A sync that failed is retried above.
+            let version_key = (d.application_id, d.project.clone());
+            if let Some(sync) = &sync
+                && d.network_synced_version.as_deref() != Some(apelora_domain::VERSION)
+                && !in_flight
+                && !sync_queued
+                && !updating
+                && unavailable.is_empty()
+                && version_syncs < VERSION_SYNCS_PER_PASS
+                && self
+                    .version_syncs
+                    .get(&version_key)
+                    .is_none_or(|at| at.elapsed() >= VERSION_SYNC_AGAIN)
+            {
+                tracing::info!(application = %d.application, project = %d.project, synced_by = d.network_synced_version.as_deref().unwrap_or("-"), version = apelora_domain::VERSION, "supervisor: another Apelora version synced this application's network last; syncing it");
+                queue_network_sync(
+                    pool,
+                    self.leadership.as_ref(),
+                    d.application_id,
+                    sync,
+                    Priority::Normal,
+                )
+                .await?;
+                self.version_syncs.insert(version_key, Instant::now());
+                version_syncs += 1;
                 sync_queued = true;
             }
             // A backend OVN has stopped checking: its health check is re-applied (also during a
@@ -862,7 +912,14 @@ impl Supervisor {
             // writes nothing when the load balancer is as it should be).
             if repaired && let Some(sync) = &sync {
                 tracing::debug!(application = %d.application, project = %d.project, "supervisor: syncing the service addresses after a health check repair");
-                queue_network_sync(pool, self.leadership.as_ref(), d.application_id, sync).await?;
+                queue_network_sync(
+                    pool,
+                    self.leadership.as_ref(),
+                    d.application_id,
+                    sync,
+                    Priority::Recovery,
+                )
+                .await?;
             }
             if updating {
                 continue;
@@ -1740,6 +1797,126 @@ mod tests {
         assert_eq!(syncs, 2, "not while the retry is waiting");
     }
 
+    /// An upgrade can change the rules a network sync writes (`v0.1.0-alpha.23` did, for
+    /// Incus 7.8), and nothing else syncs an application that nobody touches.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn an_upgrade_syncs_every_deployment_once(pool: Pool) {
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        record_enforced(&pool).await;
+        let syncs = || async {
+            recent_jobs(&pool, 50)
+                .await
+                .expect("jobs")
+                .into_iter()
+                .filter(|j| j.kind == "network.sync")
+                .count()
+        };
+        let synced_by = || async {
+            apelora_persistence::list_deployments(&pool)
+                .await
+                .expect("deployments")[0]
+                .network_synced_version
+                .clone()
+        };
+        let mut first = Supervisor::new(Duration::ZERO).with_health(HealthPolicy::immediate());
+
+        // Another version synced it last: one sync, which the worker completes and records.
+        apelora_persistence::record_network_synced(&pool, "shop", PROJECT, "0.0.1-before")
+            .await
+            .expect("record");
+        first.pass(&pool, &provider).await.expect("pass");
+        assert_eq!(syncs().await, 1, "queued after the upgrade");
+        first.pass(&pool, &provider).await.expect("pass");
+        assert_eq!(syncs().await, 1, "not beside the one that waits");
+        while crate::run_once(&pool, &provider, "w").await.expect("run") {}
+        assert_eq!(
+            synced_by().await.as_deref(),
+            Some(apelora_domain::VERSION),
+            "the sync records the version that ran it"
+        );
+        first.pass(&pool, &provider).await.expect("pass");
+        assert_eq!(syncs().await, 1, "done");
+
+        // A restart of the same version syncs nothing.
+        let mut restarted = Supervisor::new(Duration::ZERO).with_health(HealthPolicy::immediate());
+        restarted.pass(&pool, &provider).await.expect("pass");
+        assert_eq!(syncs().await, 1, "a restart is not an upgrade");
+    }
+
+    /// A sync after an upgrade can wait: Incus may refuse load balancer changes while a member
+    /// is away, and recovery comes first.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn the_sync_after_an_upgrade_waits_for_every_member(pool: Pool) {
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        record_enforced(&pool).await;
+        let queued = || async {
+            recent_jobs(&pool, 50)
+                .await
+                .expect("jobs")
+                .into_iter()
+                .any(|j| j.kind == "network.sync")
+        };
+        let mut s = Supervisor::new(Duration::from_secs(3600));
+        set_member(&mock, "mock-member-03", "Offline");
+        s.pass(&pool, &provider).await.expect("pass");
+        assert!(!queued().await, "a member is offline");
+        set_member(&mock, "mock-member-03", "Online");
+        s.pass(&pool, &provider).await.expect("pass");
+        assert!(queued().await, "every member answers");
+    }
+
+    /// While two versions run together, the older worker may run the sync the newer supervisor
+    /// queued. It is asked for again, but not on every pass.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_an_older_worker_ran_is_not_repeated_on_every_pass(pool: Pool) {
+        let provider = Provider::Mock(MockIncus::default());
+        deploy(&pool, &provider).await;
+        record_enforced(&pool).await;
+        let mut s = Supervisor::new(Duration::ZERO).with_health(HealthPolicy::immediate());
+        s.pass(&pool, &provider).await.expect("pass");
+        while crate::run_once(&pool, &provider, "w").await.expect("run") {}
+        apelora_persistence::record_network_synced(&pool, "shop", PROJECT, "0.0.1-before")
+            .await
+            .expect("record");
+        s.pass(&pool, &provider).await.expect("pass");
+        let syncs = recent_jobs(&pool, 50)
+            .await
+            .expect("jobs")
+            .into_iter()
+            .filter(|j| j.kind == "network.sync")
+            .count();
+        assert_eq!(syncs, 1);
+    }
+
+    /// Records shop's deployment with its connections enforced, as the deploy API does.
+    async fn record_enforced(pool: &Pool) {
+        let app = apelora_persistence::ensure_application(pool, "shop")
+            .await
+            .expect("app");
+        let d =
+            serde_json::to_value([desired("web-01", 2, Availability::Stateless)]).expect("json");
+        let conns = json!([]);
+        apelora_persistence::record_deployment(
+            pool,
+            &apelora_persistence::NewDeployment {
+                application_id: app.id,
+                project: PROJECT,
+                revision: 2,
+                desired: &d,
+                connections: Some(&conns),
+                uplink: Some("incusbr0"),
+                service_range: None,
+                published: None,
+            },
+        )
+        .await
+        .expect("record");
+    }
+
     /// Seen on the lab (2026-12-11, issue #51): a replica moved back while a sync was running;
     /// that sync had read the cluster before the move finished and left it out, and no later
     /// pass synced again, so the service ran on one replica.
@@ -1768,6 +1945,9 @@ mod tests {
         )
         .await
         .expect("record");
+        apelora_persistence::record_network_synced(&pool, "shop", PROJECT, apelora_domain::VERSION)
+            .await
+            .expect("synced by this version");
         let syncs = || async {
             recent_jobs(&pool, 50)
                 .await
@@ -4028,6 +4208,9 @@ mod tests {
         )
         .await
         .expect("record");
+        apelora_persistence::record_network_synced(&pool, "shop", PROJECT, apelora_domain::VERSION)
+            .await
+            .expect("synced by this version");
         let syncs = || async {
             recent_jobs(&pool, 50)
                 .await

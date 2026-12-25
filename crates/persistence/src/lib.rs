@@ -342,6 +342,9 @@ pub struct DeploymentRecord {
     pub uplink: Option<String>,
     pub service_range: Option<String>,
     pub published: Option<Value>,
+    /// The Apelora version that last completed a network sync of it
+    /// ([`record_network_synced`]); `None` when none has since the column exists.
+    pub network_synced_version: Option<String>,
 }
 
 /// The desired state of one deployment, as [`record_deployment`] stores it.
@@ -429,13 +432,36 @@ pub async fn deployment_enforced(pool: &PgPool, application: &str, project: &str
 pub async fn list_deployments(pool: &PgPool) -> Result<Vec<DeploymentRecord>> {
     Ok(sqlx::query_as::<_, DeploymentRecord>(
         "SELECT d.application_id, a.name AS application, d.project, d.revision, d.desired, d.connections, d.uplink,
-                d.service_range, d.published
+                d.service_range, d.published, d.network_synced_version
          FROM application_deployments d JOIN applications a ON a.id = d.application_id
          WHERE a.sector IS NULL
          ORDER BY a.name, d.project",
     )
     .fetch_all(pool)
     .await?)
+}
+
+/// Records that a worker of `version` completed a network sync of the application's deployment
+/// in `project`. The supervisor syncs a deployment again once another version runs, because a
+/// release can change the rules a sync writes.
+pub async fn record_network_synced(
+    pool: &PgPool,
+    application: &str,
+    project: &str,
+    version: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE application_deployments d SET network_synced_version = $3
+         FROM applications a
+         WHERE a.id = d.application_id AND a.name = $1 AND d.project = $2
+           AND d.network_synced_version IS DISTINCT FROM $3",
+    )
+    .bind(application)
+    .bind(project)
+    .bind(version)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The service address of a module: the one it already has, otherwise the first of

@@ -98,6 +98,10 @@ echo "== Collecting migrations, documentation and notices"
 # The services embed and run these on start; the copies are for review.
 cp crates/persistence/migrations/*.sql "$DIR/migrations/"
 cp -R docs "$DIR/docs"
+# The units, web server files and scripts apelora-upgrade.sh installs, under the same signature.
+# shellcheck source=scripts/release/install-files.sh
+. scripts/release/install-files.sh
+copy_install_files "$DIR/files"
 cp LICENSE COPYRIGHT.md TRADEMARKS.md SECURITY.md README.md upstream.lock.yaml "$DIR/"
 cp packages/module-catalog/assets/logos/ATTRIBUTION.md "$DIR/notices/logos-ATTRIBUTION.md"
 node scripts/release/inventory.mjs "$DIR/inventory"

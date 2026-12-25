@@ -42,6 +42,7 @@ sudo install -m 0755 /bin/true /usr/local/bin/apelora-control-plane
 sudo install -m 0755 /bin/true /usr/local/bin/apelora-deployment-worker
 sudo install -m 0755 /bin/true /opt/apelora/ops/db-backup.sh
 sudo install -m 0755 /bin/true /opt/apelora/ops/db-restore-drill.sh
+sudo install -D -m 0755 /bin/true /usr/local/lib/apelora/scripts/ops/apelora-upgrade.sh
 printf 'DATABASE_URL=postgres://apelora@127.0.0.1/apelora\n' | sudo tee /etc/apelora/apelora.env >/dev/null
 printf 'APELORA_API_ADDR=127.0.0.1:8080\n' | sudo tee /etc/apelora/control-plane.env >/dev/null
 printf '%s\n' "$backup_env" | sudo tee /etc/apelora/db-backup.env >/dev/null

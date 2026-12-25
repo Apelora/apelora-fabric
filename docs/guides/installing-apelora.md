@@ -639,7 +639,9 @@ Before the installation runs anything you depend on, work through [harden an Ape
 
 ## Upgrading Apelora
 
-There are two ways to upgrade. Both replace the two programs and the two screens, and both start with a database backup: `apelora-control-plane migrate` upgrades the database's tables before the services start, and that cannot be undone. Every release's notes say what changed and whether a setting changed.
+**Use the upgrade command.** From the first release after `v0.1.0-alpha.23`, `apelora-upgrade` does everything in this section: it downloads and checks the release, backs up the database, installs it, checks that it works, and puts the previous release back if it does not. It can also run every night. See [upgrade Apelora](../runbooks/upgrade-apelora.md).
+
+The rest of this section does the same by hand, in two ways. Both replace the two programs and the two screens, and both start with a database backup: `apelora-control-plane migrate` upgrades the database's tables before the services start, and that cannot be undone. Every release's notes say what changed and whether a setting changed.
 
 Both routes run `migrate` with the owner's connection from `/etc/apelora/migrate.env`. An installation made before that file existed has none. Its services sign in as the owner, so load `/etc/apelora/apelora.env` in that command instead, and after the upgrade [give the services a role of their own](#give-the-services-a-role-of-their-own).
 
@@ -936,6 +938,7 @@ More, with the log lines to look for: [troubleshooting with logs](../runbooks/tr
 
 ## Keep it healthy
 
+- Keep Apelora current: [upgrade it with one command, or every night by itself](../runbooks/upgrade-apelora.md).
 - [Rotate Apelora's Incus certificates](../runbooks/certificates.md) before they expire (90 days, as made in [the project and identities](apelora-project.md)).
 - Upgrade Incus one server at a time: [rolling upgrade](../runbooks/incus-rolling-upgrade.md).
 - Keep the [runbooks](../runbooks/README.md) at hand.

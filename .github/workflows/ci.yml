@@ -215,6 +215,8 @@ jobs:
           sudo --preserve-env=DATABASE_URL env APELORA_REQUIRE_SYSTEMD=1 bash scripts/ops/test-db-units.sh
       - name: Staged upgrade plan and file rollback (scripts/ops)
         run: bash scripts/ops/test-upgrade.sh
+      - name: One-command upgrade, its checks and every way back (scripts/ops)
+        run: bash scripts/ops/test-apelora-upgrade.sh
 
   # ADR 0025: the previous release still runs on the schema this change migrates to. Its published
   # archives are downloaded, their checksums and attestations checked, and its control plane and

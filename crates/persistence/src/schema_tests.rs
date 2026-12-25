@@ -517,3 +517,38 @@ async fn a_running_service_notices_when_the_schema_stops_being_one_it_can_use(po
     );
     r.drop().await;
 }
+
+/// `migrate --plan`: what an upgrade tool asks before it stops the services.
+#[sqlx::test(migrations = false)]
+async fn the_plan_says_what_is_pending_and_whether_going_back_needs_the_backup(pool: PgPool) {
+    let r = roles(pool).await;
+    schema::migrate(&r.owner, None).await.expect("migrate");
+    let current = schema::plan(&r.owner).await.expect("plan");
+    assert!(current.pending.is_empty() && current.previous_release_runs);
+
+    // One release behind, and what is missing only expands: the earlier release runs on it.
+    // (Every migration after 45 is forgotten, so later ones do not leave a gap.)
+    let forget_from =
+        |first: i64| sqlx::query("DELETE FROM _sqlx_migrations WHERE version >= $1").bind(first);
+    forget_from(46).execute(&r.admin).await.expect("forget");
+    let behind = schema::plan(&r.owner).await.expect("plan");
+    assert_eq!(behind.pending.first(), Some(&46));
+    let only_expands = MIGRATOR
+        .iter()
+        .filter(|m| m.version >= 46)
+        .all(|m| schema::Change::of(&m.description) == Some(schema::Change::Expand));
+    if only_expands {
+        assert!(behind.previous_release_runs);
+    }
+    // From before the rule (ADR 0025) an earlier release cannot be promised to run.
+    forget_from(40).execute(&r.admin).await.expect("forget");
+    let applied = || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM _sqlx_migrations").fetch_one(&r.admin)
+    };
+    let before = applied().await.expect("count");
+    let old = schema::plan(&r.owner).await.expect("plan");
+    assert_eq!(old.pending.first(), Some(&40));
+    assert!(!old.previous_release_runs);
+    assert_eq!(applied().await.expect("count"), before, "nothing applied");
+    r.drop().await;
+}

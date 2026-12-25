@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Installs the newest Apelora release by itself and goes back when it does not come up. Pair with
+# apelora-upgrade.timer. Settings: /etc/apelora/upgrade.env. See docs/runbooks/upgrade-apelora.md.
+[Unit]
+Description=Upgrade Apelora to the newest trusted release
+Documentation=file:/usr/local/share/doc/apelora/installing-apelora.md
+Wants=network-online.target
+After=network-online.target apelora-control-plane.service apelora-deployment-worker.service
+
+[Service]
+Type=oneshot
+# Root: it replaces the programs and stops and starts the services.
+ExecStart=/usr/local/lib/apelora/scripts/ops/apelora-upgrade.sh auto
+# GitHub CLI keeps its trust data under the home directory.
+Environment=HOME=/var/lib/apelora-upgrade
+StateDirectory=apelora-upgrade
+StateDirectoryMode=0700
+# Long enough for a slow download and a large database's backup. A stop goes back first.
+TimeoutStartSec=2h
+TimeoutStopSec=15min
+KillMode=mixed
+ProtectHome=true
+PrivateTmp=true

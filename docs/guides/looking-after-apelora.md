@@ -44,7 +44,9 @@ Changes made after the backup are lost: new deployments, role changes and audit 
 
 ## Upgrade Apelora
 
-A new release replaces the control plane, the worker and the two screens. `apelora-control-plane migrate` then upgrades the database's tables, before the services start. That step cannot be undone, so the backup is your way back. All commands run as root on the Apelora host (Debian 13).
+**The short way:** from the first release after `v0.1.0-alpha.23`, one command does all of this, checks the result and goes back by itself if the new release does not work. It can run every night. See [upgrade Apelora](../runbooks/upgrade-apelora.md). The steps below do the same by hand.
+
+A new release replaces the control plane, the worker and the two screens. `apelora-control-plane migrate` then upgrades the database's tables, before the services start. That step cannot be undone, so back up the database first. All commands run as root on the Apelora host (Debian 13).
 
 1. **Get the release and check it.** Download the archives and checksums for your architecture, as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). Every file must report `OK`. Or download the release's upgrade bundle for your architecture and its signature (`apelora-bundle-<tag>-<arch>.tar.gz` and `.sig`), as in [upgrading Apelora, with the upgrade bundle](installing-apelora.md#with-the-upgrade-bundle). A release's bundle is signed by a maintainer after it is published; until its `.sig` is there, use the archives. Without internet access, carry the archives or the bundle and its signature in ([offline update](../runbooks/offline-update.md)).
 2. **Read the release notes.** They say whether a setting changed.
@@ -55,7 +57,7 @@ A new release replaces the control plane, the worker and the two screens. `apelo
 7. **Start the control plane, then the worker.** A service that finds the tables older than it needs does not start, and its log says to run `migrate`.
 8. **Check.** The Console's **Administration → System** shows the new version: the release without its `v`, for example `0.1.0-alpha.23` (releases up to `v0.1.0-alpha.12` show `0.0.0`). **Servers → Preflight** passes as before. A restart of a test application completes in **Operations**.
 
-If the check fails, roll back: stop both services, restore the database from step 3, put the previous programs back, and start them again. Restore the database first. An older control plane refuses a database that a newer one has upgraded. If the previous release is `v0.1.0-alpha.13` or earlier, it changes the tables itself when it starts: put the owner's `DATABASE_URL` line from `migrate.env` into `apelora.env` before you start it ([upgrading Apelora](installing-apelora.md#upgrading-apelora)).
+If the check fails, roll back: stop both services, put the previous programs back, and start them again. A release after `v0.1.0-alpha.16` usually works on the tables of the next one, so the database stays as it is. If the control plane stops with `the database's schema is newer than this program`, restore the database from step 3 and start it again. If the previous release is `v0.1.0-alpha.13` or earlier, it changes the tables itself when it starts: put the owner's `DATABASE_URL` line from `migrate.env` into `apelora.env` before you start it ([upgrading Apelora](installing-apelora.md#upgrading-apelora)).
 
 ## Upgrade Incus
 
@@ -106,5 +108,5 @@ The **Upgrade assistant** on **Servers → Upgrades** remembers where you are. I
 ## Before you rely on it
 
 - Backups, the restore drill, encryption and continuous archiving have been tested against a real PostgreSQL. The Console's backup section has only read test records, not a scheduled run.
-- Copying the new files and putting the old ones back has been tested. Stopping and starting the services, and restoring the database after a failed upgrade, have not yet been carried out on an installation. Rehearse an upgrade on a test installation first.
+- Copying the new files and putting the old ones back has been tested. Upgrading, and going back to the previous release, have been done on the test cluster. Restoring the database after a failed upgrade has not. Rehearse an upgrade on a test installation first.
 - Upgrading Incus with the package has been done on the test cluster while it held no instances. The Upgrade assistant has been tested only against a simulated cluster.

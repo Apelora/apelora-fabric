@@ -705,6 +705,28 @@ fn database_options(
 /// that owns the database, then grants the services' role its privileges (ADR 0023). The role
 /// comes from the flag or `APELORA_DATABASE_SERVICE_ROLE`. Safe to run again.
 async fn migrate_command(args: &[String], url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // Read by scripts/ops/apelora-upgrade.sh before it stops anything: keep the two lines.
+    if let [flag] = args
+        && flag == "--plan"
+    {
+        let pool = apelora_persistence::open_with(
+            database_options(url)?,
+            &apelora_persistence::pool::PoolSettings::MIGRATE,
+        )
+        .await?;
+        let planned = apelora_persistence::schema::plan(&pool).await?;
+        pool.close().await;
+        println!("pending-migrations: {}", planned.pending.len());
+        println!(
+            "going-back: {}",
+            if planned.previous_release_runs {
+                "without-restore"
+            } else {
+                "needs-restore"
+            }
+        );
+        return Ok(());
+    }
     let role = match args {
         [] => std::env::var(apelora_persistence::schema::SERVICE_ROLE)
             .ok()
@@ -712,7 +734,7 @@ async fn migrate_command(args: &[String], url: &str) -> Result<(), Box<dyn std::
         [flag, role] if flag == "--service-role" => Some(role.clone()),
         _ => {
             return Err(format!(
-                "usage: apelora-control-plane migrate [--service-role <role>]; got: {}",
+                "usage: apelora-control-plane migrate [--plan | --service-role <role>]; got: {}",
                 args.join(" ")
             )
             .into());

@@ -30,4 +30,5 @@ Incus runs the instances and owns the cluster: its members, where instances are 
 | [Set up and respond to alerts (webhooks, acknowledge, silence, each rule)](alerts.md) |
 | [Rotate Apelora's Incus certificates](certificates.md) |
 | [Back up Apelora's own database, drill a restore, restore the plane onto a new host](apelora-database-backup.md) |
+| [Upgrade Apelora with one command, or every night by itself](upgrade-apelora.md) |
 | [Update Apelora without internet access](offline-update.md) |

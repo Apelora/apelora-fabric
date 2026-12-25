@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Looks for a new Apelora release every night. Change the hour with a drop-in:
+# systemctl edit apelora-upgrade.timer
+[Unit]
+Description=Nightly Apelora upgrade
+
+[Timer]
+OnCalendar=*-*-* 03:30
+RandomizedDelaySec=45min
+# A host that was off at that hour waits for the next night: an upgrade never starts at boot.
+Persistent=false
+
+[Install]
+WantedBy=timers.target
