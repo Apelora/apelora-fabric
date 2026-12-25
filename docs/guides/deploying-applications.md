@@ -286,7 +286,7 @@ Roles and scopes are explained in [access, roles and security](../architecture/A
 | **Keep · outdated** | It exists, but differs from the design in something deploying does not change: its volumes. A warning says so |
 | **Resize** | Its CPU or memory limits differ. They are changed in place, without stopping it |
 | **Replace** | A stateless replica runs another image or other settings. A new replica starts beside it, and the old one is removed once the new one is healthy |
-| **Rebuild** | A single-instance or stateful module runs another image or other settings. It is stopped, rebuilt with the design's image and settings, and started again. Its name, server, address and volumes are kept |
+| **Rebuild** | A single-instance or stateful module runs another image or other settings. It is stopped, rebuilt with the design's image and settings, and started again. Its name, server, address and volumes are kept. An instance whose creation stopped halfway is also shown as **Rebuild**: it is given its missing volumes or secrets, then started |
 | **Left running** / **Remove** | The instance is no longer in the design. It is left running unless you tick *Also delete the instances no longer in the design* |
 | **Conflict** | The name is taken by an instance this application did not create. Nothing can be deployed while any conflict remains |
 

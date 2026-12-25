@@ -415,7 +415,7 @@ Passes when every injected failure raises its alert and the alert clears, every 
 4. **Start the restored plane**, then reconnect the old plane's host to the network.
 5. **Check that the old plane cannot change anything**: its calls to Incus are refused (HTTP 403), and its worker queues nothing that reaches the cluster.
 
-Passes when the restored plane shows every application, finishes the jobs it should and none it should not, and the old plane is refused. Publish the measured recovery time. A plane id recorded in Incus, so that the cluster itself refuses a second plane, is not built (roadmap item A9 in the [enterprise readiness review](../design/enterprise-readiness.md)). Until it is, step 3 is the lockout.
+Passes when the restored plane shows every application, finishes the jobs it should and none it should not, and the old plane is refused. Publish the measured recovery time. The plane recorded in Incus ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)) already stops the old plane's worker once the restored one has run `plane advance`, but the old worker can still send a change for up to 5 seconds. Step 3 closes that gap, so do not skip it.
 
 ### T12. Certificates with a public name
 

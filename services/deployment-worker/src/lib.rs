@@ -2124,9 +2124,49 @@ mod tests {
             (state.status.as_str(), state.volume_devices.len()),
             ("Stopped", 0)
         );
+        // Nobody starts it either: the program would make its data on the root disk, and lose it
+        // with the next image.
+        for kind in ["instance.start", "instance.restart"] {
+            let target = json!({ "project": "apelora", "name": "shop-db-01" });
+            let start = job(&pool, kind, target).await;
+            drain(&pool, &provider).await;
+            let (status, _, err) = job_status(&pool, start).await.expect("status");
+            assert_eq!(status, "failed", "{kind}");
+            assert!(err.unwrap_or_default().contains("volumes"), "{kind}");
+        }
 
         // Room again: a new attempt creates the volume on the instance's member, attaches, starts.
+        // Deploying again finishes such an instance with a rebuild, a repeated create does too.
         m.storage().fail_create.clear();
+        let mut payload = get_job(&pool, create).await.expect("job").payload;
+        payload["name"] = "shop-db-02".into();
+        payload["owner"]["replica"] = 2.into();
+        let half: apelora_domain::InstanceSpec =
+            serde_json::from_value(payload.clone()).expect("spec");
+        provider.create_instance(&half).await.expect("created only");
+        let rebuild = job(&pool, "instance.rebuild", payload).await;
+        drain(&pool, &provider).await;
+        assert_eq!(
+            get_job(&pool, rebuild).await.expect("job").status,
+            "succeeded"
+        );
+        let state = provider
+            .instance("apelora", "shop-db-02")
+            .await
+            .expect("read")
+            .expect("exists");
+        assert_eq!(
+            (
+                state.status.as_str(),
+                state.volume_devices,
+                state.built_from
+            ),
+            (
+                "Running",
+                vec!["vol-data".to_owned()],
+                Some(apelora_domain::plan::spec_fingerprint(&half))
+            )
+        );
         let retry = enqueue_job(
             &pool,
             "instance.create",

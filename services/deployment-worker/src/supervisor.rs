@@ -699,17 +699,20 @@ impl Supervisor {
                             && i.status == "Stopped"
                             && !unavailable.contains(&i.location)
                     });
-                // Its create job ended before it had its secrets: nothing but that job finishes it,
-                // and doing it again goes on where it stopped (ADR 0033).
-                let unfinished = item.action == PlanAction::Replace
-                    && item.outdated == ["secrets"]
+                // Its create job ended before it had its volumes or secrets: nothing but that job
+                // finishes it, and doing it again goes on where it stopped (ADR 0033).
+                let unfinished = matches!(item.action, PlanAction::Replace | PlanAction::Rebuild)
+                    && item
+                        .outdated
+                        .iter()
+                        .all(|p| p == "volumes" || p == "secrets")
                     && observed.iter().any(|i| {
                         i.project == d.project
                             && i.name == item.instance
                             && !unavailable.contains(&i.location)
                             && i.built_from
                                 .as_deref()
-                                .is_some_and(apelora_domain::plan::secrets_pending)
+                                .is_some_and(|b| apelora_domain::plan::waits_for(b).is_some())
                     });
                 if item.action != PlanAction::Create && !stopped && !unfinished {
                     continue;
@@ -734,12 +737,14 @@ impl Supervisor {
                 if da.availability != Availability::Stateless {
                     // Still being created or started by a job: nothing is lost yet.
                     let instance = format!("{}/{}", d.project, item.instance);
-                    if !in_flight
-                        && self
-                            .should_report(&instance, if stopped { "stopped" } else { "missing" })
-                    {
-                        tracing::warn!(application = %d.application, %instance, availability = ?da.availability, state = if stopped { "stopped" } else { "missing" },
-                        "supervisor: instance is missing or stopped; only stateless replicas are restored automatically (repeated at most every 10 minutes)");
+                    let state = match (stopped, unfinished) {
+                        (true, _) => "stopped",
+                        (_, true) => "unfinished",
+                        _ => "missing",
+                    };
+                    if !in_flight && self.should_report(&instance, state) {
+                        tracing::warn!(application = %d.application, %instance, availability = ?da.availability, state,
+                        "supervisor: instance is missing, stopped or was never finished; only stateless replicas are restored automatically (repeated at most every 10 minutes)");
                     }
                     continue;
                 }

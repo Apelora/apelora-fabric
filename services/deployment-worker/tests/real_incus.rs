@@ -510,6 +510,56 @@ async fn a_secret_follows_its_instance_through_a_rebuild_and_leaves_with_the_des
     }
 }
 
+/// An instance created without its volume (the worker stopped, or the pool was full) is refused
+/// to whoever starts it, and a repeated deployment gives it the volume and starts it.
+#[ignore = "needs a disposable Incus: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_instance_without_its_volume_is_not_started_until_it_has_it(pool: Pool) {
+    let provider = real_incus();
+    let project = project();
+    let application = unique("apl-half");
+    let name = format!("{application}-db");
+    apelora_persistence::ensure_application(&pool, &application)
+        .await
+        .expect("application");
+    let payload = json!({ "project": project, "name": name, "kind": "container", "start": true,
+        "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": "alpine/3.24" },
+        "owner": { "application": application, "module": "db", "replica": 1 },
+        "volumes": [{ "name": "data", "sizeMib": 128, "path": "/srv/data", "pool": "local" }] });
+    let spec: apelora_domain::InstanceSpec = serde_json::from_value(payload.clone()).expect("spec");
+    let op = provider.create_instance(&spec).await.expect("create");
+    let limit = std::time::Duration::from_secs(180);
+    provider.wait_operation(&op, limit).await.expect("created");
+
+    let target = json!({ "project": project, "name": name });
+    let refused = finish(&pool, &provider, "instance.start", &target).await;
+    assert_eq!(refused.status, "failed");
+    let why = refused.last_error.unwrap_or_default();
+    assert!(why.contains("not given its volumes"), "{why}");
+    let s = status(&provider, &project, &name).await.expect("exists");
+    assert_eq!(s.status, "Stopped");
+
+    converge(&pool, &provider, "instance.rebuild", &payload).await;
+    let s = status(&provider, &project, &name).await.expect("exists");
+    assert_eq!(s.status, "Running");
+    assert_eq!(s.volume_devices, ["vol-data"]);
+    let command = ["sh", "-c", "grep -q ' /srv/data ' /proc/mounts"].map(str::to_owned);
+    let run = provider.run_probe(&project, &name, &command, 0, 10).await;
+    assert_eq!(run.expect("look inside").exit, Some(0), "mounted");
+
+    converge(&pool, &provider, "instance.delete", &target).await;
+    provider
+        .delete_volume(
+            &project,
+            "local",
+            Some(&s.location),
+            &format!("{name}-data"),
+            &application,
+        )
+        .await
+        .expect("volume deleted");
+}
+
 /// A join token issued through the admin identity is listed (without its secret) and revoked.
 /// The deploy identity cannot issue one. Nothing joins: the name is never used by a server.
 #[ignore = "needs a disposable Incus with the admin identity: scripts/test-cluster/up.sh"]

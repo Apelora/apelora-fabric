@@ -68,21 +68,19 @@ pub fn validate_secrets(
     let mut files = std::collections::BTreeSet::new();
     for s in secrets {
         if !valid_secret_name(&s.secret) {
-            return Err(format!("invalid secret name {:?}", s.secret));
+            // The name is not repeated: somebody may have put the value there.
+            return Err("a secret's name is not valid".into());
         }
         if !valid_file_name(&s.file) {
-            return Err(format!(
-                "secret {}: invalid file name {:?}",
-                s.secret, s.file
-            ));
+            return Err(format!("invalid file name for a secret: {:?}", s.file));
         }
         if !files.insert(s.file.as_str()) {
             return Err(format!("two secrets use the file {}", s.file));
         }
         if s.uid > MAX_ID || s.gid > MAX_ID {
             return Err(format!(
-                "secret {}: uid and gid are at most {MAX_ID}",
-                s.secret
+                "the secret file {}: uid and gid are at most {MAX_ID}",
+                s.file
             ));
         }
     }

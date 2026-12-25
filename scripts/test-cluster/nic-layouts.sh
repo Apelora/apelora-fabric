@@ -7,8 +7,9 @@
 #   nic-layouts.sh networks [--apply]   add the two Lima networks the cards sit on (once)
 #   nic-layouts.sh up       [--apply]   create or start the VMs with ONE card each; install Incus and OVN
 #   nic-layouts.sh single   [--apply]   one card: a bridge carries the server's address and is the uplink's parent
-#   nic-layouts.sh two      [--apply] [--uplink physical|bridge]
-#                                       two cards: the address back on card one, card two as the uplink
+#   nic-layouts.sh two      [--apply] [--uplink physical|bridge|vlan]
+#                                       two cards: the address back on card one, card two as the uplink;
+#                                       vlan: the uplink is tagged VLAN 20 on card two
 #   nic-layouts.sh check    [--apply]   an application network across both members, a service address
 #                                       (OVN load balancer) and the same address from the uplink network
 #   nic-layouts.sh restart  [--apply]   stop both VMs and start them again: the layout must come back by itself
@@ -34,6 +35,8 @@ NET_A=apelora-nic-a
 NET_B=apelora-nic-b
 SUBNET_A=192.168.110
 SUBNET_B=192.168.111
+VLAN=20                    # the tagged uplink on card two
+SUBNET_VLAN=192.168.120    # only on that VLAN: nothing untagged answers for it
 PROJECT=apelora
 UPLINK=uplink
 SERVICES=${APELORA_NIC_SERVICES:-198.18.110.0/28}   # reserved for network tests, like the lab's
@@ -42,7 +45,7 @@ SERVICE=${SERVICE%/*}
 here=$(cd "$(dirname "$0")" && pwd)
 networks_file=$HOME/.lima/_config/networks.yaml
 
-usage() { echo "usage: $0 networks|up|single|two|check|restart|down [--apply] [--uplink physical|bridge] [--delete]" >&2; exit 2; }
+usage() { echo "usage: $0 networks|up|single|two|check|restart|down [--apply] [--uplink physical|bridge|vlan] [--delete]" >&2; exit 2; }
 cmd=${1:-}
 [ -n "$cmd" ] || usage
 shift
@@ -58,7 +61,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ "$uplink_kind" = physical ] || [ "$uplink_kind" = bridge ] || usage
+case $uplink_kind in physical | bridge | vlan) ;; *) usage ;; esac
 # The test cluster, the SAN, the second sector and the MAAS VM belong to other work.
 if [[ $PREFIX =~ ^apelora-(incus|san|site-b|maas) ]]; then
   echo "$PREFIX would name another lab's VMs; choose another APELORA_NIC_VM" >&2
@@ -80,6 +83,35 @@ addr_of() {
 # The second card: an Ethernet device that is neither card one nor a bridge, veth or OVS port.
 card_two() {
   run "$1" sh -c 'for d in /sys/class/net/*; do n=${d##*/}; [ -e "$d/device" ] || continue; [ "$n" = eth0 ] && continue; echo "$n"; done' | head -1
+}
+
+# The gateway of the tagged VLAN. The switch between the VMs has none for it, so a network
+# namespace on the first VM is the router: on the uplink bridge there, and out through card one
+# with NAT. Everything the second VM sends to it crosses the switch with the VLAN's tag.
+vlan_gateway() {
+  in_vm "$FIRST" "$SUBNET_VLAN" <<'EOS'
+set -euo pipefail
+ip netns list | grep -qw uplink-gw && exit 0
+ip netns add uplink-gw
+ip link add ug0 type veth peer name ug1
+ip link set ug1 master br-uplink up
+ip link set ug0 netns uplink-gw
+ip link add ue0 type veth peer name ue1
+ip link set ue0 netns uplink-gw
+ip addr add 169.254.120.1/30 dev ue1
+ip link set ue1 up
+ip -n uplink-gw link set lo up
+ip -n uplink-gw addr add "$1.2/24" dev ug0
+ip -n uplink-gw addr add 169.254.120.2/30 dev ue0
+ip -n uplink-gw link set ug0 up
+ip -n uplink-gw link set ue0 up
+ip -n uplink-gw route add default via 169.254.120.1
+sysctl -qw net.ipv4.ip_forward=1
+ip netns exec uplink-gw sysctl -qw net.ipv4.ip_forward=1
+command -v nft >/dev/null
+ip netns exec uplink-gw nft 'add table ip gw; add chain ip gw post { type nat hook postrouting priority 100; }; add rule ip gw post oifname "ue0" masquerade'
+nft 'add table ip apelora_vlan_gw; add chain ip apelora_vlan_gw post { type nat hook postrouting priority 100; }; add rule ip apelora_vlan_gw post ip saddr 169.254.120.0/30 oifname "eth0" masquerade'
+EOS
 }
 
 # Lima finds a VM on a user-v2 network by the address its card leased. The servers' addresses
@@ -227,7 +259,7 @@ systemctl stop apelora-net-rollback.timer 2>/dev/null || true
 systemctl reset-failed apelora-net-rollback.timer apelora-net-rollback.service apelora-net-apply.service 2>/dev/null || true
 # Bridges that are not in the configuration being applied are removed after it, so that the card
 # they held is free again.
-prune='for b in br0 br-uplink; do grep -rqs "^    $b:" /etc/netplan || ip link del "$b" 2>/dev/null || true; done'
+prune='for b in br0 br-uplink uplink20; do grep -rqs "^    $b:" /etc/netplan || ip link del "$b" 2>/dev/null || true; done'
 systemd-run --quiet --unit=apelora-net-rollback --on-active=120 /bin/sh -c \
   "rm -rf /etc/netplan && cp -a /root/apelora-net/last /etc/netplan; $prune; netplan apply"
 rm -f /etc/netplan/*.yaml
@@ -312,15 +344,16 @@ project() {
     "restricted.networks.subnets=$UPLINK:$SERVICES"
 }
 
-# The uplink: a physical network whose parent on each member is $1 (a bridge or a card).
+# The uplink: a physical network whose parent on each member is $1 (a bridge or a card), in the
+# subnet $2, with the DNS server $3 (the subnet's gateway when left out).
 uplink() {
-  local parent=$1 subnet=$2 m
+  local parent=$1 subnet=$2 dns=${3:-$2.2} m
   for m in $VMS; do
     incus_on "$FIRST" network create "$UPLINK" --type=physical "parent=$parent" "--target=$m"
   done
   incus_on "$FIRST" network create "$UPLINK" --type=physical \
     "ipv4.gateway=$subnet.2/24" "ipv4.ovn.ranges=$subnet.200-$subnet.209" \
-    "ipv4.routes=$SERVICES" "dns.nameservers=$subnet.2"
+    "ipv4.routes=$SERVICES" "dns.nameservers=$dns"
   incus_on "$FIRST" network show "$UPLINK"
 }
 
@@ -393,10 +426,14 @@ if [ "$cmd" = two ]; then
     lines+=("on each VM: the server's address back on eth0 (no bridge), with a 120 s rollback")
     if [ "$uplink_kind" = bridge ]; then
       lines+=("bridge br-uplink on card two, without an address; uplink $UPLINK: type physical, parent br-uplink")
+    elif [ "$uplink_kind" = vlan ]; then
+      lines+=("VLAN interface uplink$VLAN (id $VLAN) on card two in bridge br-uplink, neither with an address; uplink $UPLINK: type physical, parent br-uplink")
+      lines+=("a router for the VLAN in a network namespace on $FIRST")
     else
       lines+=("card two up, without an address; uplink $UPLINK: type physical, parent card two")
     fi
-    lines+=("  gateway $SUBNET_B.2, routers $SUBNET_B.200-209, routes $SERVICES")
+    s=$SUBNET_B; [ "$uplink_kind" = vlan ] && s=$SUBNET_VLAN
+    lines+=("  gateway $s.2, routers $s.200-209, routes $SERVICES")
     dry "${lines[@]}"
   fi
   remove_uplink
@@ -452,6 +489,9 @@ EOF
       printf '    %s:\n      match:\n        macaddress: "%s"\n      dhcp4: false\n      dhcp6: false\n      link-local: []\n' "$c" "$mac2"
       if [ "$uplink_kind" = bridge ]; then
         printf '  bridges:\n    br-uplink:\n      interfaces: [%s]\n      dhcp4: false\n      dhcp6: false\n      link-local: []\n' "$c"
+      elif [ "$uplink_kind" = vlan ]; then
+        printf '  vlans:\n    uplink%s:\n      id: %s\n      link: %s\n      dhcp4: false\n      dhcp6: false\n      link-local: []\n' "$VLAN" "$VLAN" "$c"
+        printf '  bridges:\n    br-uplink:\n      interfaces: [uplink%s]\n      dhcp4: false\n      dhcp6: false\n      link-local: []\n' "$VLAN"
       fi
     } >"$tmp/$v.yaml"
     net_apply "$v" "$tmp/$v.yaml" eth0
@@ -460,6 +500,9 @@ EOF
   cluster_and_ovn
   if [ "$uplink_kind" = bridge ]; then
     uplink br-uplink "$SUBNET_B"
+  elif [ "$uplink_kind" = vlan ]; then
+    vlan_gateway
+    uplink br-uplink "$SUBNET_VLAN" "$SUBNET_A.2"
   else
     # Each member names its card; the uplink takes the name per member.
     for m in $VMS; do
@@ -482,6 +525,8 @@ if [ "$cmd" = check ]; then
     "service address $SERVICE: an OVN load balancer, TCP 80 to both, health check on; 20 requests from nic-check-3" \
     "from the uplink network on each member: a route to $SERVICE through the router's uplink address, then HTTP" \
     "then delete the instances and the network"
+  # The router of the tagged VLAN does not survive a restart; the layout does.
+  if run "$FIRST" ip link show "uplink$VLAN" >/dev/null 2>&1; then vlan_gateway; fi
   P=(--project "$PROJECT")
   i() { incus_on "$FIRST" "$@"; }
   i network create nic-check --type=ovn "network=$UPLINK" "${P[@]}"

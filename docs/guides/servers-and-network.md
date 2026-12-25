@@ -226,8 +226,9 @@ With two cards, card one carries the server's address as in [install Incus, step
 |---|---|---|
 | **The card itself** | Nothing else on the server uses card two | When the first application network is created, Incus moves the card into an Open vSwitch bridge of its own (`incusovn` and a number). The server cannot use the card for anything else. |
 | **A bridge on the card** (`br-uplink`) | You want to plug something else into the uplink network on the server too | Incus connects its own Open vSwitch bridge to `br-uplink`. The card stays in `br-uplink`. |
+| **A bridge on a tagged VLAN of the card** (`br-uplink`) | The switch port of card two is a trunk and the uplink network is one of its VLANs | The same as with a bridge on the card. The server adds and removes the VLAN's tag. |
 
-Both use the same uplink settings. Only `UPLINK_PARENT` differs. Card one is not touched, so SSH stays up. On each server:
+All three use the same uplink settings. Only `UPLINK_PARENT` differs. Card one is not touched, so SSH stays up. On each server:
 
 1. **Find card two.** `ip -br link` lists the cards. Card two is the one with no address, cabled to the uplink network.
 
@@ -273,6 +274,38 @@ Both use the same uplink settings. Only `UPLINK_PARENT` differs. Card one is not
    UPLINK_PARENT=br-uplink
    ```
 
+   For **a bridge on a tagged VLAN of the card** as the parent, with the VLAN's number on your switch:
+
+   ```sh
+   UPLINK_VLAN=20
+   cat >/etc/netplan/61-apelora-uplink.yaml <<EOF
+   network:
+     version: 2
+     renderer: networkd
+     ethernets:
+       $UPLINK_IF:
+         dhcp4: false
+         dhcp6: false
+         link-local: []
+     vlans:
+       uplink$UPLINK_VLAN:
+         id: $UPLINK_VLAN
+         link: $UPLINK_IF
+         dhcp4: false
+         dhcp6: false
+         link-local: []
+     bridges:
+       br-uplink:
+         interfaces: [uplink$UPLINK_VLAN]
+         dhcp4: false
+         dhcp6: false
+         link-local: []
+   EOF
+   UPLINK_PARENT=br-uplink
+   ```
+
+   The switch port must carry this VLAN tagged, on every server. The uplink's gateway must be on the same VLAN.
+
 3. **Apply it.**
 
    ```sh
@@ -281,7 +314,7 @@ Both use the same uplink settings. Only `UPLINK_PARENT` differs. Card one is not
    ip -br addr show "$UPLINK_PARENT"
    ```
 
-   Good: the parent is `UP` and has no address. With the bridge, `bridge link` shows `eno2 … master br-uplink state forwarding`.
+   Good: the parent is `UP` and has no address. With the bridge, `bridge link` shows `eno2 … master br-uplink state forwarding`. With the VLAN it shows `uplink20@eno2 … master br-uplink state forwarding`.
 
 The uplink values for this layout come from the uplink network: `UPLINK_GATEWAY=10.0.20.1/24`, `ROUTER_RANGE=10.0.20.100-10.0.20.149`, `SERVICE_RANGE=10.0.30.0/28` and `UPLINK_DNS=10.0.10.53`, as in [the example plan](#an-example-plan).
 
@@ -441,7 +474,8 @@ Next: [install Incus on each server](install-incus.md).
 - Apelora's own lab is virtual machines with one network card each, a private network between them, and a network bridge that Incus manages as the uplink. Physical servers have not been tried. Plan a trial on your own servers before production.
 - **One card, with the server's address on a bridge as the uplink's parent:** tried on two lab virtual machines whose single virtual card sits on a shared virtual switch with a router (Debian 13, Incus 7.7, OVN 25.03 with one database and no TLS). An application network spanned both servers, its containers reached the internet through the uplink, a service address with a health check answered from both web servers, and it answered from the uplink network on both servers, whichever server held the router. The bridge and the cluster came back after both servers restarted, and the rollback put the old address back after a wrong one.
 - **Two cards, with card two or a bridge on it as the uplink's parent:** both worked the same way on the same two virtual machines with a second virtual card on a second switch. This layout has not been tried on physical servers, so it stays a recommendation.
-- These checks used Incus commands that create the objects Apelora creates (an application network on the uplink and a load balancer from the service range, in a project restricted to both). Deploying through Apelora on these layouts, a separate storage network, VLANs, bonds, jumbo frames, an IPv6 uplink, the three-database OVN cluster with TLS, and `/etc/network/interfaces` have not been tried with them.
+- **Two cards, with a bridge on a tagged VLAN of card two as the uplink's parent:** worked the same way on the same two virtual machines (Incus 7.7), with the router on one server and the uplink's gateway behind the other. The frames between the servers carried the VLAN's tag. The switch was a virtual one: try your own switch's trunk ports.
+- These checks used Incus commands that create the objects Apelora creates (an application network on the uplink and a load balancer from the service range, in a project restricted to both). Deploying through Apelora on these layouts, a separate storage network, a one-card server on a VLAN, bonds, jumbo frames, an IPv6 uplink, the three-database OVN cluster with TLS, and `/etc/network/interfaces` have not been tried with them.
 - IPv6 addresses and DNS names for the servers themselves have not been tried. IPv6 inside application networks and for service addresses works.
 - **Servers of two architectures:** tried on lab virtual machines, one ARM64 and one x86-64 whose processor was emulated, in one Incus 7.7 cluster. Everything in [servers of two architectures](#servers-of-two-architectures) was seen there: placement, the refused moves and evacuation, the admission warning, the capacity figures, and the release archives of both architectures running the control plane and the worker on their own server. A pin named for the other architecture was refused with nothing created, for a build Incus had and for one only the image server knew; the x86-64 server was switched off for that test. Deleting an instance a refused job had created has been tried in automated tests only. Emulation made the x86-64 server slow, and Incus once reported it not Online for a few seconds while it unpacked an image; Apelora waited and created the instance. Two servers are not a production cluster. Physical servers of both architectures, more than one server of each, and virtual machines on the x86-64 server have not been tried.
 - Shared storage has been tried with an iSCSI target only. Fencing through a BMC has been tried against test servers only, not real hardware.

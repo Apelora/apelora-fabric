@@ -11,11 +11,15 @@
 # running, keeps renewing its storage lease (the SAN is still reachable) and only Apelora's
 # BMC fence provider (`lima`, which stops the VM) can fence it.
 #
+# HA_DRILL_PAIR=1 (for both plan and run) switches off two of the four members at once: the one
+# the module runs on and a partner, one of them the database standby, so that two of the three
+# database voters stay (test T6 of docs/development/PRODUCTION-LIKE-TESTS.md).
+#
 # What `run` changes, and only on the lab: a database `apelora_ha_drill_<ts>` on the dev
 # PostgreSQL (dropped afterwards), a control plane and a worker of this checkout on 127.0.0.1:8095
 # and :9495, one application `apelora-ha-test-<id>` (module `db`, root disk and volume on `shared`),
 # and one member VM force-stopped with `limactl stop -f` and started again. Never `apelora-san`,
-# never more than one member, never the member the API, the OVN database and the cluster database
+# never more than one member (two with HA_DRILL_PAIR=1), never the member the API, the OVN database and the cluster database
 # leader run on, and only when the voters left keep the quorum.
 #
 # Needs: up.sh, ovn.sh, shared-storage.sh, fence-probe.sh apply; the dev PostgreSQL; jq.
@@ -31,6 +35,8 @@ POOL=${APELORA_SHARED_POOL:-shared}
 declare -A VMS=([apelora-test-1]=apelora-incus [apelora-test-2]=apelora-incus-2 [apelora-test-3]=apelora-incus-3 [apelora-test-4]=apelora-incus-4)
 CORE=apelora-test-1   # the API address, the OVN central database: never stopped
 BMC=${HA_DRILL_BMC:-0}
+PAIR=${HA_DRILL_PAIR:-0}
+if [ "$PAIR" = 1 ] && [ "$BMC" = 1 ]; then echo "HA_DRILL_PAIR and HA_DRILL_BMC are separate drills" >&2; exit 2; fi
 # HA_DRILL_VM=1 deploys the module as a virtual machine (migration.stateful=true, root disk
 # and volume on the shared pool). REAL INCUS TESTED 2026-10-23, three runs: running again
 # 141–144 s after the member was force-stopped, the marker read back 158–164 s after the stop.
@@ -91,6 +97,12 @@ check() {
     [ $((after * 2)) -gt "$voters" ] && victims+=("$name")
   done < <(echo "$json" | jq -r '.[] | "\(.server_name) \(.roles | index("database") != null)"')
   [ ${#victims[@]} -gt 0 ] || { echo "NOT READY: no member can be stopped without risking the quorum"; ok=0; }
+  # Two at once: one voter and the standby, so the voters left are still a majority.
+  standby=$(echo "$json" | jq -r '.[] | select(.roles | index("database-standby")) | .server_name' | head -1)
+  if [ "$PAIR" = 1 ]; then
+    [ "$voters" = 3 ] && [ ${#victims[@]} -ge 2 ] && [[ " ${victims[*]} " == *" ${standby:-none} "* ]] ||
+      { echo "NOT READY: two members at once need three voters and a standby that may be stopped (standby: ${standby:-none})"; ok=0; }
+  fi
   fingerprint=$(echo "$members" | sort | shasum | cut -c1-12)
   [ $ok = 1 ]
 }
@@ -109,6 +121,8 @@ plan_text() {
     must read its power state (On), switch it off (limactl stop --force) and read Off back   <-- the one destructive step"
   else
     step7=" 7. limactl stop -f <VM of the member it runs on>      <-- the one destructive step"
+    [ "$PAIR" = 1 ] && step7=" 7. limactl stop -f <VM of the member it runs on> and, at the same moment, of a partner:
+    the standby $standby, or a voter when the module runs on the standby   <-- the one destructive step"
   fi
   cat <<EOF
 HA drill plan ($(date -u +%FT%TZ))
@@ -146,6 +160,7 @@ case $MODE in
     plan_text | tee "$out"
     echo "fingerprint=$fingerprint" >> "$out"
     echo "kind=$KIND" >> "$out"
+    echo "pair=$PAIR" >> "$out"
     echo
     echo "Nothing was changed. To run it: $0 run $out"
     exit 0 ;;
@@ -157,7 +172,8 @@ case $MODE in
     grep -qx "fingerprint=$fingerprint" "$planfile" || { echo "the members changed since the plan: plan again" >&2; exit 1; }
     planned=$(grep -m1 '^kind=' "$planfile" | cut -d= -f2-)
     [ "$planned" = container ] || [ "$planned" = virtual-machine ] || { echo "the plan does not name the instance kind: plan again" >&2; exit 2; }
-    [ "$planned" = "$KIND" ] || { echo "HA_DRILL_VM does not match the plan ($planned): plan again with the same setting" >&2; exit 2; } ;;
+    [ "$planned" = "$KIND" ] || { echo "HA_DRILL_VM does not match the plan ($planned): plan again with the same setting" >&2; exit 2; }
+    grep -qx "pair=$PAIR" "$planfile" || { echo "HA_DRILL_PAIR does not match the plan: plan again with the same setting" >&2; exit 2; } ;;
   *) echo "usage: $0 plan | run <planfile>" >&2; exit 2 ;;
 esac
 
@@ -170,7 +186,7 @@ INST=$APP-db
 DB=apelora_ha_drill_$(date +%s)
 API=http://$API_ADDR/api/v1
 export DATABASE_URL=postgres://apelora:apelora-dev-only@127.0.0.1:15432/$DB
-stopped_vm="" cp_pid="" worker_pid=""
+stopped_vm="" cp_pid="" worker_pid="" partner="" pvm=""
 # The token reaches curl on its standard input (-H @-), never on its command line, where any
 # user on this machine could read it with ps.
 api() { curl -sS -H @- -H 'Content-Type: application/json' "$@" <<<"Authorization: Bearer $(cat "$run/token")"; }
@@ -179,7 +195,7 @@ psql_() { docker exec -i apelora-dev-db psql -U apelora -d "$DB" -Atq "$@"; }
 cleanup() {
   set +e
   say "cleanup"
-  [ -n "$stopped_vm" ] && { say "starting $stopped_vm again"; limactl start "$stopped_vm" >/dev/null 2>&1; }
+  for v in $stopped_vm; do say "starting $v again"; limactl start "$v" >/dev/null 2>&1; done
   if [ -s "$run/token" ] && [ -n "$cp_pid" ]; then
     api -X POST -H "Idempotency-Key: $APP-cleanup" \
       -d '{"project":"apelora","document":{"apiVersion":"fabric.apelora/v1alpha1"},"modules":[],"connections":[],"removeMissing":true}' \
@@ -297,9 +313,17 @@ nft add rule inet apelora_drill_cut out tcp sport 8443 drop
 CUT
   say "the cut: $(echo 'nft list table inet apelora_drill_cut | grep -c drop' | member "$vm") drop rules in place; VM state: $(limactl list --format '{{.Status}}' "$vm")"
 else
-  say "STEP: force-stopping $victim ($vm) with $INST on it"
+  if [ "$PAIR" = 1 ]; then
+    partner=$standby
+    if [ "$victim" = "$standby" ]; then
+      for v in "${victims[@]}"; do [ "$v" != "$standby" ] && partner=$v; done
+    fi
+    pvm=${VMS[$partner]}
+  fi
+  say "STEP: force-stopping $victim ($vm) with $INST on it${partner:+ and, together with it, $partner ($pvm)}"
   t0=$(date +%s)
-  stopped_vm=$vm
+  stopped_vm="$vm${pvm:+ $pvm}"
+  [ -n "$pvm" ] && { limactl stop -f "$pvm" >/dev/null 2>&1 & }
   limactl stop -f "$vm" >/dev/null 2>&1
 fi
 declare -A seen=()
@@ -310,7 +334,8 @@ for _ in $(seq 1 450); do
   cl=$(incus_ cluster list -f json)
   m=$(echo "$cl" | jq -r --arg v "$victim" '.[] | select(.server_name==$v) | .status')
   [ "$m" = Offline ] && mark "Incus reports $victim Offline"
-  for o in $(echo "$cl" | jq -r --arg v "$victim" '.[] | select(.server_name!=$v and .status!="Online") | .server_name'); do
+  [ -n "$partner" ] && [ "$(echo "$cl" | jq -r --arg v "$partner" '.[] | select(.server_name==$v) | .status')" = Offline ] && mark "Incus reports $partner Offline too"
+  for o in $(echo "$cl" | jq -r --arg v "$victim" --arg p "$partner" '.[] | select(.server_name!=$v and .server_name!=$p and .status!="Online") | .server_name'); do
     mark "Incus also reports $o (not stopped) as not Online"
   done
   lease=$(echo "sanlock client gets -h 1" | member apelora-incus | awk -v h="$host_id" '$1=="h" && $2==h {print $7}')
@@ -337,9 +362,12 @@ psql_ -c "select 'failure '||id||' detected '||detected_at||' heartbeat '||coale
 psql_ -c "select at||' '||actor||' '||action||' '||target from audit_events where action like 'cluster.member.%' or action like 'application.instance.%' order by at" | tee -a "$log"
 psql_ -c "select 'job '||kind||' '||status||' attempts '||attempts||' operations '||coalesce(array_length(incus_operations, 1), 0) from jobs where kind = 'instance.recover'" | tee -a "$log"
 
-say "STEP: starting $vm again"
+[ -n "$partner" ] && say "voters left: $(incus_ cluster list -f json | jq -r '[.[] | select(.status=="Online" and (.roles | index("database"))) | .server_name] | join(", ")')"
+say "STEP: starting $vm${pvm:+ and $pvm} again"
 t7=$(date +%s)
+[ -n "$pvm" ] && { limactl start "$pvm" >/dev/null 2>&1 & }
 limactl start "$vm" >/dev/null 2>&1
+[ -n "$pvm" ] && for _ in $(seq 1 60); do [ "$(limactl list --format '{{.Status}}' "$pvm")" = Running ] && echo true | member "$pvm" && break; sleep 2; done
 stopped_vm=""
 # Lima gave the VM new SSH host keys: pin them again so the probe reads its lease.
 "$here/fence-probe.sh" apply >/dev/null 2>&1 || say "fence-probe.sh apply failed"
@@ -349,6 +377,14 @@ for _ in $(seq 1 120); do
   sleep 2
 done
 say "t+$(( $(date +%s) - t7 ))s after start: $victim is $m"
+if [ -n "$partner" ]; then
+  for _ in $(seq 1 120); do
+    pm=$(incus_ cluster list -f json | jq -r --arg v "$partner" '.[] | select(.server_name==$v) | .status')
+    [ "$pm" = Online ] && break
+    sleep 2
+  done
+  say "t+$(( $(date +%s) - t7 ))s after start: $partner is $pm; roles now: $(incus_ cluster list -f json | jq -r '[.[] | .server_name + "=" + (.roles | join("+"))] | join(", ")')"
+fi
 [ "$m" = Evacuated ] && { say "restoring $victim (Incus evacuated it)"; incus_ cluster restore "$victim" --force; }
 for _ in $(seq 1 30); do
   own=$(echo "sanlock client gets -h 1" | member "$vm" | awk -v h="$host_id" '$1=="h" && $2==h {print "gen "$4" "$7}')

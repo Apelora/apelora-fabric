@@ -139,16 +139,26 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
             "instance {project}/{name} exists but was not created by Apelora; it is left untouched"
         ))
     };
-    // Its programs would start without their secrets (ADR 0033).
+    // Its programs would start without their data or their secrets (ADR 0033).
     let waits = |s: &InstanceState| {
         s.built_from
             .as_deref()
-            .is_some_and(apelora_domain::plan::secrets_pending)
+            .and_then(apelora_domain::plan::waits_for)
     };
-    let no_secrets = || {
+    let unfinished = |s: &InstanceState| {
         Step::Reject(format!(
-            "instance {project}/{name} was not given its secrets yet and is not started without them; deploy the application again"
+            "instance {project}/{name} was not given its {} yet and is not started without them; deploy the application again",
+            waits(s).unwrap_or_default()
         ))
+    };
+    let needs_volumes = |spec: &InstanceSpec, s: &InstanceState| {
+        s.built_from
+            .as_deref()
+            .is_some_and(apelora_domain::plan::volumes_pending)
+            || spec
+                .volumes
+                .iter()
+                .any(|v| !s.volume_devices.contains(&v.device()))
     };
     match (goal, now) {
         (Goal::Exists(_), None) => Step::Create,
@@ -157,15 +167,11 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
             Some(why) => Step::Reject(format!(
                 "instance {project}/{name} {why}; delete it to create it again"
             )),
-            None if spec
-                .volumes
-                .iter()
-                .any(|v| !s.volume_devices.contains(&v.device())) =>
-            {
-                Step::Volumes
+            None if waits(s).is_some() && s.status != "Stopped" => {
+                Step::Change(InstanceAction::Stop, true)
             }
-            None if waits(s) && s.status != "Stopped" => Step::Change(InstanceAction::Stop, true),
-            None if waits(s) => Step::Secrets,
+            None if needs_volumes(spec, s) => Step::Volumes,
+            None if waits(s).is_some() => Step::Secrets,
             None if spec.start && s.status != "Running" => {
                 Step::Change(InstanceAction::Start, false)
             }
@@ -176,8 +182,10 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
         }
         (Goal::State(..), Some(s)) if !s.managed => not_ours(),
         (Goal::State(_, a), Some(s)) if s.status == a.target_status() => Step::Done,
-        (Goal::State(_, InstanceAction::Start | InstanceAction::Restart), Some(s)) if waits(s) => {
-            no_secrets()
+        (Goal::State(_, InstanceAction::Start | InstanceAction::Restart), Some(s))
+            if waits(s).is_some() =>
+        {
+            unfinished(s)
         }
         (Goal::State(_, a), Some(_)) => Step::Change(*a, false),
         (Goal::PoweredOff(_), None) => {
@@ -190,7 +198,7 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
             Step::Reject(format!("instance {project}/{name} does not exist"))
         }
         (Goal::Restarted(_), Some(s)) if !s.managed => not_ours(),
-        (Goal::Restarted(_), Some(s)) if waits(s) => no_secrets(),
+        (Goal::Restarted(_), Some(s)) if waits(s).is_some() => unfinished(s),
         (Goal::Restarted(_), Some(s)) if s.status != "Running" => {
             Step::Change(InstanceAction::Start, false)
         }
@@ -213,10 +221,7 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
                 .built_from
                 .as_deref()
                 .map(|b| apelora_domain::plan::outdated_parts(b, &want));
-            let missing_volume = spec
-                .volumes
-                .iter()
-                .any(|v| !s.volume_devices.contains(&v.device()));
+            let missing_volume = needs_volumes(spec, s);
             match parts {
                 Some(p) if p.iter().any(|x| x == "storage") => Step::Reject(format!(
                     "instance {project}/{name}: its volumes differ from the design's, which a rebuild cannot change"
@@ -630,7 +635,25 @@ async fn converge(
                     provider.attach_volume(project, name, v).await?;
                     tracing::info!(instance = %format!("{project}/{name}"), volume = %v.name, member = %now.location, "volume attached");
                 }
-                continue;
+                // It has them all: from here on it may be started.
+                let Some(had) = now
+                    .built_from
+                    .as_deref()
+                    .filter(|b| apelora_domain::plan::volumes_pending(b))
+                else {
+                    continue;
+                };
+                let done = std::collections::BTreeMap::from([(
+                    apelora_domain::SPEC_KEY.to_owned(),
+                    apelora_domain::plan::volumes_attached(had),
+                )]);
+                match provider
+                    .apply_settings(project, name, &done, &spec.profiles)
+                    .await?
+                {
+                    Some(op) => op,
+                    None => continue,
+                }
             }
             Step::Secrets => {
                 let (Goal::Exists(spec), Some(now)) = (goal, now.as_ref()) else {
@@ -920,6 +943,18 @@ mod tests {
             Step::Change(InstanceAction::Start, false)
         );
         assert_eq!(next_step(&goal, built("Running", &fp).as_ref()), Step::Done);
+        // Started by hand in Incus without its volumes: stopped before they are attached.
+        let half = apelora_domain::plan::with_volumes_pending(&fp);
+        for goal in [&goal, &spec(true)] {
+            assert!(matches!(
+                next_step(goal, built("Running", &half).as_ref()),
+                Step::Change(InstanceAction::Stop, _)
+            ));
+            assert_eq!(
+                next_step(goal, built("Stopped", &half).as_ref()),
+                Step::Volumes
+            );
+        }
         assert!(matches!(next_step(&goal, None), Step::Reject(_)));
         assert!(matches!(
             next_step(&goal, st("Running", false).as_ref()),

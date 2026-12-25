@@ -16,7 +16,7 @@ A volume's state is one of **In use by …**, **Kept, not in use** or **Not foun
 
 ## What Apelora does on its own
 
-1. **It creates each volume a module asks for** on the server Incus placed the module's instance on. A `data-local` volume lives in that server's pool (`APELORA_VOLUME_POOL`). Apelora attaches the volume before the instance starts, and records it.
+1. **It creates each volume a module asks for** on the server Incus placed the module's instance on. A `data-local` volume lives in that server's pool (`APELORA_VOLUME_POOL`). Apelora attaches the volume before the instance starts, and records it. An instance that did not get all its volumes cannot be started, by Apelora or by a person using Apelora. Deploy the application again to finish it.
 2. **It keeps the volume when the module goes.** Removing the module, or the whole application, deletes the instance but keeps the volume. The volume then shows **Kept, not in use**.
 3. **It never deletes a volume by itself.** It never uses or changes a volume without Apelora's labels.
 

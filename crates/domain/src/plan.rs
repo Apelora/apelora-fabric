@@ -434,6 +434,40 @@ pub fn before_secrets(recorded: &str) -> Option<String> {
     Some(parts.join(","))
 }
 
+/// The part an instance has until every volume of its design is attached. Such an instance is never
+/// started: its programs would write their data to the root disk, which the next image replaces.
+const NO_VOLUMES: &str = "volumes=pending";
+
+/// What is recorded on an instance created without its volumes, until they are attached.
+pub fn with_volumes_pending(recorded: &str) -> String {
+    format!("{recorded},{NO_VOLUMES}")
+}
+
+/// What is recorded once they are.
+pub fn volumes_attached(recorded: &str) -> String {
+    recorded
+        .split(',')
+        .filter(|p| *p != NO_VOLUMES)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Whether an instance still waits for its volumes.
+pub fn volumes_pending(recorded: &str) -> bool {
+    recorded.split(',').any(|p| p == NO_VOLUMES)
+}
+
+/// What an instance waits for before anything may start it, in words. `None` when it has all its
+/// design gives it.
+pub fn waits_for(recorded: &str) -> Option<&'static str> {
+    match (volumes_pending(recorded), secrets_pending(recorded)) {
+        (true, true) => Some("volumes and secrets"),
+        (true, false) => Some("volumes"),
+        (false, true) => Some("secrets"),
+        (false, false) => None,
+    }
+}
+
 /// Whether an instance still waits for its secret files.
 pub fn secrets_pending(recorded: &str) -> bool {
     recorded.split(',').any(|p| p == PENDING)
@@ -445,8 +479,8 @@ pub fn has_secrets(recorded: &str) -> bool {
 }
 
 /// The parts of `recorded` (an instance's [`spec_fingerprint`]) that differ from `wanted`, in
-/// order: `image`, `settings`, `storage`, `secrets`. A part missing from either side is not
-/// compared, but for `secrets`: missing means none.
+/// order: `image`, `settings`, `storage`, `volumes`, `secrets`. A part missing from either side is
+/// not compared, but for `secrets`: missing means none. `volumes` is there while it waits for them.
 pub fn outdated_parts(recorded: &str, wanted: &str) -> Vec<String> {
     let parts = |f: &str| -> std::collections::BTreeMap<String, String> {
         f.split(',')
@@ -458,6 +492,7 @@ pub fn outdated_parts(recorded: &str, wanted: &str) -> Vec<String> {
     ["image", "settings", "storage"]
         .into_iter()
         .filter(|k| matches!((have.get(*k), want.get(*k)), (Some(h), Some(w)) if h != w))
+        .chain(volumes_pending(recorded).then_some("volumes"))
         .chain(
             (!have.is_empty() && have.get("secrets") != want.get("secrets")).then_some("secrets"),
         )
@@ -605,7 +640,18 @@ pub fn plan(
                 let rebuilt = !outdated.is_empty()
                     && d.availability != Availability::Stateless
                     && !outdated.iter().any(|p| p == "storage");
-                items.push(if rebuilt {
+                let waits = i.built_from.as_deref().and_then(waits_for);
+                items.push(if let (true, Some(waits)) = (rebuilt, waits) {
+                    PlanItem {
+                        action: PlanAction::Rebuild,
+                        reason: format!(
+                            "it was left unfinished ({}): it is given its {waits}, then started",
+                            i.status
+                        ),
+                        outdated,
+                        ..base
+                    }
+                } else if rebuilt {
                     PlanItem {
                         action: PlanAction::Rebuild,
                         reason: format!(
@@ -628,6 +674,8 @@ pub fn plan(
                 } else {
                     let kept = if outdated.is_empty() {
                         String::new()
+                    } else if i.built_from.as_deref().is_some_and(volumes_pending) {
+                        "; its creation did not finish and the design's volumes have changed since: delete the instance, then deploy again".to_owned()
                     } else {
                         format!("; keeps its previous {what} (a change of a module's volumes is not applied to a running instance: move its data to a new module)")
                     };
@@ -901,6 +949,26 @@ mod tests {
         );
         let mut moved = stateful.clone();
         moved.spec.volumes = vec![volume("/var/lib/db", 1024)];
+        // Created without its volumes: a deployment finishes it, whatever else has changed but them.
+        let mut half = db.clone();
+        half.status = "Stopped".into();
+        half.built_from = Some(with_volumes_pending(&spec_fingerprint(&stateful.spec)));
+        let p = item(&stateful, &half);
+        assert_eq!(
+            (p.items[0].action, p.items[0].outdated.clone()),
+            (PlanAction::Rebuild, vec!["volumes".to_owned()])
+        );
+        assert_eq!(
+            p.items[0].reason,
+            "it was left unfinished (Stopped): it is given its volumes, then started"
+        );
+        let p = item(&moved, &half);
+        assert_eq!(p.items[0].action, PlanAction::Keep);
+        assert!(
+            p.items[0].reason.contains("delete the instance"),
+            "{}",
+            p.items[0].reason
+        );
         // Its volumes cannot be changed under it: kept, named and warned about, never rebuilt.
         let p = item(&moved, &db);
         assert_eq!(
@@ -1003,6 +1071,18 @@ mod tests {
             without,
             "designs without secrets read as before"
         );
+    }
+
+    #[test]
+    fn an_instance_waits_for_its_volumes_and_its_secrets_one_after_the_other() {
+        let whole = "image=a,settings=b,storage=c";
+        let half = with_secrets_pending(Some(&with_volumes_pending(whole)));
+        assert_eq!(waits_for(&half), Some("volumes and secrets"));
+        let half = volumes_attached(&half);
+        assert_eq!(waits_for(&half), Some("secrets"));
+        assert_eq!(waits_for(&with_volumes_pending(whole)), Some("volumes"));
+        assert_eq!(volumes_attached(&with_volumes_pending(whole)), whole);
+        assert_eq!(waits_for(whole), None);
     }
 
     #[test]

@@ -750,6 +750,11 @@ impl Provider {
         // What it is built from, as designed (before any image mirror): the planner compares it.
         let mut built_from = apelora_domain::plan::spec_fingerprint(spec);
         let mut spec = mirrored(spec)?.into_owned();
+        // Its volumes are attached once Incus has placed it, before its first start.
+        if !spec.volumes.is_empty() {
+            built_from = apelora_domain::plan::with_volumes_pending(&built_from);
+            spec.start = false;
+        }
         // Its secret files are written once it exists, before its first start (ADR 0033).
         if !spec.secrets.is_empty() {
             built_from = apelora_domain::plan::with_secrets_pending(Some(&built_from));
@@ -975,18 +980,20 @@ impl Provider {
         force: bool,
     ) -> Result<String, AdapterError> {
         self.mock_fence().await?;
-        // Whoever asks: an instance never starts before its secret files are written (ADR 0033).
+        // Whoever asks: an instance never starts before it has its volumes and its secret files
+        // (ADR 0033).
         if action != InstanceAction::Stop
-            && self
+            && let Some(waits) = self
                 .instance(project, name)
                 .await?
                 .and_then(|s| s.built_from)
-                .is_some_and(|b| apelora_domain::plan::secrets_pending(&b))
+                .and_then(|b| apelora_domain::plan::waits_for(&b))
         {
             return Err(AdapterError::Api {
                 status: 409,
-                message: "the instance was not given its secrets yet; deploy the application again"
-                    .into(),
+                message: format!(
+                    "the instance was not given its {waits} yet; deploy the application again"
+                ),
             });
         }
         match self {
