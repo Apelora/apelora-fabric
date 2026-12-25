@@ -12,9 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::extract::{Path, Query};
 use apelora_auth::service::ServiceKind;
 use apelora_auth::{
-    AccessFilter, AssignRequest, Assignment, AssignmentKind, Builtin, Class, Conditions,
-    CustomRole, Engine, EnvKind, Grant, Level, PERMISSIONS, PrincipalRef, ResolvedRole, Resource,
-    RoleRef, Scope, Subject, check_assignment, check_revocation, permission, validate_custom,
+    AccessFilter, AssignError, AssignRequest, Assignment, AssignmentKind, Builtin, Class,
+    Conditions, CustomRole, Engine, EnvKind, Grant, Level, PERMISSIONS, PrincipalRef, ResolvedRole,
+    Resource, RoleRef, Scope, Subject, check_assignment, check_revocation, permission,
+    validate_custom,
 };
 use apelora_persistence::identity as db;
 use axum::extract::State;
@@ -78,6 +79,15 @@ fn valid_name(s: &str) -> Res<&str> {
         return Err(bad("a name is 1–80 characters"));
     }
     Ok(n)
+}
+
+/// The answer to a change of roles that the escalation guard refused. When only a second factor
+/// is missing it is `mfa_required`, as everywhere else.
+fn guard_refusal(e: &AssignError, code: &'static str, message: String) -> ApiError {
+    if *e == AssignError::NeedsMultiFactor {
+        return ApiError::new(StatusCode::FORBIDDEN, "mfa_required", e.to_string());
+    }
+    ApiError::new(StatusCode::FORBIDDEN, code, message)
 }
 
 /// The engine and subject the caller acts as. Legacy platform administrators (and development
@@ -1579,7 +1589,7 @@ async fn check_group_roles(
         let verdict = match (role, resource_of(pool, &a.scope).await) {
             (Some(role), Ok(scope_res)) if revoke => {
                 check_revocation(&engine, &subject, &role, &a.scope, &scope_res, now())
-                    .map_err(|e| (role.name.clone(), e.to_string()))
+                    .map_err(|e| (role.name.clone(), Some(e)))
             }
             (Some(role), Ok(scope_res)) => check_assignment(
                 &engine,
@@ -1594,13 +1604,17 @@ async fn check_group_roles(
                 },
                 now(),
             )
-            .map_err(|e| (role.name.clone(), e.to_string())),
+            .map_err(|e| (role.name.clone(), Some(e))),
             (role, _) => Err((
                 role.map_or_else(|| "an unknown role".to_owned(), |r| r.name),
-                "the group holds a role whose scope cannot be checked".to_owned(),
+                None,
             )),
         };
-        if let Err((role, why)) = verdict {
+        if let Err((role, refused)) = verdict {
+            let why = refused.as_ref().map_or_else(
+                || "the group holds a role whose scope cannot be checked".to_owned(),
+                ToString::to_string,
+            );
             let mut detail = detail.clone();
             if let Some(o) = detail.as_object_mut() {
                 o.insert("role".into(), json!(role));
@@ -1608,14 +1622,14 @@ async fn check_group_roles(
                 o.insert("reason".into(), json!(why));
             }
             audit_alone(pool, p, action, &g.name, "denied", Some(group_res), &detail).await?;
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "membership_refused",
-                format!(
-                    "this group holds {role}, which you could not {} those members: {why}",
-                    if revoke { "take away from" } else { "grant to" }
-                ),
-            ));
+            let message = format!(
+                "this group holds {role}, which you could not {} those members: {why}",
+                if revoke { "take away from" } else { "grant to" }
+            );
+            return Err(match &refused {
+                Some(e) => guard_refusal(e, "membership_refused", message),
+                None => ApiError::new(StatusCode::FORBIDDEN, "membership_refused", message),
+            });
         }
     }
     Ok(())
@@ -2096,11 +2110,7 @@ pub(super) async fn create_assignment(
             &json!({ "reason": e.to_string(), "scope": req.scope }),
         )
         .await?;
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "assignment_refused",
-            e.to_string(),
-        ));
+        return Err(guard_refusal(&e, "assignment_refused", e.to_string()));
     }
     check_principal(pool, &req.principal, &res).await?;
     let mut tx = begin(pool).await?;
@@ -2162,8 +2172,8 @@ pub(super) async fn revoke_assignment(
                 &json!({ "reason": e.to_string(), "role": role.name, "scope": row.scope }),
             )
             .await?;
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
+            return Err(guard_refusal(
+                &e,
                 "revocation_refused",
                 format!("you could not grant this role here, so you may not revoke it: {e}"),
             ));
@@ -2386,11 +2396,7 @@ pub(super) async fn emergency_access(
             &json!({ "reason": e.to_string(), "role": req.role }),
         )
         .await?;
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "assignment_refused",
-            e.to_string(),
-        ));
+        return Err(guard_refusal(&e, "assignment_refused", e.to_string()));
     }
     check_principal(pool, &principal, &res).await?;
     let mut tx = begin(pool).await?;
@@ -2603,8 +2609,9 @@ pub(super) async fn policies(
 /// cluster, networks, storage or hardware or use a security permission; reads, metrics and alerts
 /// are not covered. Service identities cannot give a second factor, so a policy refuses them what
 /// it covers. An enabled `mfa` policy that asks for something
-/// is refused (`409 mfa_unavailable`) while no identity provider set up here reports a
-/// multi-factor sign-in, since nobody could then do what it covers.
+/// is refused (`409 mfa_unavailable`) until somebody has signed in here with a second factor,
+/// through an identity provider that answers or with a local account that has two-step sign-in,
+/// since perhaps nobody could do what it covers.
 /// `approval`: `{"actions": ["cluster.evacuate"]}` (extra actions that need approval where the API
 /// already asks for it). Needs `access_policy.manage`.
 #[utoipa::path(put, path = "/api/v1/identity/policies", tag = "identity", operation_id = "save_policy", request_body = SavePolicy,
@@ -2655,7 +2662,7 @@ pub(super) async fn save_policy(
                 return Err(ApiError::new(
                     StatusCode::CONFLICT,
                     "mfa_unavailable",
-                    "nothing was saved: nobody can sign in here with a second factor (API tokens and directories never count), so nobody could do what this policy covers; set up a second factor for a local account, or a provider whose sign-in reports one, first",
+                    "nothing was saved: nobody has signed in here with a second factor yet (API tokens and directories never count), so perhaps nobody could do what this policy covers; set up a second factor for a local account, or sign in once with one through your identity provider, first",
                 ));
             }
         }

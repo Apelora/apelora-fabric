@@ -201,7 +201,11 @@ Register a client for Apelora at your identity provider:
 1. Sign in to the Console with the `fabric-admin` API token from section 2 and add the provider.
 2. In a new tab, sign in with the provider. Your account now exists, without roles.
 3. In the first tab, open Identity & Access → Users, choose **Assign role…** for that account and give it *Platform Super Admin* at platform level.
-4. In the second tab, reload the page. If the overview says **Sign in with a second factor to make changes**, the provider did not report one. Sign in with your second factor. If the message stays, set the values your provider sends under **Claims and multi-factor rules**, in the first tab. Do not revoke the token before the message is gone.
+4. In the second tab, reload the page. If the overview says **Sign in with a second factor to make changes**, the provider did not report one:
+   - Your provider can ask for a second factor: turn that on there, and sign in again. If the message stays, set the values your provider sends under **Claims and multi-factor rules**, in the first tab.
+   - Your provider cannot: give yourself a [local account](#6-local-accounts) with two-step sign-in for changes, or turn the [access policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals) off, in the first tab.
+
+   Do not revoke the token before you can make changes without it.
 5. Sign out of the token tab and keep the token in your password manager, or revoke it once you no longer need it (section 8).
 
 Alternatively, on the server, with the same wrapper as section 2: `apelora-control-plane identity bootstrap --issuer <issuer> --subject <sub> [--username <u>] [--email <e>]` grants Platform Super Admin to the person with that `sub` claim. It works only while no platform super admin exists.
@@ -210,7 +214,7 @@ Alternatively, on the server, with the same wrapper as section 2: `apelora-contr
 
 For installations without an identity provider (a lab, a small site), or as a second way in. Local accounts are **off** by default.
 
-**Administrators need two-step sign-in** in an installation made with a release after `v0.1.0-alpha.24`. Without it they can look, but not change servers, sign-in or access. The Console says so on every page and offers **Set up two-step sign-in**. The rule is an [access policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals).
+**Administrators need two-step sign-in** in an installation made with a release after `v0.1.0-alpha.24`. Without it they can look, but not change servers, sign-in, people or platform roles. The Console says so on every page and offers **Set up two-step sign-in**. The rule is an [access policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals).
 
 ### For administrators
 
@@ -232,7 +236,7 @@ Local accounts are marked *Local account* in the Users list; their issuer is `ap
 
 ### Two-step sign-in
 
-Releases after `v0.1.0-alpha.24` can ask for a code from an app on your phone after your password. A stolen password is then not enough. Access policies that require multi-factor sign-in accept local accounts that use it, and refuse the others. Where an identity provider here reports a second factor, only that one counts for access policies.
+Releases after `v0.1.0-alpha.24` can ask for a code from an app on your phone after your password. A stolen password is then not enough. Access policies that require multi-factor sign-in accept local accounts that use it, and refuse the others. Once a Platform Super Admin has signed in through an identity provider with a second factor, only the provider's counts for access policies.
 
 **Before you start:** install an authenticator app on your phone. Any app that shows six-digit codes works. The phone's clock must be set automatically.
 
@@ -246,6 +250,7 @@ From now on, the Console and the Studio ask for the code after your password. Th
 
 - **Lost your phone?** Type your password, choose **Lost your phone? Use a recovery code**, and type one. Each works once. Then turn two-step sign-in off and set it up again with the new phone.
 - **No phone and no codes?** Ask an administrator for **Reset password…**. That turns two-step sign-in off and gives you a new setup link.
+- **You were the only administrator?** Make an API token on the server ([section 2](#2-the-first-api-token)) and sign in with it. Turn the multi-factor policy off under **Access policies**, reset your account, set up two-step sign-in again, then turn the policy on and revoke the token.
 - **To turn it off,** open **Two-step sign-in** again, type your password and a code, and choose **Turn off**. This is refused while an access policy needs multi-factor sign-in and you are the last one here who can give it.
 
 A wrong code counts like a wrong password: five in a row lock the account for 15 minutes.
@@ -274,6 +279,8 @@ The Fabric Console and the Studio offer each enabled directory on the sign-in fo
 4. Save. The directory is offered on the sign-in pages at once when it is enabled.
 
 What the person types is escaped before it reaches the directory (RFC 4514 inside a DN, RFC 4515 inside a filter), so `*`, `)(`, `,` or `=` in a username cannot change what is searched or where the bind goes. For a principal-name sign-in, a username with `@`, `\` or `/` is refused (type it without a domain). An empty password is refused before anything is sent, because an LDAP bind with an empty password is an anonymous bind.
+
+**Administrators who sign in through a directory** need another way to make changes while an access policy asks for multi-factor sign-in, as in an installation made with a release after `v0.1.0-alpha.24`. A directory sign-in never counts as multi-factor. Keep a [local account](#6-local-accounts) with two-step sign-in for changes, or turn the [policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals) off.
 
 **Groups and roles.** A directory group becomes an Apelora group's members when you tell the Apelora group where its members come from: under Identity & Access → Groups, choose **Create group**, choose *Directory: …* under **Members come from**, and enter the directory group's **Group's full DN** (`cn=dev-admins,ou=groups,dc=example,dc=org`); then assign roles to that group as usual. The whole DN counts, so a group of the same name in another part of the directory, or in another directory or identity provider, is a different group. Capitals and spaces after commas do not matter. *Test sign-in* on a saved directory lists each group's DN as Apelora reads it and the Apelora groups it matches.
 

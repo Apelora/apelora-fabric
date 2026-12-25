@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::tests::{module, send};
 use super::*;
 
-const ISS: &str = "https://id.example.test/realms/apelora";
+pub(super) const ISS: &str = "https://id.example.test/realms/apelora";
 const AUD: &str = "apelora-api";
 
 pub(super) struct Lab {
@@ -2564,6 +2564,13 @@ async fn mfa_policy_for_production_applies_to_signed_in_people(pool: Pool) {
         json!({ "type": "project", "id": w.acme_prod }),
     )
     .await;
+    l.req(
+        "GET",
+        "/api/v1/whoami",
+        &l.token_mfa("sub-root", "root"),
+        None,
+    )
+    .await;
     let (s, _) = l.req("PUT", "/api/v1/identity/policies", &w.admin, Some(json!({ "name": "Production needs MFA", "kind": "mfa", "parameters": { "environments": ["production"] } }))).await;
     assert_eq!(s, StatusCode::OK);
     for bad in [
@@ -2697,16 +2704,8 @@ async fn an_mfa_policy_that_no_sign_in_here_could_satisfy_is_refused(pool: Pool)
 /// saved without its multi-factor values. Nothing is changed.
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn the_last_multi_factor_provider_stays_while_a_policy_needs_it(pool: Pool) {
-    let mut l = lab(pool);
-    let mut cfg = apelora_identity::OidcConfig::new(ISS, AUD);
-    cfg.mfa_amr = vec![];
-    l.state = l
-        .state
-        .clone()
-        .with_oidc(Some(apelora_identity::Verifier::with_keys(
-            cfg,
-            l.jwks.clone(),
-        )));
+    // The environment's provider has settings that count too, but nobody used one through it.
+    let l = lab(pool);
     let w = world(&l).await;
     let second = json!({ "name": "Second IdP", "issuer": "https://127.0.0.1:9/realms/second", "audiences": ["apelora-api"] });
     let (s, b) = l
@@ -2736,16 +2735,57 @@ async fn the_last_multi_factor_provider_stays_while_a_policy_needs_it(pool: Pool
         }],
         ..Default::default()
     });
-    let (s, b) = l.req("PUT", "/api/v1/identity/policies", &w.admin, Some(json!({ "name": "production", "kind": "mfa", "parameters": { "environments": ["production"] } }))).await;
-    assert_eq!(s, StatusCode::OK, "{b}");
+    let policy = json!({ "name": "production", "kind": "mfa", "parameters": { "environments": ["production"] } });
+    let (s, b) = l
+        .req("PUT", "/api/v1/identity/policies", &w.admin, Some(policy))
+        .await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::CONFLICT, Some("mfa_unavailable")),
+        "two providers' settings, and no second factor yet: {b}"
+    );
+    apelora_persistence::identity::save_policy(
+        &l.pool,
+        "production",
+        "mfa",
+        &json!({ "environments": ["production"] }),
+        true,
+        "test",
+    )
+    .await
+    .expect("policy");
     let path = format!("/api/v1/identity/sign-in/providers/{id}");
     let mut off = second.clone();
     off["enabled"] = json!(false);
-    let mut no_mfa = second;
+    let mut no_mfa = second.clone();
     no_mfa["mfaAmr"] = json!([]);
+    let mut fewer = second.clone();
+    fewer["mfaAmr"] = json!(["hwk"]);
+    let mut elsewhere = second.clone();
+    elsewhere["issuer"] = json!("https://127.0.0.1:9/realms/other");
+    // Nobody ever signed in through it with a second factor: correcting it takes nothing away.
+    let (s, b) = l.req("PUT", &path, &w.admin, Some(no_mfa.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, b) = l.req("PUT", &path, &w.admin, Some(second.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let seen = apelora_persistence::identity::upsert_user(
+        &l.pool,
+        "https://127.0.0.1:9/realms/second",
+        "sam",
+        Some("sam"),
+        None,
+        None,
+    )
+    .await
+    .expect("user");
+    apelora_persistence::identity::saw_second_factor(&l.pool, seen.id, false)
+        .await
+        .expect("seen");
     for (method, url, body) in [
         ("PUT", path.clone(), Some(off)),
         ("PUT", path.clone(), Some(no_mfa)),
+        ("PUT", path.clone(), Some(elsewhere)),
+        ("PUT", path.clone(), Some(fewer.clone())),
         ("DELETE", super::tests::confirmed(&path, "Second IdP"), None),
     ] {
         let (s, b) = l.req(method, &url, &w.admin, body).await;
@@ -2755,6 +2795,11 @@ async fn the_last_multi_factor_provider_stays_while_a_policy_needs_it(pool: Pool
             "{method} {url}: {b}"
         );
     }
+    let mut kept = second;
+    kept["name"] = json!("Second IdP ");
+    kept["issuer"] = json!("https://127.0.0.1:9/realms/second/");
+    let (s, b) = l.req("PUT", &path, &w.admin, Some(kept)).await;
+    assert_eq!(s, StatusCode::OK, "the same issuer: {b}");
     let (_, list) = l
         .req("GET", "/api/v1/identity/sign-in", &w.admin, None)
         .await;
@@ -2773,6 +2818,18 @@ async fn the_last_multi_factor_provider_stays_while_a_policy_needs_it(pool: Pool
         )
         .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
+    let seen = async || {
+        apelora_persistence::identity::second_factor_seen(
+            &l.pool,
+            &["https://127.0.0.1:9/realms/second".into()],
+        )
+        .await
+        .expect("answer")
+    };
+    assert!(seen().await);
+    let (s, b) = l.req("PUT", &path, &w.admin, Some(fewer)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(!seen().await, "it has to be shown again");
     let (s, b) = l
         .req(
             "DELETE",
@@ -2782,6 +2839,91 @@ async fn the_last_multi_factor_provider_stays_while_a_policy_needs_it(pool: Pool
         )
         .await;
     assert_eq!(s, StatusCode::NO_CONTENT, "{b}");
+}
+
+/// ADR 0032, point 11: a provider brings the second factor once an administrator used one through
+/// it, and no longer when nobody who did may still administer.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_provider_brings_the_second_factor_once_an_administrator_used_one(pool: Pool) {
+    let l = lab(pool);
+    let brings = async || {
+        l.state
+            .provider_brings_second_factor()
+            .await
+            .expect("answer")
+    };
+    let me = async |token: String| {
+        let (s, b) = l.req("GET", "/api/v1/whoami", &token, None).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        b["id"].as_str().expect("id").parse::<Uuid>().expect("uuid")
+    };
+    l.super_admin("sub-root", "root").await;
+    assert!(
+        !brings().await,
+        "its settings, and an administrator without a second factor"
+    );
+    let id = me(l.token_mfa("ivy", "ivy")).await;
+    assert!(!brings().await, "a person without a role");
+    let role = apelora_persistence::identity::insert_assignment(
+        &l.pool,
+        &new_assignment(id, Builtin::PlatformSuperAdmin, Scope::Platform),
+    )
+    .await
+    .expect("assign");
+    assert!(
+        brings().await,
+        "an administrator who has used a second factor"
+    );
+    let disabled = |on: bool| {
+        sqlx::query("UPDATE users SET disabled_at = CASE WHEN $2 THEN now() END WHERE id = $1")
+            .bind(id)
+            .bind(on)
+            .execute(&l.pool)
+    };
+    disabled(true).await.expect("disable");
+    assert!(!brings().await, "nobody left who could");
+    disabled(false).await.expect("enable");
+    assert!(brings().await);
+    // The role ends: at once, not at that person's next sign-in.
+    let change = async |sql: &str| {
+        sqlx::query(sql)
+            .bind(role)
+            .execute(&l.pool)
+            .await
+            .expect("change");
+    };
+    change("UPDATE role_assignments SET conditions = '{\"environments\": [\"production\"]}' WHERE id = $1").await;
+    assert!(!brings().await, "limited to production");
+    change("UPDATE role_assignments SET conditions = '{\"requireMfa\": true}' WHERE id = $1").await;
+    assert!(brings().await, "only with a second factor");
+    change("UPDATE role_assignments SET kind = 'emergency', reason = 'an outage', expires_at = now() + interval '1 hour' WHERE id = $1").await;
+    assert!(!brings().await, "an emergency grant");
+    change("UPDATE role_assignments SET kind = 'standard', expires_at = now() - interval '1 second' WHERE id = $1").await;
+    assert!(!brings().await, "expired");
+    change("UPDATE role_assignments SET expires_at = NULL, revoked_at = now() WHERE id = $1").await;
+    assert!(!brings().await, "revoked");
+
+    // Through a group of the provider, which only a sign-in shows.
+    let group: Uuid = sqlx::query_scalar(
+        "INSERT INTO groups (id, name, external_name, external_source) VALUES (gen_random_uuid(), 'Admins', 'apelora-admins', $1) RETURNING id",
+    )
+    .bind(ISS)
+    .fetch_one(&l.pool)
+    .await
+    .expect("group");
+    let mut grant = new_assignment(id, Builtin::PlatformSuperAdmin, Scope::Platform);
+    grant.principal = apelora_auth::PrincipalRef::Group { id: group };
+    apelora_persistence::identity::insert_assignment(&l.pool, &grant)
+        .await
+        .expect("assign");
+    me(l.token_mfa("ivy", "ivy")).await;
+    assert!(!brings().await, "not a member");
+    apelora_persistence::identity::saw_second_factor(&l.pool, id, true)
+        .await
+        .expect("a token with the group");
+    assert!(brings().await);
+    me(l.token_mfa("ivy", "ivy")).await;
+    assert!(!brings().await, "no longer a member");
 }
 
 /// A new installation has a multi-factor policy before anybody can give a second factor. A
@@ -2855,6 +2997,13 @@ async fn the_infrastructure_mfa_policy_asks_people_who_change_the_cluster_and_no
     let collector = ci["token"].as_str().expect("token").to_owned();
     let (s, a) = l.req("POST", "/api/v1/identity/assignments", &w.admin, Some(json!({ "principal": { "type": "service", "id": ci["identity"]["id"] }, "role": { "type": "builtin", "key": "metrics-reader" }, "scope": { "type": "platform" } }))).await;
     assert_eq!(s, StatusCode::CREATED, "{a}");
+    l.req(
+        "GET",
+        "/api/v1/whoami",
+        &l.token_mfa("sub-root", "root"),
+        None,
+    )
+    .await;
     let (s, b) = l.req("PUT", "/api/v1/identity/policies", &w.admin, Some(json!({ "name": "infrastructure needs MFA", "kind": "mfa", "parameters": { "infrastructure": true } }))).await;
     assert_eq!(s, StatusCode::OK, "{b}");
     let (s, b) = l.req("GET", "/metrics", &collector, None).await;

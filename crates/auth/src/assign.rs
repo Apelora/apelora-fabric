@@ -7,7 +7,7 @@
 //! level, and only by someone who holds them there; an organisation owner can therefore never
 //! hand out, or obtain, physical-server administration.
 
-use crate::evaluate::{Engine, PrincipalRef, Subject, confers, withheld_from_services};
+use crate::evaluate::{Denial, Engine, PrincipalRef, Subject, confers, withheld_from_services};
 use crate::permission::permission;
 use crate::role::ResolvedRole;
 use crate::scope::{Resource, Scope};
@@ -31,6 +31,8 @@ pub enum AssignError {
     NotPermitted,
     /// The role holds permissions the caller does not hold there.
     WouldEscalate(Vec<String>),
+    /// The caller's roles allow it, but only after a sign-in with a second factor.
+    NeedsMultiFactor,
     /// A service identity may not receive these permissions.
     ForbiddenForService(Vec<String>),
     /// Emergency grants need the emergency permission, an expiry and a short life.
@@ -49,6 +51,9 @@ impl std::fmt::Display for AssignError {
                 "the role contains permissions you do not hold there: {}",
                 p.join(", ")
             ),
+            AssignError::NeedsMultiFactor => {
+                f.write_str("this needs a sign-in with multi-factor authentication")
+            }
             AssignError::ForbiddenForService(p) => {
                 write!(f, "a service identity may not hold: {}", p.join(", "))
             }
@@ -59,7 +64,31 @@ impl std::fmt::Display for AssignError {
 
 /// `role.assign` at the scope and every permission the role would confer there. For pool or
 /// platform grants the "scope resource" is the platform or the pool itself.
+///
+/// When a second factor is all that is missing, the refusal says that instead of naming
+/// permissions the caller's roles do hold.
 fn check_grantable(
+    engine: &Engine,
+    actor: &Subject,
+    role: &ResolvedRole,
+    scope: &Scope,
+    resource: &Resource,
+    now: i64,
+) -> Result<(), AssignError> {
+    let verdict = grantable(engine, actor, role, scope, resource, now);
+    if verdict.is_err() && !actor.mfa && !actor.is_service_identity() {
+        let with = Subject {
+            mfa: true,
+            ..actor.clone()
+        };
+        if grantable(engine, &with, role, scope, resource, now).is_ok() {
+            return Err(AssignError::NeedsMultiFactor);
+        }
+    }
+    verdict
+}
+
+fn grantable(
     engine: &Engine,
     actor: &Subject,
     role: &ResolvedRole,
@@ -126,15 +155,16 @@ pub fn check_assignment(
         }
     }
     if req.emergency {
-        if !engine
-            .check(
-                actor,
-                "platform.emergency_access",
-                &Resource::platform(),
-                now,
-            )
-            .allowed
-        {
+        let may = engine.check(
+            actor,
+            "platform.emergency_access",
+            &Resource::platform(),
+            now,
+        );
+        if may.denial == Some(Denial::MfaRequired) {
+            return Err(AssignError::NeedsMultiFactor);
+        }
+        if !may.allowed {
             return Err(AssignError::EmergencyRules(
                 "emergency access needs the platform.emergency_access permission",
             ));
@@ -178,6 +208,47 @@ mod tests {
     }
     fn user_ref(n: u128) -> PrincipalRef {
         PrincipalRef::User { id: id(n) }
+    }
+
+    #[test]
+    fn a_missing_second_factor_is_named_and_never_excuses_a_missing_permission() {
+        let mut e = engine(vec![
+            assign(1, user_ref(1), Builtin::PlatformSuperAdmin, Scope::Platform),
+            assign(
+                2,
+                user_ref(2),
+                Builtin::FabricAdministrator,
+                Scope::Platform,
+            ),
+        ]);
+        e.policies.mfa_for_infrastructure = true;
+        let role = ResolvedRole::builtin(Builtin::PlatformSuperAdmin);
+        let res = Resource::platform();
+        let ask = |s: &Subject| check_assignment(&e, s, &req(&role, &Scope::Platform, &res), NOW);
+        assert_eq!(ask(&user(1)), Err(AssignError::NeedsMultiFactor));
+        let with = |n| Subject {
+            mfa: true,
+            ..user(n)
+        };
+        assert_eq!(ask(&with(1)), Ok(()));
+        // Somebody whose roles do not allow it hears the same with and without one.
+        assert!(ask(&with(2)).is_err());
+        assert_eq!(ask(&user(2)), ask(&with(2)));
+        // An emergency grant of a role that the policy itself does not cover.
+        let auditor = ResolvedRole::builtin(Builtin::Auditor);
+        let emergency = AssignRequest {
+            emergency: true,
+            expires_at: Some(NOW + 600),
+            ..req(&auditor, &Scope::Platform, &res)
+        };
+        assert_eq!(
+            check_assignment(&e, &user(1), &emergency, NOW),
+            Err(AssignError::NeedsMultiFactor)
+        );
+        assert_eq!(
+            check_revocation(&e, &user(1), &role, &Scope::Platform, &res, NOW),
+            Err(AssignError::NeedsMultiFactor)
+        );
     }
 
     #[test]

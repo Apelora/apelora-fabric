@@ -187,7 +187,7 @@ test("an administrator without a second factor is told why, sets it up there, an
 test("where a second factor comes from another sign-in, the notice says so and offers no set-up", async ({ page }) => {
   await stub(page, { ...base({ ...RITA, localAccount: false }), "GET /api/v1/whoami": { json: { ...RITA, localAccount: false, mfaNeeded: "sign-in" } }, "GET /api/v1/cluster": CLUSTER });
   await page.goto("/");
-  await expect(page.getByTestId("mfa-needed")).toContainText("This sign-in had none");
+  await expect(page.getByTestId("mfa-needed")).toContainText("This sign-in had none that Apelora can see.");
   await expect(page.getByTestId("mfa-needed-set-up")).toHaveCount(0);
 });
 

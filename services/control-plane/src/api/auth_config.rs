@@ -113,27 +113,57 @@ impl AppState {
     }
 
     /// Whether a person can sign in here in a way Apelora counts as multi-factor: with an identity
-    /// provider other than `leaving` ([`Self::multi_factor_provider`]), or with a local account
-    /// that has a second factor. API tokens, personal tokens and directories never count.
+    /// provider other than `leaving` that answers and that somebody has used a second factor
+    /// with, or with a local account that has one. API tokens, personal tokens and directories
+    /// never count.
     pub(super) async fn multi_factor_sign_in_possible(
         &self,
         leaving: Option<Uuid>,
     ) -> Result<bool, ApiError> {
-        Ok(self.multi_factor_provider(leaving)
-            || (self.local_accounts_enabled()
-                && apelora_persistence::second_factor::anyone(store(self)?, None).await?))
+        let pool = store(self)?;
+        let issuers = self.multi_factor_issuers(leaving);
+        Ok(
+            apelora_persistence::identity::second_factor_seen(pool, &issuers).await?
+                || (self.local_accounts_enabled()
+                    && apelora_persistence::second_factor::anyone(pool, None).await?),
+        )
     }
 
-    /// Whether an identity provider other than `leaving` answers and has `amr` or `acr` values
-    /// that count as multi-factor.
-    pub(super) fn multi_factor_provider(&self, leaving: Option<Uuid>) -> bool {
+    /// The issuers, other than `leaving`, that answer and have `amr` or `acr` values that count as
+    /// multi-factor. Whether they ever send one is another matter.
+    fn multi_factor_issuers(&self, leaving: Option<Uuid>) -> Vec<String> {
         let counts = |c: &OidcConfig| !c.mfa_amr.is_empty() || !c.mfa_acr.is_empty();
-        self.oidc.as_ref().is_some_and(|v| counts(v.config()))
-            || self.runtime().providers.iter().any(|x| {
-                x.record.enabled
-                    && Some(x.record.id) != leaving
-                    && x.verifier.as_ref().is_some_and(|v| counts(v.config()))
-            })
+        let mut out: Vec<String> = self
+            .oidc
+            .iter()
+            .map(|v| v.config())
+            .filter(|c| counts(c))
+            .map(|c| c.issuer.clone())
+            .collect();
+        out.extend(
+            self.runtime()
+                .providers
+                .iter()
+                .filter(|x| x.record.enabled && Some(x.record.id) != leaving)
+                .filter(|x| x.verifier.as_ref().is_some_and(|v| counts(v.config())))
+                .map(|x| x.record.issuer.clone()),
+        );
+        out
+    }
+
+    /// Whether a Platform Super Admin has signed in with a second factor through a provider that
+    /// answers now. From then on a local second factor no longer counts (ADR 0032, points 6 and
+    /// 11). Settings alone are not enough: most providers have the default values, and one that
+    /// sends none of them, or knows no administrator, must not shut the local ones out.
+    pub(super) async fn provider_brings_second_factor(&self) -> Result<bool, ApiError> {
+        let issuers = self.multi_factor_issuers(None);
+        if issuers.is_empty() {
+            return Ok(false);
+        }
+        Ok(
+            apelora_persistence::identity::super_admin_with_second_factor(store(self)?, &issuers)
+                .await?,
+        )
     }
 
     /// The providers people can sign in with from a browser.
@@ -649,6 +679,12 @@ async fn save(
     )
     .await?;
     let mut tx = super::authz::begin(pool).await?;
+    if let Some(id) = id
+        && let Some(before) = db::get_provider(&mut *tx, id).await?
+        && !keeps_second_factor(&before, &fields)
+    {
+        apelora_persistence::identity::forget_second_factors(&mut *tx, &before.issuer).await?;
+    }
     let id = db::save_provider(&mut *tx, id, &fields, &p.actor_ref())
         .await
         .map_err(|e| match e {
@@ -780,6 +816,7 @@ pub(super) async fn delete(
     .await?;
     let mut tx = super::authz::begin(pool).await?;
     db::delete_provider(&mut *tx, id).await?;
+    apelora_persistence::identity::forget_second_factors(&mut *tx, &existing.issuer).await?;
     audit_as(
         &mut tx,
         &p,
@@ -810,6 +847,14 @@ async fn lockout_guard(state: &AppState, leaving: Option<Uuid>) -> Result<(), Ap
     ))
 }
 
+/// Whether everything that counted as a second factor with this provider still does. Under another
+/// issuer it is another provider. With a value less, those who used one may no longer be able to.
+fn keeps_second_factor(before: &db::ProviderRecord, after: &ProviderFields) -> bool {
+    before.issuer.trim_end_matches('/') == after.issuer.trim_end_matches('/')
+        && before.mfa_amr.iter().all(|v| after.mfa_amr.contains(v))
+        && before.mfa_acr.iter().all(|v| after.mfa_acr.contains(v))
+}
+
 /// Refuses a change to the provider `leaving` (removing it, turning it off, or saving it with
 /// `replacement`'s settings) that would leave no multi-factor sign-in while an enabled
 /// multi-factor policy asks for one: nobody could then do what the policy covers, nor change
@@ -819,18 +864,20 @@ async fn mfa_guard(
     leaving: Uuid,
     replacement: Option<&ProviderFields>,
 ) -> Result<(), ApiError> {
-    let replacement_counts =
-        replacement.is_some_and(|f| f.enabled && (!f.mfa_amr.is_empty() || !f.mfa_acr.is_empty()));
-    if replacement_counts || state.multi_factor_sign_in_possible(Some(leaving)).await? {
+    let pool = store(state)?;
+    let stored = db::get_provider(pool, leaving).await?;
+    let still_counts = replacement
+        .zip(stored.as_ref())
+        .is_some_and(|(f, r)| f.enabled && keeps_second_factor(r, f));
+    if still_counts || state.multi_factor_sign_in_possible(Some(leaving)).await? {
         return Ok(());
     }
-    let pool = store(state)?;
-    // One that never counted takes nothing away. A new installation has the policy from the
-    // start, and must stay free to correct such a provider.
-    let counted = db::get_provider(pool, leaving)
-        .await?
-        .is_some_and(|r| r.enabled && (!r.mfa_amr.is_empty() || !r.mfa_acr.is_empty()));
-    if !counted {
+    // One that nobody ever used a second factor with takes nothing away. A new installation has
+    // the policy from the start, and must stay free to correct such a provider.
+    let issuer = stored
+        .filter(|r| r.enabled && (!r.mfa_amr.is_empty() || !r.mfa_acr.is_empty()))
+        .map(|r| r.issuer);
+    if !apelora_persistence::identity::second_factor_seen(pool, issuer.as_slice()).await? {
         return Ok(());
     }
     let policies = apelora_persistence::identity::load_policies(pool).await?;
@@ -840,7 +887,7 @@ async fn mfa_guard(
     Err(ApiError::new(
         StatusCode::CONFLICT,
         "mfa_unavailable",
-        "nothing was changed: an access policy needs a multi-factor sign-in, and no other identity provider here reports one, so nobody could do what the policy covers or change it; set up another provider that reports a second factor first, or turn the policy off",
+        "nothing was changed: an access policy needs a sign-in with a second factor, and after this change perhaps nobody could give one; first sign in once with a second factor through another provider, or turn on two-step sign-in for a local account, or turn the policy off until you have signed in with one again",
     ))
 }
 

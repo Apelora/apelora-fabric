@@ -622,11 +622,86 @@ async fn a_service_that_makes_the_schema_saves_the_first_policy_too(pool: PgPool
     schema::prepare(&pool, OnConnect::Migrate)
         .await
         .expect("prepare");
-    assert_eq!(
+    // One that stopped between the tables and the policy saves it at its next start.
+    for table in ["access_policies", "audit_events", "outbox"] {
+        sqlx::query(&format!("ALTER TABLE {table} DISABLE TRIGGER USER"))
+            .execute(&pool)
+            .await
+            .expect("triggers");
+        sqlx::query(&format!("DELETE FROM {table}"))
+            .execute(&pool)
+            .await
+            .expect("as before");
+    }
+    schema::prepare(&pool, OnConnect::Check)
+        .await
+        .expect("tools");
+    let policies = async || {
         crate::identity::list_policies(&pool)
             .await
             .expect("policies")
-            .len(),
-        1
+            .len()
+    };
+    assert_eq!(policies().await, 0);
+    schema::prepare(&pool, OnConnect::Migrate)
+        .await
+        .expect("next start");
+    assert_eq!(policies().await, 1);
+}
+
+/// Migration 0049 on an installation in use: who has signed in with a second factor comes from
+/// the audit trail, and a provider's group that holds the administrator role counts for them.
+#[sqlx::test(migrations = false)]
+async fn an_upgrade_knows_who_used_a_second_factor_before(pool: PgPool) {
+    for m in MIGRATOR.iter() {
+        if m.version == 49 {
+            sqlx::raw_sql(
+                "INSERT INTO users (id, issuer, subject) VALUES
+                     ('00000000-0000-0000-0000-000000000001', 'https://idp.example/', 'with'),
+                     ('00000000-0000-0000-0000-000000000002', 'https://idp.example/', 'without'),
+                     ('00000000-0000-0000-0000-000000000003', 'https://other.example', 'elsewhere');
+                 INSERT INTO audit_events (actor, action, target, detail) VALUES
+                     ('user:00000000-0000-0000-0000-000000000001', 'auth.oidc.signed_in', 'x', '{\"mfa\": true}'),
+                     ('user:00000000-0000-0000-0000-000000000002', 'auth.oidc.signed_in', 'x', '{\"mfa\": false}'),
+                     ('user:00000000-0000-0000-0000-000000000003', 'auth.oidc.signed_in', 'x', '{\"mfa\": true}');
+                 INSERT INTO groups (id, name, external_name, external_source) VALUES
+                     ('00000000-0000-0000-0000-0000000000aa', 'Admins', 'admins', 'https://idp.example');
+                 INSERT INTO role_assignments (id, principal_type, principal_id, builtin_role, scope_type, created_by) VALUES
+                     (gen_random_uuid(), 'group', '00000000-0000-0000-0000-0000000000aa', 'platform-super-admin', 'platform', 'test');",
+            )
+            .execute(&pool)
+            .await
+            .expect("an installation in use");
+        }
+        sqlx::raw_sql(&m.sql)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("migration {}: {e}", m.version));
+    }
+    let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT subject, mfa_seen_at IS NOT NULL, mfa_provider_admin FROM users ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("people");
+    assert_eq!(
+        rows,
+        [
+            ("with".into(), true, true),
+            ("without".into(), false, false),
+            ("elsewhere".into(), true, false),
+        ]
     );
+    for (issuer, expected) in [
+        ("https://idp.example", true),
+        ("https://other.example/", false),
+    ] {
+        assert_eq!(
+            crate::identity::super_admin_with_second_factor(&pool, &[issuer.into()])
+                .await
+                .expect("answer"),
+            expected,
+            "{issuer}"
+        );
+    }
 }

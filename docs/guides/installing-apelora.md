@@ -613,7 +613,7 @@ Good: `hello-web-nginx-01` and `hello-web-nginx-01-r2`, both `RUNNING`, on two d
 Then hand over to personal accounts:
 
 1. **Set up how people sign in** from now on (an identity provider, a directory or local accounts), and give yourself a personal account with the administrator role: [signing in](signing-in.md).
-2. **Check that you can make changes** with that account. Sign in with it and open the overview. If it says **Set up two-step sign-in to make changes**, do that now. If it says **Sign in with a second factor to make changes**, see [the first administrator who signs in with a provider](signing-in.md#the-first-administrator-who-signs-in-with-a-provider). Keep the bootstrap token until neither message shows.
+2. **Check that you can make changes** with that account. Sign in with it and open the overview. If it says **Set up two-step sign-in to make changes**, do that now. If it says **Sign in with a second factor to make changes**, see [the first administrator who signs in with a provider](signing-in.md#the-first-administrator-who-signs-in-with-a-provider), or, for a directory, [section 7 there](signing-in.md#7-directories-ldap-over-tls). Keep the bootstrap token until neither message shows.
 3. **Revoke the bootstrap token.** Find its id, then revoke it, with the settings loaded the same way as `token create`:
 
    ```sh

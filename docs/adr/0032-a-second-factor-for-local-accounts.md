@@ -32,7 +32,7 @@ What the design has to respect:
    counts towards the account's lock like a wrong password, and the right password without a code
    does not start the count again.
 6. **A session that gave a code counts as multi-factor** for access policies and role conditions,
-   **unless an identity provider here reports a second factor.** Then only the provider's counts.
+   **unless an identity provider here brings one** (point 11). Then only the provider's counts.
    People turn on their own second factor, so a thief with the password of an account that has none
    can turn on the thief's. Where a provider already protects the installation, that would be a way
    around it. Personal tokens never count.
@@ -54,6 +54,17 @@ What the design has to respect:
     so an upgrade changes no rule. The first API token is exempt, so setting up works, and an
     administrator who signs in without a second factor can always set one up. `whoami` says so
     (`mfaNeeded`), and the Console offers it.
+11. **A provider counts by what it did, not by its settings.** Almost every provider has the default
+    values that count as multi-factor, whether it sends them or not. So:
+    - Local second factors stop counting while a Platform Super Admin has signed in through a
+      provider with a second factor. This is asked anew each time: the provider answers, the
+      person is enabled, and the role stands, neither ended, nor from emergency access, nor limited to some environments. Until then
+      the administrator who adds the provider keeps working, and when that role ends, local second
+      factors count again.
+    - A provider counts as a way to give a second factor once an enabled person has given one
+      through it. That decides whether a policy can be saved, and whether the last such provider
+      may be changed or removed while a policy needs it. With another issuer, or with one of its
+      values taken out, it has to be shown again.
 
 ## Consequences
 
@@ -70,8 +81,18 @@ What the design has to respect:
   yet: the first person to use a stolen password can. Turning it on is audited as
   `auth.second_factor.enabled`. People with administrative roles turn it on when their account is
   made.
-- Whether the provider answers is judged when it is loaded. While none does, local second factors
-  count, which is also the way back when the provider is gone.
+- After the first administrator signs in through the provider with a second factor, one who has only
+  a local account can no longer change what the policy covers. They need an account at the provider.
+- Whether the provider answers is judged when it is loaded, and its keys stay in memory. When the
+  provider goes down, local second factors count again after the control plane restarts. A provider
+  set in the environment counts as answering until its settings are taken out.
+- Which of the provider's groups a person is in is known from their last sign-in with a second
+  factor. Somebody who is a Platform Super Admin only through such a group, leaves it and never
+  signs in again still counts, until they are disabled or the group loses the role.
+- A provider that stops sending its values, while its settings here stay the same, still counts.
+  If nobody can then give a second factor, the way back is an API token.
+- A custom role that may change access policies does not count. Where nobody at the provider is a
+  Platform Super Admin, local second factors keep counting next to the provider's.
 - Disabling the last person with a second factor is not refused. Two people who remove the last two
   at the same moment are not refused either. The way back is an API token made on the server.
 - After going back to a release without second factors, the password alone signs in. A password
@@ -79,7 +100,7 @@ What the design has to respect:
 - A new installation whose people sign in only through a directory, or through a provider that
   reports no second factor, must give one administrator a local account with two-step sign-in, or
   turn the policy off. Until then only API tokens change infrastructure and security.
-- In a new installation, service identities cannot change infrastructure until an administrator
+- In a new installation, service identities and personal tokens cannot change infrastructure until an administrator
   narrows the policy.
 - An installation made before this keeps its rules. Its administrators add the policy themselves
   ([hardening, section 6.3](../guides/hardening-apelora.md#63-multi-factor-rules)).
@@ -92,7 +113,7 @@ What the design has to respect:
 - **The policy for upgraded installations too.** It would stop automation that works today, and
   lock out administrators whose provider reports no second factor.
 - **A setting for whether local second factors count.** One more switch that can be wrong. The
-  provider's own settings already say whether it brings a second factor.
+  sign-ins already say whether it brings a second factor.
 - **A key file for all secrets.** Better against guessing. It belongs to the secret store, and one
   more file that every control plane needs and every backup must carry is a decision for there. The
   stored form can move to it later at each person's sign-in.

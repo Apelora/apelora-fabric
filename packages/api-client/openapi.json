@@ -9434,7 +9434,7 @@
             }
           },
           "403": {
-            "description": "The caller may not do this. `error.code`: `account_disabled`, `assignment_refused`, `forbidden`.",
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `assignment_refused`, `forbidden`, `mfa_required`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9940,7 +9940,7 @@
             }
           },
           "403": {
-            "description": "The caller may not do this. `error.code`: `account_disabled`, `assignment_refused`, `forbidden`, `personal_token_refused`.",
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `assignment_refused`, `forbidden`, `mfa_required`, `personal_token_refused`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11718,7 +11718,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Creates or updates a policy by name. `mfa`: `{\"environments\": [\"production\"], \"infrastructure\": true}`:\na multi-factor sign-in is needed for resources in those environments, and to change the\ncluster, networks, storage or hardware or use a security permission; reads, metrics and alerts\nare not covered. Service identities cannot give a second factor, so a policy refuses them what\nit covers. An enabled `mfa` policy that asks for something\nis refused (`409 mfa_unavailable`) while no identity provider set up here reports a\nmulti-factor sign-in, since nobody could then do what it covers.\n`approval`: `{\"actions\": [\"cluster.evacuate\"]}` (extra actions that need approval where the API\nalready asks for it). Needs `access_policy.manage`.",
+        "summary": "Creates or updates a policy by name. `mfa`: `{\"environments\": [\"production\"], \"infrastructure\": true}`:\na multi-factor sign-in is needed for resources in those environments, and to change the\ncluster, networks, storage or hardware or use a security permission; reads, metrics and alerts\nare not covered. Service identities cannot give a second factor, so a policy refuses them what\nit covers. An enabled `mfa` policy that asks for something\nis refused (`409 mfa_unavailable`) until somebody has signed in here with a second factor,\nthrough an identity provider that answers or with a local account that has two-step sign-in,\nsince perhaps nobody could do what it covers.\n`approval`: `{\"actions\": [\"cluster.evacuate\"]}` (extra actions that need approval where the API\nalready asks for it). Needs `access_policy.manage`.",
         "operationId": "save_policy",
         "requestBody": {
           "content": {
@@ -36532,7 +36532,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/MfaNeeded",
-                "description": "Set when the caller's roles allow changes across the platform that are refused\n(`403 mfa_required`) because this sign-in had no second factor: what to do about it."
+                "description": "Set when the caller's roles allow changes to the platform or a server pool that are refused\n(`403 mfa_required`) because this sign-in had no second factor: what to do about it."
               },
               {
                 "type": "null"

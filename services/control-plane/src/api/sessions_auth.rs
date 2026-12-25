@@ -164,9 +164,9 @@ pub(super) async fn principal_for_session(
         &s.external_groups.into_iter().collect(),
     )
     .await?;
-    // Where an identity provider brings the second factor, only that one counts: a stolen
-    // password of an account without one could otherwise enrol the thief's own app.
-    let mfa = s.mfa && !state.multi_factor_provider(None);
+    // Where administrators bring the second factor from an identity provider, only that one
+    // counts: a stolen password of an account without one could otherwise enrol the thief's app.
+    let mfa = s.mfa && !state.provider_brings_second_factor().await?;
     let caller = super::caller_for(pool, CallerKind::User, user.id, groups, mfa).await?;
     Ok(Principal {
         name: user.username.or(user.email).unwrap_or(user.subject),

@@ -225,7 +225,7 @@ pub(super) async fn check(
 /// one: nobody could then do what the policy covers, nor change it. `leaving`: one person's
 /// second factor; `None`: local accounts as a whole.
 pub(super) async fn guard_last(state: &AppState, leaving: Option<Uuid>) -> Result<(), ApiError> {
-    if state.multi_factor_provider(None) || !state.local_accounts_enabled() {
+    if !state.local_accounts_enabled() || state.provider_brings_second_factor().await? {
         return Ok(());
     }
     let pool = store(state)?;
@@ -263,16 +263,31 @@ pub(super) async fn needed(state: &AppState, p: &Principal) -> Option<super::Mfa
         mfa: true,
         ..caller.subject.clone()
     };
-    let (platform, now) = (apelora_auth::Resource::platform(), super::authz::now());
-    let held = |s| caller.engine.effective(s, &platform, now).len();
-    if held(&with) == held(&caller.subject) {
+    // The platform, and the server pools a role was given on: what the policy covers is there.
+    let mut places = vec![apelora_auth::Resource::platform()];
+    places.extend(
+        caller
+            .engine
+            .assignments
+            .iter()
+            .filter_map(|a| match &a.scope {
+                apelora_auth::Scope::Pool { name } => Some(apelora_auth::Resource::pool(name)),
+                _ => None,
+            }),
+    );
+    let now = super::authz::now();
+    let held = |s, place| caller.engine.effective(s, place, now).len();
+    if places
+        .iter()
+        .all(|x| held(&with, x) == held(&caller.subject, x))
+    {
         return None;
     }
     let local = p
         .session
         .as_ref()
         .is_some_and(|s| s.method == super::sessions_auth::SessionMethod::Password);
-    if !local || state.multi_factor_provider(None) {
+    if !local || !matches!(state.provider_brings_second_factor().await, Ok(false)) {
         return Some(super::MfaNeeded::SignIn);
     }
     let on = match store(state) {

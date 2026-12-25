@@ -24,7 +24,7 @@ export function SecondFactorNeeded({ needed, onAuth, onChanged }: { needed: WhoA
   if (needed === "sign-in") {
     return (
       <Notice tone="warn" title="Sign in with a second factor to make changes" testId="mfa-needed">
-        This sign-in had none. Sign out, then sign in with a code or a security key.
+        This sign-in had none that Apelora can see. Sign in another way, or ask another administrator.
       </Notice>
     );
   }

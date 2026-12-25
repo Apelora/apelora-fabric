@@ -131,7 +131,8 @@ async fn call(
 }
 
 /// Every row of every table except the audit trail and the outbox, without the columns that
-/// reading or authenticating touches (`last_seen_at`, `last_used_at`, `sign_in_audited_at`).
+/// reading or authenticating touches (`last_seen_at`, `last_used_at`, `sign_in_audited_at`,
+/// `mfa_seen_at`, `mfa_provider_admin`).
 async fn snapshot(pool: &Pool) -> BTreeMap<String, String> {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public'
@@ -144,7 +145,8 @@ async fn snapshot(pool: &Pool) -> BTreeMap<String, String> {
     for t in tables {
         let rows: String = sqlx::query_scalar(&format!(
             "SELECT coalesce(string_agg(r, E'\\n' ORDER BY r), '') FROM (
-                SELECT (to_jsonb(t) - 'last_seen_at' - 'last_used_at' - 'sign_in_audited_at')::text AS r
+                SELECT (to_jsonb(t) - 'last_seen_at' - 'last_used_at' - 'sign_in_audited_at'
+                        - 'mfa_seen_at' - 'mfa_provider_admin')::text AS r
                 FROM \"{t}\" t) x"
         ))
         .fetch_one(pool)

@@ -321,13 +321,15 @@ pub async fn prepare(pool: &PgPool, on: OnConnect) -> Result<()> {
                     ", and this service's database role may not change the schema",
                 ));
             }
-            OnConnect::Migrate => {
-                migrate_without_limit(pool).await?;
-                crate::first_policy::save(pool).await?;
-            }
+            OnConnect::Migrate => migrate_without_limit(pool).await?,
         },
     }
-    check_privileges(pool).await
+    check_privileges(pool).await?;
+    // Not only after migrating: a service that stopped in between makes up for it.
+    if on == OnConnect::Migrate {
+        crate::first_policy::save(pool).await?;
+    }
+    Ok(())
 }
 
 /// The note a program logs after connecting when a newer release only expanded the schema

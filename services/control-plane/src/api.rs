@@ -1134,6 +1134,20 @@ async fn resolve_principal(
             .await
             .map_err(fail)?;
         authz::audit_provider_sign_in(pool, user.id, &identity.issuer, identity.mfa).await;
+        if identity.mfa {
+            // Which of the provider's groups a person is in is known only now, from the token.
+            let by_group = caller.engine.assignments.iter().any(|a| {
+                matches!(a.principal, apelora_auth::PrincipalRef::Group { .. })
+                    && matches!(&a.role, apelora_auth::RoleRef::Builtin { key }
+                        if key == apelora_auth::Builtin::PlatformSuperAdmin.key())
+                    && a.kind == apelora_auth::AssignmentKind::Standard
+                    && a.scope == apelora_auth::Scope::Platform
+                    && a.conditions.environments.is_none()
+            });
+            apelora_persistence::identity::saw_second_factor(pool, user.id, by_group)
+                .await
+                .map_err(|e| fail(e.into()))?;
+        }
         let name = user.username.or(user.email).unwrap_or(identity.subject);
         return Ok(Principal {
             name,
@@ -1494,7 +1508,7 @@ pub struct WhoAmI {
     /// `session` (an Apelora session after a password or directory sign-in), `personal-token`,
     /// `service-token`, `api-token` (legacy) or `development`.
     pub credential: String,
-    /// Set when the caller's roles allow changes across the platform that are refused
+    /// Set when the caller's roles allow changes to the platform or a server pool that are refused
     /// (`403 mfa_required`) because this sign-in had no second factor: what to do about it.
     pub mfa_needed: Option<MfaNeeded>,
 }

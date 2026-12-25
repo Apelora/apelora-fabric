@@ -501,7 +501,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "create_assignment",
         &[
             ("400", &["invalid_request"]),
-            ("403", &["assignment_refused", "forbidden"]),
+            ("403", &["assignment_refused", "forbidden", "mfa_required"]),
             ("404", &["not_found"]),
             ("409", &["already_exists", "conflict", "user_disabled"]),
             ("503", &["database_not_configured"]),
@@ -936,7 +936,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         "grant_emergency_access",
         &[
             ("400", &["invalid_request"]),
-            ("403", &["assignment_refused"]),
+            ("403", &["assignment_refused", "mfa_required"]),
             ("404", &["not_found"]),
             (
                 "409",

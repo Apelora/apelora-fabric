@@ -1364,8 +1364,22 @@ async fn a_policy_that_needs_multi_factor_accepts_it_and_keeps_the_last_one(pool
         second_factor::guard_last(&l.state, None).await.is_err(),
         "local accounts off"
     );
-    // Once a provider reports a second factor, a local one no longer does for the policy.
+    // A provider that only could report one shuts nobody out. Once an administrator brought one
+    // through it, a local one no longer counts.
     let with_provider = setup_lab(l.pool.clone()).await.0.state;
+    assert_eq!(
+        call(
+            &with_provider,
+            "PUT",
+            "/api/v1/identity/sign-in/local-accounts",
+            Some(&here),
+            Some(json!({ "enabled": true }))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    administrator_uses_the_provider(&l.pool).await;
     let (status, e, _) = call(
         &with_provider,
         "PUT",
@@ -1384,6 +1398,29 @@ async fn a_policy_that_needs_multi_factor_accepts_it_and_keeps_the_last_one(pool
         second_factor::guard_last(&l.state, Some(id)).await.is_ok(),
         "mona's remains"
     );
+}
+
+/// What a sign-in through the lab's provider leaves behind.
+async fn administrator_uses_the_provider(pool: &Pool) {
+    let user = apelora_persistence::identity::upsert_user(
+        pool,
+        super::identity_tests::ISS,
+        "idp-admin",
+        Some("idp-admin"),
+        None,
+        None,
+    )
+    .await
+    .expect("user");
+    apelora_persistence::identity::insert_assignment(
+        pool,
+        &new_assignment(user.id, Builtin::PlatformSuperAdmin, Scope::Platform),
+    )
+    .await
+    .expect("assign");
+    apelora_persistence::identity::saw_second_factor(pool, user.id, false)
+        .await
+        .expect("seen");
 }
 
 /// ADR 0032, point 10: with the policy a new installation starts with, an administrator's
@@ -1443,8 +1480,19 @@ async fn an_administrator_is_told_to_set_up_a_second_factor_and_goes_on_once_the
         change(&here).await,
         (StatusCode::FORBIDDEN, Some("mfa_required".to_owned()))
     );
+    // Giving a role away says the same, not that the role is beyond them.
+    let give = json!({ "userId": Uuid::new_v4(), "role": "fabric-administrator", "minutes": 30, "reason": "restore access in an outage" });
+    let path = "/api/v1/identity/emergency-access";
+    let (status, e, _) = call(&l.state, "POST", path, Some(&here), Some(give)).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::FORBIDDEN, Some("mfa_required")),
+        "{e}"
+    );
     // Where a provider reports a second factor, a local one would not help.
     let with_provider = setup_lab(l.pool.clone()).await.0.state;
+    assert_eq!(needed(&with_provider, &here).await, "set-up");
+    administrator_uses_the_provider(&l.pool).await;
     assert_eq!(needed(&with_provider, &here).await, "sign-in");
 
     let body = Some(json!({ "password": PASSWORD }));

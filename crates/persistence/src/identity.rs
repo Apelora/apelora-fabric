@@ -470,6 +470,70 @@ pub struct UserRow {
 const USER_COLS: &str =
     "id, issuer, subject, username, email, display_name, created_at, last_seen_at, disabled_at";
 
+/// Remembers that a person signed in through their provider with a second factor, and whether one
+/// of the provider's groups made them a Platform Super Admin. Writes only what is new.
+pub async fn saw_second_factor(pool: &PgPool, user: Uuid, provider_admin: bool) -> Result<()> {
+    sqlx::query(
+        "UPDATE users SET mfa_seen_at = coalesce(mfa_seen_at, now()), mfa_provider_admin = $2
+         WHERE id = $1 AND (mfa_seen_at IS NULL OR mfa_provider_admin <> $2)",
+    )
+    .bind(user)
+    .bind(provider_admin)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Forgets who used a second factor through this issuer: what counts as one there has changed, or
+/// the provider is gone. Whoever still gives one is seen again at their next request.
+pub async fn forget_second_factors(db: impl sqlx::PgExecutor<'_>, issuer: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE users SET mfa_seen_at = NULL, mfa_provider_admin = false
+         WHERE mfa_seen_at IS NOT NULL AND rtrim(issuer, '/') = $1",
+    )
+    .bind(issuer.trim_end_matches('/'))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Whether an enabled person has signed in through one of these issuers with a second factor.
+pub async fn second_factor_seen(pool: &PgPool, issuers: &[String]) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE disabled_at IS NULL AND mfa_seen_at IS NOT NULL
+             AND rtrim(issuer, '/') = ANY($1))",
+    )
+    .bind(sources(issuers))
+    .fetch_one(pool)
+    .await?)
+}
+
+/// [`second_factor_seen`] for somebody who is a Platform Super Admin now: by a standing
+/// assignment of their own, through a group, or through one of the provider's groups (as of their
+/// last sign-in with a second factor). Emergency grants do not count: they end within hours. Nor
+/// does a role limited to some environments: it does not reach the policies.
+pub async fn super_admin_with_second_factor(pool: &PgPool, issuers: &[String]) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users u
+             JOIN role_assignments ra ON ra.builtin_role = 'platform-super-admin' AND ra.scope_type = 'platform'
+                 AND ra.kind = 'standard' AND ra.revoked_at IS NULL AND (ra.expires_at IS NULL OR ra.expires_at > now())
+                 AND jsonb_typeof(ra.conditions->'environments') IS DISTINCT FROM 'array'
+             WHERE u.disabled_at IS NULL AND u.mfa_seen_at IS NOT NULL AND rtrim(u.issuer, '/') = ANY($1)
+               AND ((ra.principal_type = 'user' AND ra.principal_id = u.id)
+                 OR (ra.principal_type = 'group' AND ra.principal_id IN (SELECT group_id FROM group_members WHERE user_id = u.id))
+                 OR (ra.principal_type = 'group' AND u.mfa_provider_admin AND ra.principal_id IN
+                        (SELECT id FROM groups WHERE external_source = rtrim(u.issuer, '/')))))",
+    )
+    .bind(sources(issuers))
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Issuers as groups record them and tokens are matched: without a trailing slash.
+fn sources(issuers: &[String]) -> Vec<&str> {
+    issuers.iter().map(|i| i.trim_end_matches('/')).collect()
+}
+
 /// First sign-in creates the user; later ones refresh the profile and the last-seen time.
 pub async fn upsert_user(
     db: impl sqlx::PgExecutor<'_>,
