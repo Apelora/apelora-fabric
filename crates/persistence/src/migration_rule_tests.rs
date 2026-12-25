@@ -48,6 +48,9 @@ fn breaking_statements(sql: &str) -> Vec<&'static str> {
     for statement in text.split(';') {
         let words: Vec<&str> = statement.split_whitespace().collect();
         let has = |seq: &[&str]| words.windows(seq.len()).any(|w| w == seq);
+        // `CREATE TRIGGER … BEFORE TRUNCATE ON …` names the event; it empties nothing.
+        let trigger =
+            words.first() == Some(&"CREATE") && words.iter().take(4).any(|w| *w == "TRIGGER");
         for (seq, why) in [
             (&["DROP", "TABLE"][..], "drop a table"),
             (&["DROP", "VIEW"][..], "drop a view"),
@@ -62,6 +65,9 @@ fn breaking_statements(sql: &str) -> Vec<&'static str> {
             ),
             (&["TRUNCATE"][..], "empty a table"),
         ] {
+            if trigger && seq == ["TRUNCATE"] {
+                continue;
+            }
             if has(seq) && !found.contains(&why) {
                 found.push(why);
             }
@@ -183,6 +189,8 @@ fn an_expand_migration_may_only_add() {
         ALTER TABLE jobs DROP CONSTRAINT IF EXISTS jobs_kind_check;
         ALTER TABLE jobs ALTER COLUMN note SET DEFAULT '';
         CREATE INDEX jobs_by_priority ON jobs (priority, created_at);
+        CREATE TRIGGER job_limits_no_truncate BEFORE TRUNCATE ON job_limits
+            FOR EACH STATEMENT EXECUTE FUNCTION job_limits_append_only();
         UPDATE jobs SET priority = 5 WHERE kind = 'instance.recover';";
     assert_eq!(breaking_statements(adds), Vec::<&str>::new());
 
@@ -217,6 +225,14 @@ fn an_expand_migration_may_only_add() {
             "add a required column without a default",
         ),
         ("TRUNCATE jobs;", "empty a table"),
+        (
+            "CREATE TRIGGER t BEFORE TRUNCATE ON x EXECUTE FUNCTION f(); TRUNCATE x;",
+            "empty a table",
+        ),
+        (
+            "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ TRUNCATE jobs $$;",
+            "empty a table",
+        ),
     ] {
         assert_eq!(breaking_statements(sql), vec![why], "{sql}");
     }

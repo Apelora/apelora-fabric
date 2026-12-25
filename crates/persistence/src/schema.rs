@@ -577,7 +577,7 @@ const GRANTS: &[&str] = &[
     // The audit trail is read and appended to, never changed: its triggers refuse changes, and
     // without UPDATE and DELETE the role cannot reach them; without ownership it cannot drop
     // or disable them either.
-    "REVOKE UPDATE, DELETE ON audit_events FROM %2$I",
+    "REVOKE UPDATE, DELETE ON audit_events, audit_seals FROM %2$I",
     // The services read the schema's version at start (`prepare`) and never write it.
     "REVOKE INSERT, UPDATE, DELETE ON _sqlx_migrations FROM %2$I",
     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %2$I",

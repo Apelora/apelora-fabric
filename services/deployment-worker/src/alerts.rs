@@ -436,6 +436,26 @@ pub fn upgrade(path: &std::path::Path) -> Findings {
     )])
 }
 
+/// What the last check of the audit trail's seals found. A check that is overdue is no answer.
+pub fn audit_trail(
+    check: Option<&apelora_persistence::audit_seals::Check>,
+    now: OffsetDateTime,
+) -> Findings {
+    let Some(check) = check else {
+        return Findings::NotConfigured("the audit trail has not been checked yet".into());
+    };
+    if let Some(why) = &check.problem {
+        return Findings::Observed(vec![Observation::new("audit trail", 1.0, clip(why, 300))]);
+    }
+    if now - check.checked_at > crate::audit_seal::CHECK_EVERY * 2 {
+        return Findings::Unavailable(
+            "the audit trail has not been checked for two days; see the worker's log (audit trail:)"
+                .into(),
+        );
+    }
+    Findings::Observed(Vec::new())
+}
+
 /// What every rule's source says now. Incus is read once (members, then instances).
 pub async fn gather(
     pool: &Pool,
@@ -568,6 +588,13 @@ pub async fn gather(
         restore_drill(cfg.restore_drill_record.as_deref(), now),
     );
     out.insert("upgrade-needs-person", upgrade(&cfg.upgrade_record));
+    out.insert(
+        "audit-altered",
+        match apelora_persistence::audit_seals::last_check(pool).await {
+            Ok(check) => audit_trail(check.as_ref(), now),
+            Err(e) => Findings::Unavailable(format!("the database could not be read: {e}")),
+        },
+    );
     out
 }
 
@@ -920,6 +947,30 @@ mod tests {
         .expect("on");
         assert_eq!(c.every, Duration::from_secs(10));
         assert!(c.restore_drill_record.is_some());
+    }
+
+    #[test]
+    fn an_altered_audit_trail_is_observed_and_an_overdue_check_is_no_answer() {
+        let now = OffsetDateTime::now_utc();
+        let check = |hours: i64, problem: Option<&str>| apelora_persistence::audit_seals::Check {
+            checked_at: now - time::Duration::hours(hours),
+            problem: problem.map(str::to_owned),
+        };
+        assert!(matches!(audit_trail(None, now), Findings::NotConfigured(_)));
+        assert!(
+            matches!(audit_trail(Some(&check(25, None)), now), Findings::Observed(o) if o.is_empty())
+        );
+        assert!(matches!(
+            audit_trail(Some(&check(49, None)), now),
+            Findings::Unavailable(_)
+        ));
+        match audit_trail(Some(&check(49, Some("entries were removed"))), now) {
+            Findings::Observed(o) => assert_eq!(
+                (o[0].value, o[0].summary.as_str()),
+                (1.0, "entries were removed")
+            ),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// The two shapes are what `scripts/ops/test-apelora-upgrade.sh` finds the command writing.

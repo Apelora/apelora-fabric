@@ -336,6 +336,15 @@ pub const RULES: &[AlertRule] = &[
         "Upgrade record",
         "alerts.md#an-apelora-upgrade-needs-a-person",
     ),
+    state_rule(
+        "audit-altered",
+        "The audit trail was altered",
+        "The daily check found audit entries that no longer match their seals: somebody with more rights in the database than Apelora's services changed, removed or added entries, or removed seals.",
+        0,
+        Critical,
+        "Audit seals",
+        "alerts.md#the-audit-trail-was-altered",
+    ),
 ];
 
 pub fn alert_rule(id: &str) -> Option<&'static AlertRule> {
@@ -531,7 +540,7 @@ mod tests {
             assert_eq!(r.check(&r.defaults()), Ok(()), "{}", r.id);
             assert!(r.threshold_min <= r.threshold && r.threshold <= r.threshold_max);
         }
-        assert_eq!(RULES.len(), 18);
+        assert_eq!(RULES.len(), 19);
         assert!(alert_rule("job-failures").is_some());
         assert!(alert_rule("nope").is_none());
     }

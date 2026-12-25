@@ -197,6 +197,10 @@ async fn audit_text(pool: &Pool) -> String {
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn directories_are_configured_checked_offered_and_audited(pool: Pool) {
+    // As a start does: the first read is slow on a loaded machine and would use up a check's time.
+    tokio::task::spawn_blocking(ldap::load_system_roots)
+        .await
+        .expect("roots");
     let state = admin_state(&pool);
     let admin = admin_token(&pool).await;
     let req = |method: &'static str, path: String, body: Option<Value>| {

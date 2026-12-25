@@ -151,6 +151,18 @@ async fn the_service_role_cannot_change_the_audit_trail_or_the_schema(pool: PgPo
         .await
         .expect("read the audit trail");
     assert_eq!(rows, 1);
+    // The worker seals the trail and records its check with these rights.
+    sqlx::query("INSERT INTO audit_seals (id, last_event, events, digest) VALUES (1, 1, 1, repeat('0', 64))")
+        .execute(svc)
+        .await
+        .expect("add a seal");
+    let found = crate::audit_seals::verify(svc, None).await.expect("verify");
+    assert!(found.problem.is_some(), "the made-up digest does not match");
+    for _ in 0..2 {
+        crate::audit_seals::record_check(svc, &found)
+            .await
+            .expect("record the check");
+    }
     sqlx::query("DELETE FROM applications WHERE id = $1")
         .bind(app.id)
         .execute(svc)
@@ -165,6 +177,9 @@ async fn the_service_role_cannot_change_the_audit_trail_or_the_schema(pool: PgPo
         "ALTER TABLE audit_events DISABLE TRIGGER audit_events_no_change",
         "DROP TRIGGER audit_events_no_change ON audit_events",
         "DROP TABLE audit_events",
+        "UPDATE audit_seals SET digest = repeat('0', 64)",
+        "DELETE FROM audit_seals",
+        "TRUNCATE audit_seals",
         "CREATE TABLE planted (x int)",
         "ALTER TABLE jobs ADD COLUMN planted int",
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (999999, 'planted', true, '\\x00', 0)",

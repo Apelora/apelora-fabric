@@ -11,6 +11,9 @@
 //! `apelora-control-plane token revoke <id>`
 //! `apelora-control-plane identity bootstrap --issuer <iss> --subject <sub> [--username <u>]`
 //!                                         make the first platform super admin (needs DATABASE_URL)
+//! `apelora-control-plane audit verify [--expect <seal>:<digest>]`
+//!                                         check the audit trail against its seals (ADR 0031);
+//!                                         exits 1 when something does not match
 //! `apelora-control-plane openapi`         print the OpenAPI document
 //! `apelora-control-plane settings`        print the settings reference (Markdown)
 //! `apelora-control-plane --version`       print the version (`apelora_domain::VERSION`)
@@ -97,6 +100,10 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if args.first().map(String::as_str) == Some("token") {
         let url = database_url.ok_or("token commands need DATABASE_URL")?;
         return token_command(&args[1..], &connect_database(&url, check).await?).await;
+    }
+    if args.first().map(String::as_str) == Some("audit") {
+        let url = database_url.ok_or("audit commands need DATABASE_URL")?;
+        return audit_command(&args[1..], &connect_database(&url, check).await?).await;
     }
     if args.first().map(String::as_str) == Some("plane") {
         let url = database_url.ok_or("plane commands need DATABASE_URL")?;
@@ -823,6 +830,49 @@ async fn identity_command(
 
 /// `plane show` and `plane advance [--take-over]` (ADR 0027), with the deploy identity
 /// (`APELORA_INCUS_*`) and the record project the worker uses (`APELORA_PLANE_PROJECT`).
+/// `audit verify`: only reads. The alert has a check of its own, by the worker.
+async fn audit_command(
+    args: &[String],
+    pool: &apelora_persistence::Pool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let expect = match args {
+        [verb] if verb == "verify" => None,
+        [verb, flag, seal] if verb == "verify" && flag == "--expect" => Some(expected_seal(seal)?),
+        _ => return Err("usage: audit verify [--expect <seal>:<digest>]".into()),
+    };
+    let found = apelora_persistence::audit_seals::verify(
+        pool,
+        expect.as_ref().map(|(id, digest)| (*id, digest.as_str())),
+    )
+    .await?;
+    if let Some(why) = found.problem {
+        return Err(format!("the audit trail does not match its seals: {why}").into());
+    }
+    match &found.newest {
+        None => println!(
+            "No seals yet: the worker makes the first one about ten minutes after it starts."
+        ),
+        Some(s) => println!(
+            "The audit trail matches its seals. Seals: {}. Entries: {}, up to number {}.\nNewest seal {}:{}",
+            found.seals, found.events, s.last_event, s.id, s.digest
+        ),
+    }
+    println!("Entries newer than the last seal: {}", found.unsealed);
+    Ok(())
+}
+
+fn expected_seal(s: &str) -> Result<(i64, String), String> {
+    s.split_once(':')
+        .and_then(|(id, digest)| Some((id.parse().ok()?, digest)))
+        .filter(|(id, d)| {
+            *id > 0 && d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .map(|(id, d)| (id, d.to_owned()))
+        .ok_or_else(|| {
+            "--expect takes a seal's number and digest, as in 12:9f86d0… (64 characters)".to_owned()
+        })
+}
+
 async fn plane_command(
     args: &[String],
     pool: &apelora_persistence::Pool,
@@ -993,6 +1043,24 @@ fn cli_token_days(arg: Option<&str>) -> Result<i64, String> {
 
 #[cfg(test)]
 mod cli_tests {
+    #[test]
+    fn an_expected_seal_is_a_number_and_a_whole_digest() {
+        let digest = "0f".repeat(32);
+        assert_eq!(
+            super::expected_seal(&format!("12:{digest}")),
+            Ok((12, digest.clone()))
+        );
+        for bad in [
+            digest.clone(),
+            format!("0:{digest}"),
+            format!("x:{digest}"),
+            "12:0f".into(),
+            format!("12:{}", digest.to_uppercase()),
+        ] {
+            assert!(super::expected_seal(&bad).is_err(), "{bad}");
+        }
+    }
+
     /// A security switch with a value it does not know fails closed: the control plane refuses to
     /// start and names the values it accepts, instead of leaving API tokens on (`Disabled`).
     #[test]

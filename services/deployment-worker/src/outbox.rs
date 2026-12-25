@@ -48,7 +48,9 @@ pub trait Sink: Send + Sync {
 }
 
 /// Writes one log line per message (`outbox: message`, with its id, topic and, for audit rows,
-/// the action, outcome, actor and target; never the detail). The stand-in delivery target until
+/// the action, outcome, actor and target; never the detail). A seal of the audit trail
+/// (`audit.sealed`) has its number and digest instead: the copy of the chain outside the
+/// database that `audit verify --expect` compares with. The stand-in delivery target until
 /// alerts, webhooks and replication exist; with JSON logs it also streams the audit trail to a
 /// central log store.
 pub struct LogSink;
@@ -62,6 +64,17 @@ impl Sink for LogSink {
         Box::pin(async move {
             let p = &m.payload;
             let s = |k: &str| p[k].as_str().unwrap_or("-").to_owned();
+            if m.topic == apelora_persistence::audit_seals::TOPIC {
+                tracing::info!(
+                    message_id = m.id,
+                    topic = %m.topic,
+                    seal = p["seal"].as_i64(),
+                    last_event = p["lastEvent"].as_i64(),
+                    digest = %s("digest"),
+                    "outbox: message"
+                );
+                return Ok(());
+            }
             tracing::info!(
                 message_id = m.id,
                 topic = %m.topic,

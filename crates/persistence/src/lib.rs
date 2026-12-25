@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub use sqlx::PgPool as Pool;
 
 pub mod alerts;
+pub mod audit_seals;
 pub mod auth_settings;
 pub mod certificates;
 pub mod coordination;

@@ -4,6 +4,7 @@
 //! [`Provider`]; see [`lifecycle`].
 
 pub mod alerts;
+pub mod audit_seal;
 pub mod bmc;
 pub mod check_repair;
 pub mod export;
@@ -336,6 +337,11 @@ pub async fn serve_plane(
     if retention.is_none() {
         tracing::info!("job retention is off: finished jobs are kept for ever");
     }
+    // The audit trail's seals and their daily check (ADR 0031).
+    let seals = tokio::spawn(crate::audit_seal::run(
+        pool.clone(),
+        crate::audit_seal::EVERY,
+    ));
     // On shutdown the job loop stops claiming at once and drains its jobs, while the leader roles
     // stop and give their leases up, so a peer takes them over without waiting for them to expire.
     let (stop_jobs, jobs_stopped) = watch::channel(false);
@@ -361,7 +367,7 @@ pub async fn serve_plane(
             crate::metrics::begin_stopping();
             stop_jobs.send_replace(true);
             tracing::info!(drain_secs = DRAIN.as_secs(), "worker stopping: no new jobs are claimed; each running job gets the drain time to finish");
-            let tasks = [supervisor, Some(storage), relay, alerts, retention, Some(watcher)];
+            let tasks = [supervisor, Some(storage), relay, alerts, retention, Some(seals), Some(watcher)];
             for task in tasks.into_iter().flatten() {
                 task.abort();
                 // Aborted on purpose; nothing to report.

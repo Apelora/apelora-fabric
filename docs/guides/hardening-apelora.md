@@ -375,7 +375,7 @@ The services sign in as a role that can read and write Apelora's records and add
 
    Good: `ERROR:  permission denied for table audit_events`. If it prints `DELETE 0`, the services sign in as the owner: follow [give the services a role of their own](installing-apelora.md#give-the-services-a-role-of-their-own).
 
-The owner's password in `migrate.env` and the PostgreSQL superuser can still change the audit trail. Only root on the Apelora host and your database administrators may reach them.
+The owner's password in `migrate.env` and the PostgreSQL superuser can still change the audit trail. Its seals show it afterwards (section 8). Only root on the Apelora host and your database administrators may reach them.
 
 ## 5. Sign-in
 
@@ -540,6 +540,30 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
 
    Good: one line per event of that day. The export itself is recorded as `audit.exported`. On macOS, replace the `date` part with `$(date -u -j -v+1d -f %F "$DAY" +%F)`.
 
+4. **Check the trail against its seals.** The worker adds a seal over the new entries every ten minutes. Each seal's digest covers the entries and the seal before it, so a changed, removed or added entry no longer matches. As root on the Apelora host:
+
+   ```sh
+   bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane audit verify'
+   ```
+
+   Good: `The audit trail matches its seals.` `No seals yet` is normal in the first ten to twenty minutes. The worker does this check once a day by itself, and the alert [The audit trail was altered](../runbooks/alerts.md#the-audit-trail-was-altered) reports a mismatch.
+
+5. **Compare with a seal from your log collection.** Whoever has the database owner's rights could write new seals too, but not the copies that left the host. Find a seal in the log:
+
+   ```sh
+   journalctl -u apelora-deployment-worker --since -1d | grep audit.sealed | tail -1
+   ```
+
+   Take the numbers from its `seal` and `digest` fields, from the copy in your log collection, and give them to the check:
+
+   ```sh
+   SEAL=12
+   DIGEST=paste-the-64-characters-here
+   bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane audit verify --expect "$1:$2"' verify "$SEAL" "$DIGEST"
+   ```
+
+   Good: the same answer as in step 4. After you restored the database from a backup, newer seals from the log no longer match: use one from before the backup.
+
 ## 9. Backups of the database
 
 Follow [back up and restore Apelora's own database](../runbooks/apelora-database-backup.md). For a hardened installation, these points matter:
@@ -670,6 +694,7 @@ Run through this list after any change to the host, and at least once a quarter.
 | Browser headers | `curl -sSI https://$CONSOLE_HOST/` | HSTS and the content security policy |
 | No plain database connection | `grep -c '^APELORA_DATABASE_ALLOW_PLAINTEXT' /etc/apelora/*.env` | `0` everywhere |
 | Services cannot change the audit trail | the `delete … where false` of section 4 | `permission denied` |
+| Audit trail unaltered | `audit verify` of section 8 | `The audit trail matches its seals.` |
 | API tokens off | `curl -fsS https://$CONSOLE_HOST/api/v1/sign-in \| jq .apiTokens` | `false` |
 | Local accounts | same answer, `.localAccounts` | `false`, unless chosen |
 | Second factor seen | the audit export of section 5.1 | `"mfa":true` |
@@ -690,7 +715,8 @@ Say these plainly to anyone who asks how the installation is protected.
 - **No signed upgrade bundles yet.** Releases carry checksums and build-provenance attestations, which you check as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). The release signing key is not made yet, so no bundle is signed and the upgrade commands refuse the placeholder keys. [`apelora-upgrade`](../runbooks/upgrade-apelora.md) can check the attestations instead, if you choose that.
 - **No software bill of materials** for `v0.1.0-alpha.24` and earlier. Each later release has one for every archive with programs or screens (`<archive>.cdx.json`, CycloneDX 1.6), which a vulnerability scanner can read.
 - **No secret store.** Apelora's own secrets are files on the Apelora host, protected by their owners and modes. A module's secret setting is only a reference name: Apelora never stores or delivers the secret.
-- **No tamper evidence or retention for the audit trail.** The services cannot change it, but the database owner and the PostgreSQL superuser can, without a trace. There is no chained digest, no retention period and no streaming to log collection other than the worker's log lines. Entries are kept for ever.
+- **No tamper evidence for the audit trail** in `v0.1.0-alpha.24` and earlier. Later releases seal it (section 8). A change within the ten to twenty minutes before an entry is sealed is not found, nor is a chain written again by the database owner unless you compare it with a seal from your log collection.
+- **No retention period for the audit trail.** Entries are kept for ever. Nothing streams them to log collection other than the worker's log lines.
 - **No encryption at rest by Apelora.** The database and the volumes are as encrypted as the disks under them. Backups can be encrypted (section 9).
 - **The OVN tunnels between servers are not encrypted.** Keep them on a private network.
 - **No automatic removal of people who leave.** See section 6.1.
