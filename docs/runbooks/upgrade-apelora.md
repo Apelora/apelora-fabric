@@ -14,7 +14,7 @@ The command downloads the release, checks where it came from, backs up the datab
 
 ## Set it up once
 
-1. **Install the command.** It is in the install files of the first release after `v0.1.0-alpha.23`, and of every later one. Take them from the newest release, as in [steps 3.1 to 3.4 and 3.6](../guides/installing-apelora.md#3-get-the-programs) of the install guide. Unpack only this archive, and leave the installed programs as they are:
+1. **Install the command.** It is in the install files of `v0.1.0-alpha.24` and later. Take them from the newest release, as in [steps 3.1 to 3.4 and 3.6](../guides/installing-apelora.md#3-get-the-programs) of the install guide. Unpack only this archive, and leave the installed programs as they are:
 
    ```sh
    cd /root/apelora-$TAG
@@ -119,7 +119,7 @@ You should see `done: <previous tag> runs`. The command puts back the programs, 
    apelora-upgrade apply <tag> --from /srv/apelora-releases --trust signature
    ```
 
-The bundle must be of a release after `v0.1.0-alpha.23`, and signed. You need no network for this check, only the keys in `/etc/apelora/allowed_signers`.
+The bundle must be `v0.1.0-alpha.24` or later, and signed. You need no network for this check, only the keys in `/etc/apelora/allowed_signers`.
 
 ## If something goes wrong
 

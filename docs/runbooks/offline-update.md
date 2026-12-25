@@ -4,7 +4,7 @@ Use this page to move an installation that has no internet access to a new Apelo
 
 Running instances are not affected by any step on this page. Incus runs them, and Apelora is not in their data path (see [The control plane or the worker is down](api-outage.md)).
 
-**From the first release after `v0.1.0-alpha.23`, one command does the steps on this page** once the signed bundle is on the host: [upgrade Apelora, without internet access](upgrade-apelora.md#without-internet-access). The rest of this page is the same by hand.
+**From `v0.1.0-alpha.24`, one command does the steps on this page** once the signed bundle is on the host: [upgrade Apelora, without internet access](upgrade-apelora.md#without-internet-access). The rest of this page is the same by hand.
 
 Releases after `v0.1.0-alpha.12` publish one upgrade bundle per architecture, `apelora-bundle-<tag>-<arch>.tar.gz`. A maintainer signs it after the release is published and attaches the signature next to it, `apelora-bundle-<tag>-<arch>.sig`. **If the release has no bundle, or its bundle has no signature yet,** use the release archives instead:
 

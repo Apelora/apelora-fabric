@@ -48,7 +48,7 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 
 | Variable | Example | What it is, and where it comes from |
 |---|---|---|
-| `TAG` | `v0.1.0-alpha.23` | The release to install: the newest one, as step 3 shows. |
+| `TAG` | `v0.1.0-alpha.24` | The release to install: the newest one, as step 3 shows. |
 | `ARCH` | `aarch64` | The host's processor: `uname -m` prints `x86_64` or `aarch64`. |
 | `INCUS_URL` | `https://10.0.10.11:8443,https://10.0.10.12:8443,https://10.0.10.13:8443` | The API addresses of at least two cluster members, separated by commas ([collect what Apelora needs](apelora-project.md#5-collect-what-apelora-needs)). Apelora talks to one of them at a time and moves to the next when it stops answering. |
 | `CERT_NAME` | `srv1` | The name inside `cluster.crt` (same page). |
@@ -235,7 +235,7 @@ jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
    echo "$TAG $ARCH"
    ```
 
-   Good, at the time of writing: `v0.1.0-alpha.23 aarch64` (or `x86_64`). With the GitHub CLI, `gh release list --repo Apelora/apelora-fabric --limit 3` shows the same. All releases, with their notes: <https://github.com/Apelora/apelora-fabric/releases>.
+   Good, at the time of writing: `v0.1.0-alpha.24 aarch64` (or `x86_64`). With the GitHub CLI, `gh release list --repo Apelora/apelora-fabric --limit 3` shows the same. All releases, with their notes: <https://github.com/Apelora/apelora-fabric/releases>.
 
 2. **Download** the two services for your processor, the two screens, the install files, and the checksum files:
 
@@ -282,7 +282,7 @@ jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
    /usr/local/bin/apelora-deployment-worker --version
    ```
 
-   Good: three programs, and each program's name followed by the release without its `v`, for example `apelora-control-plane 0.1.0-alpha.23`. Releases up to `v0.1.0-alpha.12` do not know `--version`: the control plane prints `Error: "unknown arguments: --version"`, and the worker prints a warning that `DATABASE_URL is not set` and stops. Both are harmless, and the `ls` line is the check for those releases.
+   Good: three programs, and each program's name followed by the release without its `v`, for example `apelora-control-plane 0.1.0-alpha.24`. Releases up to `v0.1.0-alpha.12` do not know `--version`: the control plane prints `Error: "unknown arguments: --version"`, and the worker prints a warning that `DATABASE_URL is not set` and stops. Both are harmless, and the `ls` line is the check for those releases.
 
 6. **Install the service units and web server files.** They are in `apelora-install-files-$TAG.tar.gz`, at the same paths as in the source repository. The checksums and the attestations of steps 3 and 4 cover this archive too. **If your `TAG` is `v0.1.0-alpha.12` or earlier**, there is no such archive: skip the next block and use the one for those releases below it.
 
@@ -440,7 +440,7 @@ printf '[Service]\nInaccessiblePaths=/etc/apelora/admin.key\n' >/etc/systemd/sys
    Good, two lines:
 
    ```text
-   Applied <n> migration(s), 1 to <m>. The database schema is now at migration <m> (apelora 0.1.0-alpha.23).
+   Applied <n> migration(s), 1 to <m>. The database schema is now at migration <m> (apelora 0.1.0-alpha.24).
    Granted the services' privileges to apelora_service: read and write Apelora's tables, append to the audit trail, no schema changes.
    ```
 
@@ -639,7 +639,7 @@ Before the installation runs anything you depend on, work through [harden an Ape
 
 ## Upgrading Apelora
 
-**Use the upgrade command.** From the first release after `v0.1.0-alpha.23`, `apelora-upgrade` does everything in this section: it downloads and checks the release, backs up the database, installs it, checks that it works, and puts the previous release back if it does not. It can also run every night. See [upgrade Apelora](../runbooks/upgrade-apelora.md).
+**Use the upgrade command.** From `v0.1.0-alpha.24`, `apelora-upgrade` does everything in this section: it downloads and checks the release, backs up the database, installs it, checks that it works, and puts the previous release back if it does not. It can also run every night. See [upgrade Apelora](../runbooks/upgrade-apelora.md).
 
 The rest of this section does the same by hand, in two ways. Both replace the two programs and the two screens, and both start with a database backup: `apelora-control-plane migrate` upgrades the database's tables before the services start, and that cannot be undone. Every release's notes say what changed and whether a setting changed.
 
@@ -691,7 +691,7 @@ Do this once. The bundle route needs it.
 1. **Set the values,** with the new release's tag:
 
    ```sh
-   TAG=v0.1.0-alpha.23
+   TAG=v0.1.0-alpha.24
    ARCH=$(uname -m)
    SCRIPTS=/usr/local/lib/apelora/scripts
    BUNDLE=/srv/apelora-releases/apelora-bundle-$TAG-$ARCH.tar.gz
@@ -732,7 +732,7 @@ Do this once. The bundle route needs it.
    BUNDLE=$BUNDLE PREFIX=$PREFIX BACKUP=$BACKUP "$SCRIPTS/ops/upgrade.sh"
    ```
 
-   Good: the steps in order and `version in this bundle: v0.1.0-alpha.23`.
+   Good: the steps in order and `version in this bundle: v0.1.0-alpha.24`.
 7. **Stop the worker, then the control plane:**
 
    ```sh
@@ -747,7 +747,7 @@ Do this once. The bundle route needs it.
    APPLY=1 APELORA_SIGNERS=$APELORA_SIGNERS BUNDLE=$BUNDLE PREFIX=$PREFIX BACKUP=$BACKUP "$SCRIPTS/ops/upgrade.sh"
    ```
 
-   It checks the bundle again, on its own copy, and copies nothing if that check fails. Good: `upgrade: installed v0.1.0-alpha.23 under /usr/local/share/apelora …`.
+   It checks the bundle again, on its own copy, and copies nothing if that check fails. Good: `upgrade: installed v0.1.0-alpha.24 under /usr/local/share/apelora …`.
 9. **Put the programs and the screens in place:**
 
    ```sh
@@ -808,7 +808,7 @@ Do this once. The bundle route needs it.
    echo "${TAG#v}"
    ```
 
-   Good: the same line twice, for example `0.1.0-alpha.23`. The Console shows the same version under **Administration → System**, on the **Apelora control plane** row. A release up to `v0.1.0-alpha.12` always reports `0.0.0`; for those, the `TAG` you installed is the record of the version.
+   Good: the same line twice, for example `0.1.0-alpha.24`. The Console shows the same version under **Administration → System**, on the **Apelora control plane** row. A release up to `v0.1.0-alpha.12` always reports `0.0.0`; for those, the `TAG` you installed is the record of the version.
 
 To go back: stop both, put back the previous programs and screens, restore the database from step 1's backup with the owner's connection (not needed when the previous release keeps working on the upgraded tables, see [going back without a restore](#upgrading-apelora)) ([update without internet access](../runbooks/offline-update.md), section 7), and start them. If the previous release is `v0.1.0-alpha.13` or earlier, first put the owner's `DATABASE_URL` line from `migrate.env` into `apelora.env`, as for the bundle route.
 
