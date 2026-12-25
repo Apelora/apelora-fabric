@@ -57,7 +57,7 @@ The built-in alerts stop when no worker runs, and they cannot report that the co
 2. **Download the rules for the release you run,** on the collector's host:
 
    ```sh
-   TAG=v0.1.0-alpha.22
+   TAG=v0.1.0-alpha.23
    curl -fsSLo alerts.yml "https://raw.githubusercontent.com/Apelora/apelora-fabric/$TAG/infra/observe/alerts.yml"
    grep -c 'alert:' alerts.yml
    ```

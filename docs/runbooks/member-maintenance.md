@@ -10,7 +10,7 @@ A container on local storage typically moves in about ten seconds and keeps its 
 - At least one other server is Online and has the same architecture as the instances on this one.
 - You know which applications have a single instance, or keep data on this server. They are down while they move, or until you restore the server. Plan that downtime.
 
-**On Incus 7.8, move each module separately.** Incus can stop a module in a restricted project and then refuse to move it. In Apelora `v0.1.0-alpha.22` and earlier, the dry run can miss this problem. Builds from `main` after that release block the evacuation before taking replicas out of service. The same check applies in the upgrade assistant. Even an approved request with `force` cannot override it.
+**On Incus 7.8, move each module separately.** Incus can stop a module in a restricted project and then refuse to move it. In Apelora `v0.1.0-alpha.22` and earlier, the dry run can miss this problem. Later releases block the evacuation before taking replicas out of service. The same check applies in the upgrade assistant. Even an approved request with `force` cannot override it.
 
 Pause deployments and [move each module separately](#move-one-module-first). Check that the server is empty and the applications still answer before starting maintenance. If you skip evacuation, the server stays Online and can receive new instances. Keep deployments paused during the work. Skip **Restore…** and go to [Check](#check) when the server is back.
 
