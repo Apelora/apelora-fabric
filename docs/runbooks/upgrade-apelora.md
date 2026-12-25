@@ -36,9 +36,19 @@ The command downloads the release, checks where it came from, backs up the datab
 
    **No release key is published yet, so today only `attestation` can install a release.** It trusts GitHub and Apelora's release workflow. With `signature`, a person has also checked each release. Change to `signature` once the keys are published.
 
+   For `attestation`, install GitHub CLI from its own package source. Debian 13's package is older than 2.49. Then choose the setting:
+
    ```sh
+   install -d -m 0755 /etc/apt/keyrings
+   curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg
+   chmod 0644 /etc/apt/keyrings/githubcli-archive-keyring.gpg
+   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" >/etc/apt/sources.list.d/github-cli.list
+   apt-get update && apt-get install -y gh
+   gh --version
    echo 'APELORA_UPGRADE_TRUST=attestation' >>/etc/apelora/upgrade.env
    ```
+
+   You should see version 2.49 or later.
 
 3. **Check that it works:**
 
