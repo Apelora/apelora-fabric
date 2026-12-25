@@ -69,6 +69,9 @@ pub(super) const REFUSED_TO_PERSONAL_TOKENS: &[(&str, &str)] = &[
     ("POST", "/api/v1/identity/local-accounts/{id}/reset"),
     ("POST", "/api/v1/cluster/join-tokens"),
     ("PUT", "/api/v1/me/password"),
+    ("POST", "/api/v1/me/second-factor"),
+    ("POST", "/api/v1/me/second-factor/confirm"),
+    ("POST", "/api/v1/me/second-factor/remove"),
     // A four-eyes decision, either way, and emergency access stand for a person's judgement
     // (`account_tests::every_route_that_decides_an_approval_is_refused_to_personal_tokens`).
     ("POST", "/api/v1/approvals/{id}/approve"),

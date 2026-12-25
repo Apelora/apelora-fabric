@@ -351,6 +351,18 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/sign-out", post(sessions_auth::sign_out))
         .route("/api/v1/me/password", put(sessions_auth::change_password))
         .route(
+            "/api/v1/me/second-factor",
+            get(second_factor::status).post(second_factor::start),
+        )
+        .route(
+            "/api/v1/me/second-factor/confirm",
+            post(second_factor::confirm),
+        )
+        .route(
+            "/api/v1/me/second-factor/remove",
+            post(second_factor::remove),
+        )
+        .route(
             "/api/v1/me/tokens",
             get(account::my_tokens).post(account::create_my_token),
         )
@@ -2097,6 +2109,7 @@ impl Modify for ErrorResponses {
 #[openapi(
     info(title = "Apelora control plane API", description = "Inventory, audit and identity for an Apelora fabric. Inventory responses name their source (mock or Incus) and when they were observed.\n\nConventions: a list answers `items`; a paged list also answers `next` while older entries remain, which the next request passes as `after`. Something created at once answers 201 with it, something queued answers 202 with how to follow it (a job or an operation), and a change or removal with nothing to return answers 204. `DELETE` removes a record at once; `POST …/<verb>` acts on a record that stays (`…/archive`, `…/cancel`) or queues work (`…/members/{member}/remove`). A removal that needs a name typed again takes it as the `confirm` query parameter. A check that changes nothing has a noun path (`…/evacuation`, `…/migration`, `…/restoration`). `Idempotency-Key` makes a request that queues work safe to repeat; other requests ignore it. An error answers `error.code` and `error.message`; each code has one status. A name that is taken answers 409 `already_exists`, and a record still in use 409 `conflict`. A limit on how many things a caller holds answers 409; 429 means only a request rate (`rate_limited`, with `Retry-After`).", license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")),
     paths(health, ready, sign_in, sessions_auth::sign_in_password, sessions_auth::complete_setup, sessions_auth::sign_out, sessions_auth::change_password,
+        second_factor::status, second_factor::start, second_factor::confirm, second_factor::remove,
         account::my_tokens, account::create_my_token, account::rotate_my_token, account::revoke_my_token,
         account::personal_tokens, account::revoke_personal_token, account::my_sign_ins, account::end_my_sign_in,
         account::all_sign_ins, account::end_any_sign_in, settings::effective_settings, support::bundle, whoami, cluster, instances, projects, networks, preflight, audit::list, audit::export,
@@ -2202,6 +2215,7 @@ pub mod provisioners;
 pub mod rate_limit;
 mod recovery;
 pub mod requests;
+mod second_factor;
 pub mod sessions;
 pub mod sessions_auth;
 pub mod settings;

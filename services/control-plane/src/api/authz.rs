@@ -483,6 +483,11 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     // checked by the handler).
     ("POST", "/api/v1/sign-out", &[]),
     ("PUT", "/api/v1/me/password", &[]),
+    // The caller's own second factor (local accounts only, checked by the handlers).
+    ("GET", "/api/v1/me/second-factor", &[]),
+    ("POST", "/api/v1/me/second-factor", &[]),
+    ("POST", "/api/v1/me/second-factor/confirm", &[]),
+    ("POST", "/api/v1/me/second-factor/remove", &[]),
     // A person's own personal tokens and sign-ins (the handlers refuse anyone but a person).
     ("GET", "/api/v1/me/tokens", &[]),
     ("POST", "/api/v1/me/tokens", &[]),

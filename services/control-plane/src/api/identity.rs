@@ -2651,11 +2651,11 @@ pub(super) async fn save_policy(
                     .is_some_and(|a| !a.is_empty());
             // Nobody could do what the policy covers, nor remove it: changing policies is a
             // security permission, which the infrastructure option covers too.
-            if req.enabled && asks && !state.multi_factor_sign_in_possible(None) {
+            if req.enabled && asks && !state.multi_factor_sign_in_possible(None).await? {
                 return Err(ApiError::new(
                     StatusCode::CONFLICT,
                     "mfa_unavailable",
-                    "nothing was saved: no identity provider set up here reports a multi-factor sign-in (API tokens, local accounts and directories never do), so nobody could do what this policy covers; set up a provider whose sign-in reports a second factor first",
+                    "nothing was saved: nobody can sign in here with a second factor (API tokens and directories never count), so nobody could do what this policy covers; set up a second factor for a local account, or a provider whose sign-in reports one, first",
                 ));
             }
         }

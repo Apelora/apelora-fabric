@@ -55,7 +55,7 @@ Pick what fits. You will often do several.
 
 | Question | Audit actions to look for |
 |---|---|
-| Did they get in? | `auth.oidc.signed_in`, `auth.password.succeeded`, `auth.password.failed`, `auth.directory.*`, `auth.locked`, `auth.refused` (a disabled account) |
+| Did they get in? | `auth.oidc.signed_in`, `auth.password.succeeded`, `auth.second_factor.enabled` (they may have added their own phone), `auth.password.failed`, `auth.directory.*`, `auth.locked`, `auth.refused` (a disabled account) |
 | Did they try things they were not allowed to do? | `access.denied`, `session.denied`, refused approvals (`approval.reject`) |
 | Did they give themselves or others more access? | `role.assign`, `role.revoke`, `role.create`, `group.member.add`, `group.member.remove`, `emergency_access.request`, `emergency_access.grant`, `token.create`, `token.create_admin`, `personal_token.create`, `service_identity.create` |
 | Did they get a shell? | `session.request`, `session.open`, `session.close` (instance, source address, duration) |

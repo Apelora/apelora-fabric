@@ -138,6 +138,7 @@ fn an_issued_session_never_shows_its_token_in_debug() {
         "7".repeat(43)
     );
     let issued = IssuedSession {
+        id: Uuid::nil(),
         token: secret.clone(),
         expires_at: OffsetDateTime::UNIX_EPOCH,
     };

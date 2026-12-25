@@ -142,3 +142,43 @@ test("with a directory and no local accounts, the Studio sends the password to t
   await expect(page.getByTestId("source-chip")).toHaveAttribute("data-source", "api");
   expect(bodies).toEqual([{ username: "ada", password: "right password here", directory: dir }]);
 });
+
+test("an account with two-step sign-in is asked for the code after the password", async ({ page }) => {
+  const session = `apu_${"e".repeat(64)}`;
+  const bodies: { code?: string }[] = [];
+  const refuse = (code: string, message: string) => ({ status: 401, json: { error: { code, message } } });
+  await page.route("**/api/**", async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    if (p === "/api/v1/sign-in") return route.fulfill({ json: { providers: [], apiTokens: false, localAccounts: true, directories: [] } });
+    if (p === "/api/v1/sign-in/password") {
+      const body = req.postDataJSON() as { code?: string };
+      bodies.push(body);
+      if (body.code === undefined) return route.fulfill(refuse("second_factor_required", "Enter the code from your authenticator app."));
+      if (body.code !== "123456") return route.fulfill(refuse("invalid_code", "That code is not right."));
+      return route.fulfill({ json: { token: session, expiresAt: "2026-10-21T08:00:00Z", name: "Rita" } });
+    }
+    if (p === "/api/v1/whoami") return req.headers().authorization === `Bearer ${session}`
+      ? route.fulfill({ json: { name: "rita", role: null, permissions: [], deployProjects: [], capabilities: [], platformPermissions: [] } })
+      : route.fulfill(refuse("unauthenticated", "a bearer token is required"));
+    if (p === "/api/v1/applications") return route.fulfill({ json: { items: [], observedAt: "2026-10-21T00:00:00Z", stale: false } });
+    return route.fulfill({ status: 404, json: { error: { code: "not_found", message: `no stub for ${p}` } } });
+  });
+  await page.goto("/studio/applications");
+  await page.getByTestId("source-chip").click();
+  const dialog = page.getByTestId("connect-dialog");
+  await dialog.getByTestId("connect-username").fill("rita");
+  await dialog.getByTestId("connect-password").fill("right password here");
+  await dialog.getByTestId("connect-password").press("Enter");
+  const code = dialog.getByTestId("connect-code");
+  await expect(code).toBeFocused();
+  await expect(dialog.getByTestId("connect-error")).toHaveCount(0);
+  await code.fill("000000");
+  await code.press("Enter");
+  await expect(dialog.getByTestId("connect-error")).toHaveText("That code is not right.");
+  await expect(code).toBeFocused();
+  await code.fill("123456");
+  await code.press("Enter");
+  await expect(page.getByTestId("source-chip")).toContainText("Control plane · rita");
+  expect(bodies.map((b) => b.code)).toEqual([undefined, "000000", "123456"]);
+});

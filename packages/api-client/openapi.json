@@ -10919,7 +10919,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Takes a local account's password away, revokes every session of theirs and returns a new\none-time setup link (24 hours). Not for your own account (use Change password). Needs\n`user.manage`.",
+        "summary": "Takes a local account's password and second factor away, revokes every session of theirs and returns a new\none-time setup link (24 hours). Not for your own account (use Change password). Needs\n`user.manage`.",
         "operationId": "reset_local_account",
         "parameters": [
           {
@@ -10985,7 +10985,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `self_reset`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `mfa_unavailable`, `self_reset`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14125,7 +14125,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `would_lock_out`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `mfa_unavailable`, `would_lock_out`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18174,6 +18174,389 @@
         }
       }
     },
+    "/api/v1/me/second-factor": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Whether the caller's local account has a second factor.",
+        "operationId": "second_factor",
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondFactorStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `not_a_local_account`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Starts setting up a second factor for the caller's local account: returns the secret for the\nauthenticator app. Nothing changes at sign-in until a code from the app is confirmed; asking\nagain makes a new secret.",
+        "operationId": "start_second_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondFactorStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondFactorSecret"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `wrong_password`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `personal_token_refused`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `account_locked`, `not_a_local_account`, `second_factor_on`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `internal`, `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/second-factor/confirm": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Finishes setting up the second factor with a code from the app. From now on sign-in asks for\na code. Returns ten recovery codes, shown once. The caller's other sessions end; this one\ncounts as multi-factor, unless an identity provider here reports a second factor: then only\nthat one counts for access policies.",
+        "operationId": "confirm_second_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondFactorProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `wrong_code`, `wrong_password`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `personal_token_refused`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `account_locked`, `not_a_local_account`, `second_factor_off`, `second_factor_on`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `internal`, `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/second-factor/remove": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Removes the caller's second factor, with the password and a code from the app or a recovery\ncode. Sign-in then needs the password only. The caller's other sessions end, and this one no\nlonger counts as multi-factor. Refused while an access policy needs it as the last\nmulti-factor sign-in (`mfa_unavailable`).",
+        "operationId": "remove_second_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondFactorProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `wrong_code`, `wrong_password`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `personal_token_refused`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `account_locked`, `mfa_unavailable`, `not_a_local_account`, `second_factor_off`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `internal`, `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/sign-ins": {
       "get": {
         "tags": [
@@ -20710,7 +21093,7 @@
         "tags": [
           "system"
         ],
-        "summary": "Public. Signs a person in with a username and password and returns an Apelora session.\nEvery refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike).\nLimited to 10 attempts a minute per client address.",
+        "summary": "Public. Signs a person in with a username and password and returns an Apelora session.\nEvery refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except\nafter the right password of an account with a second factor: `second_factor_required` without a\ncode, `invalid_code` with a wrong or used one, which counts towards the lock.\nLimited to 10 attempts a minute per client address.",
         "operationId": "sign_in_with_password",
         "requestBody": {
           "content": {
@@ -20744,7 +21127,7 @@
             }
           },
           "401": {
-            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_credentials`.",
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_code`, `invalid_credentials`, `second_factor_required`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31254,6 +31637,13 @@
           "password"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A local account with a second factor: the six digits the app shows, or a recovery code.\nWithout it such a sign-in answers `second_factor_required`."
+          },
           "directory": {
             "type": [
               "string",
@@ -32714,6 +33104,22 @@
           "wait"
         ]
       },
+      "RecoveryCodes": {
+        "type": "object",
+        "description": "Recovery codes: each signs the person in once, with the password, without the app.",
+        "required": [
+          "recoveryCodes"
+        ],
+        "properties": {
+          "recoveryCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Shown only here."
+          }
+        }
+      },
       "RecoveryItem": {
         "type": "object",
         "description": "What becomes of one instance of a failed member.",
@@ -33529,6 +33935,81 @@
           }
         ],
         "description": "Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below\nit: the platform covers every organisation, an organisation its projects, a project its\napplications."
+      },
+      "SecondFactorProof": {
+        "type": "object",
+        "description": "The caller's current password and a code.",
+        "required": [
+          "password",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The six digits the app shows, or (to remove the second factor) a recovery code."
+          },
+          "password": {
+            "type": "string",
+            "description": "The current password."
+          }
+        }
+      },
+      "SecondFactorSecret": {
+        "type": "object",
+        "description": "What the authenticator app needs. Shown only here.",
+        "required": [
+          "secret",
+          "uri"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "The secret to type into the app (base32)."
+          },
+          "uri": {
+            "type": "string",
+            "description": "The same as an `otpauth://` address, for a QR code."
+          }
+        }
+      },
+      "SecondFactorStart": {
+        "type": "object",
+        "description": "The caller's current password.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The current password."
+          }
+        }
+      },
+      "SecondFactorStatus": {
+        "type": "object",
+        "description": "The caller's second factor.",
+        "required": [
+          "enabled",
+          "recoveryCodes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Sign-in asks for a code."
+          },
+          "recoveryCodes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Recovery codes not used yet."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when (RFC 3339)."
+          }
+        }
       },
       "SectorChange": {
         "type": "object",

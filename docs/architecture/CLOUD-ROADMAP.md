@@ -42,7 +42,7 @@ Apelora starts small, with three servers and one sector. It aims to give an orga
 | | Web application firewall and protection against denial of service at the edge | Planned |
 | Identity and security | Identity providers, local accounts, directories, API tokens, personal tokens, service identities | Built |
 | | Roles, scopes, groups, approvals, emergency access, audit | Built |
-| | Multi-factor sign-in for local accounts | Planned |
+| | Multi-factor sign-in for local accounts | Codes from an authenticator app work; security keys are planned |
 | | A secrets service for applications, so values never sit in designs | Planned |
 | | Key management, and encryption at rest per tenant | Planned |
 | | Compliance reports: who can do what, and what changed | Planned |

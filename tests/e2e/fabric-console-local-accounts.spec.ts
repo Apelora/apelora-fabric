@@ -325,7 +325,9 @@ test.describe("user menu", () => {
     await expect(dialog.getByTestId("password-current")).toBeFocused();
     await dialog.getByTestId("change-password-submit").click();
     await expect(dialog.getByTestId("change-password-done")).toContainText("signed out everywhere else");
-    expect(bodyOf(calls, "PUT /api/v1/me/password").at(-1)).toEqual({ current: "old password here", new: "a brand new phrase" });
+        expect(bodyOf(calls, "PUT /api/v1/me/password").at(-1)).toEqual({ current: "old password here", new: "a brand new phrase" });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("user-menu")).toBeFocused();
   });
 
   test("people who sign in another way get their tokens, sign-ins and Sign out, not Change password", async ({ page }) => {

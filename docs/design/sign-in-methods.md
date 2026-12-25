@@ -6,7 +6,7 @@ Status: agreed · Date: 2026-10-21 · Decision record: [ADR 0007](../adr/0007-si
 
 **Goals.** People sign in with a username and password kept by Apelora (local accounts), or with their directory account over LDAP with TLS, next to identity providers and API tokens. Same users, groups, roles, audit and lockout guards as today.
 
-**Non-goals (this round).** SAML; directory search through a service account; one-time codes for local accounts (next slice); self-service sign-up; password recovery by email.
+**Non-goals (this round).** SAML; directory search through a service account; one-time codes for local accounts (built later, [ADR 0032](../adr/0032-a-second-factor-for-local-accounts.md)); self-service sign-up; password recovery by email.
 
 **Users and scale.** Tens to a few hundred people per installation; sign-ins are rare compared with API requests (one per person per working session).
 
@@ -33,16 +33,20 @@ pub async fn issue_session(tx: &mut PgConnection, user_id: Uuid, method: Session
 // IssuedSession { token: String, expires_at: OffsetDateTime }
 ```
 
-`resolve_principal` accepts `apu_` tokens: live (not revoked, `expires_at` in the future, `last_used_at` within the idle hour), person not disabled; groups are the person's Apelora groups plus groups mapped to the session's `group_source` whose external name is among the session's directory groups (`SessionGroups`, ADR 0016); `mfa` is false.
+`resolve_principal` accepts `apu_` tokens: live (not revoked, `expires_at` in the future, `last_used_at` within the idle hour), person not disabled; groups are the person's Apelora groups plus groups mapped to the session's `group_source` whose external name is among the session's directory groups (`SessionGroups`, ADR 0016); `mfa` is true only for a sign-in that gave a second factor, while no identity provider here reports one (ADR 0032).
 
 ### API
 
 | Method and path | Who | Body → answer |
 |---|---|---|
-| `POST /api/v1/sign-in/password` | public, limited per address | `{ username, password, directory?: uuid }` → `{ token, expiresAt, name }`; `401 invalid_credentials` "The username or password is incorrect." (also when locked or unknown); `400 local_accounts_disabled` when sign-in with a local password is turned off |
+| `POST /api/v1/sign-in/password` | public, limited per address | `{ username, password, directory?: uuid, code? }` → `{ token, expiresAt, name }`; `401 second_factor_required` or `401 invalid_code` after the right password of an account with a second factor; `401 invalid_credentials` "The username or password is incorrect." (also when locked or unknown); `400 local_accounts_disabled` when sign-in with a local password is turned off |
 | `POST /api/v1/sign-in/setup` | public | `{ token, password }` → 204; `400 setup_invalid` when spent, expired or unknown; `400 weak_password` with the rule |
 | `POST /api/v1/sign-out` | signed in | revokes the presented `apu_` session; 204 for other credentials |
 | `PUT /api/v1/me/password` | a local account | `{ current, new }` → 204, other sessions revoked |
+| `GET /api/v1/me/second-factor` | a local account | `{ enabled, since, recoveryCodes }` |
+| `POST /api/v1/me/second-factor` | a local account | `{ password }` → `{ secret, uri }`; `409 second_factor_on` |
+| `POST /api/v1/me/second-factor/confirm` | a local account | `{ password, code }` → `{ recoveryCodes }`, other sessions revoked; `400 wrong_code` |
+| `POST /api/v1/me/second-factor/remove` | a local account | `{ password, code }` → 204; `409 mfa_unavailable` for the last one a policy needs |
 | `POST /api/v1/identity/local-accounts` | `user.manage` | `{ username, displayName?, email? }` → `{ user, setupToken, setupExpiresAt }` (token shown once) |
 | `POST /api/v1/identity/local-accounts/{id}/reset` | `user.manage` | → `{ setupToken, setupExpiresAt }`; password and sessions revoked |
 | `PUT /api/v1/identity/sign-in/local-accounts` | `platform.security.manage` | `{ enabled }` (setting `auth.local_accounts`, default off) |
@@ -83,7 +87,7 @@ sequenceDiagram
 - Sign-in page: when local accounts or a directory are on, a username and password form (with a choice between "Apelora account" and each directory only when there is more than one), next to the provider buttons and the API-token link.
 - `#/set-password?token=…` (the token stays in the URL fragment, never sent to a server log): new password twice, the rule, then back to sign-in.
 - Users page: *Create local account…* and, for local accounts, *Reset password…*, each showing the setup link once.
-- Header: the person's name with *Change password* (local accounts) and *Sign out*.
+- Header: the person's name with *Change password* and *Two-step sign-in* (local accounts) and *Sign out*.
 - Identity & Access → Sign-in: sections for local accounts (on/off) and directories (add, check, edit, turn off, remove), next to identity providers and API tokens.
 
 ## 3. Deep dive: the risky parts

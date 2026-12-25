@@ -30,6 +30,9 @@ futures-util = { version = "0.3.32", default-features = false, features = ["std"
 axum = { version = "0.8.9", features = ["ws"] }
 # Already under axum; its `Layer` puts the renamed-path rewrite in front of the router.
 tower = { version = "0.5.3", default-features = false }
+# One-time codes and their secret at rest (ADR 0032): HMAC-SHA1 and AES-256-GCM. Already in the tree
+# as rustls's crypto provider, as the worker uses it; no new crate. ISC AND Apache-2.0.
+aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys"] }
 getrandom = "0.4.3"
 jiff = "1.1.0"
 # Directory sign-in over LDAP with TLS (ADR 0007). MIT OR Apache-2.0. Only its rustls backend

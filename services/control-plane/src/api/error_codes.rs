@@ -454,6 +454,23 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "confirm_second_factor",
+        &[
+            ("400", &["invalid_request", "wrong_code", "wrong_password"]),
+            (
+                "409",
+                &[
+                    "account_locked",
+                    "not_a_local_account",
+                    "second_factor_off",
+                    "second_factor_on",
+                ],
+            ),
+            ("500", &["internal"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
         "create_alert_channel",
         &[
             ("400", &["invalid_request"]),
@@ -1501,6 +1518,23 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "remove_second_factor",
+        &[
+            ("400", &["invalid_request", "wrong_code", "wrong_password"]),
+            (
+                "409",
+                &[
+                    "account_locked",
+                    "mfa_unavailable",
+                    "not_a_local_account",
+                    "second_factor_off",
+                ],
+            ),
+            ("500", &["internal"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
         "remove_sector",
         &[
             ("400", &["confirmation_mismatch", "invalid_request"]),
@@ -1527,7 +1561,12 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("404", &["not_found"]),
             (
                 "409",
-                &["approval_invalid", "approval_required", "self_reset"],
+                &[
+                    "approval_invalid",
+                    "approval_required",
+                    "mfa_unavailable",
+                    "self_reset",
+                ],
             ),
             ("503", &["database_not_configured"]),
         ],
@@ -1686,6 +1725,13 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "second_factor",
+        &[
+            ("409", &["not_a_local_account"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
         "sectors",
         &[
             ("403", &["forbidden", "mfa_required"]),
@@ -1733,7 +1779,12 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("403", &["forbidden", "mfa_required"]),
             (
                 "409",
-                &["approval_invalid", "approval_required", "would_lock_out"],
+                &[
+                    "approval_invalid",
+                    "approval_required",
+                    "mfa_unavailable",
+                    "would_lock_out",
+                ],
             ),
             ("503", &["database_not_configured"]),
         ],
@@ -1772,7 +1823,14 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "local_accounts_disabled",
                 ],
             ),
-            ("401", &["invalid_credentials"]),
+            (
+                "401",
+                &[
+                    "invalid_code",
+                    "invalid_credentials",
+                    "second_factor_required",
+                ],
+            ),
             ("403", &["account_disabled"]),
             ("500", &["store_error"]),
             ("502", &["directory_entry_unreadable"]),
@@ -1794,6 +1852,18 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     ("sign_out", &[("503", &["database_not_configured"])]),
+    (
+        "start_second_factor",
+        &[
+            ("400", &["invalid_request", "wrong_password"]),
+            (
+                "409",
+                &["account_locked", "not_a_local_account", "second_factor_on"],
+            ),
+            ("500", &["internal"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
     (
         "storage_pool_usage",
         &[("403", &["forbidden", "mfa_required"]), ("502", INCUS)],

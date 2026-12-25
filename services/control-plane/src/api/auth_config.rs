@@ -112,10 +112,21 @@ impl AppState {
                 .any(|x| x.record.enabled && x.verifier.is_some() && Some(x.record.id) != leaving)
     }
 
-    /// Whether a person can sign in here in a way Apelora counts as multi-factor: an identity
-    /// provider other than `leaving` that answers and has `amr` or `acr` values that count. API
-    /// tokens, personal tokens, local accounts and directories never count.
-    pub(super) fn multi_factor_sign_in_possible(&self, leaving: Option<Uuid>) -> bool {
+    /// Whether a person can sign in here in a way Apelora counts as multi-factor: with an identity
+    /// provider other than `leaving` ([`Self::multi_factor_provider`]), or with a local account
+    /// that has a second factor. API tokens, personal tokens and directories never count.
+    pub(super) async fn multi_factor_sign_in_possible(
+        &self,
+        leaving: Option<Uuid>,
+    ) -> Result<bool, ApiError> {
+        Ok(self.multi_factor_provider(leaving)
+            || (self.local_accounts_enabled()
+                && apelora_persistence::second_factor::anyone(store(self)?, None).await?))
+    }
+
+    /// Whether an identity provider other than `leaving` answers and has `amr` or `acr` values
+    /// that count as multi-factor.
+    pub(super) fn multi_factor_provider(&self, leaving: Option<Uuid>) -> bool {
         let counts = |c: &OidcConfig| !c.mfa_amr.is_empty() || !c.mfa_acr.is_empty();
         self.oidc.as_ref().is_some_and(|v| counts(v.config()))
             || self.runtime().providers.iter().any(|x| {
@@ -810,7 +821,7 @@ async fn mfa_guard(
 ) -> Result<(), ApiError> {
     let replacement_counts =
         replacement.is_some_and(|f| f.enabled && (!f.mfa_amr.is_empty() || !f.mfa_acr.is_empty()));
-    if replacement_counts || state.multi_factor_sign_in_possible(Some(leaving)) {
+    if replacement_counts || state.multi_factor_sign_in_possible(Some(leaving)).await? {
         return Ok(());
     }
     let policies = apelora_persistence::identity::load_policies(store(state)?).await?;

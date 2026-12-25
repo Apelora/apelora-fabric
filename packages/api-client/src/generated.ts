@@ -3351,6 +3351,8 @@ export type PasswordSetupRequest = {
 
 /** A sign-in with a username and password. */
 export type PasswordSignInRequest = {
+  /** A local account with a second factor: the six digits the app shows, or a recovery code. Without it such a sign-in answers `second_factor_required`. */
+  code?: string | null;
   /** Sign in against this directory instead of a local account. */
   directory?: string | null;
   /** The password. */
@@ -3869,6 +3871,12 @@ export type RebalanceMove = {
 /** What becomes of one instance of a failed member. */
 export type RecoveryAction = "restart" | "after-fencing" | "substitute" | "wait";
 
+/** Recovery codes: each signs the person in once, with the password, without the app. */
+export type RecoveryCodes = {
+  /** Shown only here. */
+  recoveryCodes: string[];
+};
+
 /** What becomes of one instance of a failed member. */
 export type RecoveryItem = {
   /** `restart` (on another member, now that its member is fenced), `after-fencing`, `substitute` (a stateless replica replaced elsewhere) or `wait` (for its member to return). */
@@ -4134,6 +4142,38 @@ export type Scope = {
   /** The pool's name. */
   name: string;
   type: "pool";
+};
+
+/** The caller's current password and a code. */
+export type SecondFactorProof = {
+  /** The six digits the app shows, or (to remove the second factor) a recovery code. */
+  code: string;
+  /** The current password. */
+  password: string;
+};
+
+/** What the authenticator app needs. Shown only here. */
+export type SecondFactorSecret = {
+  /** The secret to type into the app (base32). */
+  secret: string;
+  /** The same as an `otpauth://` address, for a QR code. */
+  uri: string;
+};
+
+/** The caller's current password. */
+export type SecondFactorStart = {
+  /** The current password. */
+  password: string;
+};
+
+/** The caller's second factor. */
+export type SecondFactorStatus = {
+  /** Sign-in asks for a code. */
+  enabled: boolean;
+  /** Recovery codes not used yet. */
+  recoveryCodes: number;
+  /** Since when (RFC 3339). */
+  since?: string | null;
 };
 
 /** The projects a sector admits, replacing the earlier list. */
@@ -5177,6 +5217,10 @@ export const operations = {
   withdraw_machine_approval: { method: "DELETE", path: "/api/v1/machines/{name}/approval", params: ["name"], public: false },
   approve_machine: { method: "POST", path: "/api/v1/machines/{name}/approve", params: ["name"], public: false },
   change_password: { method: "PUT", path: "/api/v1/me/password", params: [], public: false },
+  second_factor: { method: "GET", path: "/api/v1/me/second-factor", params: [], public: false },
+  start_second_factor: { method: "POST", path: "/api/v1/me/second-factor", params: [], public: false },
+  confirm_second_factor: { method: "POST", path: "/api/v1/me/second-factor/confirm", params: [], public: false },
+  remove_second_factor: { method: "POST", path: "/api/v1/me/second-factor/remove", params: [], public: false },
   my_sign_ins: { method: "GET", path: "/api/v1/me/sign-ins", params: [], public: false },
   end_my_sign_in: { method: "DELETE", path: "/api/v1/me/sign-ins/{id}", params: ["id"], public: false },
   my_tokens: { method: "GET", path: "/api/v1/me/tokens", params: [], public: false },
@@ -5404,7 +5448,7 @@ export type Responses = {
   remove_group_member: null;
   /** Creates a local account and returns its one-time setup link, valid for 24 hours. The person chooses their password with it; nobody else ever knows it. Needs `user.manage`. */
   create_local_account: LocalAccountCreated;
-  /** Takes a local account's password away, revokes every session of theirs and returns a new one-time setup link (24 hours). Not for your own account (use Change password). Needs `user.manage`. */
+  /** Takes a local account's password and second factor away, revokes every session of theirs and returns a new one-time setup link (24 hours). Not for your own account (use Change password). Needs `user.manage`. */
   reset_local_account: LocalAccountSetupLink;
   /** Organisations the caller may see. Needs `organization.view` (or a grant below that reaches them). */
   organizations: OrganizationList;
@@ -5534,6 +5578,14 @@ export type Responses = {
   approve_machine: MachineApproved;
   /** Changes the caller's own password (local accounts only). Every other session of theirs is revoked; the one making the request stays. Counts towards the account's lock like a sign-in. */
   change_password: null;
+  /** Whether the caller's local account has a second factor. */
+  second_factor: SecondFactorStatus;
+  /** Starts setting up a second factor for the caller's local account: returns the secret for the authenticator app. Nothing changes at sign-in until a code from the app is confirmed; asking again makes a new secret. */
+  start_second_factor: SecondFactorSecret;
+  /** Finishes setting up the second factor with a code from the app. From now on sign-in asks for a code. Returns ten recovery codes, shown once. The caller's other sessions end; this one counts as multi-factor, unless an identity provider here reports a second factor: then only that one counts for access policies. */
+  confirm_second_factor: RecoveryCodes;
+  /** Removes the caller's second factor, with the password and a code from the app or a recovery code. Sign-in then needs the password only. The caller's other sessions end, and this one no longer counts as multi-factor. Refused while an access policy needs it as the last multi-factor sign-in (`mfa_unavailable`). */
+  remove_second_factor: null;
   /** Your Apelora sessions open now (password and directory sign-ins), most recently used first. Sign-ins with an identity provider's token are not sessions and are not listed. */
   my_sign_ins: ActiveSignInList;
   /** Ends one of your sessions (signs that browser out). Another person's answers 404. */
@@ -5586,7 +5638,7 @@ export type Responses = {
   effective_settings: EffectiveSettings;
   /** Public. How people can sign in to this control plane. */
   sign_in_options: SignInOptions;
-  /** Public. Signs a person in with a username and password and returns an Apelora session. Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike). Limited to 10 attempts a minute per client address. */
+  /** Public. Signs a person in with a username and password and returns an Apelora session. Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except after the right password of an account with a second factor: `second_factor_required` without a code, `invalid_code` with a wrong or used one, which counts towards the lock. Limited to 10 attempts a minute per client address. */
   sign_in_with_password: PasswordSignInResult;
   /** Public. Sets a local account's password with its one-time setup link (24 hours, single use). `setup_invalid` when the link was used, expired or is unknown; `weak_password` with the rule when the password does not follow it. */
   complete_password_setup: null;
@@ -5773,6 +5825,10 @@ export type Bodies = {
   withdraw_machine_approval: never;
   approve_machine: never;
   change_password: PasswordChangeRequest;
+  second_factor: never;
+  start_second_factor: SecondFactorStart;
+  confirm_second_factor: SecondFactorProof;
+  remove_second_factor: SecondFactorProof;
   my_sign_ins: never;
   end_my_sign_in: never;
   my_tokens: never;

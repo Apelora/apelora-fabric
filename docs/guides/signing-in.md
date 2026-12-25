@@ -135,10 +135,11 @@ Your account is created at your first sign-in, **without any role**. Until an ad
 
 ### Your session, your password and signing out
 
-Your name at the top right of the Console opens a menu: **Your tokens**, **Your sign-ins**, **Change password** (local accounts only) and **Sign out**.
+Your name at the top right of the Console opens a menu: **Your tokens**, **Your sign-ins**, **Change password** and **Two-step sign-in** (local accounts only), and **Sign out**.
 
 - **Session length.** A password sign-in (local account or directory) gives you an Apelora session for this tab. It ends after one hour without use, eight hours after sign-in, when you sign out, when an administrator resets your password or disables you, or when local accounts are turned off. An identity provider's sign-in lasts as long as the provider's token, at most one hour.
 - **Change password** asks for the current password and the new one twice. You stay signed in in that tab and are signed out everywhere else.
+- **Two-step sign-in** adds a code from your phone to your password ([section 6](#two-step-sign-in)).
 - **The password rule.** 12 to 128 characters, and not your username. Length counts, not symbols: a few unrelated words make a good password.
 - **Sign out** ends a password session on the server, then forgets it in the tab. For a provider or API-token sign-in it forgets the token in the tab.
 
@@ -212,7 +213,7 @@ For installations without an identity provider (a lab, a small site), or as a se
 
 1. **Create the accounts first.** Identity & Access → Users → **Create local account…** (needs `user.manage`). Enter a username (2 to 64 lowercase letters, digits, dots, hyphens or underscores; nobody else may already have it), and optionally a display name and e-mail. The dialog shows the **setup link once**: copy it and send it over a channel you trust, then choose **I have sent it**. Apelora never shows it again and never learns the password. The account gets no role; give it one with **Assign role…**.
 2. **Turn local accounts on.** Identity & Access → Sign-in methods → **Local accounts → Turn on local accounts** (needs `platform.security.manage`). The section says how many accounts can sign in and how many still wait for setup. People can complete setup while the setting is off, so you can prepare accounts before turning it on.
-3. **Reset a password.** Users → **Reset password…** on a local account (type the username to confirm). The password stops working, every session of that person ends, and you get a new setup link (24 hours). You cannot reset your own account; use **Change password**.
+3. **Reset a password.** Users → **Reset password…** on a local account (type the username to confirm). The password stops working, two-step sign-in is turned off, every session of that person ends, and you get a new setup link (24 hours). You cannot reset your own account; use **Change password**.
 4. **Disable a person** (Users → **Disable…**): their sessions end at once and the password is refused.
 
 Local accounts are marked *Local account* in the Users list; their issuer is `apelora:local`.
@@ -226,7 +227,25 @@ Local accounts are marked *Local account* in the Users list; their issuer is `ap
 3. **Wrong password.** The page always says *The username or password is incorrect.*, whether the username exists or not. After five wrong passwords in a row the account is locked for 15 minutes (the message stays the same). One address may try at most 10 times a minute (*Too many attempts from this address*).
 4. **Forgot your password?** Ask an administrator for a new setup link (**Reset password…**).
 
-Local accounts have no multi-factor yet, so access policies that require multi-factor refuse them.
+### Two-step sign-in
+
+Releases after `v0.1.0-alpha.24` can ask for a code from an app on your phone after your password. A stolen password is then not enough. Access policies that require multi-factor sign-in accept local accounts that use it, and refuse the others. Where an identity provider here reports a second factor, only that one counts for access policies.
+
+**Before you start:** install an authenticator app on your phone. Any app that shows six-digit codes works. The phone's clock must be set automatically.
+
+1. In the Console, open the menu under your name and choose **Two-step sign-in**.
+2. Type your password and choose **Set up**. A QR code appears.
+3. Scan the QR code with the app. Without a camera, type the key next to it into the app.
+4. Type the six digits the app shows and choose **Turn on**. You are signed out everywhere else.
+5. **Save the ten recovery codes.** You see them only now. Choose **Copy codes**, and keep them in your password manager or on paper, not on the same phone. Then choose **I saved them**.
+
+From now on, the Console and the Studio ask for the code after your password. The session you are in needs no new sign-in.
+
+- **Lost your phone?** Type your password, choose **Lost your phone? Use a recovery code**, and type one. Each works once. Then turn two-step sign-in off and set it up again with the new phone.
+- **No phone and no codes?** Ask an administrator for **Reset password…**. That turns two-step sign-in off and gives you a new setup link.
+- **To turn it off,** open **Two-step sign-in** again, type your password and a code, and choose **Turn off**. This is refused while an access policy needs multi-factor sign-in and you are the last one here who can give it.
+
+A wrong code counts like a wrong password: five in a row lock the account for 15 minutes.
 
 ## 7. Directories (LDAP over TLS)
 
@@ -372,6 +391,8 @@ Stop it with `docker compose -f infra/dev/compose.yaml --profile oidc down`.
 | That token was not accepted. It may have expired or been revoked. | The API token is wrong, revoked or expired | Ask for a new one (section 2) |
 | Your session ended. Sign in again. | The credential you were using stopped working: expired, revoked, a session that timed out, or API tokens were turned off | Sign in again |
 | You signed out. | You chose **Sign out** | Sign in again to continue |
+| That code is not right, or was used already. Enter the newest code from your app. | The code is mistyped, older than a minute, or already used. Or the phone's clock is wrong | Wait for the next code. Set the phone's clock to automatic. Five wrong codes lock the account for 15 minutes |
+| That recovery code is not right, or was used already. | Each recovery code works once | Use another one, or ask an administrator for **Reset password…** |
 | The control plane could not be reached. Check your connection and try again. | The browser cannot reach the API | [The control plane or the worker is down](../runbooks/api-outage.md) |
 | Sign-in is not set up yet | API tokens and local accounts are off and no identity provider is configured | An administrator sets a provider with the `APELORA_OIDC_*` settings, or turns API tokens back on (`APELORA_LEGACY_TOKENS`) |
 | You signed in, but Apelora did not accept the identity provider's token: … | The provider signed you in, but the control plane refused its token. The reason follows (next rows) | Fix what the reason names |

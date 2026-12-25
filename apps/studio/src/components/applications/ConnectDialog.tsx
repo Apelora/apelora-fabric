@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { startOidcSignIn, type SignInOptions } from "@apelora/api-client";
+import { ApiRequestError, startOidcSignIn, type SignInOptions } from "@apelora/api-client";
 
 import { useBackend } from "../../features/applications/backend";
 import { client, messageOf } from "../../features/deploy/api";
@@ -20,6 +20,9 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
   const [token, setToken] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  /** The code asked for after the password, for an account with two-step sign-in; null: not asked. */
+  const [code, setCode] = useState<string | null>(null);
+  const codeInput = useRef<HTMLInputElement>(null);
   const [account, setAccount] = useState("");
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
@@ -62,16 +65,21 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
     e.preventDefault();
     if (!username.trim()) { setError("Enter your username."); userInput.current?.focus(); return; }
     if (!password) { setError("Enter your password."); passwordInput.current?.focus(); return; }
+    if (code !== null && !code.trim()) { setError("Enter the code from your authenticator app."); codeInput.current?.focus(); return; }
     setBusy(true);
     setError(null);
     try {
       const r = await client.request("sign_in_with_password", {
-        body: { username: username.trim(), password, ...(chosen?.directory ? { directory: chosen.directory } : {}) },
+        body: { username: username.trim(), password, ...(chosen?.directory ? { directory: chosen.directory } : {}), ...(code !== null ? { code: code.trim() } : {}) },
       });
       await connect(r.token);
       onClose();
     } catch (err) {
+      const why = err instanceof ApiRequestError ? err.code : "";
+      if (why === "second_factor_required") { setCode(""); setBusy(false); return; }
       setError(messageOf(err));
+      if (why === "invalid_code") { setCode(""); setBusy(false); codeInput.current?.focus(); return; }
+      setCode(null);
       setPassword("");
       setBusy(false);
       passwordInput.current?.focus();
@@ -129,6 +137,13 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
                   <span>Password</span>
                   <input ref={passwordInput} type="password" name="password" className="input input-sm w-full" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="connect-password" />
                 </label>
+                {code !== null && (
+                  <label className="flex flex-col gap-1 text-sm">
+                    <span>Code from your authenticator app</span>
+                    <input ref={codeInput} type="text" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} autoFocus className="input input-sm w-full font-mono" value={code} onChange={(e) => setCode(e.target.value)} data-testid="connect-code" />
+                    <span className="text-xs text-base-content/60">Or one of your recovery codes.</span>
+                  </label>
+                )}
                 <button type="submit" className={`btn btn-sm self-end ${providers.length === 0 ? "btn-primary" : "btn-outline"}`} disabled={busy} aria-busy={busy || undefined} data-testid="connect-password-submit">
                   {busy && <span className="loading loading-spinner loading-xs" aria-hidden="true" />}
                   Sign in

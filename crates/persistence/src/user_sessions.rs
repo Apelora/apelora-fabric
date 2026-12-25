@@ -25,9 +25,11 @@ pub struct SessionRecord {
     /// Where `external_groups` come from (`directory:<id>`); `None`: they map onto nothing.
     pub group_source: Option<String>,
     pub expires_at: OffsetDateTime,
+    /// The person showed a second factor (ADR 0032).
+    pub mfa: bool,
 }
 
-const COLS: &str = "id, user_id, method, external_groups, group_source, expires_at";
+const COLS: &str = "id, user_id, method, external_groups, group_source, expires_at, mfa";
 
 /// Creates a session that lasts at most `absolute_secs`; returns the token (only here) and the
 /// record. Also forgets sessions that ended more than a week ago.
@@ -127,6 +129,24 @@ pub async fn session_is_live(pool: &Pool, id: Uuid) -> Result<bool> {
     .await?)
 }
 
+/// The person showed a second factor in this session.
+pub async fn mark_multi_factor(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> Result<()> {
+    sqlx::query("UPDATE user_sessions SET mfa = true WHERE id = $1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// None of the person's sessions counts as multi-factor any more.
+pub async fn clear_multi_factor(db: impl sqlx::PgExecutor<'_>, user_id: Uuid) -> Result<()> {
+    sqlx::query("UPDATE user_sessions SET mfa = false WHERE user_id = $1 AND mfa")
+        .bind(user_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Revokes one session; false when it was already revoked or unknown.
 pub async fn revoke_session(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> Result<bool> {
     Ok(sqlx::query(
@@ -145,7 +165,8 @@ pub async fn revoke_all(pool: &Pool, user_id: Uuid, keep: Option<Uuid>) -> Resul
     revoke_all_in(&mut conn, user_id, keep).await
 }
 
-pub(crate) async fn revoke_all_in(
+/// [`revoke_all`] inside the caller's transaction.
+pub async fn revoke_all_in(
     conn: &mut PgConnection,
     user_id: Uuid,
     keep: Option<Uuid>,

@@ -747,6 +747,38 @@ async fn every_state_changing_route_audits_its_change_in_the_same_transaction(po
         )
         .await;
     let carol_token = id(&session, "token");
+    let started = s
+        .step(
+            Atomic,
+            "POST",
+            "/api/v1/me/second-factor",
+            "/api/v1/me/second-factor",
+            Some(&carol_token),
+            json!({ "password": PASSWORD }),
+            "auth.second_factor.started",
+        )
+        .await;
+    let secret = id(&started, "secret");
+    s.step(
+        Atomic,
+        "POST",
+        "/api/v1/me/second-factor/confirm",
+        "/api/v1/me/second-factor/confirm",
+        Some(&carol_token),
+        json!({ "password": PASSWORD, "code": second_factor::code_for(&secret, 0) }),
+        "auth.second_factor.enabled",
+    )
+    .await;
+    s.step(
+        Atomic,
+        "POST",
+        "/api/v1/me/second-factor/remove",
+        "/api/v1/me/second-factor/remove",
+        Some(&carol_token),
+        json!({ "password": PASSWORD, "code": second_factor::code_for(&secret, 1) }),
+        "auth.second_factor.removed",
+    )
+    .await;
     s.step(
         Atomic,
         "PUT",

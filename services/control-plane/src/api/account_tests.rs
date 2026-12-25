@@ -193,6 +193,21 @@ async fn a_personal_token_never_opens_sessions_or_makes_credentials(pool: Pool) 
         ),
         (
             "POST",
+            "/api/v1/me/second-factor".to_owned(),
+            json!({ "password": "a" }),
+        ),
+        (
+            "POST",
+            "/api/v1/me/second-factor/confirm".to_owned(),
+            json!({ "password": "a", "code": "000000" }),
+        ),
+        (
+            "POST",
+            "/api/v1/me/second-factor/remove".to_owned(),
+            json!({ "password": "a", "code": "000000" }),
+        ),
+        (
+            "POST",
             format!("/api/v1/approvals/{}/approve", Uuid::new_v4()),
             Value::Null,
         ),
@@ -225,7 +240,7 @@ async fn a_personal_token_never_opens_sessions_or_makes_credentials(pool: Pool) 
     }
     assert_eq!(
         audited(&l.pool, "access.denied", "denied").await,
-        12,
+        15,
         "every refusal is on the record"
     );
     // What the person may do otherwise works.

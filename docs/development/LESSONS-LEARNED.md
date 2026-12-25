@@ -21,6 +21,7 @@ Read these first. Most entries below come from one of four causes:
 
 ## Front end and browser
 
+- **Closing a dialog opened from the account menu lost the keyboard focus** (2026-12-25, found by the new two-step sign-in test; Change password had it too) → the close handler focused the menu button while the dialog was still modal, and a modal dialog keeps the page behind it from taking focus, so the call did nothing; the browser then gave the focus back to the menu item, which was gone. → Focus the button that stays *before* `showModal()`: the browser returns the focus there by itself. Test it with `toBeFocused()` after closing.
 - **An accessibility scan caught a dialog halfway through opening** (2026-12-24). The Studio session dialog was visible with opacity 0.49 and its contents at 0.61. The scan reported a contrast ratio of 3.92. Both layers reach full opacity after the transition. Use `waitForDialogTransitions` before scanning a session dialog in either app. It waits for finite animations and leaves the contrast rules enabled.
 
 - **The lab stopped before opening a terminal after the Console renamed Sign-in to Sign-in methods** (2026-12-14). The browser tests with a simulated API still passed. When changing a navigation label, check the sign-in steps in `tests/lab/ui.spec.ts` too.
@@ -77,6 +78,8 @@ Read these first. Most entries below come from one of four causes:
 
 ## Control plane and identity
 
+- **Five wrong codes locked the account, and a request that was already running still got in and lifted the lock** (2026-12-25, security review before the push) → sign-in read "not locked", spent 50 ms or more on the password, and wrote its session without looking again. The same gap let a sign-in outlive an administrator's reset. → A decision made on something read before slow work is checked again under a row lock in the transaction that acts on it. Test it by holding the row, waiting until the request waits for it, changing the row and letting go (`overtaken` in `sessions_auth_tests.rs`).
+- **A test asked for "the code that was used" by computing it again** (2026-12-25, second factor) → a one-time code depends on the clock, so on a busy machine the second computation can land in the next 30 seconds and return a fresh, valid code. → Keep the code that was sent and send that one again; compute codes only for steps that lie ahead.
 - **An authentication logging test sometimes lost its first warning** (2026-12-24). It passed alone. With a single subscriber, tracing can cache the decision of an unrelated thread that reaches the log statement first. A two-thread test in `telemetry/src/capture.rs` reproduces this without a database. Keep a second silent dispatcher registered during test capture so each thread uses its own subscriber. Keep the exact warning count in the authentication test.
 
 - **The control plane refused a provider's token and logged nothing** (2026-10-21) → refusals returned 401 without a log line. → Each refused credential is logged as `credential refused` with method, path, credential kind, issuer and `error`, never the token. It is not audited, since one row per bad request would let anyone fill the audit log. Since 2026-12-10 the warn is once per client address per episode and the rest are debug (see the next entry).

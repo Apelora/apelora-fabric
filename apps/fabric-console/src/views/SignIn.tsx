@@ -87,9 +87,17 @@ function PasswordForm({ primary, accounts, onToken }: { primary: boolean; accoun
   const [missing, setMissing] = useState<{ username?: boolean; password?: boolean }>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set once the password was right and the account has two-step sign-in.
+  const [asksCode, setAsksCode] = useState(false);
+  const [code, setCode] = useState("");
+  const [recovery, setRecovery] = useState(false);
+  const codeInput = useRef<HTMLInputElement>(null);
   const userInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const chosen = accounts.find((a) => a.id === account) ?? accounts[0];
+
+  useEffect(() => { if (asksCode) codeInput.current?.focus(); }, [asksCode, recovery]);
+  const back = () => { setAsksCode(false); setCode(""); setRecovery(false); setPassword(""); setError(null); };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,20 +106,55 @@ function PasswordForm({ primary, accounts, onToken }: { primary: boolean; accoun
     setMissing(gaps);
     if (gaps.username) { userInput.current?.focus(); return; }
     if (gaps.password) { passwordInput.current?.focus(); return; }
+    if (asksCode && !code.trim()) { setError(recovery ? "Enter one of your recovery codes." : "Enter the six digits from your app."); codeInput.current?.focus(); return; }
     setBusy(true);
     setError(null);
     try {
       const r = await client.request("sign_in_with_password", {
-        body: { username: name, password, ...(chosen?.directory ? { directory: chosen.directory } : {}) },
+        body: { username: name, password, ...(chosen?.directory ? { directory: chosen.directory } : {}), ...(asksCode ? { code: code.trim() } : {}) },
       });
       onToken(r.token);
     } catch (err) {
-      setError(err instanceof ApiRequestError && err.code === "network_error" ? "The control plane could not be reached. Check your connection and try again." : messageOf(err));
-      setPassword("");
       setBusy(false);
+      if (err instanceof ApiRequestError && err.code === "second_factor_required") { setAsksCode(true); return; }
+      if (asksCode && err instanceof ApiRequestError && err.code === "invalid_code") {
+        setError(recovery ? "That recovery code is not right, or was used already." : err.message);
+        setCode("");
+        codeInput.current?.focus();
+        return;
+      }
+      if (asksCode && err instanceof ApiRequestError && err.code === "invalid_credentials") back();
+      setError(err instanceof ApiRequestError && err.code === "network_error" ? "The control plane could not be reached. Check your connection and try again." : messageOf(err));
+      if (asksCode && err instanceof ApiRequestError && err.code !== "invalid_credentials") return;
+      setPassword("");
       passwordInput.current?.focus();
     }
   };
+
+  if (asksCode) return (
+    <form className="flex w-full flex-col gap-4 text-left" data-testid="code-sign-in" noValidate onSubmit={(e) => void submit(e)}>
+      <div className="flex flex-col gap-1">
+        <label className="text-sm font-medium" htmlFor="code-input">{recovery ? "Recovery code" : "Code from your authenticator app"}</label>
+        <input
+          id="code-input" ref={codeInput} type="text" autoComplete="one-time-code" inputMode={recovery ? "text" : "numeric"}
+          autoCapitalize="none" spellCheck={false} className={`input w-full font-mono ${error ? "input-error" : ""}`}
+          aria-invalid={!!error || undefined} aria-describedby={error ? "code-error" : undefined}
+          value={code} onChange={(e) => { setCode(e.target.value); setError(null); }} data-testid="code-input"
+        />
+        {error && <span id="code-error" role="alert" className="text-xs text-error" data-testid="code-error">{error}</span>}
+      </div>
+      <button type="submit" className="btn btn-primary btn-sm h-9 w-full" disabled={busy} aria-busy={busy || undefined} data-testid="code-submit">
+        {busy && <span className="loading loading-spinner loading-xs" aria-hidden="true" />}
+        Sign in
+      </button>
+      <div className="flex flex-wrap justify-between gap-x-4 text-sm">
+        <button type="button" className="link link-hover -my-3 py-3 text-base-content/70" onClick={back} data-testid="code-back">Back</button>
+        <button type="button" className="link link-hover -my-3 py-3 text-base-content/70" onClick={() => { setRecovery((r) => !r); setCode(""); setError(null); }} data-testid="code-recovery">
+          {recovery ? "Use your app instead" : "Lost your phone? Use a recovery code"}
+        </button>
+      </div>
+    </form>
+  );
 
   return (
     <form className="flex w-full flex-col gap-3 text-left" data-testid="password-sign-in" noValidate onSubmit={(e) => void submit(e)}>

@@ -4,6 +4,7 @@ import { ApiRequestError, type WhoAmI } from "@apelora/api-client";
 
 import { FormDialog, Notice } from "../components/ui";
 import { client, messageOf } from "../lib/api";
+import { SecondFactorDialog } from "./SecondFactor";
 import { PASSWORD_RULE } from "./SignIn";
 import { ACCOUNT_PAGES } from "./credentials/pages";
 
@@ -97,11 +98,12 @@ export function ChangePasswordDialog({ open, me, onClose, onAuth }: { open: bool
 
 /**
  * The person's name in the header, opening a small menu: Your tokens, Your sign-ins, Change
- * password (local accounts only) and Sign out.
+ * password and Two-step sign-in (local accounts only) and Sign out.
  */
 export function UserMenu({ me, onSignOut, onAuth }: { me: WhoAmI; onSignOut: () => void; onAuth: (m: string) => void }) {
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
+  const [twoStep, setTwoStep] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menuId = useId();
@@ -125,6 +127,9 @@ export function UserMenu({ me, onSignOut, onAuth }: { me: WhoAmI; onSignOut: () 
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
   }, [open]);
 
+    // A closing dialog gives the focus back to what had it when it opened; the menu item is gone by then.
+  const fromMenu = (show: (open: boolean) => void) => { button.current?.focus(); setOpen(false); show(true); };
+
   const label = me.role ? `${me.name} · ${me.role}` : me.name;
   return (
     <div ref={root} className="relative min-w-0">
@@ -144,12 +149,16 @@ export function UserMenu({ me, onSignOut, onAuth }: { me: WhoAmI; onSignOut: () 
             <li role="none" key={p.id}><a role="menuitem" href={`#/${p.id}`} onClick={() => setOpen(false)} data-testid={`menu-${p.id.replace("account/", "")}`}>{p.label}</a></li>
           ))}
           {me.localAccount && (
-            <li role="none"><button type="button" role="menuitem" onClick={() => { setOpen(false); setChanging(true); }} data-testid="menu-change-password">Change password</button></li>
+            <li role="none"><button type="button" role="menuitem" onClick={() => fromMenu(setChanging)} data-testid="menu-change-password">Change password</button></li>
+          )}
+          {me.localAccount && (
+            <li role="none"><button type="button" role="menuitem" onClick={() => fromMenu(setTwoStep)} data-testid="menu-second-factor">Two-step sign-in</button></li>
           )}
           <li role="none"><button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }} data-testid="menu-sign-out">Sign out</button></li>
         </ul>
       )}
-      <ChangePasswordDialog open={changing} me={me} onAuth={onAuth} onClose={() => { setChanging(false); button.current?.focus(); }} />
+      <ChangePasswordDialog open={changing} me={me} onAuth={onAuth} onClose={() => setChanging(false)} />
+      <SecondFactorDialog open={twoStep} onAuth={onAuth} onClose={() => setTwoStep(false)} />
     </div>
   );
 }

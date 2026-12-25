@@ -22,6 +22,7 @@ use super::extract::Path;
 use apelora_persistence::Pool;
 use apelora_persistence::identity as idb;
 use apelora_persistence::local_accounts::{self as db, LocalLogin};
+use apelora_persistence::second_factor as factors;
 use apelora_persistence::user_sessions;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
@@ -42,6 +43,7 @@ use super::authz::{
 };
 use super::deploy::store;
 use super::identity::{UserDto, user_dto};
+use super::second_factor;
 use super::sessions::ClientAddress;
 use super::{ApiError, AppState, ErrorBody, Principal};
 
@@ -99,6 +101,7 @@ pub struct SessionRef {
 /// leaves the token out.
 #[derive(Clone)]
 pub struct IssuedSession {
+    pub id: Uuid,
     pub token: String,
     pub expires_at: OffsetDateTime,
 }
@@ -126,6 +129,7 @@ pub async fn issue_session(
             .await?;
     tracing::info!(user = %user_id, session = %rec.id, method = method.as_str(), "session issued");
     Ok(IssuedSession {
+        id: rec.id,
         token,
         expires_at: rec.expires_at,
     })
@@ -160,7 +164,10 @@ pub(super) async fn principal_for_session(
         &s.external_groups.into_iter().collect(),
     )
     .await?;
-    let caller = super::caller_for(pool, CallerKind::User, user.id, groups, false).await?;
+    // Where an identity provider brings the second factor, only that one counts: a stolen
+    // password of an account without one could otherwise enrol the thief's own app.
+    let mfa = s.mfa && !state.multi_factor_provider(None);
+    let caller = super::caller_for(pool, CallerKind::User, user.id, groups, mfa).await?;
     Ok(Principal {
         name: user.username.or(user.email).unwrap_or(user.subject),
         role: None,
@@ -173,7 +180,7 @@ pub(super) async fn principal_for_session(
 // ---- passwords ----------------------------------------------------------------------------------
 
 /// Argon2id, memory 19 MiB (19 456 KiB), 2 passes, 1 lane.
-fn argon2() -> Argon2<'static> {
+pub(super) fn argon2() -> Argon2<'static> {
     let params = Params::new(19_456, 2, 1, None).unwrap_or_default();
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
@@ -357,12 +364,12 @@ impl Attempts {
     }
 }
 
-fn address(client: &ClientAddress) -> IpAddr {
+pub(super) fn address(client: &ClientAddress) -> IpAddr {
     client.0.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
 }
 
 /// 429 `rate_limited` with `Retry-After` when the address has tried too often.
-fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
+pub(super) fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
     let Limited {
         wait_secs: wait,
         first,
@@ -391,7 +398,7 @@ fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
 // ---- helpers --------------------------------------------------------------------------------------
 
 /// A 500 whose cause the access line logs (`error`); the client gets a next step only.
-fn internal(message: String) -> ApiError {
+pub(super) fn internal(message: String) -> ApiError {
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal",
@@ -421,7 +428,7 @@ fn setup_invalid() -> ApiError {
 }
 
 /// A fixed message for unreadable bodies: serde's own text could repeat a value from the body.
-fn unreadable(_: JsonRejection, fields: &str) -> ApiError {
+pub(super) fn unreadable(_: JsonRejection, fields: &str) -> ApiError {
     ApiError::new(
         StatusCode::BAD_REQUEST,
         "invalid_request",
@@ -430,18 +437,18 @@ fn unreadable(_: JsonRejection, fields: &str) -> ApiError {
 }
 
 /// Responses that carry a secret are never stored by a browser or proxy.
-fn no_store(mut res: Response) -> Response {
+pub(super) fn no_store(mut res: Response) -> Response {
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
 }
 
-fn rfc3339(t: OffsetDateTime) -> String {
+pub(super) fn rfc3339(t: OffsetDateTime) -> String {
     t.format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default()
 }
 
-fn target(username: &str) -> String {
+pub(super) fn target(username: &str) -> String {
     format!("local-account:{username}")
 }
 
@@ -550,6 +557,10 @@ pub struct PasswordSignInRequest {
     /// Sign in against this directory instead of a local account.
     #[serde(default)]
     pub directory: Option<Uuid>,
+    /// A local account with a second factor: the six digits the app shows, or a recovery code.
+    /// Without it such a sign-in answers `second_factor_required`.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// A new Apelora session.
@@ -565,7 +576,9 @@ pub struct PasswordSignInResult {
 }
 
 /// Public. Signs a person in with a username and password and returns an Apelora session.
-/// Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike).
+/// Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except
+/// after the right password of an account with a second factor: `second_factor_required` without a
+/// code, `invalid_code` with a wrong or used one, which counts towards the lock.
 /// Limited to 10 attempts a minute per client address.
 #[utoipa::path(post, path = "/api/v1/sign-in/password", tag = "system", security(()), operation_id = "sign_in_with_password",
     request_body = PasswordSignInRequest,
@@ -617,7 +630,7 @@ async fn password_sign_in(
         Plan::Verify(h) => Some(h.clone()),
         Plan::Refuse(_) => None,
     };
-    let matches = verify_password(req.password, stored).await;
+    let matches = verify_password(req.password.clone(), stored).await;
     let user_id = login.as_ref().map(|l| l.user_id);
     let refuse = |reason: &'static str| async move {
         password_refused(state, ip, &shown, reason, None);
@@ -639,28 +652,53 @@ async fn password_sign_in(
         (Plan::Refuse(reason), _, _) => return Err(refuse(reason).await),
         (Plan::Verify(_), true, Some(l)) => l,
         (Plan::Verify(_), _, l) => {
-            if let Some(l) = l
-                && db::record_failure(pool, l.user_id).await?
-            {
-                tracing::warn!(user = %l.user_id, client_ip = %ip, "sign-in: local account locked after repeated failures");
-                tracing::debug!(user = %l.user_id, username = %l.username, "sign-in: the locked account");
-                audit_failed(
-                    "auth.locked",
-                    audit_anonymous(
-                        pool,
-                        Some(l.user_id),
-                        "auth.locked",
-                        &target(&l.username),
-                        "denied",
-                        json!({ "username": l.username, "minutes": db::LOCK_MINUTES, "address": ip.to_string() }),
-                    )
-                    .await,
-                );
+            if let Some(l) = l {
+                count_failure(pool, &l, ip).await?;
             }
             return Err(refuse("wrong").await);
         }
     };
+    let factor = factors::get(pool, login.user_id)
+        .await?
+        .filter(|f| f.confirmed_at.is_some());
+    let code = req.code.filter(|c| !c.trim().is_empty());
+    let shown = match (&factor, code) {
+        (None, _) => None,
+        // The password was right. The count of failures stays: only a whole sign-in clears it.
+        (Some(_), None) => {
+            return Err(second_factor_required());
+        }
+        (Some(f), Some(code)) => {
+            match second_factor::check(f, login.user_id, req.password, &code).await? {
+                Some(shown) => Some(shown),
+                None => return Err(code_refused(state, pool, &login, ip).await?),
+            }
+        }
+    };
     let mut tx = begin(pool).await?;
+    if !db::still_verified_in(&mut tx, login.user_id, login.password_hash.as_deref()).await? {
+        drop(tx);
+        let now = db::login_by_id(pool, login.user_id).await?;
+        return Err(refuse(match self::plan(now.as_ref()) {
+            Plan::Refuse(reason) => reason,
+            Plan::Verify(_) => "wrong",
+        })
+        .await);
+    }
+    // Turned on, or set up again, since it was read.
+    let sealed = |f: Option<factors::SecondFactor>| f.map(|f| f.sealed);
+    let now = factors::get(&mut *tx, login.user_id)
+        .await?
+        .filter(|f| f.confirmed_at.is_some());
+    if sealed(now) != sealed(factor) {
+        return Err(second_factor_required());
+    }
+    if let Some(shown) = &shown
+        && !shown.spend(&mut tx, login.user_id).await?
+    {
+        drop(tx);
+        return Err(code_refused(state, pool, &login, ip).await?);
+    }
     db::record_success_in(&mut tx, login.user_id).await?;
     let session = issue_session(
         &mut tx,
@@ -669,13 +707,17 @@ async fn password_sign_in(
         user_sessions::SessionGroups::default(),
     )
     .await?;
+    if shown.is_some() {
+        user_sessions::mark_multi_factor(&mut *tx, session.id).await?;
+    }
     audit_anonymous(
         &mut *tx,
         Some(login.user_id),
         "auth.password.succeeded",
         &target(&login.username),
         "success",
-        json!({ "username": login.username, "address": ip.to_string() }),
+        json!({ "username": login.username, "address": ip.to_string(),
+                "secondFactor": shown.as_ref().map(second_factor::Shown::kind) }),
     )
     .await?;
     commit(tx).await?;
@@ -685,6 +727,60 @@ async fn password_sign_in(
         expires_at: rfc3339(session.expires_at),
         name: login.display_name.unwrap_or(login.username),
     })
+}
+
+fn second_factor_required() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "second_factor_required",
+        "Enter the code from your authenticator app.",
+    )
+}
+
+/// Counts a wrong password or code, and says so when it locked the account.
+async fn count_failure(pool: &Pool, l: &LocalLogin, ip: IpAddr) -> Result<(), ApiError> {
+    if !db::record_failure(pool, l.user_id).await? {
+        return Ok(());
+    }
+    tracing::warn!(user = %l.user_id, client_ip = %ip, "sign-in: local account locked after repeated failures");
+    tracing::debug!(user = %l.user_id, username = %l.username, "sign-in: the locked account");
+    audit_failed(
+        "auth.locked",
+        audit_anonymous(
+            pool,
+            Some(l.user_id),
+            "auth.locked",
+            &target(&l.username),
+            "denied",
+            json!({ "username": l.username, "minutes": db::LOCK_MINUTES, "address": ip.to_string() }),
+        )
+        .await,
+    );
+    Ok(())
+}
+
+/// The right password with a wrong, old or used code.
+async fn code_refused(
+    state: &AppState,
+    pool: &Pool,
+    l: &LocalLogin,
+    ip: IpAddr,
+) -> Result<ApiError, ApiError> {
+    count_failure(pool, l, ip).await?;
+    password_refused(state, ip, &l.username, "code", None);
+    audit_failed(
+        "auth.password.failed",
+        audit_anonymous(
+            pool,
+            Some(l.user_id),
+            "auth.password.failed",
+            &target(&l.username),
+            "denied",
+            json!({ "username": l.username, "reason": "code", "address": ip.to_string() }),
+        )
+        .await,
+    );
+    Ok(second_factor::wrong_code(StatusCode::UNAUTHORIZED))
 }
 
 // ---- POST /sign-in/setup ------------------------------------------------------------------------
@@ -832,17 +928,10 @@ async fn change(
     };
     let login = db::login_by_id(pool, user).await?.ok_or_else(not_local)?;
     if login.locked {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "account_locked",
-            format!(
-                "too many wrong passwords: try again in {} minutes",
-                db::LOCK_MINUTES
-            ),
-        ));
+        return Err(second_factor::account_locked());
     }
     let same = req.current == req.new;
-    if !verify_password(req.current, login.password_hash.clone()).await {
+    if !verify_password(req.current.clone(), login.password_hash.clone()).await {
         let locked = db::record_failure(pool, user).await?;
         if locked {
             audit_failed(
@@ -872,11 +961,7 @@ async fn change(
             )
             .await,
         );
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "wrong_password",
-            "The current password is incorrect.",
-        ));
+        return Err(second_factor::wrong_password());
     }
     check_password(&req.new, &login.username).map_err(weak)?;
     if same {
@@ -884,9 +969,23 @@ async fn change(
             "Choose a password different from the current one.".into(),
         ));
     }
-    let hashed = hash_password(req.new).await?;
+    let hashed = hash_password(req.new.clone()).await?;
     let mut tx = begin(pool).await?;
+    second_factor::hold(&mut tx, pool, &login).await?;
+    // The second factor's secret is encrypted with the password: encrypt it for the new one, while
+    // the account is held, so that it always fits the password.
+    let secret = match factors::get(&mut *tx, user).await? {
+        Some(f) => second_factor::unseal(&f.sealed, user, req.current).await?,
+        None => None,
+    };
+    let resealed = match secret {
+        Some(secret) => Some(second_factor::seal(&secret, user, req.new).await?),
+        None => None,
+    };
     let revoked = db::change_password_in(&mut tx, user, &hashed, p.session.map(|s| s.id)).await?;
+    if let Some(sealed) = resealed {
+        factors::reseal_in(&mut tx, user, &sealed).await?;
+    }
     audit_as(
         &mut tx,
         p,
@@ -1014,7 +1113,7 @@ pub(super) async fn create_local_account(
     ))
 }
 
-/// Takes a local account's password away, revokes every session of theirs and returns a new
+/// Takes a local account's password and second factor away, revokes every session of theirs and returns a new
 /// one-time setup link (24 hours). Not for your own account (use Change password). Needs
 /// `user.manage`.
 #[utoipa::path(post, path = "/api/v1/identity/local-accounts/{id}/reset", tag = "identity", operation_id = "reset_local_account",
@@ -1051,6 +1150,7 @@ pub(super) async fn reset_local_account(
         &target(&login.username),
     )
     .await?;
+    second_factor::guard_last(&state, Some(id)).await?;
     let mut tx = begin(pool).await?;
     let (link, revoked) = db::reset_local_account_in(&mut tx, id).await?;
     audit_as(
@@ -1137,6 +1237,7 @@ pub(super) async fn set_local_accounts(
             ));
         }
         super::auth_config::guard_leaving_local_accounts(&state)?;
+        second_factor::guard_last(&state, None).await?;
     }
     let approval = guard(&state, &p, &headers, MANAGE, "local-accounts").await?;
     let mut tx = begin(pool).await?;

@@ -184,6 +184,8 @@ pub async fn reset_local_account_in(
     let Some(expires_at) = expires_at else {
         return Err(StoreError::NotFound(format!("local account {user_id}")));
     };
+    // Its secret is encrypted with the password that is gone, and the phone may be too.
+    crate::second_factor::remove_in(&mut tx, user_id).await?;
     let revoked = crate::user_sessions::revoke_all_in(&mut tx, user_id, None).await?;
     tx.commit().await?;
     Ok((SetupLink { token, expires_at }, revoked))
@@ -227,6 +229,8 @@ pub async fn complete_setup_in(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(id) = user {
+        // Left over when a release without second factors made the link.
+        crate::second_factor::remove_in(&mut tx, id).await?;
         crate::user_sessions::revoke_all_in(&mut tx, id, None).await?;
     }
     tx.commit().await?;
@@ -292,6 +296,27 @@ pub async fn record_success_in(conn: &mut sqlx::PgConnection, user_id: Uuid) -> 
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Locks the account's row for the rest of the caller's transaction and says whether what was
+/// checked before it still holds: the password is the one `verified` belongs to, and the account
+/// is not locked. Checking a password or a code takes a while, and requests run side by side: a
+/// lock, a reset or a new password that came first has to win. Take this lock before touching
+/// `second_factors`, so no two requests wait for each other.
+pub async fn still_verified_in(
+    conn: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    verified: Option<&str>,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(password_hash = $2, false) AND (locked_until IS NULL OR locked_until <= now())
+         FROM local_credentials WHERE user_id = $1 FOR UPDATE",
+    )
+    .bind(user_id)
+    .bind(verified)
+    .fetch_optional(conn)
+    .await?
+    .unwrap_or(false))
 }
 
 /// Replaces the password and revokes every session except `keep` (the one in use). Returns how

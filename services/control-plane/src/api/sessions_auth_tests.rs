@@ -969,3 +969,553 @@ async fn local_accounts_count_as_a_way_in_for_the_lockout_guards(pool: Pool) {
     );
     assert!(super::auth_config::guard_leaving_local_accounts(&on).is_ok());
 }
+
+// ---- a second factor (ADR 0032) -------------------------------------------------------------------
+
+const FACTOR: &str = "/api/v1/me/second-factor";
+const CONFIRM: &str = "/api/v1/me/second-factor/confirm";
+const REMOVE: &str = "/api/v1/me/second-factor/remove";
+
+async fn sign_in_with(
+    state: &AppState,
+    username: &str,
+    password: &str,
+    given: &str,
+) -> (StatusCode, Value) {
+    let (s, v, _) = call(
+        state,
+        "POST",
+        "/api/v1/sign-in/password",
+        None,
+        Some(json!({ "username": username, "password": password, "code": given })),
+    )
+    .await;
+    (s, v)
+}
+
+/// A local account that signs in with a second factor: its id, secret, recovery codes and the
+/// session it was set up in.
+async fn with_factor(
+    state: &AppState,
+    admin: &str,
+    username: &str,
+) -> (Uuid, String, Vec<String>, String) {
+    let (id, link) = create(state, admin, username).await;
+    assert_eq!(
+        set_up(state, &link, PASSWORD).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let here = session(state, username, PASSWORD).await;
+    let (status, s, headers) = call(
+        state,
+        "POST",
+        FACTOR,
+        Some(&here),
+        Some(json!({ "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let secret = s["secret"].as_str().expect("secret").to_owned();
+    assert_eq!(
+        s["uri"],
+        format!("otpauth://totp/Apelora:{username}?secret={secret}&issuer=Apelora")
+    );
+    let proof = json!({ "password": PASSWORD, "code": second_factor::code_for(&secret, 0) });
+    let (status, r, headers) = call(state, "POST", CONFIRM, Some(&here), Some(proof)).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let codes = serde_json::from_value(r["recoveryCodes"].clone()).expect("codes");
+    (id, secret, codes, here)
+}
+
+/// Codes work once per 30 seconds; this lets a test use the next one without waiting.
+async fn time_passes(pool: &Pool) {
+    sqlx::query("UPDATE second_factors SET last_step = 0")
+        .execute(pool)
+        .await
+        .expect("steps");
+}
+
+async fn counts_as_multi_factor(pool: &Pool, token_session_of: Uuid) -> Vec<bool> {
+    sqlx::query_scalar(
+        "SELECT mfa FROM user_sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at",
+    )
+    .bind(token_session_of)
+    .fetch_all(pool)
+    .await
+    .expect("sessions")
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_second_factor_is_asked_for_after_the_password_and_each_code_works_once(pool: Pool) {
+    let (l, admin) = setup_lab(pool).await;
+    let (_, link) = create(&l.state, &admin, "heidi").await;
+    assert_eq!(
+        set_up(&l.state, &link, PASSWORD).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let here = session(&l.state, "heidi", PASSWORD).await;
+    let elsewhere = session(&l.state, "heidi", PASSWORD).await;
+    let status_of = |token: String| {
+        let state = l.state.clone();
+        async move { call(&state, "GET", FACTOR, Some(&token), None).await }
+    };
+    assert_eq!(
+        status_of(here.clone()).await.1,
+        json!({ "enabled": false, "since": null, "recoveryCodes": 0 })
+    );
+
+    // Started and never finished: sign-in stays as it was.
+    let start = |password: &str| Some(json!({ "password": password }));
+    let (status, e, _) = call(
+        &l.state,
+        "POST",
+        FACTOR,
+        Some(&here),
+        start("not my password"),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::BAD_REQUEST, Some("wrong_password"))
+    );
+    let (_, first, _) = call(&l.state, "POST", FACTOR, Some(&here), start(PASSWORD)).await;
+    session(&l.state, "heidi", PASSWORD).await;
+    // Asking again replaces the secret: a code of the first one no longer counts.
+    let (_, second, _) = call(&l.state, "POST", FACTOR, Some(&here), start(PASSWORD)).await;
+    let proof = |secret: &Value, ahead: i64| {
+        let code = second_factor::code_for(secret.as_str().expect("secret"), ahead);
+        Some(json!({ "password": PASSWORD, "code": code }))
+    };
+    let (status, e, _) = call(
+        &l.state,
+        "POST",
+        CONFIRM,
+        Some(&here),
+        proof(&first["secret"], 0),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::BAD_REQUEST, Some("wrong_code"))
+    );
+    let confirming = proof(&second["secret"], 0);
+    let spent = confirming.clone().expect("body")["code"]
+        .as_str()
+        .expect("code")
+        .to_owned();
+    let (status, r, _) = call(&l.state, "POST", CONFIRM, Some(&here), confirming).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(
+        whoami(&l.state, &here).await.0,
+        StatusCode::OK,
+        "this session stays"
+    );
+    assert_eq!(
+        whoami(&l.state, &elsewhere).await.0,
+        StatusCode::UNAUTHORIZED,
+        "others end"
+    );
+    let s = status_of(here.clone()).await.1;
+    assert_eq!(
+        (&s["enabled"], &s["recoveryCodes"]),
+        (&json!(true), &json!(10))
+    );
+    let (status, e, _) = call(&l.state, "POST", FACTOR, Some(&here), start(PASSWORD)).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::CONFLICT, Some("second_factor_on"))
+    );
+
+    // The password alone, with an empty code, or wrong: the wrong password never hints at a code.
+    let secret = second["secret"].as_str().expect("secret");
+    for (password, given, want) in [
+        (PASSWORD, "", "second_factor_required"),
+        (PASSWORD, "000 00", "invalid_code"),
+        (
+            "not my password",
+            &second_factor::code_for(secret, 1),
+            "invalid_credentials",
+        ),
+        // Spent when it was confirmed.
+        (PASSWORD, &spent, "invalid_code"),
+    ] {
+        let (status, e) = sign_in_with(&l.state, "heidi", password, given).await;
+        assert_eq!(
+            (status, code(&e)),
+            (StatusCode::UNAUTHORIZED, Some(want)),
+            "{given:?}"
+        );
+    }
+    let next = second_factor::code_for(secret, 1);
+    let typed = format!("{} {}", &next[..3], &next[3..]);
+    let (status, s) = sign_in_with(&l.state, "heidi", PASSWORD, &typed).await;
+    // Four failures since the last sign-in, one of them while setting up: not locked yet.
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let (status, e) = sign_in_with(&l.state, "heidi", PASSWORD, &next).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::UNAUTHORIZED, Some("invalid_code")),
+        "once"
+    );
+
+    // Neither the secret nor a code is in the audit trail.
+    let trail: String =
+        sqlx::query_scalar("SELECT string_agg(detail::text, ' ') FROM audit_events")
+            .fetch_one(&l.pool)
+            .await
+            .expect("audit");
+    assert!(!trail.contains(secret) && !trail.contains(&next), "{trail}");
+    assert!(trail.contains(r#""secondFactor": "app""#), "{trail}");
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn wrong_codes_lock_the_account_even_between_right_passwords(pool: Pool) {
+    let (l, admin) = setup_lab(pool).await;
+    let (_, secret, _, _) = with_factor(&l.state, &admin, "ivan").await;
+    for _ in 0..5 {
+        // The right password without a code must not start the count again.
+        let (_, e) = sign_in(&l.state, "ivan", PASSWORD).await;
+        assert_eq!(code(&e), Some("second_factor_required"));
+        let (_, e) = sign_in_with(&l.state, "ivan", PASSWORD, "not a code").await;
+        assert_eq!(code(&e), Some("invalid_code"));
+    }
+    let (status, e) = sign_in_with(
+        &l.state,
+        "ivan",
+        PASSWORD,
+        &second_factor::code_for(&secret, 1),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::UNAUTHORIZED, Some("invalid_credentials")),
+        "locked"
+    );
+    assert_eq!(audit_count(&l.pool, "auth.locked").await, 1);
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_new_password_keeps_the_second_factor_and_a_recovery_code_works_once(pool: Pool) {
+    let (l, admin) = setup_lab(pool).await;
+    let (id, secret, codes, here) = with_factor(&l.state, &admin, "judy").await;
+    const NEW: &str = "a fresh passphrase";
+    let (status, e, _) = call(
+        &l.state,
+        "PUT",
+        "/api/v1/me/password",
+        Some(&here),
+        Some(json!({ "current": PASSWORD, "new": NEW })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{e}");
+    let (status, s) =
+        sign_in_with(&l.state, "judy", NEW, &second_factor::code_for(&secret, 1)).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+
+    let typed = codes[0].to_lowercase();
+    assert_eq!(
+        sign_in_with(&l.state, "judy", NEW, &typed).await.0,
+        StatusCode::OK
+    );
+    let (_, e) = sign_in_with(&l.state, "judy", NEW, &typed).await;
+    assert_eq!(code(&e), Some("invalid_code"), "used");
+    assert_eq!(
+        counts_as_multi_factor(&l.pool, id).await,
+        [true, true, true]
+    );
+    let (_, s, _) = call(&l.state, "GET", FACTOR, Some(&here), None).await;
+    assert_eq!(s["recoveryCodes"], 9);
+
+    // Removing it takes the password and a code; then the password is enough, and counts for less.
+    let proof = |code: &str| Some(json!({ "password": NEW, "code": code }));
+    let (status, e, _) = call(&l.state, "POST", REMOVE, Some(&here), proof("123")).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::BAD_REQUEST, Some("wrong_code"))
+    );
+    let (status, e, _) = call(&l.state, "POST", REMOVE, Some(&here), proof(&codes[1])).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{e}");
+    assert_eq!(counts_as_multi_factor(&l.pool, id).await, [false]);
+    let (status, e, _) = call(&l.state, "POST", REMOVE, Some(&here), proof(&codes[2])).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::CONFLICT, Some("second_factor_off"))
+    );
+    session(&l.state, "judy", NEW).await;
+    assert_eq!(counts_as_multi_factor(&l.pool, id).await, [false, false]);
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_reset_takes_the_second_factor_away(pool: Pool) {
+    let (l, admin) = setup_lab(pool).await;
+    let (id, ..) = with_factor(&l.state, &admin, "kim").await;
+    let (status, r, _) = call(
+        &l.state,
+        "POST",
+        &format!("/api/v1/identity/local-accounts/{id}/reset"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let link = r["setupToken"].as_str().expect("token");
+    assert_eq!(
+        set_up(&l.state, link, PASSWORD).await.0,
+        StatusCode::NO_CONTENT
+    );
+    session(&l.state, "kim", PASSWORD).await;
+    // An API token or a person from a provider has none to set up here.
+    for token in [admin.clone(), l.token("someone", "someone")] {
+        let (status, e, _) = call(&l.state, "GET", FACTOR, Some(&token), None).await;
+        assert_eq!(
+            (status, code(&e)),
+            (StatusCode::CONFLICT, Some("not_a_local_account"))
+        );
+    }
+}
+
+/// What a multi-factor policy covers opens to a local account with a second factor, and the last
+/// such sign-in cannot be taken away while the policy needs it.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_policy_that_needs_multi_factor_accepts_it_and_keeps_the_last_one(pool: Pool) {
+    let (mut l, admin) = setup_lab(pool).await;
+    // No provider here reports a second factor.
+    l.state.oidc = None;
+    let policy = |enabled: bool| {
+        Some(
+            json!({ "kind": "mfa", "name": "second factor", "enabled": enabled,
+                     "parameters": { "infrastructure": true } }),
+        )
+    };
+    let (status, e, _) = call(
+        &l.state,
+        "PUT",
+        "/api/v1/identity/policies",
+        Some(&admin),
+        policy(true),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::CONFLICT, Some("mfa_unavailable")),
+        "{e}"
+    );
+
+    let (id, secret, codes, here) = with_factor(&l.state, &admin, "lena").await;
+    apelora_persistence::identity::insert_assignment(
+        &l.pool,
+        &new_assignment(id, Builtin::PlatformSuperAdmin, Scope::Platform),
+    )
+    .await
+    .expect("assign");
+    let (status, e, _) = call(
+        &l.state,
+        "PUT",
+        "/api/v1/identity/policies",
+        Some(&admin),
+        policy(true),
+    )
+    .await;
+    assert!(status.is_success(), "{e}");
+
+    let covered = |token: String| {
+        let state = l.state.clone();
+        async move {
+            call(
+                &state,
+                "PUT",
+                "/api/v1/identity/sign-in/local-accounts",
+                Some(&token),
+                Some(json!({ "enabled": true })),
+            )
+            .await
+        }
+    };
+    time_passes(&l.pool).await;
+    let (_, s) = sign_in_with(
+        &l.state,
+        "lena",
+        PASSWORD,
+        &second_factor::code_for(&secret, 0),
+    )
+    .await;
+    let (status, e, _) = covered(s["token"].as_str().expect("token").to_owned()).await;
+    assert_eq!(status, StatusCode::OK, "{e}");
+
+    let (status, e, _) = call(
+        &l.state,
+        "POST",
+        REMOVE,
+        Some(&here),
+        Some(json!({ "password": PASSWORD, "code": codes[0] })),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::CONFLICT, Some("mfa_unavailable")),
+        "{e}"
+    );
+    // Refused before it was spent.
+    let (_, s, _) = call(&l.state, "GET", FACTOR, Some(&here), None).await;
+    assert_eq!(s["recoveryCodes"], 10);
+    assert!(
+        second_factor::guard_last(&l.state, None).await.is_err(),
+        "local accounts off"
+    );
+    // Once a provider reports a second factor, a local one no longer does for the policy.
+    let with_provider = setup_lab(l.pool.clone()).await.0.state;
+    let (status, e, _) = call(
+        &with_provider,
+        "PUT",
+        "/api/v1/identity/sign-in/local-accounts",
+        Some(&here),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::FORBIDDEN, Some("mfa_required")),
+        "{e}"
+    );
+    let (_, _, _, _) = with_factor(&l.state, &admin, "mona").await;
+    assert!(
+        second_factor::guard_last(&l.state, Some(id)).await.is_ok(),
+        "mona's remains"
+    );
+}
+
+/// Runs `request` until it waits for the account's row, makes `change` first, and lets it go on:
+/// what two requests at the same moment do.
+async fn overtaken<T>(pool: &Pool, change: &str, id: Uuid, request: impl Future<Output = T>) -> T {
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM local_credentials WHERE user_id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .expect("hold");
+    let first = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock')",
+            )
+            .fetch_one(pool)
+            .await
+            .expect("activity");
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        sqlx::query(change)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .expect("change");
+        tx.commit().await.expect("commit");
+    };
+    tokio::join!(request, first).0
+}
+
+const LOCKED: &str =
+    "UPDATE local_credentials SET locked_until = now() + interval '15 minutes' WHERE user_id = $1";
+const RESET: &str = "UPDATE local_credentials SET password_hash = NULL WHERE user_id = $1";
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_lock_or_a_reset_wins_over_a_sign_in_that_was_already_running(pool: Pool) {
+    let (l, admin) = setup_lab(pool).await;
+    let (id, secret, codes, here) = with_factor(&l.state, &admin, "nina").await;
+    let refused = |(status, e): (StatusCode, Value), why: &str| {
+        assert_eq!(
+            (status, code(&e)),
+            (StatusCode::UNAUTHORIZED, Some("invalid_credentials")),
+            "{why}: {e}"
+        );
+    };
+    let right = second_factor::code_for(&secret, 1);
+    let sign = sign_in_with(&l.state, "nina", PASSWORD, &right);
+    refused(overtaken(&l.pool, LOCKED, id, sign).await, "locked");
+    let locked: bool =
+        sqlx::query_scalar("SELECT locked_until > now() FROM local_credentials WHERE user_id = $1")
+            .bind(id)
+            .fetch_one(&l.pool)
+            .await
+            .expect("lock");
+    assert!(locked, "the right code does not lift the lock");
+
+    // The same for what a signed-in person does with the password.
+    let unlock = async || {
+        sqlx::query("UPDATE local_credentials SET locked_until = NULL, failed_attempts = 0")
+            .execute(&l.pool)
+            .await
+            .expect("unlock");
+    };
+    unlock().await;
+    let remove = call(
+        &l.state,
+        "POST",
+        REMOVE,
+        Some(&here),
+        Some(json!({ "password": PASSWORD, "code": codes[0] })),
+    );
+    let (status, e, _) = overtaken(&l.pool, LOCKED, id, remove).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::CONFLICT, Some("account_locked"))
+    );
+    unlock().await;
+
+    // A reset came first: no session, and a password change does not undo it.
+    let hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM local_credentials WHERE user_id = $1")
+            .bind(id)
+            .fetch_one(&l.pool)
+            .await
+            .expect("hash");
+    let sign = sign_in_with(&l.state, "nina", PASSWORD, &codes[1]);
+    refused(overtaken(&l.pool, RESET, id, sign).await, "reset");
+    sqlx::query("UPDATE local_credentials SET password_hash = $2 WHERE user_id = $1")
+        .bind(id)
+        .bind(hash)
+        .execute(&l.pool)
+        .await
+        .expect("again");
+    let change = call(
+        &l.state,
+        "PUT",
+        "/api/v1/me/password",
+        Some(&here),
+        Some(json!({ "current": PASSWORD, "new": "another long phrase" })),
+    );
+    let (status, e, _) = overtaken(&l.pool, RESET, id, change).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::BAD_REQUEST, Some("wrong_password"))
+    );
+    let none: bool = sqlx::query_scalar(
+        "SELECT password_hash IS NULL FROM local_credentials WHERE user_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&l.pool)
+    .await
+    .expect("password");
+    assert!(none, "still reset");
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_second_factor_turned_on_during_a_sign_in_is_asked_for(pool: Pool) {
+    let (l, admin) = setup_lab(pool).await;
+    let (id, ..) = with_factor(&l.state, &admin, "olga").await;
+    sqlx::query("UPDATE second_factors SET confirmed_at = NULL")
+        .execute(&l.pool)
+        .await
+        .expect("being set up");
+    let on = "UPDATE second_factors SET confirmed_at = now() WHERE user_id = $1";
+    let (status, e) = overtaken(&l.pool, on, id, sign_in(&l.state, "olga", PASSWORD)).await;
+    assert_eq!(
+        (status, code(&e)),
+        (StatusCode::UNAUTHORIZED, Some("second_factor_required"))
+    );
+}
