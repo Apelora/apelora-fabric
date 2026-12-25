@@ -252,6 +252,39 @@ pub(super) async fn guard_last(state: &AppState, leaving: Option<Uuid>) -> Resul
     ))
 }
 
+/// What a person does about roles that need a second factor this sign-in did not have, for
+/// `whoami`. `None` when nothing is withheld for that reason.
+pub(super) async fn needed(state: &AppState, p: &Principal) -> Option<super::MfaNeeded> {
+    let caller = p.caller.as_ref()?;
+    if caller.kind != super::authz::CallerKind::User || caller.subject.mfa {
+        return None;
+    }
+    let with = apelora_auth::Subject {
+        mfa: true,
+        ..caller.subject.clone()
+    };
+    let (platform, now) = (apelora_auth::Resource::platform(), super::authz::now());
+    let held = |s| caller.engine.effective(s, &platform, now).len();
+    if held(&with) == held(&caller.subject) {
+        return None;
+    }
+    let local = p
+        .session
+        .as_ref()
+        .is_some_and(|s| s.method == super::sessions_auth::SessionMethod::Password);
+    if !local || state.multi_factor_provider(None) {
+        return Some(super::MfaNeeded::SignIn);
+    }
+    let on = match store(state) {
+        Ok(pool) => db::get(pool, caller.id).await,
+        Err(_) => return Some(super::MfaNeeded::SignIn),
+    };
+    Some(match on {
+        Ok(f) if f.as_ref().is_none_or(|f| f.confirmed_at.is_none()) => super::MfaNeeded::SetUp,
+        _ => super::MfaNeeded::SignIn,
+    })
+}
+
 // ---- the caller's own second factor -------------------------------------------------------------
 
 /// The caller's second factor.

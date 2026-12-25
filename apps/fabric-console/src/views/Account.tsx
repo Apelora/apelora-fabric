@@ -100,7 +100,7 @@ export function ChangePasswordDialog({ open, me, onClose, onAuth }: { open: bool
  * The person's name in the header, opening a small menu: Your tokens, Your sign-ins, Change
  * password and Two-step sign-in (local accounts only) and Sign out.
  */
-export function UserMenu({ me, onSignOut, onAuth }: { me: WhoAmI; onSignOut: () => void; onAuth: (m: string) => void }) {
+export function UserMenu({ me, onSignOut, onAuth, onChanged }: { me: WhoAmI; onSignOut: () => void; onAuth: (m: string) => void; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
   const [twoStep, setTwoStep] = useState(false);
@@ -158,7 +158,7 @@ export function UserMenu({ me, onSignOut, onAuth }: { me: WhoAmI; onSignOut: () 
         </ul>
       )}
       <ChangePasswordDialog open={changing} me={me} onAuth={onAuth} onClose={() => setChanging(false)} />
-      <SecondFactorDialog open={twoStep} onAuth={onAuth} onClose={() => setTwoStep(false)} />
+      <SecondFactorDialog open={twoStep} onAuth={onAuth} onClose={() => { setTwoStep(false); onChanged(); }} />
     </div>
   );
 }

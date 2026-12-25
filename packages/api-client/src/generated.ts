@@ -2713,6 +2713,9 @@ export type MetricsEndpoint = {
   path: string;
 };
 
+/** How a person gets a sign-in that counts as multi-factor. */
+export type MfaNeeded = "set-up" | "sign-in";
+
 /** What migrating would do to one instance. */
 export type MigrationItemDto = {
   /** Already on the target: nothing to move. */
@@ -5047,6 +5050,7 @@ export type WhoAmI = {
   kind: string;
   /** Signed in with a local account (username and password): may change their password here. */
   localAccount: boolean;
+  mfaNeeded?: MfaNeeded | null;
   /** The caller's display name: a person's username or name, or a token's or identity's name. */
   name: string;
   /** What the older, coarse permissions amount to for this caller at platform level. */

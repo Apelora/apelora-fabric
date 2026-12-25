@@ -770,6 +770,12 @@ async fn migrate_command(args: &[String], url: &str) -> Result<(), Box<dyn std::
             apelora_domain::VERSION
         ),
     }
+    if done.first_policy {
+        println!(
+            "New installation: changes to infrastructure and security need a sign-in with a second factor (access policy {}). API tokens are exempt.",
+            apelora_persistence::first_policy::NAME
+        );
+    }
     match done.granted {
         Some(role) => println!(
             "Granted the services' privileges to {role}: read and write Apelora's tables, append to the audit trail, no schema changes."

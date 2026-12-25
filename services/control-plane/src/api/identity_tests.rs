@@ -2784,6 +2784,45 @@ async fn the_last_multi_factor_provider_stays_while_a_policy_needs_it(pool: Pool
     assert_eq!(s, StatusCode::NO_CONTENT, "{b}");
 }
 
+/// A new installation has a multi-factor policy before anybody can give a second factor. A
+/// provider that reports none takes nothing away, so it can still be corrected and removed.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_provider_that_never_counted_can_go_while_a_policy_needs_multi_factor(pool: Pool) {
+    let mut l = lab(pool);
+    l.state.oidc = None;
+    let admin = apelora_persistence::create_token(&l.pool, "admin", "fabric-admin", None)
+        .await
+        .expect("token")
+        .0;
+    apelora_persistence::identity::save_policy(
+        &l.pool,
+        apelora_persistence::first_policy::NAME,
+        "mfa",
+        &json!({ "infrastructure": true }),
+        true,
+        "migrate",
+    )
+    .await
+    .expect("policy");
+    let mut idp = json!({ "name": "Plain IdP", "issuer": "https://127.0.0.1:9/realms/plain", "audiences": ["apelora-api"], "mfaAmr": [], "mfaAcr": [] });
+    let providers = "/api/v1/identity/sign-in/providers";
+    let (s, b) = l.req("POST", providers, &admin, Some(idp.clone())).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let path = format!("{providers}/{}", b["id"].as_str().expect("id"));
+    idp["audiences"] = json!(["another"]);
+    let (s, b) = l.req("PUT", &path, &admin, Some(idp)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, b) = l
+        .req(
+            "DELETE",
+            &super::tests::confirmed(&path, "Plain IdP"),
+            &admin,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{b}");
+}
+
 /// The *infrastructure* option covers changes to the cluster, networks, storage and hardware,
 /// and the security permissions, never reads: a metrics collector's service identity keeps
 /// scraping, a person reading the cluster is not asked, and a person changing it, or removing

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { ApiRequestError, type SecondFactorSecret, type SecondFactorStatus } from "@apelora/api-client";
+import { ApiRequestError, type SecondFactorSecret, type SecondFactorStatus, type WhoAmI } from "@apelora/api-client";
 
 import { QrCode } from "../components/QrCode";
 import { ErrorPanel, FormDialog, Notice } from "../components/ui";
@@ -12,6 +12,32 @@ type Field = "password" | "code";
 
 /** The app's secret in groups of four, for people who type it. */
 const grouped = (s: string) => s.replace(/(.{4})(?=.)/g, "$1 ");
+
+/**
+ * Says why changes are refused when the person's roles need a second factor this sign-in did not
+ * have (`whoami.mfaNeeded`), and offers to set one up where that is the way. The dialog closes
+ * before `onChanged`, so the recovery codes stay until the person is done with them.
+ */
+export function SecondFactorNeeded({ needed, onAuth, onChanged }: { needed: WhoAmI["mfaNeeded"]; onAuth: (m: string) => void; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (!needed) return null;
+  if (needed === "sign-in") {
+    return (
+      <Notice tone="warn" title="Sign in with a second factor to make changes" testId="mfa-needed">
+        This sign-in had none. Sign out, then sign in with a code or a security key.
+      </Notice>
+    );
+  }
+  return (
+    <>
+      <Notice tone="warn" title="Set up two-step sign-in to make changes" testId="mfa-needed">
+        <p>Changes to servers, sign-in and access need a code from your phone as well as your password.</p>
+        <button type="button" className="btn btn-sm btn-outline mt-2" onClick={() => setOpen(true)} data-testid="mfa-needed-set-up">Set up two-step sign-in</button>
+      </Notice>
+      <SecondFactorDialog open={open} onAuth={onAuth} onClose={() => { setOpen(false); onChanged(); }} />
+    </>
+  );
+}
 
 /**
  * Two-step sign-in for the signed-in person's local account: set it up with an authenticator app,

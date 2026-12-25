@@ -108,11 +108,13 @@ async fn migrate_applies_every_migration_once_and_a_second_run_changes_nothing(p
     assert_eq!(first.applied.len(), all);
     assert_eq!(first.version, schema::latest());
     assert_eq!(first.granted.as_deref(), Some(r.service_name.as_str()));
+    assert!(first.first_policy);
 
     let second = schema::migrate(&r.owner, Some(&r.service_name))
         .await
         .expect("second run");
     assert!(second.applied.is_empty(), "{second:?}");
+    assert!(!second.first_policy);
     assert_eq!(second.version, schema::latest());
     assert_eq!(
         schema::status(&r.owner).await.expect("status"),
@@ -146,10 +148,11 @@ async fn the_service_role_cannot_change_the_audit_trail_or_the_schema(pool: PgPo
         .execute(svc)
         .await
         .expect("append an audit row");
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events")
-        .fetch_one(svc)
-        .await
-        .expect("read the audit trail");
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE action = 'test.run'")
+            .fetch_one(svc)
+            .await
+            .expect("read the audit trail");
     assert_eq!(rows, 1);
     // The worker seals the trail and records its check with these rights.
     sqlx::query("INSERT INTO audit_seals (id, last_event, events, digest) VALUES (1, 1, 1, repeat('0', 64))")
@@ -193,7 +196,7 @@ async fn the_service_role_cannot_change_the_audit_trail_or_the_schema(pool: PgPo
         assert_eq!(sqlstate(&e), "42501", "{sql}: {e}");
     }
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_events")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_events WHERE action = 'test.run'")
             .fetch_one(svc)
             .await
             .expect("count"),
@@ -566,4 +569,64 @@ async fn the_plan_says_what_is_pending_and_whether_going_back_needs_the_backup(p
     assert!(!old.previous_release_runs);
     assert_eq!(applied().await.expect("count"), before, "nothing applied");
     r.drop().await;
+}
+
+/// ADR 0032, point 10: a new installation asks administrators for a second factor. One that is
+/// in use keeps the rules its administrators chose, and a deleted policy stays deleted.
+#[sqlx::test(migrations = false)]
+async fn only_a_new_installation_gets_the_first_policy_and_only_once(pool: PgPool) {
+    use crate::identity::{delete_policy, list_policies, load_policies};
+    // Two at once: one saves it.
+    let (a, b) = tokio::join!(schema::migrate(&pool, None), schema::migrate(&pool, None));
+    let (a, b) = (a.expect("first"), b.expect("second"));
+    assert!(a.first_policy ^ b.first_policy, "{a:?} {b:?}");
+    let policies = list_policies(&pool).await.expect("policies");
+    assert_eq!(policies.len(), 1);
+    assert_eq!(policies[0].name, crate::first_policy::NAME);
+    let load = async || load_policies(&pool).await.expect("load");
+    assert!(load().await.mfa_for_infrastructure);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE action = 'access_policy.save' AND target = $1",
+    )
+    .bind(crate::first_policy::NAME)
+    .fetch_one(&pool)
+    .await
+    .expect("audit");
+    assert_eq!(audited, 1);
+
+    delete_policy(&pool, policies[0].id).await.expect("delete");
+    let again = schema::migrate(&pool, None).await.expect("again");
+    assert!(!again.first_policy);
+    assert!(!load().await.mfa_for_infrastructure);
+}
+
+/// An installation of an earlier release, in use, is upgraded.
+#[sqlx::test]
+async fn an_installation_in_use_never_gets_the_first_policy(pool: PgPool) {
+    crate::create_token(&pool, "in-use", "fabric-admin", None)
+        .await
+        .expect("token");
+    let done = schema::migrate(&pool, None).await.expect("migrate");
+    assert!(!done.first_policy);
+    assert!(
+        crate::identity::list_policies(&pool)
+            .await
+            .expect("policies")
+            .is_empty()
+    );
+}
+
+/// The services make the schema of a new database too, while they may migrate at start.
+#[sqlx::test(migrations = false)]
+async fn a_service_that_makes_the_schema_saves_the_first_policy_too(pool: PgPool) {
+    schema::prepare(&pool, OnConnect::Migrate)
+        .await
+        .expect("prepare");
+    assert_eq!(
+        crate::identity::list_policies(&pool)
+            .await
+            .expect("policies")
+            .len(),
+        1
+    );
 }

@@ -1386,6 +1386,79 @@ async fn a_policy_that_needs_multi_factor_accepts_it_and_keeps_the_last_one(pool
     );
 }
 
+/// ADR 0032, point 10: with the policy a new installation starts with, an administrator's
+/// password alone changes nothing, `whoami` says what to do, and setting the second factor up is
+/// enough to go on in the same session.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_administrator_is_told_to_set_up_a_second_factor_and_goes_on_once_they_did(pool: Pool) {
+    let (mut l, admin) = setup_lab(pool).await;
+    l.state.oidc = None;
+    apelora_persistence::identity::save_policy(
+        &l.pool,
+        apelora_persistence::first_policy::NAME,
+        "mfa",
+        &json!({ "infrastructure": true }),
+        true,
+        "migrate",
+    )
+    .await
+    .expect("policy");
+    let needed = async |state: &AppState, token: &str| {
+        let (status, me, _) = call(state, "GET", "/api/v1/whoami", Some(token), None).await;
+        assert_eq!(status, StatusCode::OK, "{me}");
+        me["mfaNeeded"].clone()
+    };
+    let change = async |token: &str| {
+        let body = Some(json!({ "enabled": true }));
+        let path = "/api/v1/identity/sign-in/local-accounts";
+        let (status, e, _) = call(&l.state, "PUT", path, Some(token), body).await;
+        (status, code(&e).map(str::to_owned))
+    };
+    // API tokens are exempt: the installation's first administrator starts with one.
+    assert_eq!(needed(&l.state, &admin).await, Value::Null);
+    assert_eq!(change(&admin).await.0, StatusCode::OK);
+
+    let (id, link) = create(&l.state, &admin, "nora").await;
+    assert_eq!(
+        set_up(&l.state, &link, PASSWORD).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let here = session(&l.state, "nora", PASSWORD).await;
+    // No role, then one that only reads: nothing is withheld.
+    assert_eq!(needed(&l.state, &here).await, Value::Null);
+    let assign = async |role| {
+        apelora_persistence::identity::insert_assignment(
+            &l.pool,
+            &new_assignment(id, role, Scope::Platform),
+        )
+        .await
+        .expect("assign")
+    };
+    assign(Builtin::Auditor).await;
+    assert_eq!(needed(&l.state, &here).await, Value::Null);
+
+    assign(Builtin::PlatformSuperAdmin).await;
+    assert_eq!(needed(&l.state, &here).await, "set-up");
+    assert_eq!(
+        change(&here).await,
+        (StatusCode::FORBIDDEN, Some("mfa_required".to_owned()))
+    );
+    // Where a provider reports a second factor, a local one would not help.
+    let with_provider = setup_lab(l.pool.clone()).await.0.state;
+    assert_eq!(needed(&with_provider, &here).await, "sign-in");
+
+    let body = Some(json!({ "password": PASSWORD }));
+    let (_, s, _) = call(&l.state, "POST", FACTOR, Some(&here), body).await;
+    // Started is not turned on.
+    assert_eq!(needed(&l.state, &here).await, "set-up");
+    let secret = s["secret"].as_str().expect("secret");
+    let proof = json!({ "password": PASSWORD, "code": second_factor::code_for(secret, 0) });
+    let (status, r, _) = call(&l.state, "POST", CONFIRM, Some(&here), Some(proof)).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(needed(&l.state, &here).await, Value::Null);
+    assert_eq!(change(&here).await.0, StatusCode::OK);
+}
+
 /// Runs `request` until it waits for the account's row, makes `change` first, and lets it go on:
 /// what two requests at the same moment do.
 async fn overtaken<T>(pool: &Pool, change: &str, id: Uuid, request: impl Future<Output = T>) -> T {

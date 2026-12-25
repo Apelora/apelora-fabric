@@ -1494,6 +1494,19 @@ pub struct WhoAmI {
     /// `session` (an Apelora session after a password or directory sign-in), `personal-token`,
     /// `service-token`, `api-token` (legacy) or `development`.
     pub credential: String,
+    /// Set when the caller's roles allow changes across the platform that are refused
+    /// (`403 mfa_required`) because this sign-in had no second factor: what to do about it.
+    pub mfa_needed: Option<MfaNeeded>,
+}
+
+/// How a person gets a sign-in that counts as multi-factor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MfaNeeded {
+    /// Turn on two-step sign-in for the local account they are signed in with.
+    SetUp,
+    /// Sign in again with a second factor, through a way in that reports one.
+    SignIn,
 }
 
 /// A role assignment in force for the caller.
@@ -1796,6 +1809,7 @@ async fn whoami(State(state): State<AppState>, Extension(p): Extension<Principal
     let local = p
         .session
         .is_some_and(|s| s.method == sessions_auth::SessionMethod::Password);
+    let mfa_needed = second_factor::needed(&state, &p).await;
     let now = authz::now();
     let roles = p
         .caller
@@ -1851,6 +1865,7 @@ async fn whoami(State(state): State<AppState>, Extension(p): Extension<Principal
         deploy_projects: state.deploy_projects.to_vec(),
         local_account: local,
         credential: credential.into(),
+        mfa_needed,
     })
 }
 

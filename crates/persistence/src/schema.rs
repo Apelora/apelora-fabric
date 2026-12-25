@@ -4,7 +4,8 @@
 //!
 //! - [`migrate`] applies the pending migrations. Only `apelora-control-plane migrate` calls it,
 //!   connected as the role that owns the database. With a service role named, it then grants
-//!   that role what the services need and nothing more ([`grant_service_role`]).
+//!   that role what the services need and nothing more ([`grant_service_role`]). A new
+//!   installation starts with the policy of [`crate::first_policy`].
 //! - [`prepare`] runs when a service or a command line tool connects. A schema that a migration
 //!   left half applied is always refused, and so is a schema newer than this build, unless every
 //!   newer migration only expanded it or removed only what this build no longer uses
@@ -320,7 +321,10 @@ pub async fn prepare(pool: &PgPool, on: OnConnect) -> Result<()> {
                     ", and this service's database role may not change the schema",
                 ));
             }
-            OnConnect::Migrate => migrate_without_limit(pool).await?,
+            OnConnect::Migrate => {
+                migrate_without_limit(pool).await?;
+                crate::first_policy::save(pool).await?;
+            }
         },
     }
     check_privileges(pool).await
@@ -469,6 +473,8 @@ pub struct Migrated {
     pub version: i64,
     /// The role the services' privileges were granted to, if one was named.
     pub granted: Option<String>,
+    /// This is a new installation, and it got the policy of [`crate::first_policy`].
+    pub first_policy: bool,
 }
 
 /// Applies the pending migrations (under sqlx's advisory lock, so two runs at once are safe),
@@ -510,6 +516,7 @@ pub async fn migrate(pool: &PgPool, service_role: Option<&str>) -> Result<Migrat
         }
         Status::Damaged(why) => return Err(StoreError::Schema(why)),
     };
+    let first_policy = crate::first_policy::save(pool).await?;
     if let Some(role) = service_role {
         grant_service_role(pool, role).await?;
     }
@@ -517,6 +524,7 @@ pub async fn migrate(pool: &PgPool, service_role: Option<&str>) -> Result<Migrat
         applied,
         version: latest(),
         granted: service_role.map(str::to_owned),
+        first_policy,
     })
 }
 

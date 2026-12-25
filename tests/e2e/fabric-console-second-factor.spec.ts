@@ -149,6 +149,48 @@ test("set up: password, scan, code, recovery codes; then turn it off", async ({ 
   expect(bodies(calls, "POST /api/v1/me/second-factor/remove")).toEqual([{ password: "right password here", code: "654321" }]);
 });
 
+test("an administrator without a second factor is told why, sets it up there, and the notice goes", { tag: "@smoke" }, async ({ page }) => {
+  let on = false;
+  await stub(page, {
+    ...base(RITA),
+    "GET /api/v1/whoami": () => ({ json: { ...RITA, mfaNeeded: on ? null : "set-up" } }),
+    "GET /api/v1/cluster": CLUSTER,
+    "GET /api/v1/me/second-factor": () => ({ json: { enabled: on, since: on ? NOW : null, recoveryCodes: on ? 10 : 0 } }),
+    "POST /api/v1/me/second-factor": { json: { secret: SECRET, uri: `otpauth://totp/Apelora:rita?secret=${SECRET}&issuer=Apelora` } },
+    "POST /api/v1/me/second-factor/confirm": () => { on = true; return { json: { recoveryCodes: CODES } }; },
+  });
+  await page.goto("/");
+  const notice = page.getByTestId("mfa-needed");
+  await expect(notice).toContainText("Set up two-step sign-in to make changes");
+  expect(await serious(page)).toEqual([]);
+
+  // Closed without setting it up: the notice stays, and so does the focus.
+  const open = page.getByTestId("mfa-needed-set-up");
+  await open.click();
+  const dialog = page.getByTestId("second-factor-dialog");
+  await expect(dialog.getByTestId("second-factor-password")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+
+  await open.click();
+  await dialog.getByTestId("second-factor-password").fill("right password here");
+  await dialog.getByTestId("second-factor-submit").click();
+  await dialog.getByTestId("second-factor-code").fill("123456");
+  await dialog.getByTestId("second-factor-submit").click();
+  // The codes stay until the person is done with them.
+  await expect(dialog.getByTestId("recovery-codes").getByRole("listitem")).toHaveText(CODES);
+  await dialog.getByTestId("recovery-done").click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator("main")).toBeFocused();
+});
+
+test("where a second factor comes from another sign-in, the notice says so and offers no set-up", async ({ page }) => {
+  await stub(page, { ...base({ ...RITA, localAccount: false }), "GET /api/v1/whoami": { json: { ...RITA, localAccount: false, mfaNeeded: "sign-in" } }, "GET /api/v1/cluster": CLUSTER });
+  await page.goto("/");
+  await expect(page.getByTestId("mfa-needed")).toContainText("This sign-in had none");
+  await expect(page.getByTestId("mfa-needed-set-up")).toHaveCount(0);
+});
+
 test("on a phone the set-up dialog and the code step fit", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();

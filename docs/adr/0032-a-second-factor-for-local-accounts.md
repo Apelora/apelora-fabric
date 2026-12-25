@@ -46,6 +46,14 @@ What the design has to respect:
    side. Before a sign-in, a password change or a change of the second factor is written, it holds
    the account's row and checks again: a lock, a reset, another password or a second factor turned
    on in the meantime refuses it.
+10. **A new installation asks administrators for a second factor.** When `migrate`, or a service
+    that may change the schema, makes the tables of a new installation, it saves an enabled
+    multi-factor policy, `administrators-need-a-second-factor`, that covers changes to
+    infrastructure and security. It is an ordinary policy: administrators change it, turn it off
+    or delete it, and it does not come back. An installation that anybody has used gets nothing,
+    so an upgrade changes no rule. The first API token is exempt, so setting up works, and an
+    administrator who signs in without a second factor can always set one up. `whoami` says so
+    (`mfaNeeded`), and the Console offers it.
 
 ## Consequences
 
@@ -68,11 +76,21 @@ What the design has to respect:
   at the same moment are not refused either. The way back is an API token made on the server.
 - After going back to a release without second factors, the password alone signs in. A password
   changed there leaves the app's secret unreadable: a recovery code or a reset still helps.
-- Administrative roles do not require a second factor by default yet, and security keys are not
-  built.
+- A new installation whose people sign in only through a directory, or through a provider that
+  reports no second factor, must give one administrator a local account with two-step sign-in, or
+  turn the policy off. Until then only API tokens change infrastructure and security.
+- In a new installation, service identities cannot change infrastructure until an administrator
+  narrows the policy.
+- An installation made before this keeps its rules. Its administrators add the policy themselves
+  ([hardening, section 6.3](../guides/hardening-apelora.md#63-multi-factor-rules)).
+- Security keys are not built.
 
 ## Alternatives considered
 
+- **A multi-factor condition on every administrative role assignment, by default.** It would hide
+  what such a role may read as well, and change what an existing API call does.
+- **The policy for upgraded installations too.** It would stop automation that works today, and
+  lock out administrators whose provider reports no second factor.
 - **A setting for whether local second factors count.** One more switch that can be wrong. The
   provider's own settings already say whether it brings a second factor.
 - **A key file for all secrets.** Better against guessing. It belongs to the secret store, and one

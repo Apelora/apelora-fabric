@@ -437,14 +437,14 @@ printf '[Service]\nInaccessiblePaths=/etc/apelora/admin.key\n' >/etc/systemd/sys
    bash -c 'set -a; . /etc/apelora/migrate.env; set +a; exec /usr/local/bin/apelora-control-plane migrate'
    ```
 
-   Good, two lines:
+   Good:
 
    ```text
    Applied <n> migration(s), 1 to <m>. The database schema is now at migration <m> (apelora 0.1.0-alpha.24).
    Granted the services' privileges to apelora_service: read and write Apelora's tables, append to the audit trail, no schema changes.
    ```
 
-   The numbers and the version are those of your release. Running it again is safe: it applies nothing and gives the rights again.
+   The numbers and the version are those of your release. Releases after `v0.1.0-alpha.24` print one more line, *New installation: changes to infrastructure and security need a sign-in with a second factor*. Administrators then need [two-step sign-in](signing-in.md#two-step-sign-in) or a provider with multi-factor sign-in; the API token of step 8 does not. Running the command again is safe: it applies nothing and gives the rights again.
 
    Releases up to `v0.1.0-alpha.13` have no `migrate` command. They print `error: unknown arguments: migrate`. Those releases create the tables themselves when they start, and they need the owner's rights to do it. With such a release, put the owner in `apelora.env` instead: in `DATABASE_URL`, replace `apelora_service` and its password with `apelora` and `DB_OWNER_PASSWORD`. Later, after you upgrade to a newer release, [give the services their own role](#give-the-services-a-role-of-their-own).
 
@@ -613,7 +613,8 @@ Good: `hello-web-nginx-01` and `hello-web-nginx-01-r2`, both `RUNNING`, on two d
 Then hand over to personal accounts:
 
 1. **Set up how people sign in** from now on (an identity provider, a directory or local accounts), and give yourself a personal account with the administrator role: [signing in](signing-in.md).
-2. **Revoke the bootstrap token.** Find its id, then revoke it, with the settings loaded the same way as `token create`:
+2. **Check that you can make changes** with that account. Sign in with it and open the overview. If it says **Set up two-step sign-in to make changes**, do that now. If it says **Sign in with a second factor to make changes**, see [the first administrator who signs in with a provider](signing-in.md#the-first-administrator-who-signs-in-with-a-provider). Keep the bootstrap token until neither message shows.
+3. **Revoke the bootstrap token.** Find its id, then revoke it, with the settings loaded the same way as `token create`:
 
    ```sh
    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane token list'

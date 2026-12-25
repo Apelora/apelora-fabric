@@ -29887,6 +29887,14 @@
           }
         }
       },
+      "MfaNeeded": {
+        "type": "string",
+        "description": "How a person gets a sign-in that counts as multi-factor.",
+        "enum": [
+          "set-up",
+          "sign-in"
+        ]
+      },
       "MigrationItemDto": {
         "type": "object",
         "description": "What migrating would do to one instance.",
@@ -36519,6 +36527,17 @@
           "localAccount": {
             "type": "boolean",
             "description": "Signed in with a local account (username and password): may change their password here."
+          },
+          "mfaNeeded": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MfaNeeded",
+                "description": "Set when the caller's roles allow changes across the platform that are refused\n(`403 mfa_required`) because this sign-in had no second factor: what to do about it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string",

@@ -824,14 +824,23 @@ async fn mfa_guard(
     if replacement_counts || state.multi_factor_sign_in_possible(Some(leaving)).await? {
         return Ok(());
     }
-    let policies = apelora_persistence::identity::load_policies(store(state)?).await?;
+    let pool = store(state)?;
+    // One that never counted takes nothing away. A new installation has the policy from the
+    // start, and must stay free to correct such a provider.
+    let counted = db::get_provider(pool, leaving)
+        .await?
+        .is_some_and(|r| r.enabled && (!r.mfa_amr.is_empty() || !r.mfa_acr.is_empty()));
+    if !counted {
+        return Ok(());
+    }
+    let policies = apelora_persistence::identity::load_policies(pool).await?;
     if !policies.mfa_for_infrastructure && policies.mfa_for_environments.is_empty() {
         return Ok(());
     }
     Err(ApiError::new(
         StatusCode::CONFLICT,
         "mfa_unavailable",
-        "nothing was changed: an access policy needs a multi-factor sign-in, and no other identity provider here reports one, so nobody could do what the policy covers or change it; set up another provider that reports a second factor first",
+        "nothing was changed: an access policy needs a multi-factor sign-in, and no other identity provider here reports one, so nobody could do what the policy covers or change it; set up another provider that reports a second factor first, or turn the policy off",
     ))
 }
 

@@ -201,13 +201,16 @@ Register a client for Apelora at your identity provider:
 1. Sign in to the Console with the `fabric-admin` API token from section 2 and add the provider.
 2. In a new tab, sign in with the provider. Your account now exists, without roles.
 3. In the first tab, open Identity & Access → Users, choose **Assign role…** for that account and give it *Platform Super Admin* at platform level.
-4. Sign out of the token tab and keep the token in your password manager, or revoke it once you no longer need it (section 8).
+4. In the second tab, reload the page. If the overview says **Sign in with a second factor to make changes**, the provider did not report one. Sign in with your second factor. If the message stays, set the values your provider sends under **Claims and multi-factor rules**, in the first tab. Do not revoke the token before the message is gone.
+5. Sign out of the token tab and keep the token in your password manager, or revoke it once you no longer need it (section 8).
 
 Alternatively, on the server, with the same wrapper as section 2: `apelora-control-plane identity bootstrap --issuer <issuer> --subject <sub> [--username <u>] [--email <e>]` grants Platform Super Admin to the person with that `sub` claim. It works only while no platform super admin exists.
 
 ## 6. Local accounts
 
 For installations without an identity provider (a lab, a small site), or as a second way in. Local accounts are **off** by default.
+
+**Administrators need two-step sign-in** in an installation made with a release after `v0.1.0-alpha.24`. Without it they can look, but not change servers, sign-in or access. The Console says so on every page and offers **Set up two-step sign-in**. The rule is an [access policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals).
 
 ### For administrators
 

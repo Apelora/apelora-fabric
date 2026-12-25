@@ -17,6 +17,7 @@ Each section below is one entry of the menu on the left, in the order the Consol
   - **Mock · not a real cluster**: the control plane runs with simulated data;
   - **Not connected**.
 - **Your name and role** are at the top right. The menu under them holds **Your tokens**, **Your sign-ins**, **Change password** and **Two-step sign-in** (local accounts only), and **Sign out**.
+- **A yellow box at the top of every page** says when your roles need a second factor that this sign-in did not have. With a local account, choose **Set up two-step sign-in** in it.
 - **Addresses can be shared.** Each page has its own address, such as `#/servers/upgrades` or `#/audit?…`. A link opens the same view for a colleague who may see it.
 
 Who may do what is explained in [identity and authorization](../architecture/IDENTITY-AND-AUTHORIZATION.md). Giving people access is in [access, roles and tokens](access-and-tokens.md).

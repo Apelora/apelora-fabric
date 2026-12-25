@@ -17,6 +17,7 @@ import { NetworksView } from "./views/Networks";
 import { OperationsView } from "./views/Operations";
 import { ServersView, isServerTab, type ServerTab } from "./views/servers/Servers";
 import { UserMenu } from "./views/Account";
+import { SecondFactorNeeded } from "./views/SecondFactor";
 import { SetPasswordPage, setupTokenFromHash } from "./views/SetPassword";
 import { SignInPage, type SignInReason } from "./views/SignIn";
 import { StorageView } from "./views/Storage";
@@ -233,6 +234,14 @@ export function App() {
     providerError.current = null;
   }, []);
 
+  // After two-step sign-in was turned on or off: what this person may do has changed. The notice
+  // that offered it may be gone, and with it the button that would get the focus back.
+  const refreshMe = useCallback(() => {
+    client.get("whoami")
+      .then((who) => { setMe(who); requestAnimationFrame(() => { if (document.activeElement === document.body) mainRef.current?.focus(); }); })
+      .catch((e: unknown) => { if (e instanceof ApiRequestError && e.unauthenticated) onAuth(e.message); });
+  }, [onAuth]);
+
   const check = useCallback(() => {
     setApi({ kind: "checking" });
     setAuthNeeded(null);
@@ -339,7 +348,7 @@ export function App() {
           {/* On phones the drawer carries the product name; the header keeps it for screen readers. */}
           <span className="whitespace-nowrap text-sm font-semibold max-sm:sr-only">Apelora Fabric Console</span>
           <span className="badge badge-sm badge-ghost shrink-0" data-testid="mock-badge" title="Shows whether the data below comes from a real Incus cluster.">{badge}</span>
-          {me && <div className="ml-auto flex min-w-0 justify-end"><UserMenu me={me} onAuth={onAuth} onSignOut={() => void signOut()} /></div>}
+          {me && <div className="ml-auto flex min-w-0 justify-end"><UserMenu me={me} onAuth={onAuth} onSignOut={() => void signOut()} onChanged={refreshMe} /></div>}
         </header>
 
         {/* daisyUI drawer: from `md` it stays open as the sidebar (`md:drawer-open`); below that the Menu button opens it. */}
@@ -352,6 +361,8 @@ export function App() {
             <main ref={mainRef} tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none" data-view={current}>
               <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
                 {(!ready || !SINGLE_SECTION.has(current)) && <h1 className="text-lg font-semibold">{labelOf(current)}</h1>}
+
+                {ready && <SecondFactorNeeded needed={me?.mfaNeeded ?? null} onAuth={onAuth} onChanged={refreshMe} />}
 
                 {current === "overview" && (
                   <section aria-label="Service status" aria-live="polite" className="divide-y divide-base-300 rounded-box border border-base-300" data-testid="status">
