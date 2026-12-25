@@ -39,6 +39,7 @@ async fn evaluate(pool: &Pool) {
     let cfg = apelora_deployment_worker::alerts::Config {
         every: std::time::Duration::from_secs(30),
         restore_drill_record: None,
+        upgrade_record: "/nonexistent/apelora-upgrade-last.json".into(),
     };
     let provider = Provider::Mock(apelora_incus_adapter::MockIncus::default());
     apelora_deployment_worker::alerts::evaluate_once(pool, &provider, &cfg, None, "worker-t")

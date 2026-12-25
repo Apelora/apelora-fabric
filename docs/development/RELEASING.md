@@ -15,8 +15,10 @@ Apelora Fabric is released from `main` by pushing a version tag. The release wor
 | `apelora-studio-<tag>.tar.gz`, `apelora-fabric-console-<tag>.tar.gz` | Each screen's built files, unpacked into its web root |
 | `apelora-install-files-<tag>.tar.gz` | At their repository paths: the systemd units and timers (`infra/systemd/`), the NGINX files (`infra/serve/`), the database backup scripts (`scripts/ops/db-*`, `wal-*`), the upgrade scripts (`scripts/ops/apelora-upgrade.sh`, `scripts/ops/upgrade.sh`, `scripts/release/verify.sh`), the install guide and `LICENSE` |
 | `SHA256SUMS-apps` | Checksums of the three architecture-independent archives |
+| `<archive>.cdx.json` | The parts list (SBOM) of each archive with programs or screens: every package it was built from, with version, licence, checksum and what needs what, in CycloneDX 1.6 JSON. The same list for the bundle is inside it, under its signature (`inventory/sbom.cdx.json`) |
+| `SHA256SUMS-sbom` | Checksums of the parts lists |
 
-Nothing else is attached. Every archive has a build-provenance attestation; the signatures do not. `scripts/release/package.sh` packs the service, screen and install-files archives; to see what an archive holds without tagging, build and pack locally:
+Nothing else is attached. Every archive and parts list has a build-provenance attestation; the signatures do not. `scripts/release/package.sh` packs the service, screen and install-files archives; to see what an archive holds without tagging, build and pack locally:
 
 ```sh
 APELORA_VERSION=0.1.0-alpha.99 npm run build

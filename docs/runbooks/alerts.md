@@ -226,6 +226,19 @@ See [The outbox backlog grows](troubleshooting.md#the-outbox-backlog-grows).
 
 No restore drill has passed for longer than the threshold, in days. Run the drill: see [Back up and restore Apelora's own database](apelora-database-backup.md).
 
+### An Apelora upgrade needs a person
+`upgrade-needs-person` · subject: `apelora`.
+
+The last upgrade by `apelora-upgrade` was not installed. The alert's text names the release and the reason. Apelora keeps running the release it had.
+
+1. On the Apelora host, run `apelora-upgrade status`.
+2. Find the reason in [Upgrade Apelora, if something goes wrong](upgrade-apelora.md#if-something-goes-wrong), and do what it says.
+3. Run `apelora-upgrade apply` when you are ready. The alert ends when an upgrade succeeds.
+
+If you decide to wait for the next release, silence the alert. A download that failed ends the alert by itself the next night. If neither release runs, the worker is down too, and no alert is sent: watch both services from outside as well.
+
+The rule is **Not set up** until `apelora-upgrade` has run on the worker's host. It needs no setting.
+
 ## Details
 
 ### The evaluator
@@ -261,6 +274,7 @@ The threshold can be changed within its bounds. Rules marked *while it lasts* ha
 | A backup is overdue | `backup-age` | schedule periods since the newest backup reach | 2 (1–100) | 0 s | Warning |
 | Messages are not being delivered | `outbox-stuck` | the oldest undelivered message has waited, in seconds | 600 (60–86400) | 0 s | Warning |
 | Apelora's database restore is not proven | `restore-drill-age` | days since the last verified restore reach | 35 (1–365) | 0 s | Warning |
+| An Apelora upgrade needs a person | `upgrade-needs-person` | while it lasts | — | 0 s | Warning |
 
 ### Webhook requests
 

@@ -327,6 +327,15 @@ pub const RULES: &[AlertRule] = &[
         "Restore drill record",
         "alerts.md#apeloras-database-restore-is-not-proven",
     ),
+    state_rule(
+        "upgrade-needs-person",
+        "An Apelora upgrade needs a person",
+        "The last upgrade of Apelora by apelora-upgrade failed, or the nightly one stopped for a decision. Read from the record the command leaves on the worker's host.",
+        0,
+        Warning,
+        "Upgrade record",
+        "alerts.md#an-apelora-upgrade-needs-a-person",
+    ),
 ];
 
 pub fn alert_rule(id: &str) -> Option<&'static AlertRule> {
@@ -522,7 +531,7 @@ mod tests {
             assert_eq!(r.check(&r.defaults()), Ok(()), "{}", r.id);
             assert!(r.threshold_min <= r.threshold && r.threshold <= r.threshold_max);
         }
-        assert_eq!(RULES.len(), 17);
+        assert_eq!(RULES.len(), 18);
         assert!(alert_rule("job-failures").is_some());
         assert!(alert_rule("nope").is_none());
     }

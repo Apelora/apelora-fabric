@@ -40,6 +40,9 @@ WEB=$R/srv/apelora
 UNITS=$R/etc/systemd/system
 STATE=$R/var/lib/apelora-upgrade
 LOCK=$R/run/apelora-upgrade.lock
+# Read by the worker, which raises the alert "An Apelora upgrade needs a person" from it
+# (services/deployment-worker/src/alerts.rs). Everybody on the host may read it.
+TOLD=$R/var/lib/apelora-upgrade-last.json
 PROGRAMS=(apelora-control-plane apelora-deployment-worker apelora-dns)
 SERVICES=(apelora-control-plane apelora-deployment-worker)
 SERVE=(apelora.conf api-proxy.conf web-security-headers.conf)
@@ -51,7 +54,11 @@ SETTLE=${APELORA_UPGRADE_SETTLE:-15}
 
 say() { printf 'apelora-upgrade: %s\n' "$*"; }
 warn() { printf 'apelora-upgrade: WARNING: %s\n' "$*" >&2; }
-die() { printf 'apelora-upgrade: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'apelora-upgrade: %s\n' "$*" >&2
+  if [[ -n ${WHY_FILE:-} ]]; then printf '%s\n' "$*" >"$WHY_FILE"; fi
+  exit 1
+}
 usage() { awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; }
 
 # The last value of KEY in a KEY=value file, without quotes; nothing when it is not there.
@@ -426,12 +433,31 @@ update_self() {
     fi
   done
 }
+tell() {  # <result> <from> <to> <why>
+  local needs=false
+  case $1 in went-back | broken | stopped) needs=true ;; esac
+  jq -n --arg result "$1" --arg from "$2" --arg to "$3" --arg why "$4" --argjson needs "$needs" \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{format: "apelora-upgrade/1", at: $at, needsPerson: $needs, result: $result, from: $from, to: $to, why: $why}' >"$TOLD.tmp"
+  chmod 0644 "$TOLD.tmp"
+  mv "$TOLD.tmp" "$TOLD"
+}
+# A nightly run that ends without a result of its own says why: nobody reads its output.
+nightly_end() {
+  local code=$?
+  if [[ $code != 0 && $RECORDED == 0 ]]; then
+    tell stopped "$CURRENT" "$TARGET" "$(cat "$WHY_FILE" 2>/dev/null || echo "it stopped unexpectedly (journalctl -u apelora-upgrade)")"
+  fi
+  rm -f "$WHY_FILE"
+}
 record() {  # <result> <from> <to> [<why>]
   jq -n --arg result "$1" --arg from "$2" --arg to "$3" --arg why "${4:-}" --arg backup "${BACKUP:-}" \
     --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson away "${AWAY:-0}" \
     '{at: $at, result: $result, from: $from, to: $to, secondsAway: $away, backup: $backup, why: $why}' >"$STATE/last.json.tmp"
   mv "$STATE/last.json.tmp" "$STATE/last.json"
   cat "$STATE/last.json" >>"$STATE/history.json"
+  tell "$1" "$2" "$3" "${4:-}"
+  RECORDED=1
 }
 
 restore_help() {
@@ -569,6 +595,7 @@ go_back() {  # <tag> <why>: never returns
 main() {
   local cmd=${1:-} tag="" wait
   [[ $# -gt 0 ]] && shift
+  RECORDED=0 TARGET="" WHY_FILE=""
   FROM="" TRUST="" ACCEPT_RESTORE=0 INCUS_BEFORE=0 OFFERED="" AWAY=0 STOPPED_AT=0
   while (($#)); do
     case $1 in
@@ -593,6 +620,11 @@ main() {
   if [[ $cmd != status && $cmd != check ]]; then
     exec 9>"$LOCK"
     flock -n 9 || die "another upgrade is running"
+  fi
+  if [[ $cmd == auto ]]; then
+    WHY_FILE=$STATE/why
+    rm -f "$WHY_FILE"
+    trap nightly_end EXIT
   fi
 
   if [[ $cmd == status ]]; then
@@ -630,6 +662,7 @@ main() {
       if [[ -z $tag ]]; then
         tag=$(candidate 0)
         say "nothing to install: $CURRENT is installed${tag:+, and $tag is not $wait days old yet}"
+        tell current "$CURRENT" "" ""
         return 0
       fi
       if [[ -e $STATE/failed-$tag ]]; then
@@ -654,7 +687,7 @@ main() {
     check) say "$tag is available; $CURRENT is installed. Notes: https://github.com/$REPO/releases/tag/$tag" ;;
     plan) prepare "$tag"; show_plan "$tag"; rm -rf "$NEW"; say "nothing was changed. To do it: apelora-upgrade.sh apply $tag" ;;
     apply) apply "$tag" 1 ;;
-    auto) apply "$tag" 0 ;;
+    auto) TARGET=$tag; apply "$tag" 0 ;;
   esac
 }
 

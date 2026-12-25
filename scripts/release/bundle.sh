@@ -105,6 +105,7 @@ copy_install_files "$DIR/files"
 cp LICENSE COPYRIGHT.md TRADEMARKS.md SECURITY.md README.md upstream.lock.yaml "$DIR/"
 cp packages/module-catalog/assets/logos/ATTRIBUTION.md "$DIR/notices/logos-ATTRIBUTION.md"
 node scripts/release/inventory.mjs "$DIR/inventory"
+node scripts/release/sbom.mjs bundle "$VERSION" "$DIR/inventory/sbom.cdx.json"
 {
   echo "version: $VERSION"
   echo "commit: $(git rev-parse HEAD 2>/dev/null || echo unknown)"

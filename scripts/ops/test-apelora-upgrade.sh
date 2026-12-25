@@ -173,6 +173,7 @@ installed() {
 snapshot() { (cd "$R" && find etc usr srv/apelora -type f -print0 | sort -z | xargs -0 sha256sum); }
 runs() { [[ $(<"$R/run/apelora-control-plane.up") == "${1#v}" && $(<"$R/run/apelora-deployment-worker.up") == "${1#v}" ]]; }
 last() { [[ $(jq -r .result "$R/var/lib/apelora-upgrade/last.json") == "$1" ]]; }
+told() { [[ $(jq -r '"\(.format) \(.needsPerson) \(.result)"' "$R/var/lib/apelora-upgrade-last.json") == "apelora-upgrade/1 $1 $2" ]]; }
 
 release "$OLD" ok 1
 release "$GOOD" ok 1 'sed -i "s/keepalive 16/keepalive 32/" infra/serve/apelora.conf; echo "# new" >>infra/systemd/apelora-control-plane.service'
@@ -233,12 +234,15 @@ offer "$OLD:20" "$GOOD:5"
 jq '.[1].name = "Apelora (withdrawn)"' "$releases/list.json" >"$work/list" && cp "$work/list" "$releases/list.json"
 run 0 "auto skips a withdrawn release" auto
 ok "it still runs $OLD" runs "$OLD"
+ok "nothing needs a person" told false current
 offer "$OLD:20" "$GOOD:2"
 run 0 "auto waits while the release is younger than three days" auto
 ok "it still runs $OLD" runs "$OLD"
 offer "$OLD:20" "$GOOD:3"
 run 0 "auto installs it on the third day" auto
 ok "it runs $GOOD" runs "$GOOD"
+ok "nothing needs a person" told false upgraded
+ok "the worker's account can read the record" test "$(stat -c %a "$R/var/lib/apelora-upgrade-last.json")" = 644
 
 echo "== releases that fail go back by themselves"
 for bad in v0.1.0-alpha.92 v0.1.0-alpha.93 v0.1.0-alpha.97; do
@@ -249,7 +253,9 @@ for bad in v0.1.0-alpha.92 v0.1.0-alpha.93 v0.1.0-alpha.97; do
   ok "$OLD runs again" runs "$OLD"
   ok "every file is as it was" test "$before" = "$(snapshot)"
   ok "the record says went-back" last went-back
+  ok "the worker is told that it needs a person" told true went-back
   run 0 "the next night does not try $bad again" auto
+  ok "it still needs a person" told true went-back
   ok "$OLD still runs" runs "$OLD"
 done
 installed
@@ -271,7 +277,10 @@ offer "$OLD:20" v0.1.0-alpha.96:5
 run 1 "the timer does not touch a file both sides changed" auto
 ok "  … because: a configuration file needs a person" grep -qF -- "a configuration file needs a person" "$log"
 ok "nothing was stopped" test "$(grep -c 'systemctl stop' "$work/calls")" = 0
+ok "the worker is told that it needs a person" told true stopped
+ok "  … which release, and why" grep -qF -- "a configuration file needs a person" <(jq -r 'select(.to == "v0.1.0-alpha.96") | .why' "$R/var/lib/apelora-upgrade-last.json")
 run 0 "apply keeps this host's file" apply
+ok "nothing needs a person any more" told false upgraded
 ok "and puts the release's next to it" grep -q "studio.example.internal ::1;" "$R/etc/apelora/serve/apelora.conf.apelora-new"
 ok "the host's own is unchanged" grep -q "server_name studio.corp.test;" "$R/etc/apelora/serve/apelora.conf"
 

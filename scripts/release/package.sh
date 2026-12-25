@@ -19,6 +19,10 @@
 #           scripts/ops/upgrade.sh and scripts/release/verify.sh) and the install guide, at their paths in the
 #           repository), and SHA256SUMS-apps for all three.
 #
+# Next to each archive with programs or screens in it: <archive>.cdx.json, the list of the packages
+# it was built from (scripts/release/sbom.mjs). The install files hold none. The workflow writes
+# their checksums (SHA256SUMS-sbom).
+#
 # Output goes to APELORA_RELEASE_OUT (default dist/, which git ignores). Publishes nothing.
 set -euo pipefail
 
@@ -45,6 +49,8 @@ fi
 if command -v sha256sum >/dev/null; then sums() { sha256sum -- "$@"; }
 else sums() { shasum -a 256 -- "$@"; }; fi
 
+sbom() { node scripts/release/sbom.mjs "$1" "$TAG" "$OUT/$2.cdx.json"; }  # <what> <archive>
+
 # A fresh staging directory for one archive's top directory.
 stage() {
   local dir=$OUT/.stage/$1
@@ -63,7 +69,9 @@ services() {
     cp "$target/apelora-$svc" LICENSE README.md "$dir/"
     if [[ $svc == deployment-worker ]]; then cp "$target/apelora-dns" "$dir/"; fi
     tar -C "$OUT/.stage" -czf "$OUT/$name.tar.gz" "$name"
+    sbom "$svc" "$name"
   done
+  if [[ -f $OUT/apelora-bundle-$TAG-$arch.tar.gz ]]; then sbom bundle "apelora-bundle-$TAG-$arch"; fi
   (
     cd "$OUT"
     local files=(apelora-*-"$TAG"-linux-"$arch".tar.gz)
@@ -77,6 +85,7 @@ apps() {
   for app in studio fabric-console; do
     [[ -f apps/$app/dist/index.html ]] || die "apps/$app/dist is missing; run npm run build first"
     tar -czf "$OUT/apelora-$app-$TAG.tar.gz" -C "apps/$app/dist" .
+    sbom "$app" "apelora-$app-$TAG"
   done
   name=apelora-install-files-$TAG
   dir=$(stage "$name")

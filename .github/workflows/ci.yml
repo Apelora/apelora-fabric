@@ -118,6 +118,8 @@ jobs:
         run: npx vitest run packages/module-catalog/src/stated-counts.test.ts
       - name: Licences of the npm packages the apps ship
         run: node scripts/licenses/check-npm.mjs
+      - name: The release's parts list is complete, every package with its checksum (scripts/release/sbom.mjs)
+        run: node scripts/release/sbom.mjs bundle v0.0.0-ci "$RUNNER_TEMP/bundle.cdx.json"
       - name: Known vulnerabilities in the npm packages the apps ship
         run: npm audit --omit=dev --audit-level=high
 

@@ -43,7 +43,13 @@ pub struct Config {
     pub every: Duration,
     /// The restore drill's `restore-drill-last-verified.json`, where this worker can read it.
     pub restore_drill_record: Option<PathBuf>,
+    /// What `scripts/ops/apelora-upgrade.sh` says about its last run ([`UPGRADE_RECORD`]).
+    pub upgrade_record: PathBuf,
 }
+
+/// Where `scripts/ops/apelora-upgrade.sh` leaves its record. Not a setting: the command writes
+/// it on the worker's own host, always here.
+const UPGRADE_RECORD: &str = "/var/lib/apelora-upgrade-last.json";
 
 /// `APELORA_ALERT_EVALUATE_SECS` (default 30, 5–3600, `0` = off) and
 /// `APELORA_RESTORE_DRILL_RECORD` (a file path; unset = the restore rule is not configured).
@@ -70,6 +76,7 @@ pub fn config_from_env(get: impl Fn(&str) -> Option<String>) -> Result<Option<Co
     Ok(Some(Config {
         every: Duration::from_secs(every),
         restore_drill_record: record,
+        upgrade_record: UPGRADE_RECORD.into(),
     }))
 }
 
@@ -391,6 +398,44 @@ pub fn restore_drill(path: Option<&std::path::Path>, now: OffsetDateTime) -> Fin
     }
 }
 
+/// Whether the last upgrade of Apelora on this host waits for a person, from the record the
+/// upgrade command leaves.
+pub fn upgrade(path: &std::path::Path) -> Findings {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Findings::NotConfigured(
+                "apelora-upgrade has not run on the worker's host (runbook: Upgrade Apelora)"
+                    .into(),
+            );
+        }
+        Err(e) => return Findings::Unavailable(format!("the upgrade record cannot be read: {e}")),
+    };
+    let record = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    let Some(needs) = record["needsPerson"].as_bool() else {
+        return Findings::Unavailable(
+            "the upgrade record has no readable needsPerson (expected format apelora-upgrade/1)"
+                .into(),
+        );
+    };
+    if !needs {
+        return Findings::Observed(Vec::new());
+    }
+    let text = |key: &str| record[key].as_str().unwrap_or_default();
+    let to = match text("to") {
+        "" => "a newer release",
+        tag => tag,
+    };
+    Findings::Observed(vec![Observation::new(
+        "apelora",
+        1.0,
+        clip(
+            &format!("the upgrade to {to} was not installed: {}", text("why")),
+            300,
+        ),
+    )])
+}
+
 /// What every rule's source says now. Incus is read once (members, then instances).
 pub async fn gather(
     pool: &Pool,
@@ -522,6 +567,7 @@ pub async fn gather(
         "restore-drill-age",
         restore_drill(cfg.restore_drill_record.as_deref(), now),
     );
+    out.insert("upgrade-needs-person", upgrade(&cfg.upgrade_record));
     out
 }
 
@@ -835,6 +881,7 @@ mod tests {
         Config {
             every: Duration::from_secs(30),
             restore_drill_record: None,
+            upgrade_record: "/nonexistent/apelora-upgrade-last.json".into(),
         }
     }
 
@@ -852,7 +899,8 @@ mod tests {
             config_from_env(env(&[])),
             Ok(Some(Config {
                 every: Duration::from_secs(30),
-                restore_drill_record: None
+                restore_drill_record: None,
+                upgrade_record: UPGRADE_RECORD.into(),
             }))
         );
         assert_eq!(
@@ -872,6 +920,29 @@ mod tests {
         .expect("on");
         assert_eq!(c.every, Duration::from_secs(10));
         assert!(c.restore_drill_record.is_some());
+    }
+
+    /// The two shapes are what `scripts/ops/test-apelora-upgrade.sh` finds the command writing.
+    #[test]
+    fn an_upgrade_that_needs_a_person_is_observed_until_the_record_says_otherwise() {
+        let path = std::env::temp_dir().join(format!("apelora-upgrade-{}.json", Uuid::new_v4()));
+        assert!(matches!(upgrade(&path), Findings::NotConfigured(_)));
+        std::fs::write(&path, r#"{"format":"apelora-upgrade/1","at":"2026-12-25T03:31:00Z","needsPerson":true,"result":"went-back","from":"v0.1.0-alpha.24","to":"v0.1.0-alpha.25","why":"upgrading the tables failed"}"#).expect("write");
+        match upgrade(&path) {
+            Findings::Observed(o) => {
+                assert_eq!((o[0].subject.as_str(), o[0].value), ("apelora", 1.0));
+                assert_eq!(
+                    o[0].summary,
+                    "the upgrade to v0.1.0-alpha.25 was not installed: upgrading the tables failed"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        std::fs::write(&path, r#"{"format":"apelora-upgrade/1","at":"2026-12-26T03:31:00Z","needsPerson":false,"result":"current","from":"v0.1.0-alpha.24","to":"","why":""}"#).expect("write");
+        assert!(matches!(upgrade(&path), Findings::Observed(o) if o.is_empty()));
+        std::fs::write(&path, "{").expect("write");
+        assert!(matches!(upgrade(&path), Findings::Unavailable(_)));
+        std::fs::remove_file(&path).expect("clean");
     }
 
     #[test]

@@ -47,6 +47,7 @@ Rules are defined in code (`apelora_domain::alerts::RULES`); the table `alert_ru
 | `backup-age` | each scheduled volume | age of the newest backup in schedule periods ≥ 2 | 0 | warning | `volumes` |
 | `outbox-stuck` | the outbox | seconds the oldest undelivered message has waited ≥ 600 | 0 | warning | `outbox` |
 | `restore-drill-age` | Apelora's database | days since the last verified restore ≥ 35 | 0 | warning | `APELORA_RESTORE_DRILL_RECORD` (the drill's `restore-drill-last-verified.json`, where the worker can read it) |
+| `upgrade-needs-person` | Apelora | 1 while the last upgrade by `apelora-upgrade` failed, or the nightly one stopped for a decision | 0 | warning | `/var/lib/apelora-upgrade-last.json`, which the command writes on the worker's host |
 
 A rule whose source is not available says so instead of guessing: `not-configured` (no drill record path, mock provider without certificates) or `unavailable` (Incus could not be read). When a source is unavailable, open alerts of that rule are **kept as they are**, never resolved for lack of data.
 

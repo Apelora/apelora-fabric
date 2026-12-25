@@ -55,6 +55,10 @@ What the design has to respect:
 9. **Incus and Debian are not upgraded by this command.** Incus upgrades member by member, only to
    the tested release, and its database cannot go back ([ADR 0017](0017-follow-the-newest-incus-release.md)).
 
+10. **A person hears about it.** The command leaves a small record that everybody on the host may
+    read, and the worker raises a built-in alert from it. The control plane does not start or
+    change an upgrade.
+
 ## Consequences
 
 - An upgrade is one command, or none. Alpha installations follow every alpha if the timer is on.

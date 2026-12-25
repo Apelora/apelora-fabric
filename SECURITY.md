@@ -39,4 +39,4 @@ The first line is the key in daily use. The second is its backup, on a second ha
 
 ## Supported versions
 
-There are no stable releases yet. Security fixes are applied to `main`.
+There are no stable releases yet. A security fix goes to `main` and into the next pre-release; earlier pre-releases get none. Only the newest one is supported, so keep an installation current ([upgrade Apelora](docs/runbooks/upgrade-apelora.md)).

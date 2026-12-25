@@ -687,8 +687,8 @@ Say these plainly to anyone who asks how the installation is protected.
 
 - **No second factor for local accounts.** Only a sign-in through an identity provider counts as multi-factor. Apelora cannot see whether a directory asked for a second factor.
 - **API tokens skip approvals and multi-factor rules** while they are accepted. That is why section 5.3 turns them off.
-- **No signed upgrade bundles yet.** Releases carry checksums and build-provenance attestations, which you check as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). The release signing key is not made yet, so no bundle is signed and the upgrade script refuses the placeholder keys. Upgrade by hand from the release archives.
-- **No software bill of materials** for each release.
+- **No signed upgrade bundles yet.** Releases carry checksums and build-provenance attestations, which you check as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). The release signing key is not made yet, so no bundle is signed and the upgrade commands refuse the placeholder keys. [`apelora-upgrade`](../runbooks/upgrade-apelora.md) can check the attestations instead, if you choose that.
+- **No software bill of materials** for `v0.1.0-alpha.24` and earlier. Each later release has one for every archive with programs or screens (`<archive>.cdx.json`, CycloneDX 1.6), which a vulnerability scanner can read.
 - **No secret store.** Apelora's own secrets are files on the Apelora host, protected by their owners and modes. A module's secret setting is only a reference name: Apelora never stores or delivers the secret.
 - **No tamper evidence or retention for the audit trail.** The services cannot change it, but the database owner and the PostgreSQL superuser can, without a trace. There is no chained digest, no retention period and no streaming to log collection other than the worker's log lines. Entries are kept for ever.
 - **No encryption at rest by Apelora.** The database and the volumes are as encrypted as the disks under them. Backups can be encrypted (section 9).
