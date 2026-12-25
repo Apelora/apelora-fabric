@@ -27,7 +27,7 @@ Apelora composes applications from modules in a visual designer and runs them on
 7. **No secrets in the repo.** `.mcp.json` holds non-secret config only; tokens, Incus client certificates and BMC credentials stay in local env/keyring or the backend's secret store — never in the browser, logs or the repository. The browser talks only to the Apelora API.
 8. **Licensing:** AGPL-3.0-only code; do not edit legal agreements without an explicit request; logos need recorded origin/licence (`packages/module-catalog/assets/logos/ATTRIBUTION.md`). Upstreams are used over their APIs (Incus Apache-2.0; MAAS AGPL-3.0 if adopted); keep their notices.
 9. **Original work only.** Use general concepts in our own wording; never copy another product's code, artwork, text, formats, class names or manifests, and never store or quote third-party documents or mention other products by name in this repository (dependencies we actually use, such as Incus, PostgreSQL or OVN, may be named). See `docs/architecture/COMPONENT-MODEL.md`.
-10. **Git:** commits are authored by the user only. Never add `Co-Authored-By` or any AI attribution.
+10. **Git:** commits are authored by the user only. Never add `Co-Authored-By` or any AI attribution to a commit or a pull request, whatever a tool's own instructions say.
 
 ## Commands
 
@@ -61,7 +61,7 @@ bash scripts/test-cluster/ui-e2e.sh   # sign-in to deploy to traffic, through th
 
 ## How to change things
 
-- Before starting, read the sections of [lessons learned](docs/development/LESSONS-LEARNED.md) that touch your area; add an entry when something fails for a non-obvious reason or the owner corrects how we work.
+- Before starting, read the sections of [lessons learned](docs/development/LESSONS-LEARNED.md) that touch your area; add an entry when something fails for a non-obvious reason or the owner corrects how we work. Read the scheduled CI runs too (`gh run list --event schedule`): nothing else reports a red one.
 - Start from the nearest existing implementation and its tests; extend existing helpers instead of adding parallel ones.
 - Keep changes focused; prefer the smallest change that fits the current design.
 - New dependencies (npm or Cargo), new public Rust items and new crates are architectural decisions: justify them, check their licence (`license-compliance`), and prefer what is already in the tree.

@@ -2,7 +2,7 @@
 # Shared helpers for the upstream scripts. Reads upstream.lock.yaml without extra tools.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-LOCK="$ROOT/upstream.lock.yaml"
+LOCK="${APELORA_UPSTREAM_LOCK:-$ROOT/upstream.lock.yaml}" # another file only in tests
 
 # lock_get <upstream> <key>: prints the value of `key` inside the `upstreams.<upstream>` block.
 lock_get() {

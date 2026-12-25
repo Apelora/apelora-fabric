@@ -1,8 +1,8 @@
 name: Upstream check
 
 # Weekly (and on demand): verify the pinned Incus release and, when upstream publishes a newer
-# release in the tracked series, open a pull request that moves the pin. A human reviews and
-# runs the integration tests before merging; nothing is upgraded automatically. The fork's main is
+# release in the tracked series, open a draft pull request that moves the pin. CI fails on it until
+# the lab has tested the release (scripts/upstream/check-tested.sh). A human reviews before merging; nothing is upgraded automatically. The fork's main is
 # kept in step by incus-fork-sync.yml.
 on:
   schedule:
@@ -65,9 +65,11 @@ jobs:
           - [ ] Run the adapter contract tests and, when available, the disposable test cluster
           - [ ] Update \`tested_with\` (the evidence) and \`tested_release\` (the release tested) in upstream.lock.yaml
 
+          This is a draft, and CI fails on it (*The pinned Incus release is the one the lab tested*) until the last box is done.
+
           Opened automatically by the upstream-check workflow. No production system is upgraded by this PR.
           EOF
-          if ! gh pr create --base main --head "$branch" --title "Upstream: Incus ${PINNED} -> ${TAG}" --body-file /tmp/body.md; then
+          if ! gh pr create --draft --base main --head "$branch" --title "Upstream: Incus ${PINNED} -> ${TAG}" --body-file /tmp/body.md; then
             echo "::error::Incus ${TAG} is out (pinned ${PINNED}) and branch ${branch} is pushed, but the pull request could not be opened. If GitHub says Actions may not create pull requests, allow it (Settings → Actions → General → Workflow permissions) or open it by hand: gh pr create --head ${branch}. This job fails every week until a pull request for the branch exists."
             exit 1
           fi

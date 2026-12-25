@@ -91,6 +91,9 @@ jobs:
       # never be mutated, and nothing else would say so.
       - name: Every mutated file is in one part of the weekly mutation run
         run: node scripts/ci/mutation-parts.mjs
+      # The weekly update moves the pin before anyone has tested the release (upstream-check.yml).
+      - name: The pinned Incus release is the one the lab tested
+        run: bash scripts/upstream/check-tested.sh
       - name: Example systemd units and NGINX configuration parse
         run: |
           sudo apt-get update -qq

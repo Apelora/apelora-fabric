@@ -27,6 +27,7 @@ lxc/incus (upstream, Apache-2.0)
 ```sh
 bash scripts/upstream/status.sh          # pinned vs upstream releases, local checkout
 bash scripts/upstream/verify.sh          # pinned tag still resolves to the pinned commit
+bash scripts/upstream/check-tested.sh    # the pinned release is the one the lab tested (CI)
 bash scripts/upstream/check-updates.sh   # is there a newer 7.x release?
 bash scripts/upstream/bootstrap.sh       # optional read-only source in upstream/incus (git-ignored)
 bash scripts/upstream/prepare-update.sh v7.6.0   # move the pin (for an update PR)
@@ -78,11 +79,11 @@ The sync needs a token that may write to the fork. Without it the job fails ever
 
 ## When upstream releases a fix
 
-1. The weekly workflow (or `check-updates.sh`) finds the new 7.x tag and opens a pull request that moves the pin, with a compare link.
+1. The weekly workflow (or `check-updates.sh`) finds the new 7.x tag and opens a draft pull request that moves the pin, with a compare link. CI fails on it until step 4 is done: `scripts/upstream/check-tested.sh` refuses a pin that is not the tested release.
 2. A human reads the release notes: security fixes, API extension changes, host minimums.
 3. If `apelora/7` carries patches: rebase them onto the new tag (below) and re-run their tests.
 4. Upgrade the lab (`upgrade-incus.sh`, once the package is in the channel), run the adapter contract tests, `real_incus`, `demo.sh` and `ui-e2e.sh`, and record the evidence in `tested_with` and `tested_release`.
-5. Merge. Hosts are upgraded by operators through their package manager, never by this repository.
+5. Mark the pull request ready and merge it. If the release breaks Apelora, keep the old pin and record what breaks in `tested_with`. Hosts are upgraded by operators through their package manager, never by this repository.
 
 Moving to a new major version (e.g. 8.0) is a deliberate decision with its own ADR, not an automatic update.
 
