@@ -1514,6 +1514,38 @@ test.describe("catalog", () => {
     expect(await page.evaluate(() => localStorage.getItem("apelora.studio.catalog.v1") ?? "")).not.toContain("Networking");
   });
 
+  test("the catalog, the canvas and the properties say which modules are only drawn, and the catalog can leave them out", { tag: "@smoke" }, async ({ page }) => {
+    await open(page);
+    const search = page.getByTestId("catalog-search");
+    const ready = page.getByTestId("catalog-runs-only");
+    await search.fill("frr");
+    const frr = page.getByRole("button", { name: "Add FRRouting, design only" });
+    await expect(frr).toHaveCSS("border-style", "dashed");
+    await frr.click();
+    const id = (await assemblyState(page)).spec.modules.at(-1)!.id;
+    await expect(node(page, id)).toHaveCSS("border-style", "dashed");
+    await expect(node(page, "nginx-01")).toHaveCSS("border-style", "solid");
+    await page.keyboard.press("Escape");
+    await node(page, id).locator(".apl-node-header").dblclick();
+    await expect(page.getByTestId("design-only")).toContainText("Nothing runs for this module");
+    await page.reload();
+    await page.waitForSelector("[data-testid=module-node]");
+
+    // Only what a deployment runs, and the two modules that shape the network.
+    await expect(ready).not.toBeChecked();
+    await ready.check();
+    const runs = MODULE_CLASSES.filter((c) => c.runtime || ["gateway", "network"].includes(c.id)).length;
+    await expect(page.getByTestId("catalog-count")).toHaveText(`${runs} modules`);
+    await page.getByTestId("catalog-expand-all").click();
+    await expect(page.getByTestId("catalog-tile")).toHaveCount(runs);
+    await expect(page.locator("[data-testid=catalog-tile][data-runs=design]")).toHaveCount(0);
+    await search.fill("frr");
+    await expect(page.getByTestId("catalog-no-match")).toContainText("ready to deploy");
+    await page.getByRole("button", { name: "Search all modules" }).click();
+    await expect(page.getByTestId("catalog-tile")).toHaveCount(1);
+    await expect(ready).not.toBeChecked();
+  });
+
   test("search finds a module in any group, shows its category path, and a click adds exactly one instance", async ({ page }) => {
     await open(page);
     await page.getByTestId("catalog-search").fill("frr");
@@ -1921,6 +1953,9 @@ test.describe("validation and quality", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await open(page);
     await page.getByTestId("catalog-search").focus();
+    // "Ready to deploy" comes before the groups it filters.
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("catalog-runs-only")).toBeFocused();
     await page.keyboard.press("Tab");
     const outline = await page.evaluate(() => { const el = document.activeElement as HTMLElement; return { tag: el.tagName, label: el.getAttribute("aria-expanded") ?? el.getAttribute("aria-label") }; });
     expect(outline.tag).toBe("BUTTON");

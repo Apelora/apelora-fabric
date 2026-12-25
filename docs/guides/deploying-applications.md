@@ -105,7 +105,7 @@ If the request is sent twice, the changes are not queued twice.
    - green circle: every replica serves.
    - amber triangle: only some do (*Degraded*), or the replicas are not running.
    - red diamond: they run, but all fail their check (*Unhealthy*).
-   - grey ring: the module is not deployed.
+   - grey ring: the module can run and is not deployed.
 3. Hover or focus the mark. It lists each replica, the server it runs on and its service address.
 
 The **Monitoring** tab lists every instance with its status, location, health and recent events.
@@ -113,10 +113,10 @@ The **Monitoring** tab lists every instance with its status, location, health an
 The recent events are what happened to the application: creation, saves, versions, deployments and operations. With permission to read the audit trail (`audit.read`) for the application, they are its audit rows in full, refusals, sessions and details included. Without it, only its own actions that were carried out or failed are listed, without their details.
 
 <p align="center">
-  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have a green circle in their title bar; the gateway, the load balancer, the application, the database and the dashboard module, which are design only, have a grey ring." width="720">
+  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have a green circle in their title bar; the load balancer, the application, the database and the dashboard module have a dashed border because they are design only." width="720">
 </p>
 
-*Green circle: running. Grey ring: not deployed (design only). The live view never changes the design. Sample data.*
+*Green circle: running. Dashed border: design only, so nothing runs for it. The live view never changes the design. Sample data.*
 
 ## Update a running application
 
@@ -192,6 +192,7 @@ Afterwards all instances share one server. A module's replicas then no longer su
 
 Every catalog module can be designed and cabled. Only modules whose class has a *runtime* are deployed. A runtime is an image Apelora knows how to run on Incus, tested on a cluster. The other modules are **design only**.
 
+- In the Studio, a design-only module has a dashed border, in the catalog and on the canvas. Its **General** tab says so too. **Ready to deploy** at the top of the catalog leaves the design-only modules out.
 - The deploy dialog says which, per module: *Design only: … is design-only: its class has no runtime*.
 - Components and custom modules are always design only.
 - A design-only module is skipped. It gets no instance, and cables to it do not apply.

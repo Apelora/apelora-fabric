@@ -15,6 +15,8 @@ export type ModuleNodeData = {
   name: string;
   className: string;
   category: Category;
+  /** What deploying does with it (features/catalog/runs.ts). */
+  runs: "runs" | "network" | "design";
   /** Number of modules inside, when this node is a component. */
   inner: number;
   icon: string | undefined;
@@ -117,7 +119,8 @@ function ModuleNodeImpl({ id, data, selected }: NodeProps<ModuleFlowNode>) {
   const instances = useLive((s) => (s.application ? (s.byModule[id] ?? null) : undefined));
   const hasAccessMenu = useSessions((s) => !!s.app && !!s.access?.observed && s.access.items.some((i) => i.module === id && i.kinds.length > 0));
   const service = useLive((s) => s.services[id]);
-  const live = instances === undefined ? undefined : liveSummary(instances ?? undefined, service);
+  // Nothing runs for a module that is only drawn: it has no live state, whatever is deployed.
+  const live = instances === undefined || (data.runs !== "runs" && !instances) ? undefined : liveSummary(instances ?? undefined, service);
   const signature = `${data.inputs.map((p) => p.id).join(",")}|${data.outputs.map((p) => p.id).join(",")}|${data.width}x${data.height}`;
   useEffect(() => { updateInternals(id); }, [id, signature, updateInternals]);
 
@@ -129,10 +132,11 @@ function ModuleNodeImpl({ id, data, selected }: NodeProps<ModuleFlowNode>) {
       data-selected={selected ? "true" : "false"}
       data-status={data.status}
       data-component={data.inner > 0}
+      data-runs={data.runs}
       style={{ width: data.width, height: data.height, ["--apl-node-w" as string]: `${data.width}px`, ["--apl-cat" as string]: categoryColor(data.category) }}
     >
-      <div className="apl-node-header flex items-center gap-1 px-2 text-[11px] font-semibold leading-none" title={`${data.name} · ${data.className}`}>
-        <span className="min-w-0 flex-1 truncate leading-4">{data.name}</span>
+      <div className="apl-node-header flex items-center gap-1 px-2 text-[11px] font-semibold leading-none" title={`${data.name} · ${data.className}${data.runs === "design" ? " · design only, not deployed" : ""}`}>
+        <span className="min-w-0 flex-1 truncate leading-4">{data.name}{data.runs === "design" && <span className="sr-only">, design only</span>}</span>
         {data.inner > 0 && <span className="apl-comp-badge" data-testid="component-badge" title={`Component of ${data.inner} modules`}>▣ {data.inner}</span>}
         {data.status !== "ok" && (
           <StatusMark

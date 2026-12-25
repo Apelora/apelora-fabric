@@ -28,6 +28,7 @@ In an application's Designer, the header also shows the application's status and
 ## The canvas and the catalog
 
 - **Add a module.** Drag a tile from the catalog onto the canvas, or click a tile to place it. **Search modules** narrows the list. Press ↓ to focus the first match, then Enter to add it. Escape clears the search. You can also right-click empty canvas and choose **Add module**.
+- **Modules that run.** A tile with a dashed border can only be drawn: a deployment leaves it out. Tick **Ready to deploy** to see only the modules that a deployment runs, with **Gateway** and **Network** ([which modules deploy](deploying-applications.md#which-modules-deploy)).
 - **Select and move.** The **Select tool** (V) selects by click, or by dragging a box. The **Pan tool** (H), or holding Space, moves the view. Arrow keys nudge the selection. With Shift they move it ten times as far.
 - **Change the look.** The strip above the canvas has **Zones** and **Tidy**. **Tidy** (Shift+T) arranges modules from left to right along the cables. The strip also has switches for the grid, port and link labels, the patch-cable look, right-angle cables, the **Overview map** and snap to grid. **Compact**, **Comfortable** and **Expanded** in the header change how large modules are drawn.
 - **Find a module.** Ctrl+K opens **Find a module**.

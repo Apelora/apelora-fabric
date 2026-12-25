@@ -117,11 +117,11 @@ test.describe("deploying from the Studio", () => {
     // nginx-02 runs but fails its port check: not serving.
     await expect(liveOf("nginx-02")).toHaveAttribute("data-state", "Unhealthy");
     await expect(liveOf("nginx-02")).toHaveAttribute("title", /commerce-stack-nginx-02: Running, failing its port check on node-2/);
-    await expect(liveOf("postgresql-01")).toHaveAttribute("data-state", "absent");
+    // Design only: no deployment ever runs it, so it has no state to show.
+    await expect(liveOf("postgresql-01")).toHaveCount(0);
     // Each state has its own shape, so colour is never the only signal, and its name is on the mark.
     await expect(liveOf("nginx-01")).toHaveAttribute("data-shape", "triangle");
     await expect(liveOf("nginx-02")).toHaveAttribute("data-shape", "diamond");
-    await expect(liveOf("postgresql-01")).toHaveAttribute("data-shape", "ring");
     await expect(page.locator(`[data-node-id="nginx-02"]`).getByRole("img", { name: /failing its port check/ })).toBeVisible();
     await expect(page.getByTestId("mock-badge")).toHaveText("Live · 2 running");
     await expect(page.getByTestId("mock-badge")).not.toContainText("Incus");
@@ -167,6 +167,10 @@ test.describe("deploying from the Studio", () => {
     const live = page.locator(`[data-node-id="nginx-01"] [data-testid=live-status]`);
     await expect(live).toHaveAttribute("data-state", "Running");
     await expect(live).toHaveAttribute("data-shape", "circle");
+    // A module that could run and does not: an empty ring.
+    const idle = page.locator(`[data-node-id="nginx-02"] [data-testid=live-status]`);
+    await expect(idle).toHaveAttribute("data-state", "absent");
+    await expect(idle).toHaveAttribute("data-shape", "ring");
     await expect(live).toHaveAttribute("title", /shop-nginx-01-r2: Running on node-2[\s\S]*Service address 198\.18\.100\.1/);
     await expect(page.getByTestId("mock-badge")).toHaveText("Live · 2 running");
     await expect(page.getByTestId("traffic-blocked")).toHaveAttribute("title", /while cluster member node-3 is unreachable/);

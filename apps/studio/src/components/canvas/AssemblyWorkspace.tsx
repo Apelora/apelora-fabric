@@ -9,6 +9,7 @@ import { useStudio, useStudioApi } from "../../features/editor/context";
 import { diagnosticsFor } from "../../features/editor/store";
 import { canvasBridge, CATALOG_MIME } from "../../features/editor/bridge";
 import { useCustomCatalog } from "../../features/catalog/customCatalog";
+import { whatRuns } from "../../features/catalog/runs";
 import { ModuleNode, type ModuleFlowNode, type ModuleNodeData } from "./ModuleNode";
 import { ShapeNode, type ShapeFlowNode } from "./ShapeNode";
 import { CableEdge, type CableFlowEdge } from "./CableEdge";
@@ -127,6 +128,7 @@ export function AssemblyWorkspace({ renamable = true }: { renamable?: boolean } 
         name: a.name,
         className: cls?.displayName ?? a.classRef.name,
         category: cls?.category ?? "Custom",
+        runs: whatRuns(cls),
         inner: cls?.composition?.modules.length ?? 0,
         icon: cls ? logoUrl(cls.iconAssetPath) : undefined,
         inputs: a.ports.filter((p) => p.direction === "input"),

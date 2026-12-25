@@ -71,6 +71,11 @@ export function loadCatalogOpen(): Record<string, boolean> {
 }
 export function saveCatalogOpen(open: Record<string, boolean>): void { try { localStorage.setItem(CATALOG, JSON.stringify(open)); } catch { /* storage unavailable */ } }
 
+const CATALOG_RUNS = "apelora.studio.catalog-runs.v1";
+/** Whether the catalog shows only what can be deployed; off until somebody asks for it. */
+export const loadCatalogRuns = (): boolean => { try { return localStorage.getItem(CATALOG_RUNS) === "1"; } catch { return false; } };
+export function saveCatalogRuns(on: boolean): void { try { localStorage.setItem(CATALOG_RUNS, on ? "1" : "0"); } catch { /* storage unavailable */ } }
+
 const TOUR = "apelora.studio.tour.v1";
 export const tourSeen = (): boolean => { try { return localStorage.getItem(TOUR) === "1"; } catch { return true; } };
 export const markTourSeen = (): void => { try { localStorage.setItem(TOUR, "1"); } catch { /* storage unavailable */ } };

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ModuleInstanceSchema, MAX_VOLUMES, MAX_REPLICAS, PLATFORMS, PLATFORM_INFO, applicationDemand, availabilityOf, budgetIssues, cableColorOf, readinessOf, ReadinessSchema, restartsElsewhere, effectiveSize, formatMemory, platformOf, portOf, replicasOf, tagNet, volumesOf, type ModuleClass, type ApplicationAssembly, type InternetAccess, type PlatformId, type Readiness, type ResourceBudget, type Volume } from "@apelora/assembly-model";
 import type { InstanceViewAddress } from "@apelora/api-client";
 import { lookupClass } from "@apelora/module-catalog";
+import { whatRuns } from "../../features/catalog/runs";
 import { client, messageOf } from "../../features/deploy/api";
 import { useLive } from "../../features/deploy/live";
 import { useStudio, useStudioApi } from "../../features/editor/context";
@@ -238,7 +239,9 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
         <dt className="text-base-content/60">Network</dt><dd className="truncate" data-testid="nic-status">{nicStatus(assembly, app.id)}</dd>
         <dt className="text-base-content/60">Size</dt><dd className="tabular-nums" data-testid="node-size">{size.width} × {size.height}{layout.custom && <button className="link ml-2" onClick={() => api.getState().resetSize(app.id)}>reset</button>}</dd>
       </dl>
-      <RunningSection moduleId={app.id} />
+      {whatRuns(cls) === "design"
+        ? <p className="text-xs" data-testid="design-only"><strong className="font-medium">Design only.</strong> {cls?.composition ? "A component is not deployed yet: use its modules one by one to run them." : "Nothing runs for this module when the application is deployed: its image has not been tested yet."}</p>
+        : whatRuns(cls) === "runs" && <RunningSection moduleId={app.id} />}
       <Section title="Resources (request)">
         <div className="flex gap-2">
           <NumberField label="vCPU" value={app.resources.cpu} min={1} step={1} testId="res-cpu" onCommit={(n) => api.getState().setRes(app.id, { cpu: n })} />

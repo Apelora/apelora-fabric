@@ -3,10 +3,11 @@ import { useReactFlow } from "@xyflow/react";
 import { MODULE_CLASSES, logoUrl } from "@apelora/module-catalog";
 import { categoryColor } from "../../features/editor/categories";
 import { draftFromClass, emptyDraft, useCustomCatalog } from "../../features/catalog/customCatalog";
+import { whatRuns } from "../../features/catalog/runs";
 import { catalogTree, isOpen, searchCatalog, setAll, type CategoryGroup } from "../../features/catalog/groups";
 import { DENSITY_SIZE, type ModuleClass } from "@apelora/assembly-model";
 import { useStudioApi } from "../../features/editor/context";
-import { loadCatalogOpen, saveCatalogOpen } from "../../features/editor/persistence";
+import { loadCatalogOpen, loadCatalogRuns, saveCatalogOpen, saveCatalogRuns } from "../../features/editor/persistence";
 import { readCatalog } from "../../features/applications/transfer";
 import { catalogFile, saveText } from "../../features/export/file";
 import { canvasBridge, CATALOG_MIME } from "../../features/editor/bridge";
@@ -14,6 +15,7 @@ import { IconChevron, IconDown, IconDownload, IconPencil, IconPlus, IconSearch, 
 
 function Tile({ cls, onAdd, onEdit }: { cls: ModuleClass; onAdd: (c: ModuleClass) => void; onEdit: (c: ModuleClass, editing: boolean) => void }) {
   const url = logoUrl(cls.iconAssetPath);
+  const drawn = whatRuns(cls) === "design";
   return (
     <div className="group relative min-w-0" style={{ ["--apl-cat" as string]: categoryColor(cls.category) }}>
     <button
@@ -21,11 +23,12 @@ function Tile({ cls, onAdd, onEdit }: { cls: ModuleClass; onAdd: (c: ModuleClass
       draggable
       data-testid="catalog-tile"
       data-class-id={cls.id}
-      aria-label={`Add ${cls.displayName}`}
-      title={`${cls.displayName} — ${cls.summary}\nDrag onto the canvas, or click to add.`}
+      data-runs={whatRuns(cls)}
+      aria-label={`Add ${cls.displayName}${drawn ? ", design only" : ""}`}
+      title={`${cls.displayName} — ${cls.summary}\n${drawn ? "Design only: you can draw it, but not deploy it yet.\n" : ""}Drag onto the canvas, or click to add.`}
       onDragStart={(e) => { e.dataTransfer.setData(CATALOG_MIME, cls.id); e.dataTransfer.effectAllowed = "copy"; }}
       onClick={() => onAdd(cls)}
-      className="apl-tile-accent flex h-18 w-full cursor-grab flex-col items-center justify-center gap-1 rounded-box border border-base-300 bg-base-100 p-1 text-xs leading-tight transition-colors active:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-base-content active:cursor-grabbing"
+      className="apl-tile-accent flex h-18 w-full cursor-grab flex-col items-center justify-center gap-1 rounded-box border border-base-300 bg-base-100 p-1 text-xs data-[runs=design]:border-dashed data-[runs=design]:border-base-content/40 leading-tight transition-colors active:bg-base-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-base-content active:cursor-grabbing"
     >
       {url ? <img src={url} alt="" width={28} height={28} className="apl-logo size-7" draggable={false} /> : <span className="size-7 rounded bg-base-300" />}
       <span className="line-clamp-2 w-full overflow-hidden text-ellipsis text-center font-medium">{cls.displayName}</span>
@@ -114,7 +117,10 @@ export function ModuleCatalog() {
   const searching = query.trim().length > 0;
 
   const custom = useCustomCatalog((s) => s.classes);
-  const all = useMemo(() => [...MODULE_CLASSES, ...custom], [custom]);
+  const [runsOnly, setRunsOnly] = useState(loadCatalogRuns);
+  const every = useMemo(() => [...MODULE_CLASSES, ...custom], [custom]);
+  const running = useMemo(() => every.filter((c) => whatRuns(c) !== "design"), [every]);
+  const all = runsOnly ? running : every;
   const tree = useMemo(() => catalogTree(all), [all]);
   const results = useMemo(() => searchCatalog(all, query), [all, query]);
   const matches = results.reduce((n, g) => n + g.items.length, 0);
@@ -191,12 +197,20 @@ export function ModuleCatalog() {
             }}
           />
         </label>
+        <label className="flex min-h-6 cursor-pointer items-center gap-2 px-1 text-xs">
+          <input type="checkbox" className="checkbox checkbox-xs" checked={runsOnly} data-testid="catalog-runs-only" aria-describedby={runsOnly ? undefined : `${uid}-runs`}
+            onChange={(e) => { setRunsOnly(e.currentTarget.checked); saveCatalogRuns(e.currentTarget.checked); }} />
+          <span className="flex-1">Ready to deploy</span>
+          <span className="tabular-nums text-base-content/70">{running.length}</span>
+        </label>
+        {!runsOnly && <p id={`${uid}-runs`} className="px-1 text-xs leading-snug text-base-content/70">A dashed tile can only be drawn for now.</p>}
       </div>
       {/* No right padding: the scrollbar's 8 px gutter is the right inset, so labels keep their width. */}
       <div ref={list} className="scroll-cue min-h-0 flex-1 overflow-y-auto py-2 pl-2" data-testid="catalog-list">
         {searching && results.length === 0 && (
           <div className="px-1 py-4 text-xs text-base-content/70" data-testid="catalog-no-match">
-            <p>No modules match “{query.trim()}”.</p>
+            <p>{runsOnly ? "No module that is ready to deploy matches" : "No modules match"} “{query.trim()}”.</p>
+            {runsOnly && <button type="button" className="link mr-3 mt-1 min-h-6" onClick={() => { setRunsOnly(false); saveCatalogRuns(false); search.current?.focus(); }}>Search all modules</button>}
             <button type="button" className="link mt-1 min-h-6" onClick={clearSearch}>Clear search</button>
           </div>
         )}
