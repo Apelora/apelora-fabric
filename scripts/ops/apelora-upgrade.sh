@@ -46,6 +46,7 @@ SERVE=(apelora.conf api-proxy.conf web-security-headers.conf)
 # The first release whose tables an earlier one keeps running on (ADR 0025).
 OLDEST=v0.1.0-alpha.17
 START_WAIT=${APELORA_UPGRADE_START_WAIT:-90}
+HEALTH_WAIT=${APELORA_UPGRADE_HEALTH_WAIT:-30}
 SETTLE=${APELORA_UPGRADE_SETTLE:-15}
 
 say() { printf 'apelora-upgrade: %s\n' "$*"; }
@@ -472,9 +473,10 @@ need_signers() {
     die "no release key is trusted on this host: put the keys from SECURITY.md in $ETC/allowed_signers, or choose --trust attestation (docs/guides/installing-apelora.md, Trust the release keys)"
 }
 healthy_now() {
-  api_is "$CURRENT" || die "the installed release $CURRENT is not running or not ready: fix that first (docs/runbooks/troubleshooting.md). An upgrade is not a repair"
-  worker_ready || die "the worker is not ready: fix that first (journalctl -u apelora-deployment-worker)"
-  if incus_connected; then INCUS_BEFORE=1; else INCUS_BEFORE=0; warn "Apelora is not connected to Incus now, so the upgrade cannot check it afterwards"; fi
+  # A restart or a lost connection a moment ago is no reason to skip the night.
+  wait_for "$HEALTH_WAIT" api_is "$CURRENT" || die "the installed release $CURRENT is not running or not ready: fix that first (docs/runbooks/troubleshooting.md). An upgrade is not a repair"
+  wait_for "$HEALTH_WAIT" worker_ready || die "the worker is not ready: fix that first (journalctl -u apelora-deployment-worker)"
+  if wait_for "$HEALTH_WAIT" incus_connected; then INCUS_BEFORE=1; else INCUS_BEFORE=0; warn "Apelora is not connected to Incus now, so the upgrade cannot check it afterwards"; fi
 }
 room() {  # <directory> <MiB>
   local free

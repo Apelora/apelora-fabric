@@ -148,10 +148,10 @@ The bundle must be of a release after `v0.1.0-alpha.23`, and signed. You need no
 
 ## Before you rely on it
 
-- On a test cluster, the command upgraded a published release to the next one, with the attestation check. Requests were sent every half second, and one of 61 failed.
-- On the same host, an upgrade whose database step was made to fail went back by itself, and `rollback` worked. The files were the same as before each time.
-- The timer, the signed route, the configuration merge and upgrades without internet access have been tested with stand-in releases, not with published ones.
-- No upgrade by this command has included a change to the tables of a real installation yet.
+- On a test cluster, the command upgraded a published release to the next one, both by hand and by the nightly service. The API was away for two to four seconds each time.
+- There it also installed a signed test bundle that changed the tables, went back by itself when an upgrade was made to fail, and rolled back on request. An application behind a service address answered every request throughout.
+- The signed route has used a test key, because no release key is published yet.
+- The merge of changed configuration files and `--accept-restore` have been tested with stand-in releases only.
 - It has not run on a production server or on x86-64.
 
 ## Further reading

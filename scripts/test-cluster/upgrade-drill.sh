@@ -364,7 +364,7 @@ if has apelora; then
   # --- Step 8: back with a restore ---------------------------------------------------------------
   a=$(now); t=$SECONDS
   stop_services
-  echo "bash -c 'set -a; . /etc/apelora/apelora.env; set +a; pg_restore --clean --if-exists --dbname=\"\$DATABASE_URL\" $W/before-$TO.dump' 2>&1 | tail -3" | on >> "$log" || fail "pg_restore"
+  echo "set -o pipefail; bash -c 'set -a; . /etc/apelora/apelora.env; set +a; psql \"\$DATABASE_URL\" -q -1 -v ON_ERROR_STOP=1 -c \"DROP SCHEMA public CASCADE\" -c \"CREATE SCHEMA public AUTHORIZATION pg_database_owner\" -c \"GRANT USAGE ON SCHEMA public TO PUBLIC\" </dev/null && pg_restore --exit-on-error --single-transaction --dbname=\"\$DATABASE_URL\" $W/before-$TO.dump' 2>&1 | tail -3" | on >> "$log" || fail "pg_restore"
   t1=$((SECONDS - t))
   got=$(start_services)
   [ "$got" = "${FROM#v}" ] && units_active || fail "after the restore $FROM does not run (API: $got)"

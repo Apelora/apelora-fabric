@@ -31,7 +31,7 @@ ok() { local what=$1; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fl
 run() {  # <wanted exit status> <what> <arguments>...
   local want=$1 what=$2 got=0
   shift 2
-  PATH="$work/stub:$PATH" APELORA_UPGRADE_ROOT=$R APELORA_UPGRADE_START_WAIT=2 APELORA_UPGRADE_SETTLE=0 \
+  PATH="$work/stub:$PATH" APELORA_UPGRADE_ROOT=$R APELORA_UPGRADE_START_WAIT=2 APELORA_UPGRADE_HEALTH_WAIT=2 APELORA_UPGRADE_SETTLE=0 \
     bash "$R/usr/local/lib/apelora/scripts/ops/apelora-upgrade.sh" "$@" >"$log" 2>&1 || got=$?
   if [[ $got == "$want" ]]; then pass "$what"; else flunk "$what (exit $got, wanted $want)"; fi
 }
@@ -317,6 +317,9 @@ installed
 rm "$R/run/apelora-deployment-worker.up"
 run 1 "an upgrade is not a repair" apply "$GOOD"
 ok "  … because: the worker is not ready" grep -qF -- "the worker is not ready" "$log"
+(sleep 1; echo "${OLD#v}" >"$R/run/apelora-deployment-worker.up") &
+run 0 "a worker that is ready a moment later is waited for" apply "$GOOD"
+wait
 
 echo
 if [[ $fails -eq 0 ]]; then echo "apelora-upgrade self-test: all checks passed"; exit 0; fi

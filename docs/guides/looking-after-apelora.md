@@ -108,5 +108,5 @@ The **Upgrade assistant** on **Servers → Upgrades** remembers where you are. I
 ## Before you rely on it
 
 - Backups, the restore drill, encryption and continuous archiving have been tested against a real PostgreSQL. The Console's backup section has only read test records, not a scheduled run.
-- Copying the new files and putting the old ones back has been tested. Upgrading, and going back to the previous release, have been done on the test cluster. Restoring the database after a failed upgrade has not. Rehearse an upgrade on a test installation first.
+- Copying the new files and putting the old ones back has been tested. Upgrading, going back to the previous release, and restoring the database from the upgrade's backup have been done on the test cluster, not on a production server. Rehearse an upgrade on a test installation first.
 - Upgrading Incus with the package has been done on the test cluster while it held no instances. The Upgrade assistant has been tested only against a simulated cluster.
