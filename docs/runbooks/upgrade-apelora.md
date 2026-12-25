@@ -96,7 +96,7 @@ The command downloads the release, checks where it came from, backs up the datab
    ```
 
    You should see the next run, between 03:30 and 04:15 in the host's time.
-2. **Make sure that somebody hears about a failure.** From the first release after `v0.1.0-alpha.24`, Apelora raises the alert [An Apelora upgrade needs a person](alerts.md#an-apelora-upgrade-needs-a-person) when a nightly upgrade fails or stops for a decision. It goes to your [alert channels](alerts.md). A failed upgrade also leaves `apelora-upgrade.service` in the state `failed`, which your other monitoring can watch.
+2. **Make sure that somebody hears about a failure.** From `v0.1.0-alpha.25`, Apelora raises the alert [An Apelora upgrade needs a person](alerts.md#an-apelora-upgrade-needs-a-person) when a nightly upgrade fails or stops for a decision. It goes to your [alert channels](alerts.md). A failed upgrade also leaves `apelora-upgrade.service` in the state `failed`, which your other monitoring can watch.
 
 Each night the host installs the newest release that is at least three days old. The wait gives the maintainers time to withdraw a bad release. The timer never installs a release that needs a decision from you. It then says so in its log and in the alert, and you run `apelora-upgrade apply` yourself.
 

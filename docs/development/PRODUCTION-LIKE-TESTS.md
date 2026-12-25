@@ -20,7 +20,7 @@ The [disposable test cluster](TEST-CLUSTER.md) runs four ARM64 virtual machines 
 
 You need all of the following for either stage:
 
-- Owner or maintainer access to the repository, and the newest published release tag (for example `v0.1.0-alpha.24`) and the one before it.
+- Owner or maintainer access to the repository, and the newest published release tag (for example `v0.1.0-alpha.25`) and the one before it.
 - A workstation with `git`, `bash`, `jq`, `curl` and `openssl`.
 - One free day for the first run of a stage, and three more days for the soak test.
 
@@ -288,7 +288,7 @@ Each result goes into [current state](../architecture/current-state.md) with its
 5. **Check the running processes and both sites.** Copy `scripts/test-cluster/check-install.sh` to the Apelora host. Run it there as root with Bash, Python 3 and curl installed. Use the tag and host names from the installation. The script reads the certificates under `/etc/apelora/tls` and connects to the local NGINX listener.
 
    ```sh
-   TAG=v0.1.0-alpha.24
+   TAG=v0.1.0-alpha.25
    STUDIO_HOST=studio.example.internal CONSOLE_HOST=console.example.internal bash check-install.sh "$TAG"
    ```
 

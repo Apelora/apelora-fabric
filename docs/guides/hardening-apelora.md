@@ -428,7 +428,7 @@ People sign in through your identity provider, which asks for the second factor.
 
 ### 5.2 Local accounts and directories
 
-- **Local accounts are off by default.** Turn them on only for an installation without an identity provider, or for a way back in (section 5.4). Then have every person with an administrative role turn on [two-step sign-in](signing-in.md#two-step-sign-in), which releases after `v0.1.0-alpha.24` have. Do it when the account is made: whoever signs in first with the password can turn it on. Check **Audit** for `auth.second_factor.enabled`. Apelora does not turn it on for them, but in an installation made with a later release it refuses their changes to infrastructure and security until they do (section 6.3). After five wrong passwords in a row an account is locked for 15 minutes, and one address may try 10 times a minute.
+- **Local accounts are off by default.** Turn them on only for an installation without an identity provider, or for a way back in (section 5.4). Then have every person with an administrative role turn on [two-step sign-in](signing-in.md#two-step-sign-in), which Apelora has from `v0.1.0-alpha.25`. Do it when the account is made: whoever signs in first with the password can turn it on. Check **Audit** for `auth.second_factor.enabled`. Apelora does not turn it on for them, but in an installation made with `v0.1.0-alpha.25` or later it refuses their changes to infrastructure and security until they do (section 6.3). After five wrong passwords in a row an account is locked for 15 minutes, and one address may try 10 times a minute.
 - **Directories are reached over TLS only.** Apelora refuses plain LDAP and always checks the directory's certificate and name. The second factor, if any, is the directory's own business: Apelora cannot see it.
 
 Check from any machine. This address is public and needs no token:
@@ -517,7 +517,7 @@ These actions always need another person's approval, with nothing to configure: 
 
 An access policy of kind *Multi-factor sign-in* refuses an action to a person who signed in without a second factor.
 
-An installation made with a release after `v0.1.0-alpha.24` already has the policy `administrators-need-a-second-factor`, which covers infrastructure and security. Skip step 2 when **Access policies** lists it with *Enabled*. An installation that was upgraded does not have it.
+An installation made with `v0.1.0-alpha.25` or later already has the policy `administrators-need-a-second-factor`, which covers infrastructure and security. Skip step 2 when **Access policies** lists it with *Enabled*. An installation that was upgraded does not have it.
 
 1. **Require it for production.** In **Identity & Access → Access policies**, choose **Create policy**, kind *Multi-factor sign-in*, and tick *production* under **Require multi-factor sign-in for**.
 2. **Require it for infrastructure and security.** Unless you have that policy, tick in the same one **Changes to infrastructure and security (cluster, networks, storage, hardware, sign-in, people, tokens)**. It covers joining, evacuating and removing servers, fencing, sensitive cluster settings, quotas, networks, storage pools and physical machines, and every change to sign-in, policies, tokens, service identities, people, roles and emergency access. So a session without a second factor cannot remove the policy either. Reading the cluster, metrics and alerts is not covered: the metrics collector of section 10 keeps scraping.
@@ -575,7 +575,7 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
 
    Good: one line per event of that day. The export itself is recorded as `audit.exported`. On macOS, replace the `date` part with `$(date -u -j -v+1d -f %F "$DAY" +%F)`.
 
-4. **Check the trail against its seals.** This step and the next need a release newer than `v0.1.0-alpha.24`. The worker adds a seal over the new entries every ten minutes. Each seal's digest covers the entries and the seal before it, so a changed, removed or added entry no longer matches. As root on the Apelora host:
+4. **Check the trail against its seals.** This step and the next need `v0.1.0-alpha.25` or later. The worker adds a seal over the new entries every ten minutes. Each seal's digest covers the entries and the seal before it, so a changed, removed or added entry no longer matches. As root on the Apelora host:
 
    ```sh
    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane audit verify'

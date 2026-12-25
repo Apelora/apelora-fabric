@@ -214,7 +214,7 @@ Alternatively, on the server, with the same wrapper as section 2: `apelora-contr
 
 For installations without an identity provider (a lab, a small site), or as a second way in. Local accounts are **off** by default.
 
-**Administrators need two-step sign-in** in an installation made with a release after `v0.1.0-alpha.24`. Without it they can look, but not change servers, sign-in, people or platform roles. The Console says so on every page and offers **Set up two-step sign-in**. The rule is an [access policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals).
+**Administrators need two-step sign-in** in an installation made with `v0.1.0-alpha.25` or later. Without it they can look, but not change servers, sign-in, people or platform roles. The Console says so on every page and offers **Set up two-step sign-in**. The rule is an [access policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals).
 
 ### For administrators
 
@@ -236,7 +236,7 @@ Local accounts are marked *Local account* in the Users list; their issuer is `ap
 
 ### Two-step sign-in
 
-Releases after `v0.1.0-alpha.24` can ask for a code from an app on your phone after your password. A stolen password is then not enough. Access policies that require multi-factor sign-in accept local accounts that use it, and refuse the others. Once a Platform Super Admin has signed in through an identity provider with a second factor, only the provider's counts for access policies.
+From `v0.1.0-alpha.25`, Apelora can ask for a code from an app on your phone after your password. A stolen password is then not enough. Access policies that require multi-factor sign-in accept local accounts that use it, and refuse the others. Once a Platform Super Admin has signed in through an identity provider with a second factor, only the provider's counts for access policies.
 
 **Before you start:** install an authenticator app on your phone. Any app that shows six-digit codes works. The phone's clock must be set automatically.
 
@@ -280,7 +280,7 @@ The Fabric Console and the Studio offer each enabled directory on the sign-in fo
 
 What the person types is escaped before it reaches the directory (RFC 4514 inside a DN, RFC 4515 inside a filter), so `*`, `)(`, `,` or `=` in a username cannot change what is searched or where the bind goes. For a principal-name sign-in, a username with `@`, `\` or `/` is refused (type it without a domain). An empty password is refused before anything is sent, because an LDAP bind with an empty password is an anonymous bind.
 
-**Administrators who sign in through a directory** need another way to make changes while an access policy asks for multi-factor sign-in, as in an installation made with a release after `v0.1.0-alpha.24`. A directory sign-in never counts as multi-factor. Keep a [local account](#6-local-accounts) with two-step sign-in for changes, or turn the [policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals) off.
+**Administrators who sign in through a directory** need another way to make changes while an access policy asks for multi-factor sign-in, as in an installation made with `v0.1.0-alpha.25` or later. A directory sign-in never counts as multi-factor. Keep a [local account](#6-local-accounts) with two-step sign-in for changes, or turn the [policy](access-and-tokens.md#access-policies-multi-factor-sign-in-and-extra-approvals) off.
 
 **Groups and roles.** A directory group becomes an Apelora group's members when you tell the Apelora group where its members come from: under Identity & Access → Groups, choose **Create group**, choose *Directory: …* under **Members come from**, and enter the directory group's **Group's full DN** (`cn=dev-admins,ou=groups,dc=example,dc=org`); then assign roles to that group as usual. The whole DN counts, so a group of the same name in another part of the directory, or in another directory or identity provider, is a different group. Capitals and spaces after commas do not matter. *Test sign-in* on a saved directory lists each group's DN as Apelora reads it and the Apelora groups it matches.
 
