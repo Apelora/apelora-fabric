@@ -219,7 +219,7 @@ enum Format {
 /// return as a formula, and some skip leading white space first: a value that starts with a tab
 /// or carriage return, or whose first character after white space is one of those signs, is
 /// prefixed with `'` so it stays text.
-fn csv_field(v: &str) -> String {
+pub(super) fn csv_field(v: &str) -> String {
     let formula = v.starts_with(['\t', '\r']) || v.trim_start().starts_with(['=', '+', '-', '@']);
     let v = if formula {
         format!("'{v}")

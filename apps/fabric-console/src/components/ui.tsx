@@ -325,7 +325,7 @@ export function DocsLink({ href, children, testId }: { href: string; children: R
 export function LearnMore({ summary, children, testId }: { summary: string; children: ReactNode; testId?: string }) {
   return (
     <details className="text-sm" data-testid={testId}>
-      <summary className="min-h-6 w-fit cursor-pointer py-1 text-base-content/80">{summary}</summary>
+      <summary className="min-h-6 cursor-pointer sm:w-fit py-1 text-base-content/80">{summary}</summary>
       <div className="mt-2 flex flex-col gap-2">{children}</div>
     </details>
   );

@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { ErrorPanel, Heading, LearnMore, Notice } from "../components/ui";
 import { client } from "../lib/api";
+import { save } from "../lib/download";
 import { useRun } from "../lib/identity";
 
 const CONTENTS = [
@@ -27,14 +28,7 @@ export function SupportBundleSection({ onAuth }: { onAuth: (m: string) => void }
     void run(async () => {
       const blob = await client.get("support_bundle");
       const name = `apelora-support-${stamp()}.tar`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      save(blob, name);
       setSaved(`${name} (${Math.max(1, Math.round(blob.size / 1024))} KiB)`);
     });
   };

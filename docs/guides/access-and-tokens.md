@@ -177,6 +177,33 @@ For an incident, a person can get a platform role for a short time.
 
 Nobody can grant emergency access to themselves. Every request made under it is audited.
 
+## Review who has access
+
+Many organisations check at fixed times, for example every quarter, that people still need the roles they hold. The access review is one file with every role that is held now. It is in releases after `v0.1.0-alpha.24`. You need to read the audit trail and to see people, both at platform level: Platform Super Admin and a platform-level Auditor can.
+
+1. Open **Identity & Access → Project memberships** and choose **Download access review**. You get `apelora-access-review-<date>.csv`, which opens in a spreadsheet.
+2. Go through the rows. Each row is one way that somebody or something holds a role:
+
+   | Column | What it tells you |
+   |---|---|
+   | `holderType`, `holder`, `email` | A person (`user`), a service identity (`service`), an API token (`token`), or a group of your identity provider or directory (`group`). Apelora does not know who is in such a group: check its members there |
+   | `source` | How the person signs in: `local`, or the name or address of the directory or identity provider |
+   | `enabled` | `no`: the person or identity is disabled, or the identity has expired. A disabled one gets the role back once enabled, so revoke it if they have left. `yes` does not say that their way to sign in is on: with local accounts or API tokens turned off, those rows stay in the list |
+   | `role`, `roleType` | The role. `builtin` roles are described in [signing in, section 3](signing-in.md#3-roles). `legacy` is an older role of an API token, which can do more than the built-in role of a similar name: replace the token |
+   | `customPermissions` | For a `custom` role, everything it allows. Read this and not the name, since people here chose the name |
+   | `scopeType`, `scope`, `conditions` | Where the role counts, and when |
+   | `viaGroup` | The Apelora group they have the role through, after its organisation. Empty: the role is their own. The same role can have a row for each group |
+   | `since`, `grantedBy`, `reason` | Since when, and who gave it. Through a group, since they joined it or the group got the role, whichever is later |
+   | `expiresAt`, `emergency` | When it ends by itself, and whether it is emergency access |
+   | `lastSeenAt` | When they last used Apelora in any way, a personal token included. It does not say when they last used this role. Somebody unseen for months may not need it |
+   | `secondFactor` | For people: whether they use two-step sign-in, or have signed in through the provider with a second factor |
+   | `holderId`, `scopeId`, `viaGroupId`, `assignmentId`, `grantedByRef` | Ids, for when two people, projects or groups have the same name |
+
+3. Take away what is no longer needed, as in [the next section](#take-access-away).
+4. Download the file again and keep both with your review records. The access history shows who downloaded a review and when.
+
+The file names your people and what they may do, so store it like other personal data. An Auditor also sees in it the names of API tokens and service identities, which the Console's own pages show only to those who manage them. Personal tokens are not in the file, since a token can do no more than its person. Somebody who manages people finds them under **User sign-ins & tokens**. For a script, `GET /api/v1/identity/access-review` gives the same entries as JSON.
+
 ## Take access away
 
 | To… | Do this | Takes effect |

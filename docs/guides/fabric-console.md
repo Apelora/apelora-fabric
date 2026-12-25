@@ -289,7 +289,7 @@ A group of pages. Each is offered when you hold one of the permissions it uses.
 | **Groups** | Groups and their members, mapped onto groups of an identity provider or directory |
 | **Organizations** | Organisations, projects and environments |
 | **Tenancy & quotas** | Each environment's Incus project, its restrictions and limits, and quotas |
-| **Project memberships** | Who holds which role on which project |
+| **Project memberships** | Who holds which role on which project. **Download access review** gives every role in the installation as one file ([review who has access](access-and-tokens.md#review-who-has-access)) |
 | **Roles & permissions** | Predefined and custom roles |
 | **Service identities** | Identities for automation, with tokens shown once |
 | **Sign-in methods** | Identity providers, local accounts on or off, directories, API tokens on or off |

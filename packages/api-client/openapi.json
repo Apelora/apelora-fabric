@@ -9262,6 +9262,164 @@
         }
       }
     },
+    "/api/v1/identity/access-review": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Who holds which role now, for an access review: people, service identities, API tokens, and\ngroups whose members an identity provider or directory decides. Roles that were revoked or\nhave expired are in the audit trail instead. Needs `audit.read` and `user.view` at platform\nlevel; audited as `access_review.exported`.",
+        "operationId": "access_review",
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/access-review/export": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "The access review as a CSV file for a spreadsheet, with a header row. The same entries and the\nsame permissions as `GET /api/v1/identity/access-review`; audited the same way.",
+        "operationId": "access_review_export",
+        "responses": {
+          "200": {
+            "description": "The report as CSV with a header row",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/identity/assignments": {
       "get": {
         "tags": [
@@ -22252,6 +22410,185 @@
           }
         }
       },
+      "AccessReview": {
+        "type": "object",
+        "description": "Who holds which role now.",
+        "required": [
+          "generatedAt",
+          "items"
+        ],
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessReviewItem"
+            },
+            "description": "One entry for each way a role is held: a person with a role through two groups has two."
+          }
+        }
+      },
+      "AccessReviewItem": {
+        "type": "object",
+        "description": "One role that somebody or something holds.",
+        "required": [
+          "holderType",
+          "holderId",
+          "holder",
+          "enabled",
+          "role",
+          "roleType",
+          "scopeType",
+          "conditions",
+          "emergency",
+          "since"
+        ],
+        "properties": {
+          "assignmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What to revoke to end this. Missing for an API token, which is revoked itself."
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/Conditions"
+          },
+          "customPermissions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What a custom role allows. Its name says nothing about that."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergency": {
+            "type": "boolean",
+            "description": "Given for a few hours as emergency access."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "False for a disabled person or identity, whose role counts again when they are enabled, and\nfor an expired identity."
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "grantedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who gave the role. Missing for API tokens: the audit trail has it."
+          },
+          "grantedByRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same as the audit trail names them, such as `user:<id>`."
+          },
+          "holder": {
+            "type": "string",
+            "description": "The user name, or the name of the identity, token or group."
+          },
+          "holderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "holderType": {
+            "type": "string",
+            "description": "`user`, `service` (an automation or other service identity), `token` (a platform-wide API\ntoken), or `group`: whoever signs in with that group at an identity provider or directory.\nApelora does not know its members until they sign in."
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the holder last used Apelora in any way, a personal token included. It does not say\nwhen they last used this role."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "description": "The role's name."
+          },
+          "roleType": {
+            "$ref": "#/components/schemas/RoleType"
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Two projects of an organization can have the same name. Missing for the platform and pools."
+          },
+          "scopeType": {
+            "type": "string",
+            "description": "`platform`, `organization`, `project`, `application` or `pool`."
+          },
+          "secondFactor": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "People only: whether two-step sign-in is on for a local account, or the person has signed\nin through their identity provider with a second factor."
+          },
+          "since": {
+            "type": "string",
+            "description": "Since when, RFC 3339. Through a group: the later of joining it and the group getting the role."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How a person signs in: `local`, the directory's name or the identity provider's issuer.\nFor a group, where its members come from."
+          },
+          "viaGroup": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Apelora group the person has the role through, after its organization. Missing when the\nrole is their own."
+          },
+          "viaGroupId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "ActionState": {
         "type": "object",
         "description": "Whether the caller may take an action now, and why not.",
@@ -33713,6 +34050,15 @@
           }
         ],
         "description": "A role, chosen by `type`: a predefined role by its key, or a custom role by its id."
+      },
+      "RoleType": {
+        "type": "string",
+        "description": "Where a role comes from.",
+        "enum": [
+          "builtin",
+          "custom",
+          "legacy"
+        ]
       },
       "RotatePersonalToken": {
         "type": "object",

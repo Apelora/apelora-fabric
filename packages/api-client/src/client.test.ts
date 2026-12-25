@@ -209,6 +209,8 @@ describe("api client", () => {
       "GET /api/v1/health",
       "GET /api/v1/health/components",
       "GET /api/v1/health/servers",
+      "GET /api/v1/identity/access-review",
+      "GET /api/v1/identity/access-review/export",
       "GET /api/v1/identity/assignments",
       "GET /api/v1/identity/audit",
       "GET /api/v1/identity/groups",

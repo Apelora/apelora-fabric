@@ -723,6 +723,11 @@ pub fn router(state: AppState) -> Router {
             delete(identity::delete_role),
         )
         .route("/api/v1/identity/permissions", get(identity::permissions))
+        .route("/api/v1/identity/access-review", get(access_review::report))
+        .route(
+            "/api/v1/identity/access-review/export",
+            get(access_review::export),
+        )
         .route(
             "/api/v1/identity/assignments",
             get(identity::assignments).post(identity::create_assignment),
@@ -2141,7 +2146,7 @@ impl Modify for ErrorResponses {
         second_factor::status, second_factor::start, second_factor::confirm, second_factor::remove,
         account::my_tokens, account::create_my_token, account::rotate_my_token, account::revoke_my_token,
         account::personal_tokens, account::revoke_personal_token, account::my_sign_ins, account::end_my_sign_in,
-        account::all_sign_ins, account::end_any_sign_in, settings::effective_settings, support::bundle, whoami, cluster, instances, projects, networks, preflight, audit::list, audit::export,
+        account::all_sign_ins, account::end_any_sign_in, settings::effective_settings, support::bundle, whoami, cluster, instances, projects, networks, preflight, audit::list, audit::export, access_review::report, access_review::export,
         deploy::create_instance, deploy::change_state, deploy::delete_instance, mobility::preview, mobility::request, deploy::job, deploy::jobs,
         jobs::detail, jobs::retry, jobs::cancel,
         instance_detail::page, instance_detail::logs, instance_detail::log_file, instance_detail::console_log,
@@ -2199,6 +2204,7 @@ async fn openapi() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "application/json")], openapi_json())
 }
 
+mod access_review;
 mod account;
 mod admin;
 mod alerts;

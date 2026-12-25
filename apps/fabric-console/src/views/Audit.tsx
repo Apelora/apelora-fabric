@@ -4,6 +4,7 @@ import { ApiRequestError, type AuditItem, type WhoAmI } from "@apelora/api-clien
 
 import { Badge, ErrorPanel, Heading, Ident, TableFrame, type Tone } from "../components/ui";
 import { client, messageOf } from "../lib/api";
+import { save, stamp } from "../lib/download";
 import { actorLabel, fmtTime, useDebounced, useDirectory, type Names } from "../lib/identity";
 
 const PAGE = 50;
@@ -106,20 +107,6 @@ type Variant = {
   /** Test ids: `<id>` (section), `<id>-row`, `<id>-empty`, `<id>-error`, `<id>-loading`. */
   testId: string;
 };
-
-const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-
-/** Hands text to the browser as a file to save. */
-function save(text: string, name: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 /**
  * The audit trail: newest first, filtered by actor, target, action, outcome and time (kept in the

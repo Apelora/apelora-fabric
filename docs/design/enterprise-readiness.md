@@ -230,7 +230,7 @@ These fix defects or remove risks that would hurt the first production installat
 | B12 | Maintenance windows and change freezes. Change references on approvals and deployments. Job and deployment events to webhooks. | Fits the organisation's change process. | M | — |
 | B13 | An independent security assessment. | The first questionnaire question. | M (external) | A tier, B3, B5 |
 | B14 | An operator command line with `plan` and `apply` over design files. | Infrastructure as code. | M | B9 |
-| B15 | Guidance on encryption at rest, and an access review report. | Questionnaire and audit items. | S | — |
+| B15 | Guidance on encryption at rest, and an access review report. Both are built since 2026-12-25 (after this review). | Questionnaire and audit items. | S | — |
 | B16 | A disconnected install and upgrade on the lab with outside traffic blocked, using a published signed bundle. | Disconnected sites are a common enterprise case. | M | A14 |
 
 ### To lead in its class

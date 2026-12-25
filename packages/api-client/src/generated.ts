@@ -17,6 +17,58 @@ export type AccessList = {
   provider: ProviderMode;
 };
 
+/** Who holds which role now. */
+export type AccessReview = {
+  /** RFC 3339. */
+  generatedAt: string;
+  /** One entry for each way a role is held: a person with a role through two groups has two. */
+  items: AccessReviewItem[];
+};
+
+/** One role that somebody or something holds. */
+export type AccessReviewItem = {
+  /** What to revoke to end this. Missing for an API token, which is revoked itself. */
+  assignmentId?: string | null;
+  conditions: Conditions;
+  /** What a custom role allows. Its name says nothing about that. */
+  customPermissions?: string[] | null;
+  email?: string | null;
+  /** Given for a few hours as emergency access. */
+  emergency: boolean;
+  /** False for a disabled person or identity, whose role counts again when they are enabled, and for an expired identity. */
+  enabled: boolean;
+  expiresAt?: string | null;
+  /** Who gave the role. Missing for API tokens: the audit trail has it. */
+  grantedBy?: string | null;
+  /** The same as the audit trail names them, such as `user:<id>`. */
+  grantedByRef?: string | null;
+  /** The user name, or the name of the identity, token or group. */
+  holder: string;
+  holderId: string;
+  /** `user`, `service` (an automation or other service identity), `token` (a platform-wide API token), or `group`: whoever signs in with that group at an identity provider or directory. Apelora does not know its members until they sign in. */
+  holderType: string;
+  /** When the holder last used Apelora in any way, a personal token included. It does not say when they last used this role. */
+  lastSeenAt?: string | null;
+  reason?: string | null;
+  /** The role's name. */
+  role: string;
+  roleType: RoleType;
+  scope?: string | null;
+  /** Two projects of an organization can have the same name. Missing for the platform and pools. */
+  scopeId?: string | null;
+  /** `platform`, `organization`, `project`, `application` or `pool`. */
+  scopeType: string;
+  /** People only: whether two-step sign-in is on for a local account, or the person has signed in through their identity provider with a second factor. */
+  secondFactor?: boolean | null;
+  /** Since when, RFC 3339. Through a group: the later of joining it and the group getting the role. */
+  since: string;
+  /** How a person signs in: `local`, the directory's name or the identity provider's issuer. For a group, where its members come from. */
+  source?: string | null;
+  /** The Apelora group the person has the role through, after its organization. Missing when the role is their own. */
+  viaGroup?: string | null;
+  viaGroupId?: string | null;
+};
+
 /** Whether the caller may take an action now, and why not. */
 export type ActionState = {
   /** True when the action would be accepted now, from the caller's permissions and the current state. */
@@ -4078,6 +4130,9 @@ export type RoleRef = {
   type: "custom";
 };
 
+/** Where a role comes from. */
+export type RoleType = "builtin" | "custom" | "legacy";
+
 /** Replaces a personal token with a new one. The old one keeps working for the overlap, so scripts can switch over. The body may be empty (`{}`). */
 export type RotatePersonalToken = {
   /** The successor's lifetime, 1–365 days; the old token's lifetime when omitted. */
@@ -5142,6 +5197,8 @@ export const operations = {
   health: { method: "GET", path: "/api/v1/health", params: [], public: true },
   health_components: { method: "GET", path: "/api/v1/health/components", params: [], public: false },
   health_servers: { method: "GET", path: "/api/v1/health/servers", params: [], public: false },
+  access_review: { method: "GET", path: "/api/v1/identity/access-review", params: [], public: false },
+  access_review_export: { method: "GET", path: "/api/v1/identity/access-review/export", params: [], public: false },
   assignments: { method: "GET", path: "/api/v1/identity/assignments", params: [], public: false },
   create_assignment: { method: "POST", path: "/api/v1/identity/assignments", params: [], public: false },
   preview_assignment: { method: "POST", path: "/api/v1/identity/assignments/preview", params: [], public: false },
@@ -5424,6 +5481,10 @@ export type Responses = {
   health_components: HealthReport;
   /** Each server's status, CPU, memory, storage and the instances on it, with warnings. Read-only; needs `cluster.view`. */
   health_servers: HealthServers;
+  /** Who holds which role now, for an access review: people, service identities, API tokens, and groups whose members an identity provider or directory decides. Roles that were revoked or have expired are in the audit trail instead. Needs `audit.read` and `user.view` at platform level; audited as `access_review.exported`. */
+  access_review: AccessReview;
+  /** The access review as a CSV file for a spreadsheet, with a header row. The same entries and the same permissions as `GET /api/v1/identity/access-review`; audited the same way. */
+  access_review_export: string;
   /** Role assignments in the caller's scopes. Needs `user.view`. */
   assignments: AssignmentList;
   /** Grants a role to a person, group or automation identity at a scope. Needs `role.assign` there and every permission the role holds (no escalation); audited. */
@@ -5750,6 +5811,8 @@ export type Bodies = {
   health: never;
   health_components: never;
   health_servers: never;
+  access_review: never;
+  access_review_export: never;
   assignments: never;
   create_assignment: NewAssignment;
   preview_assignment: NewAssignment;

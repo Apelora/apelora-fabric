@@ -4,7 +4,8 @@ import type { AssignmentDto, Scope, WhoAmI } from "@apelora/api-client";
 
 import { Badge, ConfirmDialog, ErrorPanel, LearnMore, Notice, Section, SectionHeader, TableFrame } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
-import { ENV_LABEL, LEVEL_LABEL, LEVEL_ORDER, PRINCIPAL_LABEL, UUID, actorLabel, dataOf, fmtTime, holds, scopeKey, useDirectory, useRun, type Names } from "../../lib/identity";
+import { save } from "../../lib/download";
+import { ENV_LABEL, LEVEL_LABEL, LEVEL_ORDER, PRINCIPAL_LABEL, UUID, actorLabel, dataOf, fmtTime, holds, holdsPlatform, scopeKey, useDirectory, useRun, type Names } from "../../lib/identity";
 import { AssignmentDialog, type AssignPreset } from "./AssignmentDialog";
 import { Picker } from "./Picker";
 
@@ -63,6 +64,8 @@ export function MembershipsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m:
   const modeId = useId();
   const appInput = useId();
   const canAssign = holds(me, "role.assign");
+  const review = useRun(onAuth);
+  const canReview = holdsPlatform(me, "audit.read") && holdsPlatform(me, "user.view");
 
   const selected: Scope | null =
     mode === "platform" ? { type: "platform" }
@@ -78,6 +81,17 @@ export function MembershipsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m:
     if (selected.type !== "platform") relevant.add("platform");
     if (project) relevant.add(`organization:${project.organizationId}`);
   }
+
+  /** Everybody's roles as one file, for the periodic access review. */
+  const downloadReview = () => {
+    setNotice(null);
+    void review.run(async () => {
+      const csv = await client.get("access_review_export");
+      const name = `apelora-access-review-${new Date().toISOString().slice(0, 10)}.csv`;
+      save(csv, name, "text/csv");
+      setNotice(`Saved ${name}. The download is recorded in the access history.`);
+    });
+  };
 
   const revoke = (a: AssignmentDto) => {
     setNotice(null);
@@ -104,6 +118,11 @@ export function MembershipsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m:
           return (
             <>
               <SectionHeader title="Project memberships" level={1} count={shown.length}>
+                {canReview && (
+                  <button type="button" className="btn btn-sm btn-outline" onClick={downloadReview} disabled={review.busy} aria-busy={review.busy || undefined} data-testid="access-review">
+                    {review.busy ? "Preparing…" : "Download access review"}
+                  </button>
+                )}
                 {canAssign && <button type="button" className="btn btn-sm btn-primary" onClick={() => setAssign(selected ? { scope: selected } : {})} data-testid="assign-open">Assign a role…</button>}
               </SectionHeader>
               <p className="text-sm text-base-content/70">Who holds which role where.</p>
@@ -131,6 +150,7 @@ export function MembershipsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m:
 
               {notice && <Notice tone="ok" testId="memberships-notice">{notice}</Notice>}
               {error && <ErrorPanel message={error} testId="memberships-error" />}
+              {review.error && <ErrorPanel message={review.error} testId="access-review-error" />}
 
               {mode !== "all" && !selected ? (
                 <p className="text-sm text-base-content/70" data-testid="memberships-choose">Choose {mode === "organization" ? "an organization" : mode === "project" ? "a project" : "an application id"} to see who holds roles there.</p>

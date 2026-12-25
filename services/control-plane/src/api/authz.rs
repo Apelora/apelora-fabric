@@ -1139,6 +1139,12 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     ("POST", "/api/v1/identity/roles", &["role.manage"]),
     ("DELETE", "/api/v1/identity/roles/{role}", &["role.manage"]),
     ("GET", "/api/v1/identity/permissions", &[]),
+    ("GET", "/api/v1/identity/access-review", &["audit.read"]),
+    (
+        "GET",
+        "/api/v1/identity/access-review/export",
+        &["audit.read"],
+    ),
     (
         "GET",
         "/api/v1/identity/assignments",

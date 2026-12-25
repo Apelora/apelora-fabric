@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -622,6 +624,34 @@ test.describe("project memberships", () => {
     await confirm(page);
     await expect(page.getByTestId("memberships-notice")).toContainText("Application Operator was revoked from Sam Support at Project acme / Shop");
     await expect(page.getByTestId("assignment-row")).toHaveCount(3);
+  });
+
+  test("downloads the access review, and shows the server's reason when it refuses", async ({ page }) => {
+    let refuse = false;
+    await stub(page, { ...base(), "GET /api/v1/identity/assignments": items(list) });
+    await page.route("**/api/v1/identity/access-review/export", (route) => (refuse
+      ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify(error(503, "store_unavailable", "the database is not reachable").json) })
+      : route.fulfill({ status: 200, contentType: "text/csv; charset=utf-8", body: "holderType,holder\r\nuser,sam\r\n" })));
+    await page.goto("/#/identity/memberships");
+    const button = page.getByRole("button", { name: "Download access review" });
+    const file = page.waitForEvent("download");
+    await button.click();
+    const saved = await file;
+    expect(saved.suggestedFilename()).toMatch(/^apelora-access-review-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(readFileSync(await saved.path(), "utf8")).toBe("holderType,holder\r\nuser,sam\r\n");
+    await expect(page.getByTestId("memberships-notice")).toContainText(`Saved ${saved.suggestedFilename()}. The download is recorded in the access history.`);
+    refuse = true;
+    await button.click();
+    await expect(page.getByTestId("access-review-error")).toContainText("the database is not reachable");
+    await expect(page.getByTestId("memberships-notice")).toHaveCount(0);
+    await expect(page.getByTestId("assignment-row")).toHaveCount(4);
+  });
+
+  test("offers the access review only to somebody who may audit the whole installation", async ({ page }) => {
+    await stub(page, { ...base(whoami(["audit.read", "user.view", "role.assign"], { platform: ["user.view"] })), "GET /api/v1/identity/assignments": items(list) });
+    await page.goto("/#/identity/memberships");
+    await expect(page.getByTestId("assign-open")).toBeVisible();
+    await expect(page.getByTestId("access-review")).toHaveCount(0);
   });
 
   test("the assignment dialog starts at the chosen scope", async ({ page }) => {

@@ -115,6 +115,38 @@ Apelora opens connections to the systems below and to nothing else. Allow these 
 
 Apelora never calls home, sends telemetry or checks a licence online ([running without internet access](../architecture/DISCONNECTED.md)).
 
+### 1.4 Encrypt the disks
+
+Apelora does not encrypt its database or your volumes. Encrypted disks under them protect the data when a disk or a server is stolen, sold or sent for repair. They do not protect against somebody who is root on a running server.
+
+| Data | Where it is | What encrypts it |
+|---|---|---|
+| Settings with secrets, and the keys to Incus | `/etc/apelora` on the Apelora host | The host's disk |
+| Apelora's database: people, password hashes, the audit trail | `/var/lib/postgresql` on the database server | That server's disk |
+| Incus's database and keys, and storage pools kept in a directory or a file | `/var/lib/incus` on each member | The member's disk |
+| Storage pools with disks of their own | Those disks | Encryption under the pool, or the disks' own |
+| Shared pools on a storage array | The array | The array's own encryption |
+| Backups of Apelora's database | Your backup storage | The backup itself, once you set a key (section 9) |
+| Exports of volume backups | Your export storage | Always encrypted by the worker |
+
+1. **Choose how a server gets its key when it starts.** Do this first, because it decides how servers come back after a power cut:
+   - *A passphrase typed at the console.* The simplest and strictest. A server that restarts stays down until somebody types it.
+   - *The server's TPM, or a key server on your network.* The server starts by itself. A TPM protects a disk taken out of the server, but not a whole server that is stolen.
+2. **Encrypt when you install the server.** In the Debian 13 installer, choose **Guided - use entire disk and set up encrypted LVM**. It encrypts everything except `/boot`, swap included. A disk that is already in use cannot simply be switched over: for a member, [evacuate it and remove it from the cluster](../runbooks/member-removal.md), install it again, and [let it join](../runbooks/member-join.md).
+3. **Turn on encryption in the storage array** for the volumes behind shared pools. Do not put disk encryption of your own under a shared pool: Apelora has not been tried with it.
+4. **Keep each passphrase or recovery key in your secret store,** away from the servers. Without it the data is lost.
+5. **Check** on the Apelora host, the database server and each member. The command lists every disk, partition or volume whose data is not on an encrypted disk, swap and storage pools included. `lsblk` and `awk` come with Debian:
+
+   ```sh
+   lsblk -Ppo KNAME,PKNAME,TYPE,FSTYPE,SIZE,MOUNTPOINTS,NAME | awk -F'"' '
+     $6 == "loop" || $6 == "rom" || $2 ~ /zram/ { next }
+     { parent[$4] = 1; line[$2] = $14 " " $8 " " $10 " " $12 }
+     $6 != "crypt" && $8 != "crypto_LUKS" && ($4 == "" || plain[$4]) { plain[$2] = 1 }
+     END { for (d in plain) if (!parent[d]) print "NOT ENCRYPTED", line[d] }'
+   ```
+
+   Good: only the partitions for `/boot` and `/boot/efi`, which a server needs in clear text to start. The check sees Linux disk encryption (LUKS) only. A disk, a storage array or a ZFS pool that encrypts by itself is listed too: check those with their own tools. A storage pool that Incus keeps in a file is on the disk that holds `/var/lib/incus`.
+
 ## 2. The services' units and files
 
 ### 2.1 Keep the units as released
@@ -470,6 +502,7 @@ Write down which one you chose, and test it once.
 2. **Ask for the second factor on administrative roles.** When you give Platform Super Admin or Fabric Administrator, tick *Only when the person signed in with multi-factor authentication* under **Conditions** ([give a person a role](access-and-tokens.md#give-a-person-a-role)). The role then counts only after a sign-in that section 5.1 showed as multi-factor, or, until a Platform Super Admin has used a second factor through a provider, one with a local account and two-step sign-in.
 3. **Give roles to groups from your provider,** not to people one by one ([give a group a role](access-and-tokens.md#give-a-group-a-role)). A person who leaves the group loses its roles at their next sign-in.
 4. **Remove people who leave yourself.** Apelora does not learn that someone left. Their personal tokens and local account keep working until you choose **Users → Disable…** ([revoke access](../runbooks/access-revocation.md)).
+5. **Review the roles at fixed times,** for example every quarter, with the file that **Project memberships → Download access review** gives ([review who has access](access-and-tokens.md#review-who-has-access)).
 
 Check: **Identity & Access → Project memberships** lists who holds which role in each scope, including roles inherited from above.
 
@@ -699,6 +732,8 @@ Run through this list after any change to the host, and at least once a quarter.
 | Audit trail unaltered | `audit verify` of section 8 | `The audit trail matches its seals.` |
 | API tokens off | `curl -fsS https://$CONSOLE_HOST/api/v1/sign-in \| jq .apiTokens` | `false` |
 | Local accounts | same answer, `.localAccounts` | `false`, unless chosen |
+| Roles reviewed | **Access history**, action `access_review.exported` | an entry from the last quarter |
+| Disks encrypted | the check of section 1.4, on the Apelora host, the database server and each member | nothing but `/boot`, and disks that encrypt by themselves |
 | Second factor seen | the audit export of section 5.1 | `"mfa":true` |
 | Sessions | `grep -h '^APELORA_CONSOLE_ACCESS=' /etc/apelora/*.env` | `disabled`, unless needed |
 | Audit leaves the host | `journalctl -u apelora-deployment-worker --since -1h \| grep -c 'outbox: message'` | above `0` |
@@ -720,7 +755,7 @@ Say these plainly to anyone who asks how the installation is protected.
 - **No secret store.** Apelora's own secrets are files on the Apelora host, protected by their owners and modes. A module's secret setting is only a reference name: Apelora never stores or delivers the secret.
 - **No tamper evidence for the audit trail** in `v0.1.0-alpha.24` and earlier. Later releases seal it (section 8). A change within the ten to twenty minutes before an entry is sealed is not found, nor is a chain written again by the database owner unless you compare it with a seal from your log collection.
 - **No retention period for the audit trail.** Entries are kept for ever. Nothing streams them to log collection other than the worker's log lines.
-- **No encryption at rest by Apelora.** The database and the volumes are as encrypted as the disks under them. Backups can be encrypted (section 9).
+- **No encryption at rest by Apelora.** The database and the volumes are as encrypted as the disks under them (section 1.4). Apelora holds no keys for them, and cannot use a separate key for each tenant. Backups can be encrypted (section 9).
 - **The OVN tunnels between servers are not encrypted.** Keep them on a private network.
 - **No automatic removal of people who leave.** See section 6.1.
 - **No warning before the PostgreSQL server's certificate expires.** Track its date yourself.
