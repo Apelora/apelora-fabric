@@ -8,6 +8,7 @@ const now = "2026-10-20T00:00:00Z";
 const health = { status: "ok", service: "control-plane", apiVersion: "v1", provider: "incus", auth: "tokens", incus: { connected: true }, checkedAt: "2026-10-20T00:00:00Z" };
 const operator = { name: "alex", role: "operator", permissions: ["read-inventory", "design-applications", "deploy"], deployProjects: ["apelora"] };
 const item = (module: string, action: string, reason = "not deployed yet") => ({ module, instance: `commerce-stack-${module}`, action, reason });
+const secret = (name: string, version: number) => ({ name, version, createdAt: now, updatedAt: now, updatedBy: "user:alex", updatedByName: "Alex" });
 const job = (id: string, status: string) => ({ id, kind: "instance.create", status, attempts: 1, maxAttempts: 5, lastError: null, incusOperation: null, request: {}, createdAt: now, updatedAt: now });
 
 async function stub(page: Page, routes: Record<string, (req: Request) => { status?: number; json?: unknown }>) {
@@ -39,10 +40,13 @@ test.describe("deploying from the Studio", () => {
     let planBody: unknown = null;
     let done = false;
     let drafts = 0;
+    let made = 0;
     await page.route("**/api/v1/applications/commerce-stack/draft", (route) => { if (route.request().method() !== "GET") drafts += 1; return route.fallback(); });
     await stub(page, {
       "GET /api/v1/health": () => ({ json: health }),
       "GET /api/v1/whoami": () => ({ json: operator }),
+      "GET /api/v1/applications/commerce-stack/secrets": () => ({ json: { configured: true, items: made ? [secret("db-password", made)] : [] } }),
+      "POST /api/v1/applications/commerce-stack/secrets/db-password/generate": (req) => { made += 1; expect(req.postDataJSON()).toEqual({ replace: false }); return { json: secret("db-password", made) }; },
       "POST /api/v1/applications/commerce-stack/plan": (req) => {
         planBody = req.postDataJSON();
         return { json: { items: [item("nginx-01", "create"), { ...item("nginx-01", "create"), instance: "commerce-stack-nginx-01-r2", replica: 2 }, item("nginx-02", "create")], warnings: ["single points of failure: nginx-02 runs as one instance"] } };
@@ -73,20 +77,37 @@ test.describe("deploying from the Studio", () => {
     await openDeploy(page);
     const dialog = page.getByTestId("deploy-dialog");
     await expect(dialog.getByTestId("deploy-app")).toHaveValue("commerce-stack");
-    await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(2);
-    await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(5);
+    await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(3);
+    await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(4);
     await expect(dialog.getByTestId("deploy-design-only").first()).toContainText("Design only");
     // The row already names the module: the reason does not repeat it.
     for (const row of await dialog.getByTestId("deploy-design-only").all()) await expect(row).not.toContainText("is design-only");
     await expect(dialog.getByTestId("deploy-replicas")).toHaveText("× 2 replicas");
     await expect(dialog.getByTestId("deploy-resources").first()).toHaveText("1 CPU · 512 MiB each");
 
+    // The database cannot start without its password: the design names it, and one press makes it.
+    const password = dialog.getByTestId("deploy-secret");
+    await expect(password).toContainText("db-password");
+    await expect(password).toContainText("for postgresql-01");
+    await expect(password).toContainText("Not set");
     await dialog.getByTestId("deploy-preview").click();
+    await expect(dialog.getByTestId("deploy-error")).toContainText("Set the secret db-password first: postgresql-01");
+    await expect(password.getByRole("button", { name: "Generate db-password" })).toBeFocused();
+    expect(planBody).toBeNull();
+    await page.keyboard.press("Enter");
+    await expect(password).toHaveAttribute("data-set", "true");
+    await expect(password.getByRole("button")).toHaveCount(0);
+
+    await dialog.getByTestId("deploy-preview").click();
+    await expect.poll(() => planBody).not.toBeNull();
     expect((planBody as { modules: { module: string; replicas: number; availability: string; internet: string }[] }).modules.map((a) => [a.module, a.replicas, a.availability, a.internet]))
-      .toEqual([["nginx-01", 2, "stateless", "web"], ["nginx-02", 1, "stateless", "none"]]);
+      .toEqual([["nginx-01", 2, "stateless", "web"], ["nginx-02", 1, "stateless", "none"], ["postgresql-01", 1, "stateful", "none"]]);
     expect((planBody as { connections: unknown[] }).connections, "only cables between deployed modules").toEqual([]);
     expect((planBody as { modules: { spec: { config: Record<string, string> } }[] }).modules[0]!.spec.config, "resources as Incus limits")
       .toEqual({ "limits.cpu": "1", "limits.memory": "512MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" });
+    const database = (planBody as { modules: { spec: { secrets?: unknown; config: Record<string, string> } }[] }).modules[2]!.spec;
+    expect(database.secrets).toEqual([{ secret: "db-password", file: "postgres-password", uid: 999, gid: 999 }]);
+    expect(database.config["environment.POSTGRES_PASSWORD_FILE"]).toBe("/etc/apelora/secrets/postgres-password");
     await expect(dialog.getByTestId("plan-row")).toHaveCount(3);
     await expect(dialog).toContainText("single points of failure: nginx-02");
     await expect(dialog.getByTestId("deploy-apply")).toHaveText("Deploy 3 changes");
@@ -118,7 +139,7 @@ test.describe("deploying from the Studio", () => {
     await expect(liveOf("nginx-02")).toHaveAttribute("data-state", "Unhealthy");
     await expect(liveOf("nginx-02")).toHaveAttribute("title", /commerce-stack-nginx-02: Running, failing its port check on node-2/);
     // Design only: no deployment ever runs it, so it has no state to show.
-    await expect(liveOf("postgresql-01")).toHaveCount(0);
+    await expect(liveOf("nodejs-01")).toHaveCount(0);
     // Each state has its own shape, so colour is never the only signal, and its name is on the mark.
     await expect(liveOf("nginx-01")).toHaveAttribute("data-shape", "triangle");
     await expect(liveOf("nginx-02")).toHaveAttribute("data-shape", "diamond");
@@ -127,6 +148,62 @@ test.describe("deploying from the Studio", () => {
     await expect(page.getByTestId("mock-badge")).not.toContainText("Incus");
     await page.waitForTimeout(1500);
     expect(drafts, "the overlay never changes the design: no draft was saved").toBe(0);
+  });
+
+  test("secrets on the Settings tab: added with one's own value, replaced, and removed with the name typed; no value is shown", async ({ page }) => {
+    let items: ReturnType<typeof secret>[] = [secret("db-password", 1)];
+    const sent: unknown[] = [];
+    const ok = { allowed: true, reason: null };
+    const info = {
+      name: "shop", description: "", icon: "generic-box", archived: false, createdAt: now, updatedAt: now, latestRevision: 1,
+      project: { id: "p1", name: "Shop", organizationId: "o1", organizationSlug: "acme", slug: "shop" },
+      environment: { id: "e1", name: "production", slug: "production", kind: "production", incusProject: "apelora" },
+      actions: { start: ok, restart: ok, stop: ok },
+      design: { status: "published", draftVersion: 1, publishedVersion: 1, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: now },
+      deployment: { status: "not-deployed", modules: 0, replicas: { desired: 0, healthy: 0, running: 0, unhealthy: 0 }, observedAt: now, stale: false, source: "incus", lastActivityAt: now, deployedVersion: null, operation: null },
+    };
+    await page.addInitScript(() => { localStorage.setItem("apelora.studio.tour.v1", "1"); sessionStorage.setItem("apelora.apiToken", "apl_test_token_for_stub"); });
+    await stub(page, {
+      "GET /api/v1/health": () => ({ json: health }),
+      "GET /api/v1/whoami": () => ({ json: operator }),
+      "GET /api/v1/applications/shop": () => ({ json: { application: info, modules: [], operations: [], versions: [] } }),
+      "GET /api/v1/applications/shop/secrets": () => ({ json: { configured: true, items } }),
+      "PUT /api/v1/applications/shop/secrets/s3-key": (req) => { sent.push(req.postDataJSON()); items = [...items, secret("s3-key", 1)]; return { json: secret("s3-key", 1) }; },
+      "POST /api/v1/applications/shop/secrets/db-password/generate": (req) => { sent.push(req.postDataJSON()); items = items.map((i) => (i.name === "db-password" ? secret(i.name, 2) : i)); return { json: secret("db-password", 2) }; },
+      "DELETE /api/v1/applications/shop/secrets/db-password": (req) => { sent.push(new URL(req.url()).searchParams.get("confirm")); items = items.filter((i) => i.name !== "db-password"); return { status: 200, json: {} }; },
+    });
+    await page.goto("/studio/applications/shop/settings");
+    // The buttons beside it never squeeze the application's name down to its first letter.
+    await expect(page.getByTestId("workspace-name")).toHaveText("shop");
+    expect(await page.getByTestId("workspace-name").evaluate((h) => h.scrollWidth <= h.clientWidth)).toBe(true);
+    const box = page.getByTestId("app-secrets");
+    const row = (name: string) => box.locator(`[data-secret="${name}"]`);
+    await expect(row("db-password")).toContainText("Version 1 · set by Alex");
+
+    await box.getByTestId("secret-add").click();
+    await box.getByTestId("secret-name").fill("Team/Key");
+    await expect(box.getByTestId("secret-generate")).toHaveCount(0);
+    await box.getByTestId("secret-name").fill("s3-key");
+    await box.getByTestId("secret-enter").click();
+    await expect(box.getByTestId("secret-value")).toHaveAttribute("type", "password");
+    await box.getByTestId("secret-value").press("Enter");
+    await expect(box.getByTestId("secret-error")).toHaveText("Enter a value.");
+    await box.getByTestId("secret-value").fill("correct horse");
+    await box.getByTestId("secret-value").press("Enter");
+    await expect(row("s3-key")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("correct horse");
+
+    await row("db-password").getByTestId("secret-replace").click();
+    await expect(row("db-password")).toContainText("change it inside the database too");
+    await row("db-password").getByTestId("secret-generate").click();
+    await expect(row("db-password")).toContainText("Version 2");
+
+    await row("db-password").getByTestId("secret-remove").click();
+    await expect(row("db-password").getByTestId("secret-remove-confirm")).toBeDisabled();
+    await row("db-password").getByTestId("secret-confirm").fill("db-password");
+    await row("db-password").getByTestId("secret-remove-confirm").click();
+    await expect(row("db-password")).toHaveCount(0);
+    expect(sent).toEqual([{ value: "correct horse" }, { replace: true }, "db-password"]);
   });
 
   test("a deployed application's canvas shows live state when opened later, not only after deploying", async ({ page }) => {

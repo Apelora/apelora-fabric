@@ -64,7 +64,7 @@ test("a singleton module keeps volumes that are checked, reviewed and sent with 
 
   await openDeploy(page);
   const dialog = page.getByTestId("deploy-dialog");
-  await expect(dialog.getByTestId("deploy-volumes")).toHaveText("Keeps data (2 GiB) at /var/lib/app");
+  await expect(dialog.getByRole("listitem").filter({ hasText: id }).getByTestId("deploy-volumes")).toHaveText("Keeps data (2 GiB) at /var/lib/app");
   await dialog.getByTestId("deploy-preview").click();
   await expect.poll(() => planBody).not.toBeNull();
   const sent = planBody!.modules.find((a) => a.module === id);
@@ -133,8 +133,8 @@ test("a module's volumes can live on the shared pool, all of them or none, and t
 
   await openDeploy(page);
   const dialog = page.getByTestId("deploy-dialog");
-  await expect(dialog.getByTestId("deploy-volumes")).toContainText("(shared, 1 GiB)");
-  await expect(dialog.getByTestId("deploy-volumes")).toContainText("Restarts on another server after its server fails and is fenced");
+  await expect(dialog.getByRole("listitem").filter({ hasText: id }).getByTestId("deploy-volumes")).toContainText("(shared, 1 GiB)");
+  await expect(dialog.getByRole("listitem").filter({ hasText: id }).getByTestId("deploy-volumes")).toContainText("Restarts on another server after its server fails and is fenced");
   await dialog.getByTestId("deploy-preview").click();
   await expect.poll(() => planBody).not.toBeNull();
   const sent = planBody!.modules.find((a) => a.module === id)!.spec.volumes!;
@@ -186,7 +186,7 @@ test("a module can declare an application check: it is validated, reviewed and s
 
   await openDeploy(page);
   const dialog = page.getByTestId("deploy-dialog");
-  await expect(dialog.getByTestId("deploy-readiness")).toContainText("curl -fsS http://127.0.0.1/health");
+  await expect(dialog.getByRole("listitem").filter({ hasText: "nginx-01" }).getByTestId("deploy-readiness")).toContainText("curl -fsS http://127.0.0.1/health");
   await dialog.getByTestId("deploy-preview").click();
   await expect.poll(() => planBody).not.toBeNull();
   expect(planBody!.modules.find((m) => m.module === "nginx-01")?.readiness).toEqual({ command: ["curl", "-fsS", "http://127.0.0.1/health"], timeoutSecs: 3 });

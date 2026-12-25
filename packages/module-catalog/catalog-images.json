@@ -208,6 +208,30 @@
       "alias": "opensuse/tumbleweed"
     },
     {
+      "class": "postgresql",
+      "displayName": "PostgreSQL",
+      "setting": "version = 15",
+      "protocol": "oci",
+      "server": "https://docker.io",
+      "alias": "library/postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd"
+    },
+    {
+      "class": "postgresql",
+      "displayName": "PostgreSQL",
+      "setting": "version = 16",
+      "protocol": "oci",
+      "server": "https://docker.io",
+      "alias": "library/postgres@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084"
+    },
+    {
+      "class": "postgresql",
+      "displayName": "PostgreSQL",
+      "setting": "version = 17",
+      "protocol": "oci",
+      "server": "https://docker.io",
+      "alias": "library/postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57"
+    },
+    {
       "class": "valkey",
       "displayName": "Valkey",
       "protocol": "oci",

@@ -13,11 +13,14 @@ use apelora_incus_adapter::{AdapterError, InstanceState, OperationOutcome, Provi
 use apelora_persistence::{ClaimedJob, Outcome, Pool, StoreError, record_operation};
 use serde::Deserialize;
 
+use crate::secrets::KeySource;
+
 /// How long one attempt waits on an Incus operation (image downloads can be slow). The lease
 /// is renewed meanwhile.
 const OPERATION_BUDGET: Duration = Duration::from_secs(600);
-/// Calls one job may make; each converges one step (e.g. create, add volumes, start).
-const MAX_STEPS: usize = 4;
+/// Calls one job may make; each converges one step (e.g. create, add volumes, write secrets,
+/// start).
+const MAX_STEPS: usize = 6;
 
 /// What a lifecycle job wants to be true.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +119,8 @@ pub enum Step {
     Create,
     /// Create the instance's missing volumes on its member and attach them.
     Volumes,
+    /// Write the stopped instance's secret files, then record that it has them.
+    Secrets,
     Change(InstanceAction, bool),
     Delete,
     /// Change the instance's resource limits in place.
@@ -134,6 +139,17 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
             "instance {project}/{name} exists but was not created by Apelora; it is left untouched"
         ))
     };
+    // Its programs would start without their secrets (ADR 0033).
+    let waits = |s: &InstanceState| {
+        s.built_from
+            .as_deref()
+            .is_some_and(apelora_domain::plan::secrets_pending)
+    };
+    let no_secrets = || {
+        Step::Reject(format!(
+            "instance {project}/{name} was not given its secrets yet and is not started without them; deploy the application again"
+        ))
+    };
     match (goal, now) {
         (Goal::Exists(_), None) => Step::Create,
         (Goal::Exists(_), Some(s)) if !s.managed => not_ours(),
@@ -148,6 +164,8 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
             {
                 Step::Volumes
             }
+            None if waits(s) && s.status != "Stopped" => Step::Change(InstanceAction::Stop, true),
+            None if waits(s) => Step::Secrets,
             None if spec.start && s.status != "Running" => {
                 Step::Change(InstanceAction::Start, false)
             }
@@ -158,6 +176,9 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
         }
         (Goal::State(..), Some(s)) if !s.managed => not_ours(),
         (Goal::State(_, a), Some(s)) if s.status == a.target_status() => Step::Done,
+        (Goal::State(_, InstanceAction::Start | InstanceAction::Restart), Some(s)) if waits(s) => {
+            no_secrets()
+        }
         (Goal::State(_, a), Some(_)) => Step::Change(*a, false),
         (Goal::PoweredOff(_), None) => {
             Step::Reject(format!("instance {project}/{name} does not exist"))
@@ -169,6 +190,7 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
             Step::Reject(format!("instance {project}/{name} does not exist"))
         }
         (Goal::Restarted(_), Some(s)) if !s.managed => not_ours(),
+        (Goal::Restarted(_), Some(s)) if waits(s) => no_secrets(),
         (Goal::Restarted(_), Some(s)) if s.status != "Running" => {
             Step::Change(InstanceAction::Start, false)
         }
@@ -191,7 +213,20 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
                 .built_from
                 .as_deref()
                 .map(|b| apelora_domain::plan::outdated_parts(b, &want));
+            let missing_volume = spec
+                .volumes
+                .iter()
+                .any(|v| !s.volume_devices.contains(&v.device()));
             match parts {
+                Some(p) if p.iter().any(|x| x == "storage") => Step::Reject(format!(
+                    "instance {project}/{name}: its volumes differ from the design's, which a rebuild cannot change"
+                )),
+                // Its creation stopped before it had them. Without them its programs would start
+                // with empty data on the root disk.
+                _ if missing_volume && s.status != "Stopped" => {
+                    Step::Change(InstanceAction::Stop, false)
+                }
+                _ if missing_volume => Step::Volumes,
                 // Built from what the spec asks for: running when it should.
                 _ if s.built_from.as_deref() == Some(want.as_str()) => {
                     if spec.start && s.status != "Running" {
@@ -200,9 +235,6 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
                         Step::Done
                     }
                 }
-                Some(p) if p.iter().any(|x| x == "storage") => Step::Reject(format!(
-                    "instance {project}/{name}: its volumes differ from the design's, which a rebuild cannot change"
-                )),
                 // Graceful: the guest is asked to shut down, so data reaches its volumes.
                 _ if s.status != "Stopped" => Step::Change(InstanceAction::Stop, false),
                 Some(p) if !p.iter().any(|x| x == "image") => Step::Settings,
@@ -316,7 +348,7 @@ pub fn safe_point(goal: &Goal, step: &Step) -> Option<&'static str> {
         (_, Step::Limits) => Some("resizing"),
         (_, Step::Rebuild) => Some("rebuilding"),
         // Right after a rebuild, before its settings: always finished.
-        (_, Step::Create | Step::Volumes | Step::Settings) => None,
+        (_, Step::Create | Step::Volumes | Step::Secrets | Step::Settings) => None,
     }
 }
 
@@ -406,6 +438,26 @@ pub async fn run(
     worker: &str,
     goal: Goal,
 ) -> Result<Outcome, StoreError> {
+    run_with(
+        pool,
+        provider,
+        job,
+        worker,
+        goal,
+        &crate::secrets::keys_from_env,
+    )
+    .await
+}
+
+/// [`run`] with the keys secrets are opened with, read only when a job needs them.
+pub(crate) async fn run_with(
+    pool: &Pool,
+    provider: &Provider,
+    job: &ClaimedJob,
+    worker: &str,
+    goal: Goal,
+    keys: KeySource<'_>,
+) -> Result<Outcome, StoreError> {
     // A replica leaves its service addresses before it is stopped and deleted (`leave`).
     if let Goal::Absent(t) = &goal
         && let Some(wait) =
@@ -413,7 +465,7 @@ pub async fn run(
     {
         return Ok(wait);
     }
-    match converge(pool, provider, job, worker, &goal).await {
+    match converge(pool, provider, job, worker, &goal, keys).await {
         Ok(Outcome::Succeeded) if matches!(goal, Goal::Absent(_)) => {
             let (project, name) = goal.target();
             apelora_persistence::drains::forget_instance(pool, project, name).await?;
@@ -431,6 +483,7 @@ async fn converge(
     job: &ClaimedJob,
     worker: &str,
     goal: &Goal,
+    keys: KeySource<'_>,
 ) -> Result<Outcome, Failure> {
     if let Some(op) = &job.external_operation {
         tracing::info!(incus_operation = %op, "waiting on the operation an earlier attempt started");
@@ -476,6 +529,10 @@ async fn converge(
                 let Goal::Exists(spec) = goal else {
                     unreachable!("create is only decided for Exists")
                 };
+                // Looked at before anything exists, so a missing secret leaves nothing behind.
+                if let Err(why) = crate::secrets::open(pool, keys, spec).await? {
+                    return Ok(Outcome::Rejected(why));
+                }
                 // A pin is placed by its image's own architecture, which Incus follows whatever
                 // was declared: a mismatch is refused here, before anything exists (issue #84).
                 let image = provider.image_architecture(spec).await?;
@@ -530,7 +587,8 @@ async fn converge(
                 }
             }
             Step::Volumes => {
-                let (Goal::Exists(spec), Some(now)) = (goal, now.as_ref()) else {
+                let (Goal::Exists(spec) | Goal::Rebuilt(spec), Some(now)) = (goal, now.as_ref())
+                else {
                     unreachable!("volumes are only decided for an existing instance")
                 };
                 let Some(owner) = &spec.owner else {
@@ -574,7 +632,35 @@ async fn converge(
                 }
                 continue;
             }
+            Step::Secrets => {
+                let (Goal::Exists(spec), Some(now)) = (goal, now.as_ref()) else {
+                    unreachable!("secrets are only decided for an existing instance")
+                };
+                let files = match crate::secrets::open(pool, keys, spec).await? {
+                    Ok(f) => f,
+                    Err(why) => return Ok(refuse(provider, project, name, created, why).await),
+                };
+                provider.write_secret_files(project, name, &files).await?;
+                tracing::info!(instance = %format!("{project}/{name}"), member = %now.location, files = files.len(), "secrets written");
+                let done = std::collections::BTreeMap::from([(
+                    apelora_domain::SPEC_KEY.to_owned(),
+                    apelora_domain::plan::spec_fingerprint(spec),
+                )]);
+                match provider
+                    .apply_settings(project, name, &done, &spec.profiles)
+                    .await?
+                {
+                    Some(op) => op,
+                    None => continue,
+                }
+            }
             Step::Change(action, force) => {
+                // A rebuild that cannot have its secrets leaves the instance running as it is.
+                if let (Goal::Rebuilt(spec), InstanceAction::Stop) = (goal, action)
+                    && let Err(why) = crate::secrets::open(pool, keys, spec).await?
+                {
+                    return Ok(Outcome::Rejected(why));
+                }
                 provider.change_state(project, name, action, force).await?
             }
             Step::Delete => provider.delete_instance(project, name).await?,
@@ -582,8 +668,41 @@ async fn converge(
                 let (Goal::Rebuilt(spec), Some(now)) = (goal, now.as_ref()) else {
                     unreachable!("a rebuild is only decided for an existing instance")
                 };
+                let files = match crate::secrets::open(pool, keys, spec).await? {
+                    Ok(f) => f,
+                    Err(why) => return Ok(Outcome::Rejected(why)),
+                };
+                let had = now.built_from.as_deref();
+                let deliver =
+                    !files.is_empty() || had.is_some_and(apelora_domain::plan::has_secrets);
+                if deliver {
+                    // Until its files are written nothing starts it, whatever stops this job.
+                    let open = std::collections::BTreeMap::from([(
+                        apelora_domain::SPEC_KEY.to_owned(),
+                        apelora_domain::plan::replacing_secrets(had),
+                    )]);
+                    if let Some(op) = provider
+                        .apply_settings(project, name, &open, &spec.profiles)
+                        .await?
+                        && let OperationOutcome::Failed(e) =
+                            provider.wait_operation(&op, OPERATION_BUDGET).await?
+                    {
+                        return Err(Failure::Retry(format!(
+                            "Incus could not change the settings of {project}/{name}: {e}"
+                        )));
+                    }
+                }
                 if step == Step::Rebuild {
-                    let op = provider.rebuild_instance(spec).await?;
+                    let op = match provider.rebuild_instance(spec).await {
+                        Ok(op) => op,
+                        Err(e) => {
+                            // Incus answered, so nothing goes on there.
+                            if deliver && matches!(e, AdapterError::Api { .. }) {
+                                take_back_mark(provider, spec).await;
+                            }
+                            return Err(e.into());
+                        }
+                    };
                     record_operation(pool, job, worker, Some(&op)).await?;
                     tracing::info!(incus_operation = %op, instance = %format!("{project}/{name}"), "rebuilding from the design's image");
                     match provider.wait_operation(&op, OPERATION_BUDGET).await? {
@@ -592,6 +711,9 @@ async fn converge(
                         }
                         OperationOutcome::Failed(e) => {
                             record_operation(pool, job, worker, None).await?;
+                            if deliver {
+                                take_back_mark(provider, spec).await;
+                            }
                             return Err(Failure::Retry(format!(
                                 "Incus could not rebuild {project}/{name}: {e}"
                             )));
@@ -602,6 +724,10 @@ async fn converge(
                             )));
                         }
                     }
+                }
+                if deliver {
+                    provider.write_secret_files(project, name, &files).await?;
+                    tracing::info!(instance = %format!("{project}/{name}"), files = files.len(), "secrets written");
                 }
                 // What it is built from is written last, so an interrupted rebuild is redone.
                 let patch = apelora_domain::plan::settings_patch(&now.settings, spec);
@@ -659,6 +785,48 @@ async fn converge(
     )))
 }
 
+/// After a rebuild that did not happen (the image could not be had, for example): the instance has
+/// its old root disk with its old secret files, so what is recorded says so again, and it may be
+/// started as it was. It stays marked when the files are gone. A failure here only leaves the mark:
+/// the instance then waits for the next deployment.
+async fn take_back_mark(provider: &Provider, spec: &InstanceSpec) {
+    let (project, name) = (spec.project.as_str(), spec.name.as_str());
+    let done = async {
+        let Some(had) = provider
+            .instance(project, name)
+            .await?
+            .and_then(|s| s.built_from)
+            .and_then(|b| apelora_domain::plan::before_secrets(&b))
+        else {
+            return Ok(false);
+        };
+        if apelora_domain::plan::has_secrets(&had)
+            && !provider.has_secret_files(project, name).await?
+        {
+            return Ok(false);
+        }
+        let back = std::collections::BTreeMap::from([(apelora_domain::SPEC_KEY.to_owned(), had)]);
+        if let Some(op) = provider
+            .apply_settings(project, name, &back, &spec.profiles)
+            .await?
+        {
+            provider.wait_operation(&op, OPERATION_BUDGET).await?;
+        }
+        Ok::<_, AdapterError>(true)
+    };
+    match done.await {
+        Ok(true) => {
+            tracing::info!(instance = %format!("{project}/{name}"), "the rebuild did not happen; the instance keeps the secrets it had");
+        }
+        Ok(false) => {
+            tracing::warn!(instance = %format!("{project}/{name}"), "the rebuild failed and the instance's secret files are gone; it waits for the next deployment");
+        }
+        Err(e) => {
+            tracing::warn!(instance = %format!("{project}/{name}"), error = %e, "the rebuild failed and what the instance had could not be recorded again; it waits for the next deployment");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,6 +851,7 @@ mod tests {
             network: None,
             volumes: Vec::new(),
             root_pool: None,
+            secrets: Vec::new(),
         }))
     }
     fn t() -> Target {
@@ -1048,5 +1217,23 @@ mod tests {
         // A volume added to the design of a running instance is attached to it.
         now.volume_devices.clear();
         assert_eq!(next_step(&goal, Some(&now)), Step::Volumes);
+        // One whose creation never got that far is not started by the next deployment either: it
+        // would make its data on the root disk.
+        let Goal::Exists(s) = goal else {
+            unreachable!()
+        };
+        now.built_from = Some(apelora_domain::plan::spec_fingerprint(&s));
+        let goal = Goal::Rebuilt(s);
+        assert_eq!(
+            next_step(&goal, Some(&now)),
+            Step::Change(InstanceAction::Stop, false)
+        );
+        now.status = "Stopped".into();
+        assert_eq!(next_step(&goal, Some(&now)), Step::Volumes);
+        now.volume_devices.push("vol-data".into());
+        assert_eq!(
+            next_step(&goal, Some(&now)),
+            Step::Change(InstanceAction::Start, false)
+        );
     }
 }

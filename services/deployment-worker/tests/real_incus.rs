@@ -325,6 +325,14 @@ async fn catalog_runtimes_run(pool: Pool) {
         {
             v["pool"] = json!(volume_pool);
         }
+        for f in spec
+            .get_mut("secrets")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            f["version"] = json!(generated_secret(&pool, app, &f["secret"]).await.0);
+        }
         converge(&pool, &provider, "instance.create", &spec).await;
         let s = status(&provider, &project, &name).await.expect("created");
         assert_eq!((s.status.as_str(), s.managed), ("Running", true), "{entry}");
@@ -377,6 +385,128 @@ async fn catalog_runtimes_run(pool: Pool) {
                 .await
                 .expect("delete the test volume");
         }
+    }
+}
+
+/// Sets a secret of the application to a value nobody sees, sealed with the key file the worker
+/// opens it with (`APELORA_SECRET_KEY_FILE`). Returns the version instances are made with, and the
+/// value.
+async fn generated_secret(pool: &Pool, application: &str, name: &Value) -> (String, String) {
+    use apelora_persistence::secrets::{Keys, Set, Value as Secret, Write, set_in};
+    let file = std::env::var("APELORA_SECRET_KEY_FILE")
+        .expect("APELORA_SECRET_KEY_FILE: a key file made for this run");
+    let keys = Keys::load(std::path::Path::new(&file)).expect("key file");
+    let app = apelora_persistence::ensure_application(pool, application)
+        .await
+        .expect("application");
+    let text = uuid::Uuid::new_v4().simple().to_string();
+    let value = Secret(text.clone().into_bytes());
+    let write = Write {
+        by: "test",
+        by_name: "test",
+        replace: true,
+    };
+    let mut c = pool.acquire().await.expect("connection");
+    let name = name.as_str().expect("secret name");
+    match set_in(&mut c, &keys, app.id, name, &value, &write).await {
+        Ok(Set::Done(s)) => (s.stamp(), text),
+        _ => panic!("the secret was not set"),
+    }
+}
+
+/// A secret follows its instance (ADR 0033): written before the first start, written again with its
+/// new value when the image is rebuilt, and gone once the design drops it. An instance that never got
+/// it is started by nobody.
+#[ignore = "needs a disposable Incus and a key file in APELORA_SECRET_KEY_FILE"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_secret_follows_its_instance_through_a_rebuild_and_leaves_with_the_design(pool: Pool) {
+    let provider = real_incus();
+    let project = project();
+    let (name, half) = (unique("apl-sec"), unique("apl-sec"));
+    let app = "apl-secret-test";
+    let secret = json!("api-key");
+    let spec = |name: &str, alias: &str, version: Option<&str>| {
+        let secrets = version.map_or_else(
+            || json!([]),
+            |v| json!([{ "secret": "api-key", "file": "key", "uid": 101, "gid": 102, "version": v }]),
+        );
+        json!({ "project": project, "name": name, "kind": "container", "start": true,
+            "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org",
+                "alias": alias },
+            "owner": { "application": app, "module": "web-01", "replica": 1 }, "secrets": secrets })
+    };
+    // Whether the instance runs `release` and has `value` in the file, for its reader only.
+    let has = async |release: &str, value: &str| {
+        let command = format!(
+            "[ \"$(stat -c '%a %u:%g' /etc/apelora/secrets/key)\" = '400 101:102' ] && [ \"$(cat /etc/apelora/secrets/key)\" = {value} ] && grep -q '^VERSION_ID={release}' /etc/os-release"
+        );
+        let command = ["sh".to_owned(), "-c".to_owned(), command];
+        let run = provider.run_probe(&project, &name, &command, 0, 10).await;
+        run.expect("look inside").exit == Some(0)
+    };
+    let (v1, one) = generated_secret(&pool, app, &secret).await;
+    let first = spec(&name, "alpine/3.24", Some(&v1));
+    converge(&pool, &provider, "instance.create", &first).await;
+    assert!(has("3.24", &one).await, "written before the first start");
+
+    let (v2, two) = generated_secret(&pool, app, &secret).await;
+    let second = spec(&name, "alpine/3.25", Some(&v2));
+    converge(&pool, &provider, "instance.rebuild", &second).await;
+    assert!(has("3.25", &two).await, "written again with the new image");
+    assert!(!has("3.25", &one).await);
+
+    // The image cannot be had: the instance keeps its disk and its file, and starts as it was.
+    let missing = spec(&name, "alpine/does-not-exist", Some(&v2));
+    apelora_persistence::enqueue_job(&pool, "instance.rebuild", None, &missing, None)
+        .await
+        .expect("queue");
+    apelora_deployment_worker::run_once(&pool, &provider, "test")
+        .await
+        .expect("one attempt");
+    sqlx::query("DELETE FROM jobs WHERE status = 'pending'")
+        .execute(&pool)
+        .await
+        .expect("no other attempt");
+    let s = status(&provider, &project, &name).await.expect("exists");
+    assert_eq!(s.status, "Stopped", "stopped for the rebuild that failed");
+    let target = json!({ "project": project, "name": name });
+    converge(&pool, &provider, "instance.start", &target).await;
+    assert!(has("3.25", &two).await, "as it was");
+
+    // A new value alone, though somebody made a directory beside the file.
+    let mess = ["mkdir", "-p", "/etc/apelora/secrets/a/b"].map(str::to_owned);
+    let made = provider.run_probe(&project, &name, &mess, 0, 10).await;
+    assert_eq!(made.expect("make it").exit, Some(0));
+    let (v3, three) = generated_secret(&pool, app, &secret).await;
+    let third = spec(&name, "alpine/3.25", Some(&v3));
+    converge(&pool, &provider, "instance.rebuild", &third).await;
+    assert!(has("3.25", &three).await, "the new value");
+
+    let dropped = spec(&name, "alpine/3.25", None);
+    converge(&pool, &provider, "instance.rebuild", &dropped).await;
+    let s = status(&provider, &project, &name).await.expect("exists");
+    assert_eq!(s.status, "Running");
+    assert!(!has("3.25", &three).await, "gone with the design");
+
+    let waiting: apelora_domain::InstanceSpec =
+        serde_json::from_value(spec(&half, "alpine/3.25", Some(&v2))).expect("spec");
+    let op = provider.create_instance(&waiting).await.expect("create");
+    let limit = std::time::Duration::from_secs(120);
+    provider.wait_operation(&op, limit).await.expect("created");
+    let start = provider
+        .change_state(
+            &project,
+            &half,
+            apelora_domain::InstanceAction::Start,
+            false,
+        )
+        .await;
+    assert!(start.is_err_and(|e| e.to_string().contains("secrets")));
+    let s = status(&provider, &project, &half).await.expect("exists");
+    assert_eq!(s.status, "Stopped");
+    for n in [&name, &half] {
+        let target = json!({ "project": project, "name": n });
+        converge(&pool, &provider, "instance.delete", &target).await;
     }
 }
 

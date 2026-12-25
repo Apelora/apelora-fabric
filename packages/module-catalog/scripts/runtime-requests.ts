@@ -14,6 +14,12 @@ const CHECKS: Record<string, { config: Config; check: string | ((config: Config)
     config: { maxmemory: 256, eviction: "noeviction", "append-only": true },
     check: "[ \"$(valkey-cli config get maxmemory | tail -n 1)\" = 268435456 ] && [ \"$(valkey-cli config get maxmemory-policy | tail -n 1)\" = noeviction ] && [ \"$(valkey-cli config get appendonly | tail -n 1)\" = yes ] && [ \"$(valkey-cli config get protected-mode | tail -n 1)\" = no ]",
   },
+  // Asked over the network, where the image wants the password: the one in the secret file opens the
+  // database that the settings name, another one does not, and only the database's user may read it.
+  postgresql: {
+    config: { database: "shop", "max-connections": 250 },
+    check: (config) => `ip=$(awk '/32 host LOCAL/ { print at } { at = $2 }' /proc/net/fib_trie | grep -v '^127' | head -n 1); ask() { PGPASSWORD="$1" psql -h "$ip" -U postgres -d "$2" -Atc 'show max_connections'; }; [ -n "$ip" ] || exit 1; f=/etc/apelora/secrets/postgres-password; [ "$(stat -c '%a %u:%g' $f)" = '400 999:999' ] && [ "$(ask "$(cat $f)" ${config.database ?? "app"})" = ${config["max-connections"] ?? 100} ] && ! ask wrong ${config.database ?? "app"} 2>/dev/null`,
+  },
   "uptime-kuma": { config: {}, check: "curl -s -o /dev/null -f http://127.0.0.1:3001/" },
   "blackbox-exporter": { config: {}, check: "wget -qO- 'http://127.0.0.1:9115/probe?target=127.0.0.1:9115&module=tcp_connect' | grep -q '^probe_success 1'" },
   // 128 MiB is 134217728 bytes. The image has bash but no client, so it asks over the cache protocol itself.

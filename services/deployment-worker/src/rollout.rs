@@ -360,7 +360,10 @@ pub(crate) async fn stopped(
                     },
                 )
                 .await?;
-                notes.push(format!("{} is started again as it is", s.name));
+                notes.push(format!(
+                    "{} is started again as it is, if it still has all it needs",
+                    s.name
+                ));
             }
             "drain" => {
                 if let Some(from) = field(s, "from").and_then(Value::as_str).map(str::to_owned) {
@@ -418,6 +421,7 @@ mod tests {
                 network: None,
                 volumes: Vec::new(),
                 root_pool: None,
+                secrets: Vec::new(),
             },
             replicas,
             availability,

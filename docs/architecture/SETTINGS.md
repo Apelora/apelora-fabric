@@ -708,6 +708,18 @@ The storage pool that volume backups are copied to. The control plane uses it fo
 - **If it is wrong:** An invalid name: the service refuses to start. A missing pool: each backup fails with Incus's error. Not set: backups answer `409 backup_pool_missing`, and scheduled ones are recorded as not configured.
 - **Related:** `APELORA_VOLUME_POOL`
 
+### `APELORA_SECRET_KEY_FILE`
+
+The key file that applications' secrets are encrypted with before they go into the database ([ADR 0033](../adr/0033-application-secrets-are-sealed-and-arrive-as-files.md)). The control plane encrypts with the first key. The worker opens a secret to write it into an instance. Without the file every stored secret is lost, so back it up apart from the database. The Console never shows its value.
+
+- **Read by:** control plane and worker
+- **Required:** For secrets of applications, on the control plane and every worker
+- **Default:** None: no secret can be set, and a design that needs one is refused
+- **Allowed values:** An absolute path to a file with one key of 32 bytes in base64 on each line, the newest first; `#` comments and blank lines are ignored. Users outside the file's owner and group must have no access to it. Use the same file for both services.
+- **Example:** `/etc/apelora/secret.key`
+- **If it is wrong:** Missing, not a key file, or open to every user of the host: the service refuses to start and never prints a key. A file without the key a secret was encrypted with: the deployment that needs the secret fails and names the key's id.
+- **Related:** `APELORA_DB_BACKUP_DIR`
+
 ### `APELORA_EXPORT_DIR`
 
 The directory volume backups are exported to, encrypted, usually a mount of the organisation's storage ([ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md)). The worker writes the files; the control plane only offers the export when it is set. The directory must hold a file named `.apelora-export-target`, so an unmounted share is never written to.

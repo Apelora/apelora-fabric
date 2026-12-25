@@ -974,6 +974,7 @@ mod tests {
             network: None,
             volumes: vec![],
             root_pool: None,
+            secrets: Vec::new(),
         };
         p.create_instance(&spec).await.expect("first fits");
         spec.name = "two".into();

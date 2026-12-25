@@ -12,7 +12,7 @@ use super::*;
 
 pub(super) const VOLUME: &str = "/api/v1/applications/shop/volumes/shop-db-01-data";
 
-fn module(id: &str, availability: &str, volume: bool) -> Value {
+pub(super) fn module(id: &str, availability: &str, volume: bool) -> Value {
     let mut m = super::tests::module(id);
     m["availability"] = json!(availability);
     if volume {

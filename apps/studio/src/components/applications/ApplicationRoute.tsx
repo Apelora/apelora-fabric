@@ -114,7 +114,7 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
       <nav className="text-xs text-base-content/70" aria-label="Breadcrumb"><a href={paths.applications()} onClick={onLinkClick} className="inline-flex min-h-6 items-center hover:underline">Applications</a> / <span className="text-base-content">{a.name}</span></nav>
       <header className="flex flex-wrap items-center gap-3">
         <AppIcon icon={a.icon} size={44} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-56 flex-1">
           <h1 className="truncate text-xl font-semibold" data-testid="workspace-name">{a.name}</h1>
           <p className="truncate text-xs text-base-content/60">{a.description || "No description"}</p>
         </div>

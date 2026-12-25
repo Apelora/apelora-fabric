@@ -201,6 +201,8 @@ version = "0.0.0"
 dependencies = [
  "apelora-auth",
  "apelora-domain",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "getrandom 0.4.4",
  "rcgen",
  "serde",

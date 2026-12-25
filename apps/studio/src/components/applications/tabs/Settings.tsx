@@ -6,6 +6,7 @@ import { useAppToasts } from "../../../features/applications/toast";
 import { navigate, paths } from "../../../features/router";
 import { IconPicker } from "../IconPicker";
 import { AppIcon } from "../common";
+import { ApplicationSecrets } from "../Secrets";
 
 export function Settings({ app, onChanged }: { app: AppView; onChanged: () => void }) {
   const backend = useBackend((s) => s.backend);
@@ -46,6 +47,7 @@ export function Settings({ app, onChanged }: { app: AppView; onChanged: () => vo
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_20rem]" data-testid="tab-settings">
+      <div className="flex flex-col gap-8">
       <form className="flex max-w-xl flex-col gap-4" onSubmit={(e) => void save(e)}>
         <label className="flex flex-col gap-1 text-xs">Name<input className="input input-sm" value={app.name} readOnly aria-readonly="true" data-testid="settings-name" /><span className="text-base-content/70">The name identifies the application and cannot change.</span></label>
         <label className="flex flex-col gap-1 text-xs">Description
@@ -61,6 +63,8 @@ export function Settings({ app, onChanged }: { app: AppView; onChanged: () => vo
           <button type="button" className="btn btn-sm" disabled={!dirty || busy} onClick={() => { setDescription(app.description); setIcon(app.icon); }}>Discard</button>
         </div>
       </form>
+      {backend.kind === "api" && <ApplicationSecrets application={app.name} />}
+      </div>
       <aside className="flex flex-col gap-4">
         <dl className="grid grid-cols-2 gap-1 rounded-box border border-base-300 p-3 text-xs">
           <dt className="text-base-content/60">Project</dt><dd data-testid="settings-project">{app.project.name}</dd>

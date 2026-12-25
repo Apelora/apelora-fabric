@@ -327,6 +327,18 @@ Good: five files, `-rw-r----- root apelora`, and the name, for example `srv1`. T
 
 When the files are in place, delete the copies in `/root/apelora-incus` (`shred -u` the keys) unless you keep them in a safe place.
 
+Then make the key that encrypts the secrets of applications, such as a database password, before they go into Apelora's database. The command keeps a key that is already there:
+
+```sh
+[ -s /etc/apelora/secret.key ] || (umask 077; openssl rand -base64 32 >/etc/apelora/secret.key)
+chown root:apelora /etc/apelora/secret.key && chmod 0640 /etc/apelora/secret.key
+stat -c '%U:%G %a %s bytes' /etc/apelora/secret.key
+```
+
+Good: `root:apelora 640 45 bytes`.
+
+> **Warning:** without this file nobody can read the secrets of the applications again, not even from a backup of the database. Copy it into your secret store now, apart from the database's backups.
+
 ## 5. Configure
 
 Both services read their settings from environment variables, which systemd loads from two files. A third file holds the database owner's connection for the `migrate` command:
@@ -355,6 +367,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
    APELORA_INCUS_TLS_SERVER_NAME=$CERT_NAME
    APELORA_LOG_FORMAT=json
    APELORA_PLANE_PROJECT=$PROJECT
+   APELORA_SECRET_KEY_FILE=/etc/apelora/secret.key
    EOF
    cat >/etc/apelora/control-plane.env <<EOF
    # Read by the control plane only. The worker's unit does not load this file.
@@ -376,7 +389,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
    grep -c = /etc/apelora/apelora.env /etc/apelora/control-plane.env /etc/apelora/migrate.env
    ```
 
-   Good: `/etc/apelora/apelora.env:9`, `/etc/apelora/control-plane.env:7` and `/etc/apelora/migrate.env:2` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/*.env` prints nothing. Check that no value came out empty: `grep -nE '=$|=""|:@|@:|//:' /etc/apelora/*.env` prints nothing. An empty `DB_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start. The value of `DATABASE_URL` is in double quotes because the TLS settings contain `&`. systemd removes the quotes, and the shell in steps 6 and 8 reads the files correctly too.
+   Good: `/etc/apelora/apelora.env:10`, `/etc/apelora/control-plane.env:7` and `/etc/apelora/migrate.env:2` (lines with a setting). Check that no `$` is left: `grep -n '\$' /etc/apelora/*.env` prints nothing. Check that no value came out empty: `grep -nE '=$|=""|:@|@:|//:' /etc/apelora/*.env` prints nothing. An empty `DB_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_HOST` or `CERT_NAME` in this shell would leave a gap there, and both services would then stop at start. The value of `DATABASE_URL` is in double quotes because the TLS settings contain `&`. systemd removes the quotes, and the shell in steps 6 and 8 reads the files correctly too.
 
 2. Make sure the control plane's unit loads the second file. Units from `v0.1.0-alpha.12` and earlier load only `apelora.env`. For those, this adds the second file with a drop-in. For newer units it does nothing:
 

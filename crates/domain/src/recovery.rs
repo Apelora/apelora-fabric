@@ -291,6 +291,7 @@ mod tests {
                     .into_iter()
                     .collect(),
                 root_pool: root.map(str::to_owned),
+                secrets: Vec::new(),
             },
             replicas: 1,
             availability,

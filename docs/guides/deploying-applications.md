@@ -36,7 +36,7 @@ In the Designer, the header chip says **Capacity: fits on one server**, **fits a
 1. Choose the chip. A panel compares what the design asks for with what each server has free. It counts vCPU, memory and volumes of the instances that deploy, one per replica, and says how many modules are design-only and left out. The footer under the canvas counts the whole design, design-only modules included. Each module counts only the servers of an architecture it runs on. A module from a container registry (OCI), such as NGINX, runs only on the architecture of the server Apelora connects to, so it counts only those servers. It also lists which servers take new modules.
 
 <p align="center">
-  <img src="../screenshots/30-studio-capacity-1440x900.png" alt="The capacity panel open under the header chip Capacity: fits on one server. A line says it counts the 2 instances that deploy, from 2 of 7 modules, the other 5 being design-only. A table compares what they ask for with what is free: vCPU 2 of 8 threads, memory 1 GiB with 13 GiB of 16 GiB free, volumes none with 34 GiB free. Below, Servers (2 of 3 take new modules): Server 1 and Server 2 with free memory and threads, Server 3 offline. A note says root disks are not counted and nothing is reserved until you deploy." width="720">
+  <img src="../screenshots/30-studio-capacity-1440x900.png" alt="The capacity panel open under the header chip Capacity: fits on one server. A line says it counts the 3 instances that deploy, from 3 of 7 modules, the other 4 being design-only. A table compares what they ask for with what is free: vCPU 4 of 8 threads, memory 3 GiB with 13 GiB of 16 GiB free, volumes 10 GiB with 34 GiB free. Below, Servers (2 of 3 take new modules): Server 1 and Server 2 with free memory and threads, Server 3 offline. A note says root disks are not counted and nothing is reserved until you deploy." width="720">
 </p>
 
 *The capacity check is advice: nothing is reserved until you deploy. Sample data.*
@@ -59,23 +59,30 @@ The dialog shows:
 
 - the **Application name**, and the **Project**: the Incus project of the application's environment. Instances are named `<application>-<module>`.
 - the **Sector**, only when there is a choice: the Incus cluster the application runs in. It lists this installation's own cluster and each other one, registered under Servers → Sectors in the Fabric Console, that admits the project ([another Incus cluster as a sector](sectors.md)). The first deployment fixes it; later deployments show it greyed out with *Stays where it was first deployed.* In another sector, volumes, quotas, moving replicas between servers, automatic replica recovery and enforced connections are not available yet.
-- **Setup**: the fields asked at deploy time, one row per module and field. They are names, public addresses and secret references. A secret field takes a reference name. The secret itself is not stored.
+- **Setup**: the fields asked at deploy time, one row per module and field. They are names, public addresses and the names of secrets. A field appears only when its module deploys and uses it.
+- **Secrets**: the passwords and keys the modules need, only when a module needs one. Each is **Set** or **Not set**.
 - every module. Those that deploy show their CPU, memory, replicas, volumes and image. The others are marked *Design only:* with the reason.
 
 <p align="center">
-  <img src="../screenshots/39-studio-deploy-dialog-1440x900.png" alt="The deploy dialog for version 1 of commerce-stack: application name, project apelora, a Setup section with fields such as nginx-01 · Server name and nginx-01 · Certificate secret reference, then a list: nginx-01 and nginx-02 with 1 CPU and 512 MiB and their image, and gateway-01 and other modules marked Design only because their class has no runtime." width="720">
+  <img src="../screenshots/39-studio-deploy-dialog-1440x900.png" alt="The deploy dialog for version 1 of commerce-stack: application name, project apelora, a Setup section with nginx-01 · Server name, nginx-02 · Server name and postgresql-01 · Password secret reference, a Secrets section where db-password for postgresql-01 is Not set with the buttons Generate and Enter a value…, then a list: nginx-01, nginx-02 and postgresql-01 with their CPU, memory and image, and gateway-01 and other modules marked Design only because their class has no runtime." width="720">
 </p>
 
 *What will deploy, what is asked now, and what is design only. Sample data.*
 
-Then fill in **Setup** and choose **Preview changes**. The plan appears. Nothing has changed yet.
+Then:
+
+1. Fill in **Setup**.
+2. Under **Secrets**, give each secret that is *Not set* a value ([secrets](#secrets)):
+   - **Generate** makes a random value that nobody sees. Use it when only modules need the value.
+   - **Enter a value…** takes your own. Use it when a person or another program has to know it, as with a database you connect to. Keep your own copy: Apelora never shows it again.
+3. Choose **Preview changes**. The plan appears. Nothing has changed in the cluster yet.
 
 ### 4. Read the plan
 
 The control plane compares the version with what exists now. Each row shows a module, the instance it becomes, a change and the reason. The changes are listed in [plan changes](#plan-changes).
 
 <p align="center">
-  <img src="../screenshots/40-studio-deploy-plan-1440x900.png" alt="The plan in the deploy dialog: a table with the modules nginx-01 and nginx-02, their instances commerce-stack-nginx-01 and commerce-stack-nginx-02, the change Create and the reason not deployed yet; a collapsed Connections in this design (7); and the buttons Back and Deploy 2 changes." width="720">
+  <img src="../screenshots/40-studio-deploy-plan-1440x900.png" alt="The plan in the deploy dialog: a table with the modules nginx-01, nginx-02 and postgresql-01, their instances such as commerce-stack-nginx-01, the change Create and the reason not deployed yet; a collapsed Connections in this design (7); and the buttons Back and Deploy 3 changes." width="720">
 </p>
 
 *The plan. Nothing has been changed yet. Sample data.*
@@ -113,7 +120,7 @@ The **Monitoring** tab lists every instance with its status, location, health an
 The recent events are what happened to the application: creation, saves, versions, deployments and operations. With permission to read the audit trail (`audit.read`) for the application, they are its audit rows in full, refusals, sessions and details included. Without it, only its own actions that were carried out or failed are listed, without their details.
 
 <p align="center">
-  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 2 running. The two NGINX modules have a green circle in their title bar; the load balancer, the application, the database and the dashboard module have a dashed border because they are design only." width="720">
+  <img src="../screenshots/41-studio-live-status-1440x900.png" alt="The application's Designer after a deployment. The header says Live · 3 running. The two NGINX modules and the PostgreSQL module have a green circle in their title bar; the load balancer, the application and the dashboard module have a dashed border because they are design only." width="720">
 </p>
 
 *Green circle: running. Dashed border: design only, so nothing runs for it. The live view never changes the design. Sample data.*
@@ -181,6 +188,35 @@ Afterwards all instances share one server. A module's replicas then no longer su
 
 *What would happen to each instance, before anything moves. Sample data.*
 
+## Secrets
+
+A secret is a password or a key that a module needs, such as the first password of a database. It belongs to one application. The design holds only its name.
+
+- The value is encrypted before it is stored. Nobody can read it back, in the Studio or through the API.
+- A module gets it as a file that only its own program can read, before it starts for the first time.
+- Somebody with a root terminal in the module can read that file.
+
+To see an application's secrets, open the application and choose the **Settings** tab. Each secret shows its version, who set it and when.
+
+- **Add a secret…** sets one before the first deployment.
+- **Replace…** gives it a new value. Then deploy again: the plan shows the modules that read it, and they get the new value.
+- **Remove…** asks for the name. A version that needs the secret cannot be deployed until it is set again. Modules that run keep their copy. A replica that is lost cannot be made again without the secret, so first deploy a version that does not need it.
+
+> **A database keeps its first password.** PostgreSQL reads the secret only when it makes its files. To change the password later, change it inside the database, and replace the secret with the same value.
+
+### Connect to a PostgreSQL module
+
+The module makes one database, named by its **Database name** setting, and the user `postgres` with the secret as password.
+
+1. Draw a cable from the module that uses the database to the **sql** input of the PostgreSQL module.
+2. In that module, connect to port 5432 at the address in its variable `APELORA_SERVICE_<PROVIDER>` ([names and addresses](studio.md#names-and-addresses)).
+3. Sign in as `postgres`. A program that has to know the password needs a value you entered yourself.
+
+The data is on a volume of its own, 10 GiB unless you change it. Two limits:
+
+- **One replica.** The module has no standby copy yet. If its server fails, the database is down until the server returns, or until its volume is available on another one.
+- **The version stays.** A new major version cannot open the files of an older one: the database does not start, its data stays as it was, and deploying the earlier version again brings it back. To move to another version, deploy a second PostgreSQL module and copy the data with PostgreSQL's own tools.
+
 ## Archive, restore and clean up
 
 - **Archive.** **Archive application…** is on the application's **Settings** tab. It hides the application from the list. Its drafts and versions are kept. A running application is refused with *stop the application before archiving it*: shut it down or stop it first.
@@ -208,6 +244,8 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | *This application is archived…* | It was archived | Restore it on its Settings tab |
 | *The Apelora control plane is not reachable, so this design stays design-only.* | The API is down | [The control plane or the worker is down](../runbooks/api-outage.md) |
 | *Design only* for every module | None of them has a runtime yet | Use deployable modules ([module catalog](../architecture/CATALOG.md)) |
+| *Set the secret … first: …* | A module needs a secret that has no value | Under **Secrets** in the dialog, choose **Generate** or **Enter a value…** |
+| *This installation cannot keep secrets yet…* | The control plane has no key file for secrets | An administrator makes it ([hardening guide, section 2.4](hardening-apelora.md#24-the-key-for-the-secrets-of-applications)) |
 | A **Conflict** row | An instance with that name exists, and this application did not create it | Rename the module, or create the application under another name |
 | *Over quota: nothing is deployed.* | The organisation, project or environment quota is used up | Remove modules or replicas, or ask for a larger quota ([tenancy and quotas](../runbooks/tenancy-quotas.md)) |
 | Jobs stay *queued* | No worker is running | Check Health in the Fabric Console ([the control plane or the worker is down](../runbooks/api-outage.md)) |
@@ -234,6 +272,7 @@ The server decides. A button you may not use is greyed out, and its tooltip says
 | Preview a plan | `application.design` or `application.deploy` | Both of the above, and Application Operator |
 | Deploy | `application.deploy` | Application Operator, Project Administrator, Organization Owner |
 | Start, Restart, Shut down, Stop, Migrate | `application.operate` | Application Operator, Project Administrator, Organization Owner |
+| Set, replace, generate and remove the application's secrets | `application.secret.manage` | Application Operator, Project Administrator, Organization Owner |
 | Archive and restore | `application.delete` | Project Administrator, Organization Owner |
 
 Roles and scopes are explained in [access, roles and security](../architecture/ACCESS-AND-ROLES.md).

@@ -26,6 +26,13 @@ async function stub(page: Page, routes: Record<string, Reply | (() => Reply)>, s
 const signedIn = (page: Page) => page.addInitScript(() => sessionStorage.setItem("apelora.apiToken", "apl_test_token_for_stub"));
 const chip = (page: Page) => page.getByTestId("capacity-chip");
 const panel = (page: Page) => page.getByTestId("capacity-panel");
+/** Takes the database out of the sample design, for tests of clusters without room for volumes. */
+const withoutDatabase = async (page: Page) => {
+  const node = page.locator('[data-testid=module-node][data-node-id="postgresql-01"]');
+  await node.click();
+  await page.keyboard.press("Delete");
+  await expect(node).toHaveCount(0);
+};
 
 test("not connected: capacity is unknown in this browser and nothing is asked of the cluster", async ({ page }) => {
   const seen: string[] = [];
@@ -53,7 +60,7 @@ test("connected: the design fits on one server; servers are numbered, numbers co
   await expect(p.getByRole("row", { name: /Memory/ })).toContainText("13 GiB of 16 GiB");
   await expect(p.getByRole("row", { name: /vCPU/ })).toContainText("8 threads");
   await expect(p.getByTestId("capacity-servers").locator("li")).toHaveText([/Server 1\s*6 GiB free, 4 threads/, /Server 2\s*7 GiB free, 4 threads/, /Server 3\s*It is Offline/]);
-  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 2 instances that deploy, from 2 of 7 modules; the other 5 are design-only.");
+  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 3 instances that deploy, from 3 of 7 modules; the other 4 are design-only.");
   await expect(p).toContainText("Root disks are not counted. Nothing is reserved until you deploy.");
   const r = await new AxeBuilder({ page }).include("[data-testid=capacity-panel]").include("[data-testid=capacity-chip]").withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(r.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
@@ -68,6 +75,7 @@ test("connected: too little free memory does not fit and says by how much", asyn
   });
   await stub(page, { "/api/v1/health": { json: health }, "/api/v1/whoami": { json: designer }, "/api/v1/capacity": { json: tiny } });
   await open(page);
+  await withoutDatabase(page);
   await chip(page).click();
   await expect(chip(page)).toHaveText("Capacity: does not fit");
   await expect(panel(page)).toContainText(/Not enough free memory: the design asks for .+, 102 MiB is free\./);
@@ -128,6 +136,7 @@ test("connected: an OCI module counts only servers of the architecture Apelora c
   });
   await stub(page, { "/api/v1/health": { json: health }, "/api/v1/whoami": { json: designer }, "/api/v1/capacity": () => ({ json: report() }) });
   await open(page);
+  await withoutDatabase(page);
   const p = panel(page);
   const reopen = async () => { await chip(page).click(); await chip(page).click(); };
   await chip(page).click();
@@ -177,8 +186,8 @@ test("connected: the panel and the canvas footer count the same design, replicas
   await expect(page.getByTestId("totals-chip")).toHaveText("7 modules · 10 vCPU · 5.8 GiB");
   await chip(page).click();
   const p = panel(page);
-  await expect(p.getByRole("row", { name: /vCPU/ })).toHaveText(/^vCPU\s*4\s*24 threads$/);
-  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 4 instances that deploy, from 2 of 7 modules; the other 5 are design-only.");
+  await expect(p.getByRole("row", { name: /vCPU/ })).toHaveText(/^vCPU\s*6\s*24 threads$/);
+  await expect(p.getByTestId("capacity-scope")).toHaveText("Counts the 5 instances that deploy, from 3 of 7 modules; the other 4 are design-only.");
   // Each server's whole name is readable.
   const labels = p.getByTestId("capacity-servers").locator("li > span:first-child");
   await expect(labels).toHaveText(["mock-member-01", "mock-member-02", "mock-member-03"]);

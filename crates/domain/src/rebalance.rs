@@ -192,6 +192,7 @@ mod tests {
                 network: None,
                 volumes: vec![],
                 root_pool: None,
+                secrets: Vec::new(),
             },
             replicas,
             availability: Availability::Stateless,

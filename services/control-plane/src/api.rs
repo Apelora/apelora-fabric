@@ -67,6 +67,8 @@ pub struct AppState {
     /// Exports go to an object store and are kept write-once for this many days
     /// (`APELORA_EXPORT_RETAIN_DAYS`); `None` for a directory.
     export_retain_days: Option<u32>,
+    /// Seals applications' secrets (`APELORA_SECRET_KEY_FILE`, ADR 0033); `None`: none can be set.
+    secret_keys: Option<Arc<apelora_persistence::secrets::Keys>>,
     /// OIDC token validation; `None`: people cannot sign in with an identity provider yet.
     oidc: Option<Arc<apelora_identity::Verifier>>,
     /// How a browser signs people in with the identity provider (public client, PKCE);
@@ -154,6 +156,7 @@ impl AppState {
             shared_pool: None,
             backup_pool: None,
             exports: false,
+            secret_keys: None,
             export_retain_days: None,
             oidc: None,
             sign_in: None,
@@ -303,6 +306,11 @@ impl AppState {
 
     pub fn with_exports(mut self, configured: bool) -> Self {
         self.exports = configured;
+        self
+    }
+
+    pub fn with_secret_keys(mut self, keys: Option<apelora_persistence::secrets::Keys>) -> Self {
+        self.secret_keys = keys.map(Arc::new);
         self
     }
 
@@ -639,6 +647,15 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import",
             post(exports::import),
+        )
+        .route("/api/v1/applications/{name}/secrets", get(secrets::list))
+        .route(
+            "/api/v1/applications/{name}/secrets/{secret}",
+            put(secrets::set).delete(secrets::remove),
+        )
+        .route(
+            "/api/v1/applications/{name}/secrets/{secret}/generate",
+            post(secrets::generate),
         )
         .route("/api/v1/audit", get(audit::list))
         .route("/api/v1/audit/export", get(audit::export))
@@ -2182,7 +2199,8 @@ impl Modify for ErrorResponses {
         networks::settings, networks::applications,
         storage::pool_usage, storage::volumes, storage::orphans, storage::backups, storage::back_up,
         storage::delete_backup, storage::set_schedules, storage::preview_restore, storage::restore,
-        exports::list, exports::export, exports::import),
+        exports::list, exports::export, exports::import,
+        secrets::list, secrets::set, secrets::generate, secrets::remove),
     modifiers(&BearerAuth, &Timestamps, &ErrorResponses),
     security(("bearer" = [])),
     tags((name = "system"), (name = "inventory"), (name = "deployment"), (name = "applications"), (name = "cluster"), (name = "administration"), (name = "audit"), (name = "identity"), (name = "sessions"), (name = "alerts"))
@@ -2251,6 +2269,9 @@ pub mod rate_limit;
 mod recovery;
 pub mod requests;
 mod second_factor;
+mod secrets;
+#[cfg(test)]
+mod secrets_tests;
 pub mod sessions;
 pub mod sessions_auth;
 pub mod settings;

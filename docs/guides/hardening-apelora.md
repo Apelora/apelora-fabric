@@ -236,7 +236,7 @@ systemd reads the environment files as root. The services read the certificates 
    |---|---|
    | `/etc/apelora` | `root:root 755` |
    | `apelora.env`, `control-plane.env`, `migrate.env` | `root:root 600` |
-   | `cluster.crt`, `deploy.crt`, `admin.crt`, `deploy.key`, `admin.key` | `root:apelora 640` |
+   | `cluster.crt`, `deploy.crt`, `admin.crt`, `deploy.key`, `admin.key`, `secret.key` | `root:apelora 640` |
    | `db-ca.crt`, if PostgreSQL is on another server | `root:root 644` |
    | `tls/<host>.crt` for NGINX | `root:root 644` |
    | `tls/<host>.key` for NGINX | `root:root 600` |
@@ -259,6 +259,39 @@ systemd reads the environment files as root. The services read the certificates 
    ```
 
    Good: the two paths are listed, then nothing. Keep the keys in your secret store, not on another disk of this host.
+
+### 2.4 The key for the secrets of applications
+
+Apelora encrypts the secrets of applications with the key in the file that `APELORA_SECRET_KEY_FILE` names. An installation older than `v0.1.0-alpha.26` has none, and there no secret can be set.
+
+- **Make the key** as in [install Apelora, step 4](installing-apelora.md#4-put-the-incus-credentials-on-the-host). Add `APELORA_SECRET_KEY_FILE=/etc/apelora/secret.key` to `/etc/apelora/apelora.env`. Then run `systemctl restart apelora-control-plane apelora-deployment-worker`.
+- **Give every host the same file.** The control plane encrypts and never decrypts. The worker decrypts a secret only to write it into the instance that needs it.
+- **Keep a copy in your secret store,** apart from the database's backups. The database alone does not give the secrets away, and neither does the key alone.
+- **Replace the key** when somebody who should not have it may have seen it:
+
+  1. Put a new key on the first line and keep the old one below it:
+
+     ```sh
+     cd /etc/apelora && umask 077
+     (openssl rand -base64 32; cat secret.key) >secret.key.new
+     chown root:apelora secret.key.new && chmod 0640 secret.key.new && mv secret.key.new secret.key
+     systemctl restart apelora-control-plane
+     ```
+
+     With workers on other hosts, copy the new file to each of them before the restart: a worker opens only what its own file has the key for.
+
+  2. Set every secret of every application again. Until then the old key still opens them. A database keeps its first password: change it inside the database too, or enter the value it has ([secrets](deploying-applications.md#secrets)).
+  3. Deploy the applications, so that their instances get the new values.
+  4. Check that nothing needs the old key any more. When it starts, the control plane names the secrets that still do:
+
+     ```sh
+     systemctl restart apelora-control-plane
+     journalctl -u apelora-control-plane --since "-1 min" | grep "older key"
+     ```
+
+     Expected: no output. Set any secret it names again.
+
+  5. Remove the old key's line, on every host. A secret that still needed it cannot be opened any more, and the deployment that needs it fails and says so.
 
 ## 3. TLS on every connection
 
@@ -752,7 +785,8 @@ Say these plainly to anyone who asks how the installation is protected.
 - **API tokens skip approvals and multi-factor rules** while they are accepted. That is why section 5.3 turns them off.
 - **No signed upgrade bundles yet.** Releases carry checksums and build-provenance attestations, which you check as in [install Apelora, step 3](installing-apelora.md#3-get-the-programs). The release signing key is not made yet, so no bundle is signed and the upgrade commands refuse the placeholder keys. [`apelora-upgrade`](../runbooks/upgrade-apelora.md) can check the attestations instead, if you choose that.
 - **No software bill of materials** for `v0.1.0-alpha.24` and earlier. Each later release has one for every archive with programs or screens (`<archive>.cdx.json`, CycloneDX 1.6), which a vulnerability scanner can read.
-- **No secret store.** Apelora's own secrets are files on the Apelora host, protected by their owners and modes. A module's secret setting is only a reference name: Apelora never stores or delivers the secret.
+- **No secret store** in `v0.1.0-alpha.25` and earlier. Later releases keep the secrets of applications encrypted in the database (section 2.4). Inside the instance a secret is a file that only its program's user and `root` can read, on the instance's own disk. Whoever may deploy an application can also deploy a program that reads its secrets. Apelora's own secrets are files on the Apelora host, protected by their owners and modes.
+- **No connection to an outside secret manager.**
 - **No tamper evidence for the audit trail** in `v0.1.0-alpha.24` and earlier. Later releases seal it (section 8). A change within the ten to twenty minutes before an entry is sealed is not found, nor is a chain written again by the database owner unless you compare it with a seal from your log collection.
 - **No retention period for the audit trail.** Entries are kept for ever. Nothing streams them to log collection other than the worker's log lines.
 - **No encryption at rest by Apelora.** The database and the volumes are as encrypted as the disks under them (section 1.4). Apelora holds no keys for them, and cannot use a separate key for each tenant. Backups can be encrypted (section 9).

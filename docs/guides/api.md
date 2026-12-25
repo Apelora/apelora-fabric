@@ -218,6 +218,34 @@ The deploy request lists the modules to run. The Studio computes this list from 
 - `published` makes ports reachable from outside.
 - `connections` and `published` both need an installation that enforces connections.
 
+#### A module that needs a secret
+
+A module such as PostgreSQL reads its password from a file. Set the secret in the application first. Its value never appears in a request that deploys. Either let Apelora make a value that nobody sees:
+
+```sh
+json "/api/v1/applications/$APP/secrets/db-password/generate" -X POST -d '{"replace": false}' | jq '{name, version}'
+```
+
+Or send your own from a file, so that it does not appear in the list of processes:
+
+```sh
+jq -Rs '{value: rtrimstr("\n")}' password.txt \
+  | json "/api/v1/applications/$APP/secrets/db-password" -X PUT -d @- | jq '{name, version}'
+```
+
+Expected: the name and `"version": 1`. No request returns the value. `409 secret_exists` means that the secret is set: send `{"replace": true}` to generate a new value.
+
+Then name the secret in the module's `spec`, with the file and the user inside the container who may read it, and tell the program where the file is:
+
+```json
+{
+  "secrets": [{ "secret": "db-password", "file": "postgres-password", "uid": 999, "gid": 999 }],
+  "config": { "environment.POSTGRES_PASSWORD_FILE": "/etc/apelora/secrets/postgres-password" }
+}
+```
+
+A plan or deployment that names a secret without a value answers `409 secret_not_set`.
+
 ### 6. Read the plan
 
 Ask what deploying would change. Nothing changes yet:

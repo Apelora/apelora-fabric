@@ -197,18 +197,23 @@ test("studio deploy screenshots 1440x900", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("**/api/**", (route) => route.abort());
   let done = false;
+  let made = false;
   const row = (module: string, action: string, reason = "not deployed yet") => ({ module, instance: `commerce-stack-${module}`, action, reason });
   const j = (id: string) => ({ id, kind: "instance.create", status: "succeeded", attempts: 1, maxAttempts: 5, lastError: null, incusOperation: null, request: {}, createdAt: NOW, updatedAt: NOW });
   await stub(page, {
     "GET /api/v1/health": { json: health }, "GET /api/v1/whoami": { json: { name: "alex", role: "operator", permissions: ["read-inventory", "design-applications", "deploy"], deployProjects: ["apelora"] } },
-    "POST /api/v1/applications/commerce-stack/plan": { json: { items: [row("nginx-01", "create"), row("nginx-02", "create")], warnings: [] } },
-    "POST /api/v1/applications/commerce-stack/deployments": () => ({ status: 202, json: { application: "commerce-stack", revision: 1, plan: { items: [row("nginx-01", "create"), row("nginx-02", "create")], warnings: [] },
-      jobs: [{ module: "nginx-01", instance: "commerce-stack-nginx-01", action: "create", jobId: "j1" }, { module: "nginx-02", instance: "commerce-stack-nginx-02", action: "create", jobId: "j2" }] } }),
+    "POST /api/v1/applications/commerce-stack/plan": { json: { items: [row("nginx-01", "create"), row("nginx-02", "create"), row("postgresql-01", "create")], warnings: [] } },
+    "POST /api/v1/applications/commerce-stack/deployments": () => ({ status: 202, json: { application: "commerce-stack", revision: 1, plan: { items: [row("nginx-01", "create"), row("nginx-02", "create"), row("postgresql-01", "create")], warnings: [] },
+      jobs: [{ module: "nginx-01", instance: "commerce-stack-nginx-01", action: "create", jobId: "j1" }, { module: "nginx-02", instance: "commerce-stack-nginx-02", action: "create", jobId: "j2" }, { module: "postgresql-01", instance: "commerce-stack-postgresql-01", action: "create", jobId: "j3" }] } }),
+    "GET /api/v1/jobs/j3": { json: j("j3") },
+    "GET /api/v1/applications/commerce-stack/secrets": () => ({ json: { configured: true, items: made ? [{ name: "db-password", version: 1, createdAt: NOW, updatedAt: NOW, updatedBy: "user:alex", updatedByName: "Alex" }] : [] } }),
+    "POST /api/v1/applications/commerce-stack/secrets/db-password/generate": () => { made = true; return { json: { name: "db-password", version: 1, createdAt: NOW, updatedAt: NOW, updatedBy: "user:alex", updatedByName: "Alex" } }; },
     "GET /api/v1/jobs/j1": () => { done = true; return { json: j("j1") }; },
     "GET /api/v1/jobs/j2": { json: j("j2") },
     "GET /api/v1/applications/commerce-stack/status": () => ({ json: { source: src, items: done ? [
       { module: "nginx-01", instance: "commerce-stack-nginx-01", project: "apelora", status: "Running", location: "node-1" },
       { module: "nginx-02", instance: "commerce-stack-nginx-02", project: "apelora", status: "Running", location: "node-2" },
+      { module: "postgresql-01", instance: "commerce-stack-postgresql-01", project: "apelora", status: "Running", location: "node-3" },
     ] : [], services: [] } }),
   });
   await open(page);
@@ -222,15 +227,18 @@ test("studio deploy screenshots 1440x900", async ({ page }) => {
   await page.locator("[data-testid=app-card][data-app=commerce-stack]").getByTestId("action-deploy").click();
   await page.getByTestId("deploy-version-continue").click();
   const dialog = page.getByTestId("deploy-dialog");
-  await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(2);
+  await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(3);
+  await expect(dialog.getByTestId("deploy-secret")).toContainText("Not set");
   await settled(page);
   await page.screenshot({ path: "docs/screenshots/39-studio-deploy-dialog-1440x900.png" });
+  await dialog.getByTestId("secret-generate").click();
+  await expect(dialog.getByTestId("deploy-secret")).toHaveAttribute("data-set", "true");
   await dialog.getByTestId("deploy-preview").click();
-  await expect(dialog.getByTestId("plan-row")).toHaveCount(2);
+  await expect(dialog.getByTestId("plan-row")).toHaveCount(3);
   await settled(page);
   await page.screenshot({ path: "docs/screenshots/40-studio-deploy-plan-1440x900.png" });
   await dialog.getByTestId("deploy-apply").click();
-  await expect(dialog.getByTestId("deploy-job")).toHaveCount(2);
+  await expect(dialog.getByTestId("deploy-job")).toHaveCount(3);
   await dialog.getByTestId("deploy-done").click();
   await page.locator("[data-testid=app-card][data-app=commerce-stack]").getByTestId("app-open").click();
   await page.getByTestId("tab-designer").click();

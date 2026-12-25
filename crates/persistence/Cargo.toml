@@ -11,6 +11,10 @@ apelora-auth = { version = "0.0.0", path = "../auth" }
 # Shared domain types (no I/O): the derived application status is computed once here for the
 # control plane's metrics and the worker's alert evaluator.
 apelora-domain = { version = "0.0.0", path = "../domain" }
+# Seals applications' secrets (ADR 0033). Both are already in the tree, at the version and with the
+# backend the control plane and the worker use (ISC AND Apache-2.0; MIT OR Apache-2.0).
+aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23.1"
 getrandom = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

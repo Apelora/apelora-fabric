@@ -173,6 +173,15 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
         ],
     ),
     (
+        "application_secrets",
+        &[
+            ("400", &["invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
         "application_sectors",
         &[
             ("400", &["invalid_request"]),
@@ -814,6 +823,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "plan_conflict",
                     "project_mismatch",
                     "quota_exceeded",
+                    "secret_not_set",
                     "sector_mismatch",
                     "sector_not_ready",
                     "sector_quota_unsupported",
@@ -929,6 +939,20 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             (
                 "503",
                 &["cluster_admin_not_configured", "database_not_configured"],
+            ),
+        ],
+    ),
+    (
+        "generate_application_secret",
+        &[
+            ("400", &["invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("409", &["secret_exists"]),
+            ("500", &["secret_not_sealed"]),
+            (
+                "503",
+                &["database_not_configured", "secret_store_not_configured"],
             ),
         ],
     ),
@@ -1311,6 +1335,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &[
                     "project_mismatch",
+                    "secret_not_set",
                     "sector_mismatch",
                     "sector_not_ready",
                     "sector_quota_unsupported",
@@ -1473,6 +1498,15 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     (
         "remote_sessions",
         &[("403", &["forbidden", "mfa_required"])],
+    ),
+    (
+        "remove_application_secret",
+        &[
+            ("400", &["confirmation_mismatch", "invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("503", &["database_not_configured"]),
+        ],
     ),
     (
         "remove_group_member",
@@ -1760,6 +1794,19 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 ],
             ),
             ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
+        "set_application_secret",
+        &[
+            ("400", &["invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("500", &["secret_not_sealed"]),
+            (
+                "503",
+                &["database_not_configured", "secret_store_not_configured"],
+            ),
         ],
     ),
     (

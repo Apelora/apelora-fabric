@@ -42,6 +42,28 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
     command: ["docker-entrypoint.sh", "valkey-server", "--maxmemory", "{maxmemory}mb", "--maxmemory-policy", "{eviction}", "--appendonly", "{append-only:yes|no}"],
     volumes: [{ name: "data", sizeMiB: 1024, path: "/data" }],
   },
+  // Multi-architecture index digests resolved on 2026-12-25 (tags 15, 16 and 17). The first start
+  // makes the database and the password of its user `postgres` from the secret file; later starts
+  // read neither. The files are in a directory of their own on the volume, because a new file
+  // system can hold `lost+found`, and PostgreSQL wants an empty directory. User and group 999 are
+  // the image's `postgres`.
+  postgresql: {
+    kind: "incus-oci-container",
+    availability: "stateful",
+    imageBy: {
+      property: "version",
+      images: {
+        "15": { registry: "https://docker.io", reference: "library/postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd", version: "15.20" },
+        "16": { registry: "https://docker.io", reference: "library/postgres@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084", version: "16.16" },
+        "17": { registry: "https://docker.io", reference: "library/postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57", version: "17.12" },
+      },
+    },
+    command: ["docker-entrypoint.sh", "postgres", "-c", "max_connections={max-connections}"],
+    environment: { POSTGRES_DB: "{database}", PGDATA: "/var/lib/postgresql/data/pgdata" },
+    secrets: { "password-secret": { file: "postgres-password", uid: 999, gid: 999, environment: "POSTGRES_PASSWORD_FILE" } },
+    volumes: [{ name: "data", sizeMiB: 10240, path: "/var/lib/postgresql/data" }],
+    readiness: { command: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"] },
+  },
   // Multi-architecture index digest resolved on 2026-10-30 (tag 2). Monitors, status pages and
   // its database live in /app/data; they are set up in its own web UI.
   "uptime-kuma": {

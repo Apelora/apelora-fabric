@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstanceSpec } from "@apelora/api-client";
-import { ModuleClassSchema, ModuleInstanceSchema, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, volumesOf, type ModuleClass } from "@apelora/assembly-model";
+import { ModuleClassSchema, ModuleInstanceSchema, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, volumesOf, type ModuleClass, type Runtime } from "@apelora/assembly-model";
 import { MODULE_CLASSES, RUNTIMES, lookupClass, sampleCommerceStack } from "./index";
 
 const get = (id: string): ModuleClass => {
@@ -91,7 +91,7 @@ describe("runtimes", () => {
     expect([...appliedSettings(get("prometheus"))]).toEqual(["retention-days"]);
     expect(appliedSettings(get("alertmanager")).size).toBe(0);
     expect([...appliedSettings(get("nats"))]).toEqual(["jetstream"]);
-    expect(appliedSettings(get("postgresql")).size).toBe(0);
+    expect([...appliedSettings(get("postgresql"))].sort()).toEqual(["database", "max-connections", "password-secret", "version"]);
   });
 
   it("an on/off setting adds or drops its flag (NATS JetStream)", () => {
@@ -125,8 +125,31 @@ describe("runtimes", () => {
     expect(punctuated.ok && punctuated.request.config?.["environment.SETUP_A_B"]).toBe("ok");
   });
 
+  it("a runtime names the file a secret arrives in and tells the program its path, never the value", () => {
+    const pg = get("postgresql");
+    const r = instanceRequestFor(pg, { config: { "password-secret": "shop-db", "max-connections": 250 } }, target);
+    expect(r.ok && r.request.secrets).toEqual([{ secret: "shop-db", file: "postgres-password", uid: 999, gid: 999 }]);
+    expect(r.ok && r.request.config).toMatchObject({
+      "environment.POSTGRES_PASSWORD_FILE": "/etc/apelora/secrets/postgres-password",
+      "environment.POSTGRES_DB": "app",
+      "oci.entrypoint": "docker-entrypoint.sh postgres -c max_connections=250",
+    });
+    expect(r.ok && Object.keys(r.request.config ?? {}).filter((k) => k.startsWith("environment.SECRET_"))).toEqual([]);
+    // Without a name the store can have, nothing is deployed that would start without its password.
+    for (const [name, why] of [["", "needs a secret"], ["team/db", "not a name a secret can have"], ["Hunter2!", "not a name a secret can have"]] as const) {
+      expect(instanceRequestFor(pg, { config: { "password-secret": name } }, target), name).toMatchObject({ ok: false, error: expect.stringContaining(why) });
+    }
+    const rt = pg.runtime as Extract<Runtime, { kind: "incus-oci-container" }>;
+    const file = { file: "a", uid: 0, gid: 0 };
+    const problems = (extra: object) => runtimeProblems({ ...pg, runtime: { ...rt, ...extra } });
+    expect(problems({ secrets: { database: file } })).toEqual([expect.stringContaining("needs a secret setting")]);
+    expect(problems({ secrets: { "password-secret": file, other: file } })).toEqual(expect.arrayContaining([expect.stringContaining("two secrets use the file")]));
+    for (const environment of ["SECRET_X", "PGDATA"]) expect(problems({ secrets: { "password-secret": { ...file, environment } } })).toEqual([expect.stringContaining("is taken")]);
+    expect(ModuleClassSchema.safeParse({ ...pg, runtime: { ...rt, secrets: { "password-secret": { ...file, file: "../passwd" } } } }).success).toBe(false);
+  });
+
   it("design-only classes and unknown settings are not deployable", () => {
-    expect(instanceRequestFor(get("postgresql"), {}, target)).toMatchObject({ ok: false, error: expect.stringContaining("design-only") });
+    expect(instanceRequestFor(get("mariadb"), {}, target)).toMatchObject({ ok: false, error: expect.stringContaining("design-only") });
     expect(instanceRequestFor(get("nginx"), { config: { channel: "nightly" } }, target)).toMatchObject({ ok: false, error: expect.stringContaining("no image") });
   });
 
@@ -359,7 +382,8 @@ describe("application readiness check", () => {
     const lookup = (n: string, v: string) => lookupClass(n, v);
     const d = deploymentModules(a, lookup, "apelora").deployable.find((m) => m.module === id)!;
     expect(d.readiness).toEqual(own);
-    expect(deploymentModules(sampleCommerceStack(), lookup, "apelora").deployable.every((m) => m.readiness === undefined)).toBe(true);
+    const plain = deploymentModules(sampleCommerceStack(), lookup, "apelora").deployable;
+    expect(plain.filter((m) => m.readiness).map((m) => m.module)).toEqual(["postgresql-01"]);
     // Back to the class's: nothing is stored on the module.
     const cleared = setReadiness(a, id, undefined);
     expect(cleared.spec.modules.find((m) => m.id === id)).not.toHaveProperty("readiness");

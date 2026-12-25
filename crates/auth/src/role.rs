@@ -190,6 +190,7 @@ impl Builtin {
                 "application.view",
                 "application.deploy",
                 "application.operate",
+                "application.secret.manage",
                 "volume.export",
                 "volume.import",
                 "application.logs.read",

@@ -699,7 +699,19 @@ impl Supervisor {
                             && i.status == "Stopped"
                             && !unavailable.contains(&i.location)
                     });
-                if item.action != PlanAction::Create && !stopped {
+                // Its create job ended before it had its secrets: nothing but that job finishes it,
+                // and doing it again goes on where it stopped (ADR 0033).
+                let unfinished = item.action == PlanAction::Replace
+                    && item.outdated == ["secrets"]
+                    && observed.iter().any(|i| {
+                        i.project == d.project
+                            && i.name == item.instance
+                            && !unavailable.contains(&i.location)
+                            && i.built_from
+                                .as_deref()
+                                .is_some_and(apelora_domain::plan::secrets_pending)
+                    });
+                if item.action != PlanAction::Create && !stopped && !unfinished {
                     continue;
                 }
                 let kind = if stopped {
@@ -1236,6 +1248,7 @@ mod tests {
                 network: None,
                 volumes: Vec::new(),
                 root_pool: None,
+                secrets: Vec::new(),
             },
             replicas,
             availability,
@@ -1312,6 +1325,59 @@ mod tests {
         apelora_persistence::record_deployment(pool, &d)
             .await
             .expect("record");
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_replica_that_never_got_its_secrets_is_finished_by_its_create_job_again(pool: Pool) {
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock);
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("app");
+        let mut web = desired("web-01", 1, Availability::Stateless);
+        web.spec.secrets =
+            serde_json::from_value(json!([{ "secret": "key", "file": "key", "version": "1-abc" }]))
+                .expect("secrets");
+        let all = serde_json::to_value([&web]).expect("json");
+        record(&pool, app.id, 1, &all).await;
+        // The worker created it and ended before its files were written.
+        let spec = deploy_spec("shop", PROJECT, &web, 1, None);
+        provider.create_instance(&spec).await.expect("create");
+        assert_eq!(
+            supervise_once(&pool, &provider).await.expect("pass"),
+            ["shop-web-01"]
+        );
+        let jobs = recent_jobs(&pool, 5).await.expect("jobs");
+        assert_eq!(
+            jobs.iter().map(|j| j.kind.as_str()).collect::<Vec<_>>(),
+            ["instance.create"]
+        );
+        assert!(
+            supervise_once(&pool, &provider)
+                .await
+                .expect("pass")
+                .is_empty(),
+            "one job at a time"
+        );
+        // One that has other secrets than the design is left to the next deployment.
+        let done = std::collections::BTreeMap::from([(
+            apelora_domain::SPEC_KEY.to_owned(),
+            apelora_domain::plan::spec_fingerprint(&spec).replace("secrets=", "secrets=0"),
+        )]);
+        provider
+            .apply_settings(PROJECT, "shop-web-01", &done, &[])
+            .await
+            .expect("settings");
+        sqlx::query("DELETE FROM jobs")
+            .execute(&pool)
+            .await
+            .expect("empty");
+        assert!(
+            supervise_once(&pool, &provider)
+                .await
+                .expect("pass")
+                .is_empty()
+        );
     }
 
     async fn delete(pool: &Pool, provider: &Provider, name: &str) {

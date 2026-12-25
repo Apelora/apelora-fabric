@@ -2032,7 +2032,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `confirmation_required`, `conflict`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `confirmation_required`, `conflict`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `secret_not_set`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3160,7 +3160,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `project_mismatch`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `project_mismatch`, `secret_not_set`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3322,6 +3322,503 @@
           },
           "503": {
             "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/applications/{name}/secrets": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "The application's secrets by name: their versions, when each was set and by whom. Never a\nvalue. Needs `application.view`.",
+        "operationId": "application_secrets",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/applications/{name}/secrets/{secret}": {
+      "put": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Sets a secret, or replaces its value. The answer never holds the value, and nothing returns it\nlater. Instances that run keep the value they were made with; the next deployment replaces\nthem. Needs `application.secret.manage`; audited without the value.",
+        "operationId": "set_application_secret",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret",
+            "in": "path",
+            "description": "The secret's name: 1 to 63 lower-case letters, digits, `.`, `_` and `-`, starting with a\nletter or digit.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `secret_not_sealed`, `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `secret_store_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Removes a secret; its value is gone. Instances that have it keep their file until they are\nreplaced, and a design that names it cannot be deployed until it is set again. Its name is\ntyped again to confirm. Needs `application.secret.manage`; audited.",
+        "operationId": "remove_application_secret",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret",
+            "in": "path",
+            "description": "The secret's name: 1 to 63 lower-case letters, digits, `.`, `_` and `-`, starting with a\nletter or digit.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "description": "The secret's name, typed again by the person removing it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `confirmation_mismatch`, `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/applications/{name}/secrets/{secret}/generate": {
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Generates a value of 43 letters, digits, `-` and `_` (256 random bits) and stores it. The\nvalue is shown to nobody. Needs `application.secret.manage`; audited.",
+        "operationId": "generate_application_secret",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret",
+            "in": "path",
+            "description": "The secret's name: 1 to 63 lower-case letters, digits, `.`, `_` and `-`, starting with a\nletter or digit.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `secret_exists`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `secret_not_sealed`, `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `secret_store_not_configured`, `store_unavailable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27004,6 +27501,17 @@
           }
         }
       },
+      "GenerateSecret": {
+        "type": "object",
+        "description": "How to generate a secret.",
+        "properties": {
+          "replace": {
+            "type": "boolean",
+            "description": "Replace the value when the secret is set already. Without it, a secret that is set\nanswers 409 and keeps its value.",
+            "default": false
+          }
+        }
+      },
       "Grant": {
         "type": "object",
         "description": "One assignment that contributes a permission.",
@@ -28755,6 +29263,13 @@
               "null"
             ],
             "description": "The pool of the root disk when it is not the one the project's profile gives: the shared\npool for a module that restarts on another member after a failure. Set by the\ncontrol plane from the module's volume classes, never by a caller."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFile"
+            },
+            "description": "Secrets of the application this instance gets as files in `/etc/apelora/secrets`, written\nbefore it starts. Containers of an application only."
           },
           "source": {
             "$ref": "#/components/schemas/ImageSource",
@@ -34365,6 +34880,105 @@
           }
         }
       },
+      "SecretFile": {
+        "type": "object",
+        "description": "One secret of the application, delivered as a file before the instance starts.",
+        "required": [
+          "secret",
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The file's name in `/etc/apelora/secrets`: letters, digits, `.`, `_` and `-`."
+          },
+          "gid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The file's group. The group gets no access.",
+            "minimum": 0
+          },
+          "secret": {
+            "type": "string",
+            "description": "The secret's name in the application."
+          },
+          "uid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The user in the instance who may read it; nobody but root can otherwise.",
+            "minimum": 0
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which value the instance is made with. Set by the control plane, so that a replaced secret\nmakes the instance outdated."
+          }
+        }
+      },
+      "SecretItem": {
+        "type": "object",
+        "description": "What may be shown about a secret. Its value is never shown.",
+        "required": [
+          "name",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "updatedBy",
+          "updatedByName"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the name was first set (RFC 3339)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in the application; a design refers to it by this name."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the present value was set (RFC 3339)."
+          },
+          "updatedBy": {
+            "type": "string",
+            "description": "Who set the present value: a stable id."
+          },
+          "updatedByName": {
+            "type": "string",
+            "description": "The name they had then."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts up each time the value is replaced."
+          }
+        }
+      },
+      "SecretList": {
+        "type": "object",
+        "description": "An application's secrets.",
+        "required": [
+          "configured",
+          "items"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "The control plane has a key file (`APELORA_SECRET_KEY_FILE`); without one no secret can be\nset."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretItem"
+            },
+            "description": "By name."
+          }
+        }
+      },
       "SectorChange": {
         "type": "object",
         "description": "The projects a sector admits, replacing the earlier list.",
@@ -34955,6 +35569,21 @@
           "ticket": {
             "type": "string",
             "description": "Shown once. Present it as the `ticket.<value>` sub-protocol when opening the websocket;\nnever put it in a URL."
+          }
+        }
+      },
+      "SetSecret": {
+        "type": "object",
+        "description": "A secret's new value.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "format": "password",
+            "description": "The value, delivered to the instance exactly as it is sent: 1 to 16384 bytes of text.",
+            "writeOnly": true
           }
         }
       },

@@ -24,6 +24,7 @@ pub mod reach;
 pub mod recovery;
 pub mod retention;
 pub mod rollout;
+pub mod secrets;
 pub mod sectors;
 pub mod slots;
 pub mod storage;

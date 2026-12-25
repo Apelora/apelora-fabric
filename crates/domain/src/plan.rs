@@ -337,7 +337,8 @@ impl Plan {
 /// `settings`: instance config and profiles, without resource limits (resized in place),
 /// Apelora's discovery variables (`environment.APELORA_*`, re-synced by the network sync) and its
 /// labels. `storage`: the root disk pool and each volume's name, class, content and path, without
-/// sizes (grown in place) and pools (resolved from the class).
+/// sizes (grown in place) and pools (resolved from the class). `secrets`, only when the spec has
+/// any: each one's name, file, owner and version, so a replaced secret is a change (ADR 0033).
 pub fn spec_fingerprint(spec: &InstanceSpec) -> String {
     use sha2::{Digest, Sha256};
     let hash = |v: serde_json::Value| {
@@ -372,16 +373,80 @@ pub fn spec_fingerprint(spec: &InstanceSpec) -> String {
         .map(|v| serde_json::json!([v.name, v.class, v.content, v.path]))
         .collect();
     let storage = serde_json::json!([spec.root_pool, volumes]);
-    format!(
+    let mut out = format!(
         "image={},settings={},storage={}",
         hash(image),
         hash(settings),
         hash(storage)
-    )
+    );
+    if !spec.secrets.is_empty() {
+        let secrets = hash(serde_json::json!(spec.secrets));
+        out.push_str(&format!(",secrets={secrets}"));
+    }
+    out
+}
+
+/// The `secrets` part of an instance whose secret files are not written yet.
+const PENDING: &str = "secrets=pending";
+/// Beside it, what the part said before a change that has not happened yet.
+const HAD: &str = "had-secrets=";
+
+/// What is recorded on an instance until its secret files are written: `recorded` (what it was
+/// built from until now, `None` when nobody knows) with that part open. Such an instance is never
+/// started, and a plan sees it as outdated.
+pub fn with_secrets_pending(recorded: Option<&str>) -> String {
+    // Without a record its image is unknown: a part no image has makes the next pass rebuild it.
+    recorded
+        .unwrap_or("image=unknown")
+        .split(',')
+        .filter(|p| !p.starts_with("secrets="))
+        .chain([PENDING])
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The same for an instance that has what `recorded` says and is about to be changed: it also keeps
+/// what it had, so that [`before_secrets`] can put it back when the change does not happen.
+pub fn replacing_secrets(recorded: Option<&str>) -> String {
+    let recorded = recorded.unwrap_or("image=unknown");
+    if secrets_pending(recorded) {
+        return recorded.to_owned();
+    }
+    let had = recorded
+        .split(',')
+        .find_map(|p| p.strip_prefix("secrets="))
+        .unwrap_or("none");
+    format!("{},{HAD}{had}", with_secrets_pending(Some(recorded)))
+}
+
+/// What was recorded before [`replacing_secrets`]. `None` for an instance that waits for its first
+/// secret files, which has nothing to go back to.
+pub fn before_secrets(recorded: &str) -> Option<String> {
+    let had = recorded.split(',').find_map(|p| p.strip_prefix(HAD))?;
+    let mut parts: Vec<String> = recorded
+        .split(',')
+        .filter(|p| *p != PENDING && !p.starts_with(HAD))
+        .map(str::to_owned)
+        .collect();
+    if had != "none" {
+        parts.push(format!("secrets={had}"));
+    }
+    Some(parts.join(","))
+}
+
+/// Whether an instance still waits for its secret files.
+pub fn secrets_pending(recorded: &str) -> bool {
+    recorded.split(',').any(|p| p == PENDING)
+}
+
+/// Whether an instance was given secret files, or was about to be.
+pub fn has_secrets(recorded: &str) -> bool {
+    recorded.split(',').any(|p| p.starts_with("secrets="))
 }
 
 /// The parts of `recorded` (an instance's [`spec_fingerprint`]) that differ from `wanted`, in
-/// order: `image`, `settings`, `storage`. A part missing from either side is not compared.
+/// order: `image`, `settings`, `storage`, `secrets`. A part missing from either side is not
+/// compared, but for `secrets`: missing means none.
 pub fn outdated_parts(recorded: &str, wanted: &str) -> Vec<String> {
     let parts = |f: &str| -> std::collections::BTreeMap<String, String> {
         f.split(',')
@@ -393,6 +458,9 @@ pub fn outdated_parts(recorded: &str, wanted: &str) -> Vec<String> {
     ["image", "settings", "storage"]
         .into_iter()
         .filter(|k| matches!((have.get(*k), want.get(*k)), (Some(h), Some(w)) if h != w))
+        .chain(
+            (!have.is_empty() && have.get("secrets") != want.get("secrets")).then_some("secrets"),
+        )
         .map(str::to_owned)
         .collect()
 }
@@ -690,6 +758,7 @@ mod tests {
                 network: None,
                 volumes: Vec::new(),
                 root_pool: None,
+                secrets: Vec::new(),
             },
             replicas: 1,
             availability: Availability::Singleton,
@@ -889,6 +958,51 @@ mod tests {
         ] {
             assert_eq!(get(untouched), None, "{untouched} is not the design's");
         }
+    }
+
+    #[test]
+    fn a_replaced_added_or_dropped_secret_makes_an_instance_outdated() {
+        let mut spec = desired("db-01").spec;
+        let without = spec_fingerprint(&spec);
+        let with = |v: &str| {
+            let mut s = spec.clone();
+            s.secrets = vec![crate::secrets::SecretFile {
+                secret: "db".into(),
+                file: "password".into(),
+                uid: 0,
+                gid: 0,
+                version: Some(v.into()),
+            }];
+            spec_fingerprint(&s)
+        };
+        let (one, two) = (with("a-1"), with("a-2"));
+        for (have, want) in [(&one, &two), (&without, &one), (&one, &without)] {
+            assert_eq!(outdated_parts(have, want), ["secrets"], "{have} {want}");
+        }
+        assert!(outdated_parts(&one, &one).is_empty());
+        // Until its files are written it is outdated, also for the design it was made from.
+        let open = with_secrets_pending(Some(&one));
+        assert!(secrets_pending(&open) && !secrets_pending(&one));
+        assert_eq!(outdated_parts(&open, &one), ["secrets"]);
+        // A change that did not happen is taken back; a first delivery has nothing to go back to.
+        for recorded in [&one, &without] {
+            let open = replacing_secrets(Some(recorded));
+            assert!(secrets_pending(&open));
+            assert_eq!(replacing_secrets(Some(&open)), open, "marked twice");
+            assert_eq!(before_secrets(&open).as_ref(), Some(recorded));
+            assert_eq!(outdated_parts(&open, &one), ["secrets"]);
+        }
+        assert_eq!(before_secrets(&open), None);
+        assert_eq!(replacing_secrets(Some(&open)), open);
+        // Nobody knows what it was built from: its image counts as another one.
+        let unknown = with_secrets_pending(None);
+        assert_eq!(outdated_parts(&unknown, &one), ["image", "secrets"]);
+        spec.secrets.clear();
+        assert_eq!(
+            spec_fingerprint(&spec),
+            without,
+            "designs without secrets read as before"
+        );
     }
 
     #[test]

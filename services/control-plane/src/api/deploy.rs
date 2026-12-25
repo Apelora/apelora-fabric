@@ -311,6 +311,11 @@ pub(super) async fn create_instance(
             "volumes belong to an application's module; deploy them with the application",
         ));
     }
+    if !spec.secrets.is_empty() {
+        return Err(bad_request(
+            "secrets belong to an application; deploy the module that needs them with it",
+        ));
+    }
     ensure_project_allowed(&state, &spec.project).await?;
     // A pin whose image is built for none of the declared architectures is refused now, as the
     // worker refuses it before creating anything (issue #84). When the image's architecture

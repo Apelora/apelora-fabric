@@ -32,7 +32,7 @@ The scripts are in `scripts/ops/` in the Apelora repository:
 |---|---|---|
 | **Apelora's database**: designs and revisions, applications, jobs, operations, volumes and the records of their backups, machines, identities, roles, approvals, API token hashes, sign-in settings, and the audit trail (append-only) | PostgreSQL | `db-backup.sh` (a logical dump), plus continuous archiving in production (section 6) |
 | **Environment configuration** of the control plane and the worker: the `APELORA_*` settings, `RUST_LOG`, the unit files | The control plane's host | Keep a copy **with the secret values removed** in your configuration management, next to the backups. `.env.example` lists every setting. |
-| **Secrets**: the database password, the Incus client certificates and keys (deploy and admin identity), the pinned Incus server certificate, the API's TLS key | Your secret store | **Not in the dump**, and never in the backup directory. A restore needs them, so check during each drill that you can still fetch them. |
+| **Secrets**: the database password, the Incus client certificates and keys (deploy and admin identity), the pinned Incus server certificate, the API's TLS key, the key file for the secrets of applications (`/etc/apelora/secret.key`) | Your secret store | **Not in the dump**, and never in the backup directory. A restore needs them, so check during each drill that you can still fetch them. |
 | Incus's own state (members, instances, pools) | Incus | Incus recovers its own database from the members. This is not Apelora's job. |
 | Application data (volumes) | Incus storage pools | Volume snapshots and backups in the Fabric Console (see [An application's volumes](volumes.md)) |
 
@@ -246,6 +246,7 @@ Use this when the control plane's host or its database is lost. In a small insta
    - the database password;
    - the pinned Incus server certificate;
    - the API's TLS key;
+   - the key file for the secrets of applications (`APELORA_SECRET_KEY_FILE`). Without it the restored database holds secrets that nobody can open: each one must be set again;
    - for an encrypted backup, its private key;
    - the old Incus deploy and admin certificates (the `.crt` files only), to read their fingerprints in step 9. Do not use the old keys: the restored plane gets new identities in step 8.
 3. **Pick the backup and check its checksum.** Use the newest one with a passing drill if you can:

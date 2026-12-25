@@ -115,6 +115,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let worker = std::env::var("APELORA_WORKER_ID")
         .unwrap_or_else(|_| format!("worker-{}", std::process::id()));
+    // Read again for every job that needs it; looked at here so that a file that cannot be used stops
+    // the start, as in the control plane, and not the first deployment with a secret (ADR 0033).
+    if let Some(k) = apelora_deployment_worker::secrets::keys_from_env()? {
+        tracing::info!(
+            key = k.current(),
+            "applications' secrets are opened with this key file"
+        );
+    }
     let provider = apelora_incus_adapter::config::provider_from_env(|k| std::env::var(k).ok())?;
     let mirrors = apelora_incus_adapter::config::image_mirrors_from_env(|k| std::env::var(k).ok())?;
     if !mirrors.is_empty() {

@@ -1611,6 +1611,12 @@ export type FenceView = {
   reason: string;
 };
 
+/** How to generate a secret. */
+export type GenerateSecret = {
+  /** Replace the value when the secret is set already. Without it, a secret that is set answers 409 and keeps its value. */
+  replace?: boolean;
+};
+
 /** One assignment that contributes a permission. */
 export type Grant = {
   /** The assignment's id (the nil id for an assignment that is only being previewed). */
@@ -2236,6 +2242,8 @@ export type InstanceSpec = {
   project: string;
   /** The pool of the root disk when it is not the one the project's profile gives: the shared pool for a module that restarts on another member after a failure. Set by the control plane from the module's volume classes, never by a caller. */
   rootPool?: string | null;
+  /** Secrets of the application this instance gets as files in `/etc/apelora/secrets`, written before it starts. Containers of an application only. */
+  secrets?: SecretFile[];
   /** The image it is built from. */
   source: ImageSource;
   /** Start the instance once created. */
@@ -4234,6 +4242,44 @@ export type SecondFactorStatus = {
   since?: string | null;
 };
 
+/** One secret of the application, delivered as a file before the instance starts. */
+export type SecretFile = {
+  /** The file's name in `/etc/apelora/secrets`: letters, digits, `.`, `_` and `-`. */
+  file: string;
+  /** The file's group. The group gets no access. */
+  gid?: number;
+  /** The secret's name in the application. */
+  secret: string;
+  /** The user in the instance who may read it; nobody but root can otherwise. */
+  uid?: number;
+  /** Which value the instance is made with. Set by the control plane, so that a replaced secret makes the instance outdated. */
+  version?: string | null;
+};
+
+/** What may be shown about a secret. Its value is never shown. */
+export type SecretItem = {
+  /** When the name was first set (RFC 3339). */
+  createdAt: string;
+  /** Its name in the application; a design refers to it by this name. */
+  name: string;
+  /** When the present value was set (RFC 3339). */
+  updatedAt: string;
+  /** Who set the present value: a stable id. */
+  updatedBy: string;
+  /** The name they had then. */
+  updatedByName: string;
+  /** Counts up each time the value is replaced. */
+  version: number;
+};
+
+/** An application's secrets. */
+export type SecretList = {
+  /** The control plane has a key file (`APELORA_SECRET_KEY_FILE`); without one no secret can be set. */
+  configured: boolean;
+  /** By name. */
+  items: SecretItem[];
+};
+
 /** The projects a sector admits, replacing the earlier list. */
 export type SectorChange = {
   /** Incus project names; an empty list admits none. */
@@ -4445,6 +4491,12 @@ export type SessionTicket = {
   provider: ProviderMode;
   /** Shown once. Present it as the `ticket.<value>` sub-protocol when opening the websocket; never put it in a URL. */
   ticket: string;
+};
+
+/** A secret's new value. */
+export type SetSecret = {
+  /** The value, delivered to the instance exactly as it is sent: 1 to 16384 bytes of text. */
+  value: string;
 };
 
 /** The volume's snapshot and backup schedules. Each one is replaced, or turned off with `null`. */
@@ -5148,6 +5200,10 @@ export const operations = {
   application_operation: { method: "GET", path: "/api/v1/applications/{name}/operations/{id}", params: ["name","id"], public: false },
   plan_application: { method: "POST", path: "/api/v1/applications/{name}/plan", params: ["name"], public: false },
   restore_application: { method: "POST", path: "/api/v1/applications/{name}/restore", params: ["name"], public: false },
+  application_secrets: { method: "GET", path: "/api/v1/applications/{name}/secrets", params: ["name"], public: false },
+  set_application_secret: { method: "PUT", path: "/api/v1/applications/{name}/secrets/{secret}", params: ["name","secret"], public: false },
+  remove_application_secret: { method: "DELETE", path: "/api/v1/applications/{name}/secrets/{secret}", params: ["name","secret"], public: false },
+  generate_application_secret: { method: "POST", path: "/api/v1/applications/{name}/secrets/{secret}/generate", params: ["name","secret"], public: false },
   application_sectors: { method: "GET", path: "/api/v1/applications/{name}/sectors", params: ["name"], public: false },
   application_status: { method: "GET", path: "/api/v1/applications/{name}/status", params: ["name"], public: false },
   application_versions: { method: "GET", path: "/api/v1/applications/{name}/versions", params: ["name"], public: false },
@@ -5383,6 +5439,14 @@ export type Responses = {
   plan_application: Plan;
   /** Brings an archived application back. Needs `application.delete`. */
   restore_application: null;
+  /** The application's secrets by name: their versions, when each was set and by whom. Never a value. Needs `application.view`. */
+  application_secrets: SecretList;
+  /** Sets a secret, or replaces its value. The answer never holds the value, and nothing returns it later. Instances that run keep the value they were made with; the next deployment replaces them. Needs `application.secret.manage`; audited without the value. */
+  set_application_secret: SecretItem;
+  /** Removes a secret; its value is gone. Instances that have it keep their file until they are replaced, and a design that names it cannot be deployed until it is set again. Its name is typed again to confirm. Needs `application.secret.manage`; audited. */
+  remove_application_secret: null;
+  /** Generates a value of 43 letters, digits, `-` and `_` (256 random bits) and stores it. The value is shown to nobody. Needs `application.secret.manage`; audited. */
+  generate_application_secret: SecretItem;
   /** The sectors this application can be deployed into, for people who may design or deploy it. Needs `application.design` or `application.deploy` on the application, or on the environment that owns the project for a new one. */
   application_sectors: SectorChoices;
   /** The application's instances as Incus reports them, by module. Needs `read-inventory`. */
@@ -5762,6 +5826,10 @@ export type Bodies = {
   application_operation: never;
   plan_application: PlanRequest;
   restore_application: never;
+  application_secrets: never;
+  set_application_secret: SetSecret;
+  remove_application_secret: never;
+  generate_application_secret: GenerateSecret;
   application_sectors: never;
   application_status: never;
   application_versions: never;

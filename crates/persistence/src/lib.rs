@@ -35,6 +35,7 @@ pub mod pool;
 pub mod recovery;
 pub mod schema;
 pub mod second_factor;
+pub mod secrets;
 pub mod sectors;
 pub mod status;
 pub mod tenancy;

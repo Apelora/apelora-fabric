@@ -135,6 +135,26 @@ pub struct InstanceState {
     pub settings: std::collections::BTreeMap<String, String>,
 }
 
+/// A secret file on its way into an instance. Prints without its content.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretFileContent {
+    /// The file's name in [`apelora_domain::secrets::SECRETS_DIR`].
+    pub file: String,
+    pub uid: u32,
+    pub gid: u32,
+    pub content: Vec<u8>,
+}
+
+impl std::fmt::Debug for SecretFileContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretFileContent")
+            .field("file", &self.file)
+            .field("uid", &self.uid)
+            .field("gid", &self.gid)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A snapshot of a volume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotInfo {
@@ -728,8 +748,13 @@ impl Provider {
         self.mock_fence().await?;
         spec.validate().map_err(AdapterError::InvalidConfig)?;
         // What it is built from, as designed (before any image mirror): the planner compares it.
-        let built_from = apelora_domain::plan::spec_fingerprint(spec);
+        let mut built_from = apelora_domain::plan::spec_fingerprint(spec);
         let mut spec = mirrored(spec)?.into_owned();
+        // Its secret files are written once it exists, before its first start (ADR 0033).
+        if !spec.secrets.is_empty() {
+            built_from = apelora_domain::plan::with_secrets_pending(Some(&built_from));
+            spec.start = false;
+        }
         spec.config
             .insert(apelora_domain::SPEC_KEY.into(), built_from);
         match self {
@@ -761,12 +786,80 @@ impl Provider {
                         message: "only a stopped instance of Apelora's can be rebuilt".into(),
                     });
                 }
+                let mut net = m.net();
+                if net.rebuild_refusals > 0 {
+                    net.rebuild_refusals -= 1;
+                    return Err(AdapterError::Api {
+                        status: 500,
+                        message: "Failed getting remote image info: registry unavailable".into(),
+                    });
+                }
                 i.base_image = spec.source.fingerprint.clone();
                 drop(all);
-                m.net().rebuilds.push(spec.name.clone());
+                net.rebuilds.push(spec.name.clone());
+                // A new root disk: what was written to the old one is gone.
+                net.secret_files
+                    .remove(&format!("{}/{}", spec.project, spec.name));
+                drop(net);
                 Ok(m.op())
             }
             Provider::Incus(c) => c.rebuild_instance(&spec).await,
+        }
+    }
+
+    /// Writes an instance's secret files (ADR 0033) and removes any other file from
+    /// [`apelora_domain::secrets::SECRETS_DIR`]. The instance must be Apelora's, a container and
+    /// stopped: its programs read them when it starts. Repeating it is harmless.
+    pub async fn write_secret_files(
+        &self,
+        project: &str,
+        name: &str,
+        files: &[SecretFileContent],
+    ) -> Result<(), AdapterError> {
+        self.mock_fence().await?;
+        let refused = |status, message: &str| {
+            Err(AdapterError::Api {
+                status,
+                message: message.into(),
+            })
+        };
+        match self.instance(project, name).await? {
+            None => return Err(AdapterError::NotFound(format!("instance {project}/{name}"))),
+            Some(s) if !s.managed => {
+                return refused(409, "the instance is not managed by Apelora");
+            }
+            Some(s) if s.kind != InstanceKind::Container => {
+                return refused(400, "secrets are delivered to containers only");
+            }
+            Some(s) if s.status != "Stopped" => {
+                return refused(
+                    409,
+                    "secrets are written only while the instance is stopped",
+                );
+            }
+            Some(_) => {}
+        }
+        match self {
+            Provider::Mock(m) => {
+                m.net()
+                    .secret_files
+                    .insert(format!("{project}/{name}"), files.to_vec());
+                Ok(())
+            }
+            Provider::Incus(c) => c.write_secret_files(project, name, files).await,
+        }
+    }
+
+    /// Whether the instance has anything in its secret directory. A rebuild that failed after it
+    /// took the old root disk away leaves nothing there.
+    pub async fn has_secret_files(&self, project: &str, name: &str) -> Result<bool, AdapterError> {
+        match self {
+            Provider::Mock(m) => Ok(m
+                .net()
+                .secret_files
+                .get(&format!("{project}/{name}"))
+                .is_some_and(|f| !f.is_empty())),
+            Provider::Incus(c) => Ok(!c.secret_file_names(project, name).await?.is_empty()),
         }
     }
 
@@ -882,6 +975,20 @@ impl Provider {
         force: bool,
     ) -> Result<String, AdapterError> {
         self.mock_fence().await?;
+        // Whoever asks: an instance never starts before its secret files are written (ADR 0033).
+        if action != InstanceAction::Stop
+            && self
+                .instance(project, name)
+                .await?
+                .and_then(|s| s.built_from)
+                .is_some_and(|b| apelora_domain::plan::secrets_pending(&b))
+        {
+            return Err(AdapterError::Api {
+                status: 409,
+                message: "the instance was not given its secrets yet; deploy the application again"
+                    .into(),
+            });
+        }
         match self {
             Provider::Mock(m) => {
                 if action == InstanceAction::Restart {
@@ -3088,6 +3195,10 @@ pub struct MockNetwork {
     pub restarts: Vec<String>,
     /// Instances rebuilt, in order (tests).
     pub rebuilds: Vec<String>,
+    /// Rebuilds refused as Incus does while the image cannot be had, this many times (tests).
+    pub rebuild_refusals: u32,
+    /// `project/instance` → the secret files written into it, as last written.
+    pub secret_files: std::collections::BTreeMap<String, Vec<SecretFileContent>>,
     /// `project/network` → the service-name records (`user.apelora.dns`).
     pub dns: std::collections::BTreeMap<String, String>,
     /// `project/network` → the nameservers advertised to the application (`dns.nameservers`).

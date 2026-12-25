@@ -75,8 +75,13 @@ Every catalog runtime (requests generated from the catalog itself):
 
 ```sh
 npm run -s runtime-requests -w @apelora/module-catalog > /tmp/requests.json
+(umask 077; openssl rand -base64 32 >/tmp/apelora-lab-secret.key)   # a key for this run only
+export APELORA_SECRET_KEY_FILE=/tmp/apelora-lab-secret.key
 APELORA_TEST_CATALOG_REQUESTS=/tmp/requests.json cargo test -p apelora-deployment-worker --test real_incus -- --ignored catalog_runtimes
+cargo test -p apelora-deployment-worker --test real_incus -- --ignored a_secret_follows
 ```
+
+The key file is for the modules that need a secret, such as PostgreSQL. `a_secret_follows` checks a secret's file through a rebuild and after the design no longer asks for it. Delete the key file afterwards.
 
 Add a member (another VM), enrolled through Apelora (runbook: `docs/runbooks/member-join.md`): register and approve the machine, pipe the join token straight into the new VM (`add-member.sh` runs `scripts/enrol/enrol-member.sh` there, which also configures OVN when the cluster uses it and holds the member), then admit it:
 

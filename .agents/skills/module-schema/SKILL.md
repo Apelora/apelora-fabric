@@ -38,7 +38,7 @@ A class may set `role` (`MODULE_ROLES` in `packages/assembly-model/src/constants
 
 ## Configuration properties
 
-Classes may declare `properties` (typed fields: string, int, bool, enum, secret; default, required, min/max, options, group, description). Instances store only overrides in `config`. `secret` fields hold a reference name, never the secret. Property ids are stable identifiers; never derive them again from a renamed label. Validation lives in `packages/assembly-model/src/config.ts`.
+Classes may declare `properties` (typed fields: string, int, bool, enum, secret; default, required, min/max, options, group, description). Instances store only overrides in `config`. `secret` fields hold a reference name, never the secret; an OCI runtime's `secrets` map says which file its image reads the value from (ADR 0033). Property ids are stable identifiers; never derive them again from a renamed label. Validation lives in `packages/assembly-model/src/config.ts`.
 
 ## Metrics
 

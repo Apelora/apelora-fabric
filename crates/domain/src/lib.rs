@@ -25,6 +25,7 @@ pub mod readiness;
 pub mod rebalance;
 pub mod recovery;
 pub mod removal;
+pub mod secrets;
 pub mod sites;
 pub mod storage;
 pub mod tenancy;
@@ -421,6 +422,10 @@ pub struct InstanceSpec {
     /// control plane from the module's volume classes, never by a caller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_pool: Option<String>,
+    /// Secrets of the application this instance gets as files in `/etc/apelora/secrets`, written
+    /// before it starts. Containers of an application only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<secrets::SecretFile>,
 }
 
 impl InstanceSpec {
@@ -489,7 +494,8 @@ impl InstanceSpec {
         {
             return Err(format!("invalid root disk pool name {p:?}"));
         }
-        storage::validate_volumes(&self.name, self.kind, &self.volumes)
+        storage::validate_volumes(&self.name, self.kind, &self.volumes)?;
+        secrets::validate_secrets(self.kind, &self.secrets, &self.volumes)
     }
 
     /// The architectures to place the instance by, given `image`: the architecture of the image
@@ -576,6 +582,12 @@ impl InstanceSpec {
                 "the root disk's pool is chosen by Apelora from the volume classes (rootPool)"
                     .into(),
             );
+        }
+        if let Some(s) = self.secrets.iter().find(|s| s.version.is_some()) {
+            return Err(format!(
+                "secret {}: its version is set by Apelora when the application is deployed",
+                s.secret
+            ));
         }
         Ok(())
     }
@@ -892,6 +904,7 @@ mod tests {
             network: None,
             volumes: Vec::new(),
             root_pool: None,
+            secrets: Vec::new(),
         }
     }
 

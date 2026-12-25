@@ -400,7 +400,7 @@ Windows systems (3) · Directory & access (2) · Servers & apps (5)
 
 ## Deployable modules
 
-17 of 143 classes have an Incus runtime: these modules can be deployed. A runtime says how Incus runs a module. The others are design-only. A module gets a runtime only after its images have run on the disposable test cluster.
+18 of 143 classes have an Incus runtime: these modules can be deployed. A runtime says how Incus runs a module. The others are design-only. A module gets a runtime only after its images have run on the disposable test cluster.
 
 The runtime decides what kind of instance each replica becomes ([from an application to running instances](PLATFORM-ARCHITECTURE.md#41-from-an-application-to-running-instances)):
 
@@ -422,6 +422,7 @@ The **Image** column names the image. An OCI image is pinned by its digest, shor
 | **AlmaLinux** (`almalinux`) | system container (`incus-system-container`) | version = 8: `almalinux/8`<br>version = 9: `almalinux/9`<br>version = 10: `almalinux/10` |
 | **Fedora** (`fedora`) | system container (`incus-system-container`) | version = 43: `fedora/43`<br>version = 44: `fedora/44`<br>version = 45: `fedora/45` |
 | **openSUSE** (`opensuse`) | system container (`incus-system-container`) | version = 16.0: `opensuse/16.0`<br>version = 16.1: `opensuse/16.1`<br>version = tumbleweed: `opensuse/tumbleweed` |
+| **PostgreSQL** (`postgresql`) | OCI application container (`incus-oci-container`) | version = 15: `library/postgres@sha256:dc4093953f10…` (15.20)<br>version = 16: `library/postgres@sha256:8c56a5f8982c…` (16.16)<br>version = 17: `library/postgres@sha256:00bac32e99d4…` (17.12) |
 | **Valkey** (`valkey`) | OCI application container (`incus-oci-container`) | `valkey/valkey@sha256:3add1a336a92…` (9.1.3) |
 | **Memcached** (`memcached`) | OCI application container (`incus-oci-container`) | `library/memcached@sha256:bb8bea16b4cd…` (1.6.46) |
 | **NATS** (`nats`) | OCI application container (`incus-oci-container`) | `library/nats@sha256:558394a23dd3…` (2.15.3) |

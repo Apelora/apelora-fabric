@@ -245,6 +245,20 @@ const command = z.array(z.string().min(1).max(200).regex(COMMAND_WORD, "a comman
 /** Environment variables set from settings: NAME → text with `{setting}` placeholders. */
 const environment = z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,127}$/, "an environment variable name"), z.string().max(1024)).optional();
 
+/** What names a secret of an application in the control plane (ADR 0033). */
+export const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+/**
+ * The secrets an OCI image reads from files (ADR 0033): a secret setting → the file the control
+ * plane's worker writes to `/etc/apelora/secrets` before the start, the user in the image who may
+ * read it, and the variable that tells the program the file's path.
+ */
+const secretFiles = z.record(z.string().min(1).max(48), z.object({
+  file: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/, "a plain file name"),
+  uid: z.number().int().min(0).max(65535),
+  gid: z.number().int().min(0).max(65535),
+  environment: z.string().regex(/^[A-Z_][A-Z0-9_]{0,127}$/, "an environment variable name").optional(),
+})).optional();
+
 /** Picks the image from the value of one of the class's enum properties (e.g. its version). */
 const imageBy = <T extends z.ZodType>(image: T) =>
   z.object({ property: z.string().min(1).max(48), images: z.record(z.string(), image) });
@@ -273,7 +287,7 @@ const volumes = volumeList.optional();
 export const RuntimeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("incus-system-container"), image: SystemImageSchema.optional(), imageBy: imageBy(SystemImageSchema).optional(), availability, volumes, readiness: ReadinessSchema.optional() }),
   z.object({ kind: z.literal("incus-vm"), image: SystemImageSchema.optional(), imageBy: imageBy(SystemImageSchema).optional(), availability, guestOs: z.enum(GUEST_OS).optional(), volumes, readiness: ReadinessSchema.optional() }),
-  z.object({ kind: z.literal("incus-oci-container"), image: OciImageSchema.optional(), imageBy: imageBy(OciImageSchema).optional(), availability, volumes, readiness: ReadinessSchema.optional(), command, environment }),
+  z.object({ kind: z.literal("incus-oci-container"), image: OciImageSchema.optional(), imageBy: imageBy(OciImageSchema).optional(), availability, volumes, readiness: ReadinessSchema.optional(), command, environment, secrets: secretFiles }),
 ]);
 
 /**

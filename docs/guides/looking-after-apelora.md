@@ -10,7 +10,7 @@ This page is the overview and the order of work. Each part links to the runbook 
 |---|---|---|
 | Apelora's records: designs, versions, applications, jobs, people, roles, tokens (as hashes), the audit trail | PostgreSQL | A daily backup and a weekly restore drill (below) |
 | The control plane's and worker's settings | `/etc/apelora/apelora.env` on their host, `/etc/apelora/control-plane.env` for the control plane only, and `/etc/apelora/migrate.env` for `apelora-control-plane migrate` (the database owner's connection) | Keep a copy without the secret values in your configuration management |
-| Secrets: the two database passwords (the services' role and the owner's), the Incus client certificates and keys, the pinned Incus certificate, the API's TLS key | Your secret store | Never in a backup. Check during each drill that you can still fetch them |
+| Secrets: the two database passwords (the services' role and the owner's), the Incus client certificates and keys, the pinned Incus certificate, the API's TLS key, the key file for the secrets of applications (`/etc/apelora/secret.key`) | Your secret store | Never in a backup. Check during each drill that you can still fetch them |
 | Your applications' data | Volumes in Incus storage pools | Volume snapshots and backups ([volumes](../runbooks/volumes.md)) |
 | Incus's own state: members, instances, pools | Incus | Incus keeps it on its members |
 

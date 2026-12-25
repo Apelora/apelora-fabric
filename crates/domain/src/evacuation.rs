@@ -283,6 +283,7 @@ mod tests {
                 network: None,
                 volumes: Vec::new(),
                 root_pool: None,
+                secrets: Vec::new(),
             },
             replicas: 2,
             availability,

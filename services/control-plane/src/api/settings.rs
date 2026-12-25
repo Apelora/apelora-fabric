@@ -927,6 +927,20 @@ pub const SETTINGS: &[Setting] = &[
         ..BASE
     },
     Setting {
+        name: "APELORA_SECRET_KEY_FILE",
+        group: Storage,
+        reads: Both,
+        shown: false,
+        what: "The key file that applications' secrets are encrypted with before they go into the database ([ADR 0033](../adr/0033-application-secrets-are-sealed-and-arrive-as-files.md)). The control plane encrypts with the first key. The worker opens a secret to write it into an instance. Without the file every stored secret is lost, so back it up apart from the database.",
+        unset: "None: no secret can be set, and a design that needs one is refused",
+        required: "For secrets of applications, on the control plane and every worker",
+        values: "An absolute path to a file with one key of 32 bytes in base64 on each line, the newest first; `#` comments and blank lines are ignored. Users outside the file's owner and group must have no access to it. Use the same file for both services.",
+        example: "`/etc/apelora/secret.key`",
+        wrong: "Missing, not a key file, or open to every user of the host: the service refuses to start and never prints a key. A file without the key a secret was encrypted with: the deployment that needs the secret fails and names the key's id.",
+        related: &["APELORA_DB_BACKUP_DIR"],
+        ..BASE
+    },
+    Setting {
         name: "APELORA_EXPORT_DIR",
         group: Storage,
         reads: Both,

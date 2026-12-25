@@ -527,6 +527,7 @@ fn oci_spec() -> InstanceSpec {
         network: None,
         volumes: Vec::new(),
         root_pool: None,
+        secrets: Vec::new(),
     }
 }
 
@@ -2237,6 +2238,7 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         "load_balancer_health",
         "owned_load_balancers",
         "instance_addresses",
+        "has_secret_files",
         "volume",
         "volume_snapshots",
         "custom_volumes",
@@ -2268,6 +2270,7 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         "set_server_config",
         "create_instance",
         "rebuild_instance",
+        "write_secret_files",
         "apply_settings",
         "set_instance_limits",
         "change_state",
@@ -2652,4 +2655,144 @@ async fn the_mock_archives_and_imports_volume_data() {
     assert_eq!(st.volumes[new].size_mib, Some(512));
     assert_eq!(st.backup_of[new], "shop-db-data");
     assert_eq!(st.volumes[new].application.as_deref(), Some("shop"));
+}
+
+/// Secret files through the instance file API (ADR 0033): what was there is removed first, since
+/// Incus keeps the owner and mode of a file it writes over; then the directories, then each file,
+/// readable by its owner only. A refusal never repeats a value.
+#[tokio::test]
+async fn secret_files_replace_what_was_there_and_belong_to_their_reader_only() {
+    type Seen = Arc<std::sync::Mutex<Vec<(String, String, Vec<u8>)>>>;
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    let app = Router::new().fallback(
+        move |method: axum::http::Method,
+              uri: Uri,
+              headers: axum::http::HeaderMap,
+              body: axum::body::Bytes| {
+            let log = log.clone();
+            async move {
+                let query = uri.query().unwrap_or_default().to_owned();
+                let h = |k: &str| {
+                    headers
+                        .get(format!("x-incus-{k}"))
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("-")
+                        .to_owned()
+                };
+                let (path, kind) = (uri.path().to_owned(), h("type"));
+                log.lock().expect("log").push((
+                    format!("{method} {path}?{query}"),
+                    format!("{kind} {}:{} {}", h("uid"), h("gid"), h("mode")),
+                    body.to_vec(),
+                ));
+                let (status, body) = if path.contains("/full/") && kind == "file" {
+                    error(500, "no space left on device")
+                } else if path.contains("/nested/") && method == "DELETE" && query.contains("sub&")
+                {
+                    // Not empty until what is in it is gone.
+                    let gone = log
+                        .lock()
+                        .expect("log")
+                        .iter()
+                        .any(|(url, ..)| url.contains("DELETE") && url.contains("sub%2Finner"));
+                    if gone {
+                        sync(json!({}))
+                    } else {
+                        error(500, "directory not empty")
+                    }
+                } else if path.contains("/nested/") && method == "GET" {
+                    let inside = query.contains("sub&");
+                    sync(json!([if inside { "inner" } else { "sub" }]))
+                } else if path.contains("/new/") && method == "GET" {
+                    error(404, "file does not exist")
+                } else if method == "GET" {
+                    sync(json!(["old", "password"]))
+                } else {
+                    sync(json!({}))
+                };
+                (
+                    StatusCode::from_u16(status).expect("status"),
+                    axum::Json(body),
+                )
+                    .into_response()
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    let c = IncusClient::plain_for_tests(&format!("http://{addr}"));
+    let file = crate::SecretFileContent {
+        file: "password".into(),
+        uid: 999,
+        gid: 998,
+        content: b"correct horse".to_vec(),
+    };
+    let files = std::slice::from_ref(&file);
+    let calls = |name: &str| -> Vec<(String, String, Vec<u8>)> {
+        let prefix = format!("/1.0/instances/{name}/files?path=%2Fetc%2Fapelora");
+        std::mem::take(&mut *seen.lock().expect("log"))
+            .into_iter()
+            .map(|(url, headers, body)| {
+                let url = url.replace(&prefix, "…").replace("&project=apelora", "");
+                (url, headers, body)
+            })
+            .collect()
+    };
+    let call = |url: &str, headers: &str, body: &[u8]| (url.into(), headers.into(), body.into());
+    let written = [
+        call("POST …", "directory 0:0 0755", b""),
+        call("POST …%2Fsecrets", "directory 0:0 0755", b""),
+        call(
+            "POST …%2Fsecrets%2Fpassword",
+            "file 999:998 0400",
+            b"correct horse",
+        ),
+    ];
+    let removed = [
+        call("GET …%2Fsecrets", "- -:- -", b""),
+        call("DELETE …%2Fsecrets%2Fold", "- -:- -", b""),
+        call("DELETE …%2Fsecrets%2Fpassword", "- -:- -", b""),
+    ];
+
+    c.write_secret_files("apelora", "shop-db-01", files)
+        .await
+        .expect("replace");
+    assert_eq!(calls("shop-db-01"), [&removed[..], &written[..]].concat());
+    c.write_secret_files("apelora", "new", files)
+        .await
+        .expect("first time");
+    assert_eq!(calls("new"), [&removed[..1], &written[..]].concat());
+    c.write_secret_files("apelora", "shop-db-01", &[])
+        .await
+        .expect("dropped");
+    assert_eq!(calls("shop-db-01"), removed);
+
+    // A directory that somebody made there does not keep the files out.
+    c.write_secret_files("apelora", "nested", &[])
+        .await
+        .expect("emptied");
+    let urls: Vec<_> = calls("nested").into_iter().map(|c| c.0).collect();
+    assert_eq!(
+        urls,
+        [
+            "GET …%2Fsecrets",
+            "DELETE …%2Fsecrets%2Fsub",
+            "GET …%2Fsecrets%2Fsub",
+            "DELETE …%2Fsecrets%2Fsub%2Finner",
+            "DELETE …%2Fsecrets%2Fsub",
+        ]
+    );
+
+    let refused = c.write_secret_files("apelora", "full", files).await;
+    let said = refused.expect_err("Incus refused").to_string();
+    assert!(said.contains("no space left"), "{said}");
+    assert!(!said.contains("correct horse"), "{said}");
+    assert!(
+        !format!("{file:?}").contains("correct horse") && !format!("{file:?}").contains("99, 111"),
+        "{file:?}"
+    );
 }

@@ -175,7 +175,8 @@ impl Story {
             .clone()
             .with_volume_pool(Some("mock-local".into()))
             .with_backup_pool(Some("mock-backup".into()))
-            .with_exports(true);
+            .with_exports(true)
+            .with_secret_keys(Some(super::secrets_tests::keys()));
         l.state.sign_in_attempts = std::sync::Arc::new(sessions_auth::Attempts::new(
             1000,
             std::time::Duration::from_secs(60),
@@ -1157,6 +1158,38 @@ async fn every_state_changing_route_audits_its_change_in_the_same_transaction(po
     )
     .await;
     settle(&s.l).await;
+    // A secret set, generated and removed (ADR 0033).
+    let secret = "/api/v1/applications/shop/secrets/db-password";
+    s.step(
+        Atomic,
+        "PUT",
+        "/api/v1/applications/{name}/secrets/{secret}",
+        secret,
+        r,
+        json!({ "value": "not a real password" }),
+        "application.secret.set",
+    )
+    .await;
+    s.step(
+        Atomic,
+        "POST",
+        "/api/v1/applications/{name}/secrets/{secret}/generate",
+        &format!("{secret}/generate"),
+        r,
+        json!({ "replace": true }),
+        "application.secret.set",
+    )
+    .await;
+    s.step(
+        Atomic,
+        "DELETE",
+        "/api/v1/applications/{name}/secrets/{secret}",
+        &super::tests::confirmed(secret, "db-password"),
+        r,
+        Value::Null,
+        "application.secret.remove",
+    )
+    .await;
     s.step(
         Atomic,
         "DELETE",

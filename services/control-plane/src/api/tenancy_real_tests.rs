@@ -46,6 +46,7 @@ fn spec(project: &str, config: &[(&str, &str)]) -> InstanceSpec {
         network: None,
         volumes: vec![],
         root_pool: None,
+        secrets: Vec::new(),
     }
 }
 

@@ -557,6 +557,43 @@
                       "type": "string",
                       "maxLength": 1024
                     }
+                  },
+                  "secrets": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+                        },
+                        "uid": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "gid": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "environment": {
+                          "type": "string",
+                          "pattern": "^[A-Z_][A-Z0-9_]{0,127}$"
+                        }
+                      },
+                      "required": [
+                        "file",
+                        "uid",
+                        "gid"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [

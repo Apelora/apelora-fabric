@@ -25,6 +25,17 @@ use apelora_domain::storage::{VOLUME_KEY, VolumeMount};
 use apelora_domain::{JoinToken, PendingJoin};
 use base64::Engine as _;
 
+/// What a write through the files API makes: a `file` or a `directory`, whose, and its mode.
+fn file_headers(kind: &str, uid: u32, gid: u32, mode: u32) -> [(&'static str, String); 5] {
+    [
+        ("X-Incus-uid", uid.to_string()),
+        ("X-Incus-gid", gid.to_string()),
+        ("X-Incus-mode", format!("{mode:04o}")),
+        ("X-Incus-type", kind.to_owned()),
+        ("X-Incus-write", "overwrite".to_owned()),
+    ]
+}
+
 /// `path` and `project` for the instance file API. Slashes in the path are escaped.
 fn file_query(path: &str, project: &str) -> String {
     fn enc(value: &str) -> String {
@@ -2908,35 +2919,35 @@ impl IncusClient {
         }
     }
 
-    /// Writes a file into a running instance Apelora owns, replacing it when it exists.
-    async fn put_instance_file(
+    /// One change through the files API of an instance the caller has checked. `headers` say what
+    /// `bytes` become. Neither the path's content nor `bytes` is ever part of an error.
+    async fn change_file(
         &self,
-        project: &str,
-        name: &str,
+        method: Method,
+        (project, name): (&str, &str),
         path: &str,
-        mode: u32,
+        headers: &[(&'static str, String)],
         bytes: &[u8],
     ) -> Result<(), AdapterError> {
-        self.require_running(project, name).await?;
-        let what = format!("POST file {path}");
-        let what = what.as_str();
-        // Writing the file again is harmless (it replaces the file), so even a write that got
-        // no answer is not retried here: the caller's job decides, like every other change.
+        let what = format!("{method} file {path}");
+        let (what, method) = (what.as_str(), &method);
+        // Making the change again is harmless (a file is replaced), so even one that got no
+        // answer is not retried here: the caller's job decides, like every other change.
         let res = self
             .across(false, |ep| async move {
                 self.fence.confirm().await.map_err(Miss::Answered)?;
-                ep.http
-                    .post(format!(
+                let mut req = ep.http.request(
+                    method.clone(),
+                    format!(
                         "{}/1.0/instances/{name}/files?{}",
                         ep.base,
                         file_query(path, project)
-                    ))
-                    .header("X-Incus-uid", "0")
-                    .header("X-Incus-gid", "0")
-                    .header("X-Incus-mode", format!("{mode:04o}"))
-                    .header("X-Incus-type", "file")
-                    .header("X-Incus-write", "overwrite")
-                    .header("Content-Type", "application/octet-stream")
+                    ),
+                );
+                for (k, v) in headers {
+                    req = req.header(*k, v);
+                }
+                req.header("Content-Type", "application/octet-stream")
                     .body(bytes.to_vec())
                     .send()
                     .await
@@ -2951,6 +2962,118 @@ impl IncusClient {
                 status,
                 message: format!("{what}: HTTP {status}: {detail}"),
             });
+        }
+        Ok(())
+    }
+
+    /// Writes a file into a running instance Apelora owns, replacing it when it exists.
+    async fn put_instance_file(
+        &self,
+        project: &str,
+        name: &str,
+        path: &str,
+        mode: u32,
+        bytes: &[u8],
+    ) -> Result<(), AdapterError> {
+        self.require_running(project, name).await?;
+        self.change_file(
+            Method::POST,
+            (project, name),
+            path,
+            &file_headers("file", 0, 0, mode),
+            bytes,
+        )
+        .await
+    }
+
+    /// The names in a directory of an instance; none when there is no such directory.
+    async fn list_directory(
+        &self,
+        (project, name): (&str, &str),
+        path: &str,
+    ) -> Result<Vec<String>, AdapterError> {
+        let url = format!("/1.0/instances/{name}/files?{}", file_query(path, project));
+        match self.get::<Option<Vec<String>>>(&url).await {
+            Ok(names) => Ok(names.unwrap_or_default()),
+            Err(AdapterError::NotFound(_)) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The names in the instance's secret directory; none when there is no such directory.
+    pub(crate) async fn secret_file_names(
+        &self,
+        project: &str,
+        name: &str,
+    ) -> Result<Vec<String>, AdapterError> {
+        self.list_directory((project, name), apelora_domain::secrets::SECRETS_DIR)
+            .await
+    }
+
+    /// Removes what is at `path`. Incus removes only empty directories, so one that somebody made
+    /// in the instance is emptied first. A link is removed, never followed.
+    async fn remove_tree(&self, at: (&str, &str), path: &str) -> Result<(), AdapterError> {
+        let mut left = vec![path.to_owned()];
+        // The directories on the way down, each tried again once what it held is gone.
+        let mut opened = std::collections::BTreeSet::new();
+        while let Some(next) = left.pop() {
+            let Err(e) = self.change_file(Method::DELETE, at, &next, &[], &[]).await else {
+                continue;
+            };
+            let full = matches!(e, AdapterError::Api { .. })
+                && opened.len() < 1000
+                && opened.insert(next.clone());
+            if !full {
+                return Err(e);
+            }
+            // Not a directory: the first refusal is the answer.
+            let Ok(inside) = self.list_directory(at, &next).await else {
+                return Err(e);
+            };
+            left.push(next.clone());
+            left.extend(inside.iter().map(|n| format!("{next}/{n}")));
+        }
+        Ok(())
+    }
+
+    /// Makes the instance's secret directory hold exactly `files`. The caller has checked that the
+    /// instance is Apelora's, a container and stopped. A file that is there is removed first: Incus
+    /// keeps the owner and mode of a file it writes over.
+    pub(crate) async fn write_secret_files(
+        &self,
+        project: &str,
+        name: &str,
+        files: &[crate::SecretFileContent],
+    ) -> Result<(), AdapterError> {
+        use apelora_domain::secrets::SECRETS_DIR;
+        let at = (project, name);
+        for old in self.list_directory(at, SECRETS_DIR).await? {
+            self.remove_tree(at, &format!("{SECRETS_DIR}/{old}"))
+                .await?;
+        }
+        if files.is_empty() {
+            return Ok(());
+        }
+        let parent = SECRETS_DIR.rsplit_once('/').map_or("/", |(p, _)| p);
+        for dir in [parent, SECRETS_DIR] {
+            self.change_file(
+                Method::POST,
+                at,
+                dir,
+                &file_headers("directory", 0, 0, 0o755),
+                &[],
+            )
+            .await?;
+        }
+        for f in files {
+            self.change_file(
+                Method::POST,
+                at,
+                &format!("{SECRETS_DIR}/{}", f.file),
+                &file_headers("file", f.uid, f.gid, 0o400),
+                &f.content,
+            )
+            .await?;
         }
         Ok(())
     }

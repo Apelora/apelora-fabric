@@ -162,6 +162,8 @@ fn legacy_requirement(permission: &str) -> Option<Permission> {
         | "platform.security.manage"
         | "platform.emergency_access"
         | "user.manage" => ManageTokens,
+        // Newer than these tokens, whose reach is not widened: legacy administrators only.
+        "application.secret.manage" => ManageTokens,
         _ => return None,
     })
 }
@@ -822,6 +824,28 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
         "POST",
         "/api/v1/applications/{name}/volumes/{volume}/exports/{export}/import",
         &["volume.import"],
+    ),
+    // Secrets of an application (ADR 0033): what there is may be seen with the application, never a
+    // value.
+    (
+        "GET",
+        "/api/v1/applications/{name}/secrets",
+        &["application.view"],
+    ),
+    (
+        "PUT",
+        "/api/v1/applications/{name}/secrets/{secret}",
+        &["application.secret.manage"],
+    ),
+    (
+        "POST",
+        "/api/v1/applications/{name}/secrets/{secret}/generate",
+        &["application.secret.manage"],
+    ),
+    (
+        "DELETE",
+        "/api/v1/applications/{name}/secrets/{secret}",
+        &["application.secret.manage"],
     ),
     (
         "POST",

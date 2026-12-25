@@ -118,6 +118,12 @@ pub const PERMISSIONS: &[PermissionDef] = &[
         App,
         "Remove an application and its instances",
     ),
+    // Not part of deploying or operating: who runs an application need not set its passwords.
+    t(
+        "application.secret.manage",
+        App,
+        "Set, replace, generate and remove an application's secrets, without seeing their values",
+    ),
     // Volume backups leaving the cluster and coming back (ADR 0028): their own permissions, not
     // part of `application.operate`, so they can be granted apart and an approval policy can
     // name them.

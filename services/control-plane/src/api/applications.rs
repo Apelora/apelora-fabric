@@ -468,6 +468,42 @@ async fn resolve_volume_pools(
     Ok(())
 }
 
+/// Puts the present version of each secret into the specs, so a replaced secret makes its
+/// instances outdated (ADR 0033). Refuses a design that names a secret nobody has set.
+async fn resolve_secrets(
+    state: &AppState,
+    application: Option<Uuid>,
+    modules: &mut [DesiredModule],
+) -> Result<(), ApiError> {
+    if modules.iter().all(|d| d.spec.secrets.is_empty()) {
+        return Ok(());
+    }
+    let set = match application {
+        Some(id) => apelora_persistence::secrets::list(store(state)?, id).await?,
+        None => Vec::new(),
+    };
+    let mut missing = Vec::new();
+    for d in modules.iter_mut() {
+        for s in &mut d.spec.secrets {
+            match set.iter().find(|x| x.name == s.secret) {
+                Some(x) => s.version = Some(x.stamp()),
+                None => missing.push(format!("{} (module {})", s.secret, d.module)),
+            }
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::CONFLICT,
+        "secret_not_set",
+        format!(
+            "set these secrets of the application first: {}",
+            missing.join(", ")
+        ),
+    ))
+}
+
 async fn current_plan(
     at: &Placement,
     name: &str,
@@ -762,6 +798,8 @@ pub(super) async fn preview(
     .await?;
     refuse_quota_in_sector(&state, &at, target.environment_id).await?;
     resolve_volume_pools(&state, &mut req.modules).await?;
+    let application = target.existing.as_ref().map(|c| c.application_id);
+    resolve_secrets(&state, application, &mut req.modules).await?;
     let (mut p, _) = current_plan(&at, &name, &req.project, &req.modules).await?;
     network_warnings(
         &state,
@@ -843,6 +881,8 @@ pub(super) async fn deploy(
     .await?;
     refuse_quota_in_sector(&state, &at, target.environment_id).await?;
     resolve_volume_pools(&state, &mut req.modules).await?;
+    let application = target.existing.as_ref().map(|c| c.application_id);
+    resolve_secrets(&state, application, &mut req.modules).await?;
     let key = idempotency_key(&headers, &p)?;
     // Application networks are managed on the home sector only (ADR 0018).
     let home = at.sector.is_none();

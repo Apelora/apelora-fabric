@@ -118,14 +118,14 @@ This tab holds the module's own settings, in groups. Each field has **reset**, a
 
 For a module that can be deployed, not every setting reaches the running module yet:
 
-- The tab says how many do: *N of M settings change the running module; the others are kept in the design.* When none do, it says *None of these settings changes the running module yet.*
+- The tab says how many do: *N of M settings change the running module; the others are kept in the design.* When all do, it says *All N settings change the running module.* When none do, it says *None of these settings changes the running module yet.*
 - Each other field says *Kept in the design: not applied to the running module yet.*
 - Settings are only ever applied to deployable modules.
 
-Some fields are **asked when the application is deployed**. They are a name, a public address or a secret reference.
+Some fields are **asked when the application is deployed**. They are a name, a public address or the name of a secret.
 
 - They appear again in the deploy dialog under **Setup**, so each deployment can give its own value.
-- A secret field takes a short reference name, such as `db-password`. Never type the secret itself.
+- A secret field takes a short name, such as `db-password`. Never type the secret itself. You give it a value when you deploy ([secrets](deploying-applications.md#secrets)).
 - The value reaches the instance as an environment variable. When the module's image does not read it, the field says so. See [names and addresses](#names-and-addresses) for the variable names.
 
 ### Ports and Issues
@@ -220,7 +220,7 @@ When you import a file, the reasons are listed instead. For example: *Not valid 
 
 For every cable, the consumer gets the variable `APELORA_SERVICE_<PROVIDER>`. `<PROVIDER>` is the provider's module id in capitals, with `-` written as `_`. For `nginx-01` it is `APELORA_SERVICE_NGINX_01`. It holds the provider's service address when it has one, and its instance name otherwise.
 
-A field asked at deploy time reaches the instance as `SETUP_<FIELD>`. A secret reference reaches it as `SECRET_<FIELD>`.
+A field asked at deploy time reaches the instance as `SETUP_<FIELD>`. A module that uses a secret gets it as a file in `/etc/apelora/secrets`. Where a module's image uses no secret, only the name reaches it, as `SECRET_<FIELD>`.
 
 ### When connections are not enforced
 

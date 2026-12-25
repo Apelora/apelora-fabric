@@ -1554,6 +1554,7 @@ mod tests {
             network: None,
             volumes: Vec::new(),
             root_pool: None,
+            secrets: Vec::new(),
         };
         let with = with_discovery(spec.clone(), &env);
         assert_eq!(

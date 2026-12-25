@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiRequestError, followJob, followOperation, newIdempotencyKey, type Job, type OperationDto, type Plan, type PlanAction, type QuotaCheck, type SectorChoices } from "@apelora/api-client";
 import { lookupClass } from "@apelora/module-catalog";
-import { budgetIssues, compileNetwork, effectiveValue, type ApplicationAssembly, deploymentModules, publishedPorts, serviceEnvName, usedCustomClasses, validateProperty, withSetup, type NetworkPlan, type PublishedPort } from "@apelora/assembly-model";
+import { appliedSettings, budgetIssues, compileNetwork, effectiveValue, type ApplicationAssembly, deploymentModules, publishedPorts, serviceEnvName, usedCustomClasses, validateProperty, withSetup, type NetworkPlan, type PublishedPort } from "@apelora/assembly-model";
 
 import { useStudioApi } from "../../features/editor/context";
 import { client, messageOf, writeToken } from "../../features/deploy/api";
 import { useLive } from "../../features/deploy/live";
 import { DOCS, DocsLink } from "../chrome/DocsLink";
+import { NeededSecrets, useSecrets, type NeededSecret } from "../applications/Secrets";
 
 type Step =
   | { kind: "connecting" }
@@ -59,10 +60,24 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
   const current = () => withSetup(target.assembly, setup);
   const assembly = open ? current() : null;
   const split = useMemo(() => (assembly ? deploymentModules(assembly, lookupClass, project || "apelora") : { deployable: [], designOnly: [] }), [assembly, project]);
+  // Asked only where the answer reaches something that runs: not for design-only modules, and not for
+  // the name of a secret that the module's image never gets.
   const setupFields = useMemo(() => (open ? target.assembly.spec.modules.flatMap((m) => {
     const cls = lookupClass(m.classRef.name, m.classRef.version);
-    return (cls?.properties ?? []).filter((p) => p.supply === "deploy").map((prop) => ({ moduleId: m.id, moduleName: m.name, prop, initial: effectiveValue(prop, m.config) }));
+    if (!cls?.runtime) return [];
+    const applied = appliedSettings(cls);
+    return (cls.properties ?? []).filter((p) => p.supply === "deploy" && (p.type !== "secret" || applied.has(p.id))).map((prop) => ({ moduleId: m.id, moduleName: m.name, prop, initial: effectiveValue(prop, m.config) }));
   }) : []), [open, target]);
+  const needed = useMemo(() => {
+    const by = new Map<string, NeededSecret>();
+    for (const d of split.deployable) for (const s of d.spec.secrets ?? []) {
+      const n = by.get(s.secret) ?? { name: s.secret, modules: [] };
+      n.modules.push(d.name);
+      by.set(s.secret, n);
+    }
+    return [...by.values()];
+  }, [split]);
+  const secrets = useSecrets(target.application, open && step.kind === "configure" && needed.length > 0);
   const overBudget = assembly ? budgetIssues(assembly, lookupClass) : [];
 
   const connect = async () => {
@@ -125,6 +140,12 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
       if (problem) { setError(`${f.moduleName}: ${problem.message}`); return; }
     }
     if (overBudget[0]) { setError(overBudget[0].message); return; }
+    const missing = needed.find((n) => secrets.list && !secrets.list.items.some((i) => i.name === n.name));
+    if (missing) {
+      setError(`Set the secret ${missing.name} first: ${missing.modules.join(", ")} cannot start without it.`);
+      ref.current?.querySelector<HTMLElement>("[data-testid=deploy-secret][data-set=false] button")?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -251,7 +272,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             {setupFields.length > 0 && (
               <fieldset className="flex flex-col gap-2" data-testid="deploy-setup">
                 <legend className="text-xs font-semibold">Setup</legend>
-                <p className="text-xs text-base-content/60">Names, public addresses and secret references for this deployment. A secret field takes a reference name. The secret itself is not stored.</p>
+                <p className="text-xs text-base-content/60">Names, public addresses and the names of secrets for this deployment. A secret field takes a name, never the secret itself.</p>
                 {setupFields.map((f) => {
                   const shown = setup[f.moduleId]?.[f.prop.id] ?? (f.initial === undefined ? "" : String(f.initial));
                   return (
@@ -264,6 +285,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
                 })}
               </fieldset>
             )}
+            {needed.length > 0 && secrets.list && <NeededSecrets application={target.application} needed={needed} list={secrets.list} reload={secrets.reload} />}
             {overBudget.map((p) => <p key={p.message} role="alert" className="text-error" data-testid="deploy-budget">{p.message}</p>)}
             <ul className="divide-y divide-base-300 rounded-box border border-base-300" data-testid="deploy-modules">
               {split.deployable.map((d) => (

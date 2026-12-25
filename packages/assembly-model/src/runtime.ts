@@ -1,5 +1,6 @@
 import { trimHyphens } from "./ops";
 import { effectiveValue, validateProperty } from "./config";
+import { SECRET_NAME } from "./schema";
 import type { ModuleClass, ModuleInstance, ApplicationAssembly, Property, Availability, GuestOs, InternetAccess, OciImage, Resources, Readiness, Runtime, SystemImage, Volume, VolumeClass } from "./schema";
 
 /**
@@ -17,7 +18,12 @@ export interface InstanceRequest {
   config?: Record<string, string>;
   /** Persistent volumes (filesystems); the control plane picks their pool. */
   volumes?: { name: string; sizeMib: number; path?: string; class?: VolumeClass }[];
+  /** Secrets of the application the worker writes to `/etc/apelora/secrets` before the start: names, never values. */
+  secrets?: { secret: string; file: string; uid: number; gid: number }[];
 }
+
+/** Where secret files are inside an instance (`SECRETS_DIR` of the control plane). */
+export const SECRETS_DIR = "/etc/apelora/secrets";
 
 /**
  * Incus limits for a module's resources: memory in MiB, whole CPUs as `limits.cpu`. A
@@ -66,6 +72,13 @@ function settingProblems(cls: ModuleClass): string[] {
       else if (p.type === "secret") out.push(`${cls.id}: environment ${name} cannot carry the secret reference {${ph.id}}`);
     }
   }
+  const files = new Set<string>();
+  for (const [id, s] of Object.entries(rt.secrets ?? {})) {
+    if (prop(id)?.type !== "secret") out.push(`${cls.id}: secret file ${s.file} needs a secret setting named ${id}`);
+    if (files.has(s.file)) out.push(`${cls.id}: two secrets use the file ${s.file}`);
+    files.add(s.file);
+    if (s.environment && (RESERVED_ENVIRONMENT.some((r) => s.environment!.startsWith(r)) || s.environment in (rt.environment ?? {}))) out.push(`${cls.id}: environment ${s.environment} is taken`);
+  }
   return out;
 }
 
@@ -82,6 +95,7 @@ export function appliedSettings(cls: ModuleClass | undefined): Set<string> {
   if (rt.imageBy) out.add(rt.imageBy.property);
   if (rt.kind === "incus-oci-container") {
     for (const text of [...(rt.command ?? []), ...Object.values(rt.environment ?? {})]) for (const ph of placeholders(text)) out.add(ph.id);
+    for (const id of Object.keys(rt.secrets ?? {})) out.add(id);
   }
   return out;
 }
@@ -119,7 +133,22 @@ function settingsConfig(cls: ModuleClass, config: ModuleInstance["config"]): { o
     if (!f.ok) return f;
     if (f.text !== "") out[`environment.${name}`] = f.text;
   }
+  for (const s of Object.values(rt.secrets ?? {})) if (s.environment) out[`environment.${s.environment}`] = `${SECRETS_DIR}/${s.file}`;
   return { ok: true, config: out };
+}
+
+/** The secret files of a module, by the names its settings give, or why it cannot have them. */
+function secretsOf(cls: ModuleClass, config: ModuleInstance["config"]): { ok: true; secrets: NonNullable<InstanceRequest["secrets"]> } | { ok: false; error: string } {
+  const rt = cls.runtime;
+  const out: NonNullable<InstanceRequest["secrets"]> = [];
+  for (const [id, s] of Object.entries((rt?.kind === "incus-oci-container" && rt.secrets) || {})) {
+    const p = cls.properties?.find((x) => x.id === id);
+    const secret = p && effectiveValue(p, config);
+    if (!secret) return { ok: false, error: `${cls.displayName} needs a secret: name it in ${p?.label ?? id}` };
+    if (!SECRET_NAME.test(String(secret))) return { ok: false, error: `${cls.displayName}: ${p.label} is not a name a secret can have: use lowercase letters, digits, dots, hyphens and underscores` };
+    out.push({ secret: String(secret), file: s.file, uid: s.uid, gid: s.gid });
+  }
+  return { ok: true, secrets: out };
 }
 
 /** Problems with a class's runtime definition (empty when it is sound or design-only). */
@@ -184,6 +213,8 @@ export function instanceRequestFor(
   }
   const settings = settingsConfig(cls, module.config);
   if (!settings.ok) return settings;
+  const secrets = secretsOf(cls, module.config);
+  if (!secrets.ok) return secrets;
   return {
     ok: true,
     request: {
@@ -203,6 +234,7 @@ export function instanceRequestFor(
         ...settings.config,
       },
       ...(volumes.length ? { volumes: volumes.map((v) => ({ name: v.name, sizeMib: v.sizeMiB, path: v.path, ...(v.class === "data-replicated" ? { class: v.class } : {}) })) } : {}),
+      ...(secrets.secrets.length ? { secrets: secrets.secrets } : {}),
     },
   };
 }
@@ -223,13 +255,15 @@ function setupToken(id: string): string {
 
 /**
  * Deploy-time fields the instance receives. A name or address is `environment.SETUP_*`.
- * A credential is the reference name in `environment.SECRET_*`. The secret itself is never copied.
+ * A credential the runtime does not deliver as a file (`secrets`) is the reference name in
+ * `environment.SECRET_*`. The secret itself is never copied.
  * Keys under `environment.APELORA_*` stay reserved for service addresses.
  */
 export function setupEnvironment(cls: ModuleClass, config: ModuleInstance["config"]): Record<string, string> {
   const out: Record<string, string> = {};
+  const delivered = Object.keys((cls.runtime?.kind === "incus-oci-container" && cls.runtime.secrets) || {});
   for (const prop of cls.properties ?? []) {
-    if (prop.supply !== "deploy") continue;
+    if (prop.supply !== "deploy" || delivered.includes(prop.id)) continue;
     const value = effectiveValue(prop, config);
     if (value === undefined || value === "" || validateProperty(prop, value)) continue;
     const token = setupToken(prop.id);

@@ -74,7 +74,7 @@ export function ConfigForm({ app }: { app: ModuleInstance }) {
         <h3 className="text-xs font-semibold text-base-content/70">Configuration</h3>
         <button type="button" className="btn btn-ghost btn-xs" data-testid="cfg-reset-all" disabled={overrides === 0} onClick={() => api.getState().resetCfg(app.id)}>Reset all</button>
       </div>
-      {deployable && <p className="mb-2 text-xs text-base-content/70" data-testid="cfg-applied-summary">{changing === 0 ? "None of these settings changes the running module yet." : `${changing} of ${props.length} ${props.length === 1 ? "setting changes" : "settings change"} the running module; the others are kept in the design.`}</p>}
+      {deployable && <p className="mb-2 text-xs text-base-content/70" data-testid="cfg-applied-summary">{changing === 0 ? "None of these settings changes the running module yet." : changing === props.length ? `${changing === 1 ? "This setting changes" : `All ${changing} settings change`} the running module.` : `${changing} of ${props.length} ${props.length === 1 ? "setting changes" : "settings change"} the running module; the others are kept in the design.`}</p>}
       <div className="flex flex-col gap-2">
         {[...groups].map(([name, list], i) => (
           <details key={name} open={i === 0 || list.some((p) => app.config?.[p.id] !== undefined || validateProperty(p, effectiveValue(p, app.config)) !== null)} className="apl-details rounded-box border border-base-300" data-testid="cfg-group" data-group={name}>

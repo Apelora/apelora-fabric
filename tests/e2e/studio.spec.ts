@@ -271,6 +271,10 @@ test.describe("configuration forms", () => {
     await expect(field(page, "server-name").getByTestId("cfg-not-applied")).toHaveText("Reaches the module as SETUP_SERVER_NAME; its image does not read it yet.");
     await page.getByTestId("props-close").click();
     await openProps(page, "postgresql-01", "config");
+    await expect(page.getByTestId("cfg-applied-summary")).toHaveText("All 4 settings change the running module.");
+    await expect(page.getByTestId("cfg-not-applied")).toHaveCount(0);
+    await page.getByTestId("props-close").click();
+    await openProps(page, "grafana-01", "config");
     await expect(page.getByTestId("config-form")).toBeVisible();
     await expect(page.getByTestId("cfg-applied-summary")).toHaveCount(0);
     await expect(page.getByTestId("cfg-not-applied")).toHaveCount(0);

@@ -279,6 +279,19 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         }
         (None, None) => (false, None),
     };
+    // Applications' secrets are sealed with this file's first key (ADR 0033). A file that cannot be
+    // used stops the start: a control plane without it would refuse every secret.
+    let key_file_path = setting("APELORA_SECRET_KEY_FILE");
+    let sealing = key_file_path
+        .map(|p| apelora_persistence::secrets::Keys::load(std::path::Path::new(&p)))
+        .transpose()
+        .map_err(|e| format!("APELORA_SECRET_KEY_FILE: {e}"))?;
+    if let Some(k) = &sealing {
+        tracing::info!(
+            key = k.current(),
+            "applications' secrets are sealed with this key"
+        );
+    }
     let oidc = oidc_from_env(|k| std::env::var(k).ok())?;
     let sign_in = sign_in_from_env(|k| std::env::var(k).ok())?;
     if sign_in.is_some() && oidc.is_none() {
@@ -337,6 +350,16 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         api::Auth::Tokens(pool) => Some(pool.clone()),
         api::Auth::DisabledForDevelopment => None,
     };
+    if let (Some(pool), Some(keys)) = (&schema_pool, &sealing) {
+        let (older, lost) =
+            apelora_persistence::secrets::sealed_with_other_keys(pool, keys).await?;
+        if !older.is_empty() {
+            tracing::warn!(count = older.len(), secrets = %older.join(", "), "these secrets still need an older key of APELORA_SECRET_KEY_FILE; set them again before you remove it");
+        }
+        if !lost.is_empty() {
+            tracing::error!(count = lost.len(), secrets = %lost.join(", "), "these secrets do not open: APELORA_SECRET_KEY_FILE does not hold their key; put it back, or set them again");
+        }
+    }
     let state = api::AppState::new(provider, auth)
         .with_drain_wait(std::time::Duration::from_secs(drain_wait))
         .with_deploy_fingerprint(deploy_fingerprint)
@@ -352,6 +375,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         .with_shared_pool(shared_pool)
         .with_backup_pool(backup_pool)
         .with_exports(exports)
+        .with_secret_keys(sealing)
         .with_export_store(export_retain_days)
         .with_rate_limits(rate_limits)
         .with_tls(listening.tls())
