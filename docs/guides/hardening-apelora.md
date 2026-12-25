@@ -540,7 +540,7 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
 
    Good: one line per event of that day. The export itself is recorded as `audit.exported`. On macOS, replace the `date` part with `$(date -u -j -v+1d -f %F "$DAY" +%F)`.
 
-4. **Check the trail against its seals.** The worker adds a seal over the new entries every ten minutes. Each seal's digest covers the entries and the seal before it, so a changed, removed or added entry no longer matches. As root on the Apelora host:
+4. **Check the trail against its seals.** This step and the next need a release newer than `v0.1.0-alpha.24`. The worker adds a seal over the new entries every ten minutes. Each seal's digest covers the entries and the seal before it, so a changed, removed or added entry no longer matches. As root on the Apelora host:
 
    ```sh
    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane audit verify'
