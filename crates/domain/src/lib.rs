@@ -495,7 +495,7 @@ impl InstanceSpec {
             return Err(format!("invalid root disk pool name {p:?}"));
         }
         storage::validate_volumes(&self.name, self.kind, &self.volumes)?;
-        secrets::validate_secrets(self.kind, &self.secrets, &self.volumes)
+        secrets::validate_files(self.kind, &self.secrets, &self.volumes)
     }
 
     /// The architectures to place the instance by, given `image`: the architecture of the image
@@ -585,8 +585,8 @@ impl InstanceSpec {
         }
         if let Some(s) = self.secrets.iter().find(|s| s.version.is_some()) {
             return Err(format!(
-                "secret {}: its version is set by Apelora when the application is deployed",
-                s.secret
+                "the secret file {}: its version is set by Apelora when the application is deployed",
+                s.file
             ));
         }
         Ok(())

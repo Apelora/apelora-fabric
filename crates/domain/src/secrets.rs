@@ -51,7 +51,7 @@ fn valid_file_name(file: &str) -> bool {
 }
 
 /// Checks a module's secrets before anything is created.
-pub fn validate_secrets(
+pub fn validate_files(
     kind: InstanceKind,
     secrets: &[SecretFile],
     volumes: &[VolumeMount],
@@ -122,12 +122,12 @@ mod tests {
     fn a_secret_file_stays_in_its_directory_and_is_not_hidden_by_a_volume() {
         let c = InstanceKind::Container;
         assert_eq!(
-            validate_secrets(c, &[file("db", "password")], &[mounted("/var/lib/data")]),
+            validate_files(c, &[file("db", "password")], &[mounted("/var/lib/data")]),
             Ok(())
         );
         for bad in ["", "..", ".x", "a/b", "../passwd", "a b", "a\0"] {
             assert!(
-                validate_secrets(c, &[file("db", bad)], &[]).is_err(),
+                validate_files(c, &[file("db", bad)], &[]).is_err(),
                 "{bad:?}"
             );
         }
@@ -138,19 +138,19 @@ mod tests {
             "/etc/apelora/secrets/x",
         ] {
             assert!(
-                validate_secrets(c, &[file("db", "password")], &[mounted(path)]).is_err(),
+                validate_files(c, &[file("db", "password")], &[mounted(path)]).is_err(),
                 "{path}"
             );
         }
-        assert!(validate_secrets(c, &[file("DB", "password")], &[]).is_err());
-        assert!(validate_secrets(c, &[file("a", "x"), file("b", "x")], &[]).is_err());
+        assert!(validate_files(c, &[file("DB", "password")], &[]).is_err());
+        assert!(validate_files(c, &[file("a", "x"), file("b", "x")], &[]).is_err());
         let root_of_the_host = SecretFile {
             uid: 100_000,
             ..file("db", "password")
         };
-        assert!(validate_secrets(c, &[root_of_the_host], &[]).is_err());
+        assert!(validate_files(c, &[root_of_the_host], &[]).is_err());
         assert!(
-            validate_secrets(InstanceKind::VirtualMachine, &[file("db", "password")], &[])
+            validate_files(InstanceKind::VirtualMachine, &[file("db", "password")], &[])
                 .is_err_and(|e| e.contains("virtual machines"))
         );
     }
