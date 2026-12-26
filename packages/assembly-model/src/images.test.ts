@@ -31,6 +31,13 @@ describe("parseImageName", () => {
   it("writes a name back short, and the same name again", () => {
     for (const name of ["nginx:1.30", "acme/shop:1.4", "ghcr.io/acme/shop:latest", `acme/shop@${digest}`]) expect(formatImageName(read(name) as Exclude<ReturnType<typeof read>, string>)).toBe(name);
   });
+
+  it("writes a long run of slashes from a design file without searching it again and again", () => {
+    const started = performance.now();
+    formatImageName({ registry: `https://a${"/".repeat(200_000)}b`, repository: "shop", tag: "1" });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(formatImageName({ registry: "https://ghcr.io//", repository: "acme/shop", tag: "1" })).toBe("ghcr.io/acme/shop:1");
+  });
 });
 
 describe("what an image says", () => {

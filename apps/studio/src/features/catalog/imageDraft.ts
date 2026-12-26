@@ -2,7 +2,7 @@
 import { ApiRequestError } from "@apelora/api-client";
 import {
   ARCHITECTURES, COMMAND_WORD, formatImageName, numericUser, parseImageName, portTypeOf, runtimeProblems,
-  type ModuleClass, type OciImage, type Port, type Property, type Readiness, type Runtime, type Volume,
+  type ModuleClass, type OciImage, type Port, type Property, type Readiness, type Runtime, type Volume, withoutEndSlashes,
 } from "@apelora/assembly-model";
 
 import { client, messageOf } from "../deploy/api";
@@ -83,7 +83,7 @@ export function runtimeFromDraft(d: DraftImage, fields: readonly { key: string; 
     if (!Number.isFinite(size) || size < 64) errors.push(`Storage: ${path || "a folder"} needs a size of at least 0.0625 GiB.`);
     return { name: v.name, path, sizeMiB: size, ...(v.class ? { class: v.class } : {}), ...(owner && owner.uid + owner.gid > 0 ? { owner } : {}) };
   });
-  if (new Set(volumes.map((v) => v.path.replace(/\/+$/, ""))).size < volumes.length) errors.push("Storage: the same folder is there twice.");
+  if (new Set(volumes.map((v) => withoutEndSlashes(v.path))).size < volumes.length) errors.push("Storage: the same folder is there twice.");
   const secrets: NonNullable<Extract<Runtime, { kind: "incus-oci-container" }>["secrets"]> = {};
   for (const { key, prop } of fields) {
     if (prop.type !== "secret") continue;
@@ -119,8 +119,8 @@ export function freeName(taken: readonly string[]): string {
 
 /** The folders of an image that the draft has no storage for yet. */
 export const missingVolumes = (d: DraftImage): string[] => {
-  const have = new Set(d.volumes.map((v) => v.path.trim().replace(/\/+$/, "")));
-  return (d.pinned?.facts?.volumes ?? []).filter((v) => !have.has(v.replace(/\/+$/, "")));
+  const have = new Set(d.volumes.map((v) => withoutEndSlashes(v.path.trim())));
+  return (d.pinned?.facts?.volumes ?? []).filter((v) => !have.has(withoutEndSlashes(v)));
 };
 
 /** The start of a digest, enough to compare by eye. */

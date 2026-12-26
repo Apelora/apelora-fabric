@@ -9,7 +9,7 @@ export const SHARE_PREFIX = "#s=";
 const toB64Url = (bytes: Uint8Array): string => {
   let s = "";
   for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 };
 const fromB64Url = (text: string): Uint8Array => {
   const s = atob(text.replace(/-/g, "+").replace(/_/g, "/"));

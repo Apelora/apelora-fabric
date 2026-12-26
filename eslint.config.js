@@ -14,6 +14,11 @@ export default tseslint.config(
     rules: {
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
+      // `/x+$/` tries again from every x of a long run: seconds of a frozen page on untrusted text.
+      "no-restricted-syntax": ["error", {
+        selector: String.raw`Literal[regex.pattern=/(^|\u007C)(\\.|\[[^\]]+\]|[^\\\]])[+*]\$/]`,
+        message: "Trimming a repeated character with /x+$/ is slow on a long run of it. Use a loop, such as withoutEndSlashes.",
+      }],
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
   },

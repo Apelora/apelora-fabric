@@ -16,6 +16,7 @@ import {
   SHAPE_KINDS,
   STROKE_STYLES,
 } from "./constants";
+import { withoutEndSlashes } from "./text";
 
 // No `eval`: the web applications run under a content security policy without 'unsafe-eval'
 // (infra/serve/). Zod would otherwise probe for it with `Function("")`, which the browser reports
@@ -108,7 +109,7 @@ const volumeList = z.array(VolumeSchema).max(MAX_VOLUMES).superRefine((vs, ctx) 
     });
   };
   seen((v) => v.name, "name");
-  seen((v) => v.path.replace(/\/+$/, ""), "mount path");
+  seen((v) => withoutEndSlashes(v.path), "mount path");
   // A module restarts on another server only when everything it stores is on the shared pool, so
   // the two classes cannot be mixed (the control plane refuses it too).
   const shared = vs.filter((v) => v.class === "data-replicated").length;

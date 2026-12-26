@@ -16,7 +16,7 @@ const issuer = "https://id.example.test/realms/apelora";
 const settings = { issuer, clientId: "apelora-console", scopes: ["openid", "profile"], label: "Example" };
 const discovery = { issuer, authorization_endpoint: `${issuer}/protocol/openid-connect/auth`, token_endpoint: `${issuer}/protocol/openid-connect/token` };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-const idToken = (nonce: string) => `h.${btoa(JSON.stringify({ nonce })).replace(/=+$/, "")}.s`;
+const idToken = (nonce: string) => `h.${btoa(JSON.stringify({ nonce })).replace(/=/g, "")}.s`;
 
 describe("OIDC sign-in in the browser", () => {
   it("sends the browser to the provider with PKCE, then exchanges the code once the state matches", async () => {

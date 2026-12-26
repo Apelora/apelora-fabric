@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { withoutEndSlashes } from "@apelora/assembly-model";
+
 /** Routes of the Studio. `/` stays the Assembly Library (the single local canvas). */
 export type Route =
   | { name: "library" }
@@ -13,7 +15,7 @@ export const APP_TAB_LABEL: Record<AppTab, string> = { overview: "Overview", des
 const BASE = "/studio/applications";
 
 export function parseRoute(pathname: string): Route {
-  const p = pathname.replace(/\/+$/, "") || "/";
+  const p = withoutEndSlashes(pathname) || "/";
   if (p === BASE) return { name: "applications" };
   if (p.startsWith(`${BASE}/`)) {
     const [app, tab] = p.slice(BASE.length + 1).split("/");

@@ -10,6 +10,7 @@ export * from "./tags";
 export * from "./components";
 export * from "./classes";
 export * from "./images";
+export * from "./text";
 export * from "./shapes";
 export * from "./cables";
 export * from "./runtime";

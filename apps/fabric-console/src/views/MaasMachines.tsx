@@ -38,7 +38,7 @@ const memory = (mib: number) => (mib >= 1024 ? `${Math.round(mib / 1024)} GiB` :
 
 /** A member name to offer: the host's short name in lower case, hyphens for anything else. */
 const suggest = (host: string) => {
-  const s = host.split(".")[0]!.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^[^a-z]+/, "").replace(/-+$/, "").slice(0, 63);
+  const s = host.split(".")[0]!.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^[^a-z]+/, "").slice(0, 63).replace(/(?<!-)-+$/, "");
   return s;
 };
 

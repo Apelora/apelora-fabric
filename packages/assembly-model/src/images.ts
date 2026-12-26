@@ -1,5 +1,6 @@
 import { DEFAULT_PORTS } from "./network";
 import type { PortType } from "./schema";
+import { withoutEndSlashes } from "./text";
 
 /** The name of a container image as people write it, taken apart. */
 export interface ImageName {
@@ -45,7 +46,7 @@ export function parseImageName(text: string): { ok: true; image: ImageName } | {
 
 /** An image name the way people write it: no `https://`, no `docker.io/library/`. */
 export function formatImageName(i: ImageName): string {
-  const host = i.registry.replace(/^https:\/\//, "").replace(/\/+$/, "");
+  const host = withoutEndSlashes(i.registry.replace(/^https:\/\//, ""));
   const repository = host === "docker.io" ? i.repository.replace(/^library\//, "") : `${host}/${i.repository}`;
   return `${repository}${i.tag ? `:${i.tag}` : i.digest ? `@${i.digest}` : ""}`;
 }

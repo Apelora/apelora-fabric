@@ -37,7 +37,7 @@ const secure = (u: string) => {
 };
 
 const base64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 
 /** `bytes` random bytes, base64url: 32 bytes give a 43-character PKCE verifier. */
 export function randomToken(bytes = 32): string {
