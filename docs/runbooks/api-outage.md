@@ -61,14 +61,15 @@ This happens only when PostgreSQL has a synchronous standby. PostgreSQL confirms
 
 1. **Look at the standby server.** Is it running, and does it reach the first server? Its PostgreSQL log says why it is not connected.
 2. **Bring it back.** Apelora notices within a few seconds, and everything that waited goes on by itself.
-3. **If it stays away, let the first server go on alone.** As the administrator of the first server's database, run these two commands:
+3. **If it stays away, let the first server go on alone.** On the first server, as `root`:
 
-   ```sql
-   ALTER SYSTEM RESET synchronous_standby_names;
-   SELECT pg_reload_conf();
+   ```sh
+   /opt/apelora/ops/db-standby.sh go-on-alone
    ```
 
-   From then on a change is on one server only. If that server is lost, the standby lacks those changes, so do not promote it. Set `synchronous_standby_names` again once the standby is back and has caught up.
+   From then on a change is on one server only. If that server is lost, the standby lacks those changes, so do not promote it. Once the standby is back and follows again, run `db-standby.sh require-standby` there.
+
+   If your PostgreSQL does not come from Debian's or Ubuntu's packages, run `ALTER SYSTEM RESET synchronous_standby_names;` and `SELECT pg_reload_conf();` as its administrator instead.
 4. **Check.** **Health** shows the database as healthy, and a change goes through.
 
 If you are not signed in, you cannot sign in to see **Health** now. The log of each service says `changes are refused until the standby is back`, and the metric `apelora_db_changes_held` is 1.

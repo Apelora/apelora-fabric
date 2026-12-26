@@ -1,6 +1,6 @@
 # A standby for Apelora's database
 
-Status: agreed, slices 1 and 2 built   Review item: B2   Date: 2026-12-26
+Status: agreed, slices 1 to 3 built   Review item: B2   Date: 2026-12-26
 
 ## 1. Problem and scope
 
@@ -70,5 +70,5 @@ MOCK VERIFIED on one workstation, PostgreSQL 18 in containers, the simulated clu
 
 1. **Done:** the services choose and follow the server; the backup scripts read the same URL; the test and the drill above.
 2. **Done:** while the standby is away the control plane refuses changes and goes on reading, and an administrator sees why in **Health**, the log, a metric and an example collector rule. An alert of Apelora's own cannot say it, because raising it is a change that waits too. Runbook: [changes wait for the database's standby](../runbooks/api-outage.md#changes-wait-for-the-databases-standby).
-3. One script to set up a standby, to say how the pair is, to promote, to let the first server go on alone, and to make the old server the new standby.
+3. **Done:** `scripts/ops/db-standby.sh` sets up a standby, says how the pair is, promotes, lets the first server go on alone, and makes the old server the new standby. It is for Debian's and Ubuntu's packages, and copies over TLS only. It refuses to promote while the first server answers, and to copy older data over newer. Test: `scripts/ops/test-db-standby-setup.sh`.
 4. A drill on two lab machines with TLS, a worker and real instances, and then the guide.
