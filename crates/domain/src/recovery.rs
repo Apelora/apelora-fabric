@@ -293,6 +293,7 @@ mod tests {
                     .collect(),
                 root_pool: root.map(str::to_owned),
                 secrets: Vec::new(),
+                packages: Vec::new(),
             },
             replicas: 1,
             availability,
@@ -321,6 +322,7 @@ mod tests {
             evacuate: None,
             unreachable: location == "m2",
             built_from: None,
+            packages: Vec::new(),
             evacuated_from: None,
             limits: Default::default(),
         }

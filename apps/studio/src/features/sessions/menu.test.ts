@@ -3,7 +3,7 @@ import type { AccessList } from "@apelora/api-client";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { sessionMenuItems } from "./menu";
-import { useSessions } from "./sessions";
+import { fileSize, pathProblem, useSessions } from "./sessions";
 
 const windows: AccessList = {
   observed: true,
@@ -35,6 +35,29 @@ describe("session menu", () => {
     const [ps] = sessionMenuItems("win-01");
     expect(ps).toMatchObject({ disabled: true, hint: "shop-win-01 · The instance is not running." });
     expect(ps?.run).toBeUndefined();
+  });
+
+  it("offers a file copy where a terminal may be opened", () => {
+    const linux = { instance: "shop-web-01", module: "web-01", guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: true, approvalRequired: true }] } as AccessList["items"][number];
+    const show = (items: AccessList["items"], fileMaxBytes = 1024) => { useSessions.setState({ access: { ...windows, items, fileMaxBytes } }); return sessionMenuItems("web-01"); };
+    const copy = show([linux])[1];
+    expect(copy).toMatchObject({ label: "Copy a file…", hint: "shop-web-01 · needs approval", disabled: false });
+    copy?.run?.();
+    expect(useSessions.getState().files).toEqual({ app: "shop", instance: "shop-web-01", kind: "terminal", approvalRequired: true, maxBytes: 1024, mock: true });
+    const stopped = show([{ ...linux, status: "Stopped" }])[1];
+    expect(stopped).toMatchObject({ disabled: true, hint: "shop-web-01 · The instance is not running." });
+    expect(stopped?.run).toBeUndefined();
+    expect(show([linux, { ...linux, instance: "shop-web-02" }])[1]?.children).toHaveLength(2);
+    // Turned off, a control plane from before it could (no such field), and a Windows module.
+    expect(show([linux], 0)).toHaveLength(1);
+    expect(show([linux], null as unknown as number)).toHaveLength(1);
+    useSessions.setState({ access: windows });
+    expect(sessionMenuItems("win-01").some((i) => i.label.startsWith("Copy"))).toBe(false);
+  });
+
+  it("names what is wrong with a path", () => {
+    expect(["", "tmp/a", "/tmp/", "/tmp/a"].map((p) => pathProblem(p) === null)).toEqual([false, false, false, true]);
+    expect([1, 812, 12_000, 64 * 1024 ** 2].map(fileSize)).toEqual(["1 byte", "812 bytes", "12 KiB", "64 MiB"]);
   });
 
   it("lists only replicas that offer each kind and never runs a disabled choice", () => {

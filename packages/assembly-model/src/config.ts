@@ -1,4 +1,4 @@
-import type { ConfigValue, Property } from "./schema";
+import type { ConfigValue, ModuleClass, Property } from "./schema";
 
 const SECRET_REF = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
 
@@ -6,6 +6,28 @@ const SECRET_REF = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
 export function effectiveValue(prop: Property, config: Readonly<Record<string, ConfigValue>> | undefined): ConfigValue | undefined {
   const v = config?.[prop.id];
   return v === undefined ? prop.default : v;
+}
+
+/** The limits of the control plane (`crates/domain/src/packages.rs`). */
+const MAX_PACKAGES = 50;
+const PACKAGE = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,98}[A-Za-z0-9._+])?$/;
+
+/** The setting that lists the extra packages a class installs, if it has one. */
+export const packagesSetting = (cls: ModuleClass | undefined): string | undefined =>
+  cls?.runtime && cls.runtime.kind !== "incus-oci-container" ? cls.runtime.packages : undefined;
+
+/** The packages a setting names: separated by spaces, each once. */
+export const packageNames = (value: ConfigValue | undefined): string[] =>
+  typeof value === "string" ? [...new Set(value.split(/\s+/).filter(Boolean))] : [];
+
+/** Like `validateProperty`, with what the class does with the setting: a package list has to be one. */
+export function settingProblem(cls: ModuleClass, prop: Property, value: ConfigValue | undefined): { message: string; hint: string } | null {
+  const problem = validateProperty(prop, value);
+  if (problem || packagesSetting(cls) !== prop.id) return problem;
+  const names = packageNames(value);
+  const bad = names.find((n) => !PACKAGE.test(n));
+  if (bad !== undefined) return { message: `${prop.label}: "${bad}" is not a package name.`, hint: "Separate names with spaces, such as: htop curl. A name has letters, digits and . _ + - only." };
+  return names.length > MAX_PACKAGES ? { message: `${prop.label}: ${names.length} packages are too many.`, hint: `List at most ${MAX_PACKAGES}.` } : null;
 }
 
 /** Returns a human-readable problem with `value` for `prop`, or null when it is acceptable. */

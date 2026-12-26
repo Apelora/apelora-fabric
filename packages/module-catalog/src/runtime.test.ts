@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstanceSpec } from "@apelora/api-client";
-import { ModuleClassSchema, ModuleInstanceSchema, addModule, addPort, compileNetwork, connect, createEmptyAssembly, serviceEnvName, updatePort, type ApplicationAssembly, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, volumesOf, type ModuleClass, type Runtime } from "@apelora/assembly-model";
+import { ModuleClassSchema, ModuleInstanceSchema, addModule, addPort, compileNetwork, connect, createEmptyAssembly, serviceEnvName, updatePort, type ApplicationAssembly, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, validateAssembly, volumesOf, type ModuleClass, type Runtime } from "@apelora/assembly-model";
 import { MODULE_CLASSES, RUNTIMES, lookupClass, sampleCommerceStack } from "./index";
 
 const get = (id: string): ModuleClass => {
@@ -214,6 +214,42 @@ describe("runtimes", () => {
     expect(problems({ secrets: { "password-secret": file, other: file } })).toEqual(expect.arrayContaining([expect.stringContaining("two secrets use the file")]));
     for (const environment of ["SECRET_X", "PGDATA"]) expect(problems({ secrets: { "password-secret": { ...file, environment } } })).toEqual([expect.stringContaining("is taken")]);
     expect(ModuleClassSchema.safeParse({ ...pg, runtime: { ...rt, secrets: { "password-secret": { ...file, file: "../passwd" } } } }).success).toBe(false);
+  });
+
+  it("the Linux classes install the packages their setting lists", () => {
+    const linux = ["linux-base", "debian", "ubuntu", "alpine", "rocky", "almalinux", "fedora", "opensuse"];
+    expect(MODULE_CLASSES.filter((c) => c.properties?.some((p) => p.id === "packages")).map((c) => c.id).sort()).toEqual([...linux].sort());
+    for (const id of linux) {
+      expect(runtimeProblems(get(id)), id).toEqual([]);
+      expect(appliedSettings(get(id)).has("packages"), id).toBe(true);
+      expect(instanceRequestFor(get(id), { config: { packages: "  htop curl\thtop g++ " } }, target), id).toMatchObject({ ok: true, request: { packages: ["htop", "curl", "g++"] } });
+      const none = instanceRequestFor(get(id), {}, target);
+      expect(none.ok && "packages" in none.request, id).toBe(false);
+    }
+    expect(appliedSettings(get("debian")).has("hostname")).toBe(false);
+  });
+
+  it("refuses what is not a package name, in the design and in the request", () => {
+    for (const packages of ["htop,curl", "-y", "--allow", "htop;reboot", "$(id)", "../x", "vim-", "htop=1", "a".repeat(101)]) {
+      expect(instanceRequestFor(get("debian"), { config: { packages } }, target), packages).toMatchObject({ ok: false, error: expect.stringContaining("is not a package name") });
+    }
+    const many = Array.from({ length: 51 }, (_, i) => `p${i}`).join(" ");
+    expect(instanceRequestFor(get("debian"), { config: { packages: many } }, target)).toMatchObject({ ok: false, error: expect.stringContaining("too many") });
+    const broken = { ...get("debian"), properties: get("debian").properties!.filter((p) => p.id !== "packages") };
+    expect(runtimeProblems(broken)).toEqual(["debian: the packages need a text setting named packages"]);
+  });
+
+  it("the design says when packages cannot be downloaded", () => {
+    const debian = get("debian");
+    const design = (config: object, internet?: "web" | "any") => {
+      const a = structuredClone(sampleCommerceStack());
+      const m = { ...a.spec.modules[0]!, id: "box", name: "Box", classRef: { name: "debian", version: debian.version }, ports: debian.ports, resources: debian.resources, config, ...(internet ? { internet } : {}) } as (typeof a.spec.modules)[number];
+      return validateAssembly({ ...a, spec: { ...a.spec, modules: [m], connections: [] } }, lookupClass).filter((d) => d.moduleId === "box" && ["packages-offline", "config-invalid"].includes(d.code)).map((d) => `${d.severity} ${d.code}`);
+    };
+    expect(design({ packages: "htop" })).toEqual(["warning packages-offline"]);
+    expect(design({ packages: "htop" }, "web")).toEqual([]);
+    expect(design({ packages: "htop;id" }, "web")).toEqual(["error config-invalid"]);
+    expect(design({})).toEqual([]);
   });
 
   it("design-only classes and unknown settings are not deployable", () => {

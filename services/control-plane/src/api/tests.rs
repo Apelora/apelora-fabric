@@ -1361,6 +1361,93 @@ async fn a_pin_declared_for_another_architecture_than_its_image_is_refused(pool:
     assert_eq!(s, StatusCode::ACCEPTED, "{b}");
 }
 
+/// ADR 0039: extra packages are installed in the running instance, by a job of their own once it
+/// is deployed, and the plan says when they cannot be downloaded.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_changed_package_list_is_installed_in_place_and_a_closed_way_out_is_said(pool: Pool) {
+    let mock = MockIncus::default();
+    let provider = Provider::Mock(mock.clone());
+    let state = AppState::new(provider.clone(), Auth::Tokens(pool.clone()))
+        .with_deploy_projects(vec!["apelora".into()])
+        .with_network_uplink(Some("incusbr0".into()));
+    let operator = apelora_persistence::create_token(&pool, "op", "operator", None)
+        .await
+        .expect("token")
+        .0;
+    let body = |packages: Value, cpu: &str, internet: &str| {
+        let mut m = module("web-01");
+        m["spec"]["source"] = json!({ "protocol": "simplestreams",
+            "server": "https://images.example", "alias": "debian/13" });
+        m["spec"]["packages"] = packages;
+        m["spec"]["config"] = json!({ "limits.cpu": cpu });
+        m["internet"] = json!(internet);
+        json!({ "project": "apelora", "document": {}, "modules": [m], "connections": [] })
+    };
+    let post = async |what: &str, body: Value| {
+        let path = format!("/api/v1/applications/shop/{what}");
+        send(state.clone(), "POST", &path, &operator, Some(body), None).await
+    };
+    let said = |plan: &Value| {
+        let all = plan["warnings"].as_array().expect("warnings").iter();
+        let mut all = all.filter_map(Value::as_str);
+        all.any(|w| w.starts_with("extra packages of web-01 cannot be downloaded"))
+    };
+
+    // Names become a program's arguments: anything but a plain name is refused.
+    for bad in ["-y", "a=1", "a b", "$(id)", "/tmp/x.deb", "nginx-"] {
+        let (s, b) = post("plan", body(json!([bad]), "1", "web")).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {b}");
+        let why = b["error"]["message"].as_str().expect("message");
+        assert!(why.contains("invalid package name"), "{why}");
+    }
+    let mut oci = module("web-01");
+    oci["spec"]["source"]["protocol"] = json!("oci");
+    oci["spec"]["packages"] = json!(["htop"]);
+    let (s, b) = post("plan", json!({ "project": "apelora", "modules": [oci] })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+
+    let (s, plan) = post("plan", body(json!(["htop"]), "1", "none")).await;
+    assert_eq!(s, StatusCode::OK, "{plan}");
+    assert!(said(&plan), "{plan}");
+    let (_, plan) = post("plan", body(json!(["htop"]), "1", "web")).await;
+    assert!(!said(&plan), "{plan}");
+
+    let (s, d) = post("deployments", body(json!(["htop"]), "1", "web")).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{d}");
+    drain(&pool, &provider).await;
+    let has = async || {
+        let i = provider.instance("apelora", "shop-web-01").await;
+        i.expect("read").expect("exists").packages
+    };
+    assert_eq!(has().await, ["htop"]);
+
+    // One more, with more CPU: two jobs, no rebuild. One left out is kept, and the plan says so.
+    let (s, d) = post("deployments", body(json!(["jq"]), "2", "web")).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{d}");
+    let item = &d["plan"]["items"][0];
+    assert_eq!(
+        (&item["action"], &item["packages"]),
+        (&json!("resize"), &json!(["jq"]))
+    );
+    let queued: Vec<&str> = d["jobs"]
+        .as_array()
+        .expect("jobs")
+        .iter()
+        .filter_map(|j| j["action"].as_str())
+        .collect();
+    assert_eq!(queued, ["resize", "install"], "{d}");
+    drain(&pool, &provider).await;
+    assert_eq!(has().await, ["htop", "jq"]);
+    assert!(mock.net().rebuilds.is_empty());
+
+    // All there: nothing to do, and no way out is needed any more.
+    let (_, plan) = post("plan", body(json!(["jq"]), "2", "none")).await;
+    assert_eq!(plan["items"][0]["action"], "keep", "{plan}");
+    assert!(!said(&plan), "{plan}");
+    let reason = plan["items"][0]["reason"].as_str().expect("reason");
+    assert!(reason.contains("keeps the installed htop"), "{reason}");
+}
+
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn applications_are_planned_deployed_revised_and_reported_by_module(pool: Pool) {
     let provider = Provider::Mock(MockIncus::default());

@@ -1,6 +1,6 @@
 import { budgetIssues } from "./budget";
 import { portTypesCompatible } from "./compat";
-import { effectiveValue, validateProperty } from "./config";
+import { effectiveValue, packageNames, packagesSetting, settingProblem } from "./config";
 import { PROXY_OUTPUT_TYPES } from "./constants";
 import { platformOf, PLATFORM_INFO } from "./platforms";
 import { explainTag, linkCount, tagNames, tagNet, portOf } from "./tags";
@@ -80,8 +80,11 @@ export function validateAssembly(assembly: ApplicationAssembly, lookup: ClassLoo
     for (const prop of cls?.properties ?? []) {
       // A deploy-time field with no override is asked when the application is deployed.
       if (prop.supply === "deploy" && a.config?.[prop.id] === undefined) continue;
-      const problem = validateProperty(prop, effectiveValue(prop, a.config));
+      const value = effectiveValue(prop, a.config);
+      const problem = settingProblem(cls!, prop, value);
       if (problem) out.push({ severity: "error", code: "config-invalid", message: `${a.name}: ${problem.message}`, hint: problem.hint, moduleId: a.id });
+      else if (packagesSetting(cls) === prop.id && packageNames(value).length > 0 && (a.internet ?? "none") === "none")
+        out.push({ severity: "warning", code: "packages-offline", message: `${a.name}: its extra packages cannot be downloaded, because its Internet access is None.`, hint: "Set Internet access to Web and DNS in its properties.", moduleId: a.id });
     }
     if (a.resources.cpu > guard.cpu || a.resources.memoryMiB > guard.memoryMiB)
       out.push({ severity: "warning", code: "resources-high", message: `${a.name} requests ${a.resources.cpu} vCPU / ${a.resources.memoryMiB} MiB.`, hint: `Check the request against your ${platform.name} hosts.`, moduleId: a.id });

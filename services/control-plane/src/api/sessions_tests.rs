@@ -24,8 +24,8 @@ use super::manage_tests::{Shop, deployed, mock_lab, settle, shop};
 use super::sessions::{CONNECT_PATH, ConsoleSettings, PROTOCOL};
 use super::*;
 
-const WEB: &str = "shop-web-01";
-const DB: &str = "shop-db-01";
+pub(super) const WEB: &str = "shop-web-01";
+pub(super) const DB: &str = "shop-db-01";
 
 /// Like `Lab::req`, with extra request headers.
 pub(super) async fn call(
@@ -59,22 +59,22 @@ pub(super) async fn call(
     )
 }
 
-struct Rig {
-    l: Lab,
-    s: Shop,
+pub(super) struct Rig {
+    pub(super) l: Lab,
+    pub(super) s: Shop,
     /// Has `instance-access` on the project; needs approval in production.
-    bob: String,
-    bob_id: Uuid,
+    pub(super) bob: String,
+    pub(super) bob_id: Uuid,
     /// Organisation owner who may approve (and is not the requester).
-    carol: String,
+    pub(super) carol: String,
     /// Viewer, application operator, and an owner of another organisation.
-    dave: String,
-    erin: String,
-    mallory: String,
-    mock: apelora_incus_adapter::MockIncus,
+    pub(super) dave: String,
+    pub(super) erin: String,
+    pub(super) mallory: String,
+    pub(super) mock: apelora_incus_adapter::MockIncus,
 }
 
-async fn rig(pool: Pool) -> Rig {
+pub(super) async fn rig(pool: Pool) -> Rig {
     let (l, mock) = mock_lab(pool);
     let s = shop(&l).await;
     deployed(&l, &s).await;
@@ -143,7 +143,7 @@ impl Rig {
     }
 
     /// Requests approval as `who`, has carol grant it, returns the approval id.
-    async fn approval(&self, who: &str, instance: &str) -> String {
+    pub(super) async fn approval(&self, who: &str, instance: &str) -> String {
         let (s, a) = self
             .l
             .req(
@@ -178,7 +178,7 @@ impl Rig {
         t
     }
 
-    async fn audit(&self, action: &str) -> Vec<Value> {
+    pub(super) async fn audit(&self, action: &str) -> Vec<Value> {
         sqlx::query_scalar::<_, Value>(
             "SELECT detail FROM audit_events WHERE action = $1 ORDER BY id",
         )

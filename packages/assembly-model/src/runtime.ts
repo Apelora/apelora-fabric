@@ -1,5 +1,5 @@
 import { trimHyphens } from "./ops";
-import { effectiveValue, validateProperty } from "./config";
+import { effectiveValue, packageNames, packagesSetting, settingProblem, validateProperty } from "./config";
 import { SECRET_NAME } from "./schema";
 import { DEFAULT_PORTS, compileNetwork, listensOn, serviceEnvName } from "./network";
 import type { ModuleClass, ModuleInstance, ApplicationAssembly, Port, Property, Availability, GuestOs, InternetAccess, OciImage, Resources, Readiness, Runtime, SystemImage, Volume, VolumeClass } from "./schema";
@@ -21,6 +21,8 @@ export interface InstanceRequest {
   volumes?: { name: string; sizeMib: number; path?: string; class?: VolumeClass; owner?: { uid: number; gid: number } }[];
   /** Secrets of the application the worker writes to `/etc/apelora/secrets` before the start: names, never values. */
   secrets?: { secret: string; file: string; uid: number; gid: number }[];
+  /** Packages the worker installs in the running instance with its own package manager. */
+  packages?: string[];
 }
 
 /** Where secret files are inside an instance (`SECRETS_DIR` of the control plane). */
@@ -61,9 +63,11 @@ const reaches = (p: Port) => p.direction === "output" || p.type === "metrics";
 /** Problems with the settings an OCI runtime puts into its command and environment. */
 function settingProblems(cls: ModuleClass): string[] {
   const rt = cls.runtime;
+  const prop = (id: string) => cls.properties?.find((p) => p.id === id);
+  const listed = packagesSetting(cls);
+  if (listed !== undefined && prop(listed)?.type !== "string") return [`${cls.id}: the packages need a text setting named ${listed}`];
   if (rt?.kind !== "incus-oci-container") return [];
   const out: string[] = [];
-  const prop = (id: string) => cls.properties?.find((p) => p.id === id);
   for (const word of rt.command ?? []) {
     for (const ph of placeholders(word)) {
       const p = prop(ph.id);
@@ -98,8 +102,8 @@ function settingProblems(cls: ModuleClass): string[] {
 }
 
 /**
- * The settings that change what runs: the one that picks the image, and those the command or
- * the environment carries. Every other setting of a deployable class is kept in the design only;
+ * The settings that change what runs: the one that picks the image, the one that lists packages,
+ * and those the command or the environment carries. Every other setting of a deployable class is kept in the design only;
  * one asked when the application is deployed still reaches the instance as its `SETUP_*` or
  * `SECRET_*` variable (`setupVariable`), which the image may not read.
  */
@@ -108,6 +112,8 @@ export function appliedSettings(cls: ModuleClass | undefined): Set<string> {
   const out = new Set<string>();
   if (!rt) return out;
   if (rt.imageBy) out.add(rt.imageBy.property);
+  const listed = packagesSetting(cls);
+  if (listed !== undefined) out.add(listed);
   if (rt.kind === "incus-oci-container") {
     for (const text of [...(rt.command ?? []), ...Object.values(rt.environment ?? {})]) for (const ph of placeholders(text)) out.add(ph.id);
     for (const id of Object.keys(rt.secrets ?? {})) out.add(id);
@@ -169,6 +175,15 @@ function secretsOf(cls: ModuleClass, config: ModuleInstance["config"]): { ok: tr
     out.push({ secret: String(secret), file: s.file, uid: s.uid, gid: s.gid });
   }
   return { ok: true, secrets: out };
+}
+
+/** The packages a module's settings list, or why they cannot be installed. */
+function packagesOf(cls: ModuleClass, config: ModuleInstance["config"]): { ok: true; packages: string[] } | { ok: false; error: string } {
+  const prop = cls.properties?.find((p) => p.id === packagesSetting(cls));
+  if (!prop) return { ok: true, packages: [] };
+  const value = effectiveValue(prop, config);
+  const problem = settingProblem(cls, prop, value);
+  return problem ? { ok: false, error: `${cls.displayName}: ${problem.message} ${problem.hint}` } : { ok: true, packages: packageNames(value) };
 }
 
 /** Problems with a class's runtime definition (empty when it is sound or design-only). */
@@ -235,6 +250,8 @@ export function instanceRequestFor(
   if (!settings.ok) return settings;
   const secrets = secretsOf(cls, module.config);
   if (!secrets.ok) return secrets;
+  const extra = packagesOf(cls, module.config);
+  if (!extra.ok) return extra;
   return {
     ok: true,
     request: {
@@ -255,6 +272,7 @@ export function instanceRequestFor(
       },
       ...(volumes.length ? { volumes: volumes.map((v) => ({ name: v.name, sizeMib: v.sizeMiB, path: v.path, ...(v.class === "data-replicated" ? { class: v.class } : {}), ...(v.owner ? { owner: v.owner } : {}) })) } : {}),
       ...(secrets.secrets.length ? { secrets: secrets.secrets } : {}),
+      ...(extra.packages.length ? { packages: extra.packages } : {}),
     },
   };
 }

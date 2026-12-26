@@ -225,7 +225,12 @@ export function classFromDraft(d: Draft): { ok: true; cls: ModuleClass } | { ok:
     return built;
   });
   let runs: Partial<ModuleClass> = {};
-  if (d.kept) runs = d.kept;
+  if (d.kept) {
+    runs = d.kept;
+    // Without its field, the module lists no packages.
+    const rt = d.kept.runtime;
+    if (rt && rt.kind !== "incus-oci-container" && rt.packages !== undefined && !properties.some((p) => p.id === rt.packages && p.type === "string")) runs = { ...d.kept, runtime: { ...rt, packages: undefined } };
+  }
   else if (d.image.image.trim()) {
     // A secret the program reads is asked for at the deployment, where a value can be generated.
     properties.forEach((p, i) => { if (p.type === "secret") properties[i] = { ...p, supply: "deploy", default: p.default ?? p.id }; });

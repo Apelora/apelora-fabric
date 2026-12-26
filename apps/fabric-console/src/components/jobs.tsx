@@ -12,6 +12,7 @@ export const KIND: Record<string, string> = {
   "instance.delete": "Delete instance",
   "instance.restart": "Restart instance",
   "instance.resize": "Change instance resources",
+  "instance.packages": "Install packages",
   "instance.move": "Move instance",
   "instance.recover": "Restart instance on another server",
   "network.sync": "Apply network rules",

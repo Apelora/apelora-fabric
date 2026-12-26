@@ -1,6 +1,6 @@
 import { currentClasses, type ModuleClass } from "@apelora/assembly-model";
 import { MON, cls, p, prop, type ClassDef } from "./factory";
-import { EXTRA_CLASSES } from "./classes-extra";
+import { EXTRA_CLASSES, PACKAGES_HELP } from "./classes-extra";
 import { LISTENS, RUNTIMES } from "./runtimes";
 import { METRICS } from "./metrics";
 import { ROLES } from "./roles";
@@ -74,7 +74,7 @@ const BASE_CLASSES: readonly ClassDef[] = [
   cls("rabbitmq", "RabbitMQ", "AMQP message broker.", "rabbitmq",
     [p("amqp", "amqp", "input", "amqp", "Producers and consumers", { multiplicity: "many" }), MON()], 1, 1024, [prop("vhost", "Virtual host", "string", { default: "/", group: "Broker" }), prop("user-secret", "User password secret reference", "secret", { default: "mq-password", required: true, group: "Access" })]),
   cls("linux-base", "Linux base", "Minimal Linux base image for custom modules.", "linux-base",
-    [], 1, 512, [prop("hostname", "Hostname", "string", { default: "node", required: true, group: "System", supply: "deploy", description: "Name of this machine. Asked again when the application is deployed." }), prop("packages", "Extra packages", "string", { group: "System", description: "Space-separated package names to install." })]),
+    [], 1, 512, [prop("hostname", "Hostname", "string", { default: "node", required: true, group: "System", supply: "deploy", description: "Name of this machine. Asked again when the application is deployed." }), prop("packages", "Extra packages", "string", { group: "System", description: PACKAGES_HELP })]),
   ...EXTRA_CLASSES,
 ];
 

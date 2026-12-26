@@ -58,6 +58,15 @@ pub(super) const REFUSED_TO_PERSONAL_TOKENS: &[(&str, &str)] = &[
         "POST",
         "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
     ),
+    // Copying files is a session in another form.
+    (
+        "GET",
+        "/api/v1/applications/{name}/instances/{instance}/file",
+    ),
+    (
+        "PUT",
+        "/api/v1/applications/{name}/instances/{instance}/file",
+    ),
     // New credentials: a token must not mint something that outlives it.
     ("POST", "/api/v1/me/tokens"),
     ("POST", "/api/v1/me/tokens/{id}/rotate"),

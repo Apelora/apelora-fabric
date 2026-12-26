@@ -57,8 +57,8 @@ pub struct Job {
     /// The job's id.
     pub id: Uuid,
     /// `instance.create`, `instance.start`, `instance.stop`, `instance.restart`,
-    /// `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`,
-    /// `instance.recover`, `volume.backup`, `volume.restore`, `network.sync`, `network.resync` or
+    /// `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.packages`,
+    /// `instance.move`, `instance.recover`, `volume.backup`, `volume.restore`, `network.sync`, `network.resync` or
     /// `application.operation`.
     pub kind: String,
     /// `pending`, `running`, `succeeded`, `failed` or `cancelled`.

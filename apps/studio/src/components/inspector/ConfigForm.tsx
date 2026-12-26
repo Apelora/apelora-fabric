@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { appliedSettings, effectiveValue, setupVariable, validateProperty, type ModuleInstance, type ConfigValue, type Property } from "@apelora/assembly-model";
+import { appliedSettings, effectiveValue, packageNames, packagesSetting, settingProblem, setupVariable, validateProperty, type ModuleClass, type ModuleInstance, type ConfigValue, type Property } from "@apelora/assembly-model";
 import { lookupClass } from "@apelora/module-catalog";
 import { useStudioApi } from "../../features/editor/context";
 
@@ -14,12 +14,16 @@ function notApplied(prop: Property, deployable: boolean, applied: Set<string>): 
     : "Kept in the design: not applied to the running module yet.";
 }
 
-function Field({ app, prop, note }: { app: ModuleInstance; prop: Property; note: string | null }) {
+/** The packages the module lists cannot be downloaded, because it has no way out. */
+const cutOff = (app: ModuleInstance, cls: ModuleClass, prop: Property) =>
+  packagesSetting(cls) === prop.id && (app.internet ?? "none") === "none" && packageNames(effectiveValue(prop, app.config)).length > 0;
+
+function Field({ app, cls, prop, note }: { app: ModuleInstance; cls: ModuleClass; prop: Property; note: string | null }) {
   const api = useStudioApi();
   const uid = useId();
   const override = app.config?.[prop.id];
   const value = effectiveValue(prop, app.config);
-  const problem = validateProperty(prop, value);
+  const problem = settingProblem(cls, prop, value);
   const modified = override !== undefined;
   const commit = (v: ConfigValue | undefined) => api.getState().setCfg(app.id, prop.id, v === prop.default ? undefined : v);
   const common = { id: uid, "data-testid": `cfg-${prop.id}`, "aria-invalid": !!problem, "aria-describedby": `${uid}-d` } as const;
@@ -52,6 +56,7 @@ function Field({ app, prop, note }: { app: ModuleInstance; prop: Property; note:
       <p id={`${uid}-d`} className={`text-xs leading-snug ${problem ? "text-error" : "text-base-content/70"}`} role={problem ? "alert" : undefined} data-testid={problem ? "cfg-error" : undefined}>
         {problem ? `${problem.message} ${problem.hint}` : `${prop.supply === "deploy" ? "Asked when the application is deployed. " : ""}${prop.type === "secret" ? `Reference name only; the secret itself is never stored here.${prop.description ? ` ${prop.description}` : ""}` : prop.description ?? ""}`}
       </p>
+      {cutOff(app, cls, prop) && <p className="flex items-baseline gap-2 text-xs leading-snug text-base-content/70"><span className="status status-warning shrink-0" aria-hidden="true" /><span data-testid="cfg-packages-offline">These cannot be downloaded while this module's Internet access is None. Set it to Web and DNS on the General tab.</span></p>}
       {note && <p className="flex items-baseline gap-2 text-xs leading-snug text-base-content/70"><span className="status status-warning shrink-0" aria-hidden="true" /><span data-testid="cfg-not-applied">{note}</span></p>}
     </div>
   );
@@ -79,7 +84,7 @@ export function ConfigForm({ app }: { app: ModuleInstance }) {
         {[...groups].map(([name, list], i) => (
           <details key={name} open={i === 0 || list.some((p) => app.config?.[p.id] !== undefined || validateProperty(p, effectiveValue(p, app.config)) !== null)} className="apl-details rounded-box border border-base-300" data-testid="cfg-group" data-group={name}>
             <summary className="flex cursor-pointer select-none items-center justify-between px-2 py-1 text-xs font-medium">{name}<span className="text-base-content/70">{list.length}</span></summary>
-            <div className="flex flex-col gap-3 border-t border-base-300 p-2">{list.map((p) => <Field key={p.id} app={app} prop={p} note={notApplied(p, deployable, applied)} />)}</div>
+            <div className="flex flex-col gap-3 border-t border-base-300 p-2">{list.map((p) => <Field key={p.id} app={app} cls={cls!} prop={p} note={notApplied(p, deployable, applied)} />)}</div>
           </details>
         ))}
       </div>

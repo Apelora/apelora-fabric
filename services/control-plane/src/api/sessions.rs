@@ -64,11 +64,12 @@ pub const PROTOCOL: &str = "apelora.session.v1";
 /// Where the browser opens the websocket after getting a ticket.
 pub const CONNECT_PATH: &str = "/api/v1/remote-sessions/connect";
 
+const MIB: u64 = 1024 * 1024;
 const MAX_INBOUND: usize = 16 * 1024;
 const MAX_INBOUND_BYTES_PER_SEC: usize = 256 * 1024;
-const TICKETS_PER_MINUTE: i64 = 10;
+pub(super) const TICKETS_PER_MINUTE: i64 = 10;
 
-const RECHECK_FAILURES_TOLERATED: u32 = 3;
+pub(super) const RECHECK_FAILURES_TOLERATED: u32 = 3;
 /// How often a process says which sessions it still serves; well under `records::GONE_AFTER_SECS`.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 /// How often a process that serves sessions looks whether one was ended through another process.
@@ -104,6 +105,9 @@ pub struct ConsoleSettings {
     /// relays a person's RDP client (through `apelora-desktop-tunnel`) to the guest's own RDP
     /// port. Off by default: not yet verified against a Windows guest.
     pub rdp_gateway: bool,
+    /// Most bytes of a file copied into or out of a module (`APELORA_CONSOLE_FILE_MAX_MIB`);
+    /// 0 turns copying off.
+    pub file_max: u64,
     /// PowerShell sessions into Windows modules are turned on (`APELORA_CONSOLE_POWERSHELL=enabled`).
     /// Off by default: they have not been verified against a Windows guest.
     pub powershell: bool,
@@ -123,6 +127,7 @@ impl Default for ConsoleSettings {
             recheck: Duration::from_secs(30),
             allowed_origins: Vec::new(),
             rdp_gateway: false,
+            file_max: 64 * MIB,
             powershell: false,
         }
     }
@@ -182,6 +187,9 @@ impl ConsoleSettings {
         }
         if let Some(n) = num("APELORA_CONSOLE_MAX_SESSIONS", 1, 20)? {
             s.max_per_user = n as usize;
+        }
+        if let Some(n) = num("APELORA_CONSOLE_FILE_MAX_MIB", 0, 1024)? {
+            s.file_max = n * MIB;
         }
         if let Some(list) = get("APELORA_ALLOWED_ORIGINS") {
             for o in list.split(',').map(str::trim).filter(|o| !o.is_empty()) {
@@ -586,6 +594,9 @@ pub struct AccessList {
     pub idle_secs: u64,
     /// A session ends this many seconds after it opened, whatever happens.
     pub max_secs: u64,
+    /// The most bytes a file copied into or out of an instance may have. Whoever may open a
+    /// terminal in a Linux instance may copy files; 0: copying is turned off.
+    pub file_max_bytes: u64,
 }
 
 /// A session to open into a running instance.
@@ -672,11 +683,11 @@ pub struct SessionList {
 
 // ---- helpers ----------------------------------------------------------------------------------
 
-fn conflict(code: &'static str, msg: impl Into<String>) -> ApiError {
+pub(super) fn conflict(code: &'static str, msg: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, code, msg)
 }
 
-fn not_found(what: &str) -> ApiError {
+pub(super) fn not_found(what: &str) -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         "not_found",
@@ -684,7 +695,7 @@ fn not_found(what: &str) -> ApiError {
     )
 }
 
-fn enabled(state: &AppState) -> Res<()> {
+pub(super) fn enabled(state: &AppState) -> Res<()> {
     if state.console.enabled {
         Ok(())
     } else {
@@ -698,7 +709,7 @@ fn enabled(state: &AppState) -> Res<()> {
 
 /// The application's own instances Incus reports, with each module's guest system from the
 /// recorded deployment. `None` when Incus cannot be read.
-async fn instances_of(
+pub(super) async fn instances_of(
     state: &AppState,
     row: &db::ApplicationRow,
 ) -> Res<Option<Vec<(Instance, GuestOs)>>> {
@@ -736,7 +747,7 @@ async fn instances_of(
     Ok(Some(out))
 }
 
-fn facts_of(i: &Instance, state: &AppState) -> Facts {
+pub(super) fn facts_of(i: &Instance, state: &AppState) -> Facts {
     Facts {
         observed: true,
         found: true,
@@ -748,7 +759,11 @@ fn facts_of(i: &Instance, state: &AppState) -> Facts {
 }
 
 /// Why the caller cannot use this kind of session on this application, or `None` if they can.
-fn permission_problem(p: &Principal, kind: SessionKind, res: &Resource) -> Option<String> {
+pub(super) fn permission_problem(
+    p: &Principal,
+    kind: SessionKind,
+    res: &Resource,
+) -> Option<String> {
     if !p
         .caller
         .as_ref()
@@ -802,14 +817,16 @@ pub(super) async fn approval_resource(state: &AppState, target: &str) -> Res<Opt
 /// The audit reason and the answer for a request over a limit. A request rate is `429
 /// rate_limited` with `Retry-After`; the number of sessions a person holds is not lifted by
 /// waiting, so it is a conflict.
-fn refused(why: Refusal) -> (&'static str, ApiError) {
+pub(super) fn refused(why: Refusal) -> (&'static str, ApiError) {
     match why {
         Refusal::Rate { retry_after_secs } => (
             "rate",
             ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limited",
-                format!("too many session requests; try again in {retry_after_secs} s"),
+                format!(
+                    "too many requests for sessions or files; try again in {retry_after_secs} s"
+                ),
             )
             .with_retry_after(retry_after_secs),
         ),
@@ -865,7 +882,7 @@ fn linux_env(home: &str) -> BTreeMap<String, String> {
     env
 }
 
-async fn linux_program(
+pub(super) async fn linux_program(
     state: &AppState,
     i: &Instance,
     kind: SessionKind,
@@ -963,6 +980,7 @@ pub(super) async fn access(
         provider: state.provider.mode(),
         idle_secs: state.console.idle.as_secs(),
         max_secs: state.console.max.as_secs(),
+        file_max_bytes: state.console.file_max,
     }))
 }
 
@@ -1464,17 +1482,25 @@ async fn send_close(socket: &mut WebSocket, reason: &'static str) {
 /// Re-reads the sign-in, the account, their group memberships recorded in Apelora, and their
 /// assignments. Groups that mirror an identity-provider group keep the value from sign-in: the
 /// provider cannot be asked again without a token.
-async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
+///
+/// `id` names the session, or the copy of a file (`files`), in the logs.
+pub(super) async fn still_allowed(
+    state: &AppState,
+    id: Uuid,
+    person: &Principal,
+    permission: &str,
+    resource: &Resource,
+) -> Option<bool> {
     let Auth::Tokens(pool) = &state.auth else {
         return Some(false);
     };
-    let c: &Caller = t.principal.caller.as_deref()?;
+    let c: &Caller = person.caller.as_deref()?;
     // `None` (cannot tell) is logged: repeated, it ends the session as `access-unverifiable`.
     let unverifiable = |what: &str, e: &dyn std::fmt::Display| {
-        tracing::warn!(session = %t.id, check = what, error = %e, "session: cannot re-check access");
+        tracing::warn!(session = %id, check = what, error = %e, "session: cannot re-check access");
     };
     let mut mfa = c.subject.mfa;
-    if let Some(sign_in) = &t.principal.session {
+    if let Some(sign_in) = &person.session {
         match apelora_persistence::user_sessions::live_session_mfa(pool, sign_in.id).await {
             // A second factor that was taken away since no longer counts.
             Ok(Some(now)) => mfa &= now,
@@ -1488,7 +1514,7 @@ async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
     match apelora_persistence::identity::user(pool, c.id).await {
         Ok(Some(u)) if u.disabled_at.is_none() => {
             // The way they signed in is still accepted: a session ends when it is turned off.
-            let accepted = match t.principal.session.map(|s| s.method) {
+            let accepted = match person.session.map(|s| s.method) {
                 Some(SessionMethod::Password) => state.local_accounts_enabled(),
                 // Turning a directory off revokes the sign-ins of its people, read above.
                 Some(SessionMethod::Directory) => true,
@@ -1515,7 +1541,7 @@ async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
             .ok()?,
     );
     match super::caller_for(pool, c.kind, c.id, groups, mfa).await {
-        Ok(fresh) => Some(fresh.check(t.kind.permission(), &t.resource).allowed),
+        Ok(fresh) => Some(fresh.check(permission, resource).allowed),
         Err(e) => {
             unverifiable("role assignments", &e.message);
             None
@@ -1558,7 +1584,16 @@ async fn serve(
     };
     let source = client.map(|a| a.to_string());
     // The ticket can be up to a minute old: check the person once more before opening anything.
-    match still_allowed(state, ticket).await {
+    let allowed = || {
+        still_allowed(
+            state,
+            ticket.id,
+            &ticket.principal,
+            ticket.kind.permission(),
+            &ticket.resource,
+        )
+    };
+    match allowed().await {
         Some(true) => {}
         other => {
             let reason = if other == Some(false) {
@@ -1688,7 +1723,7 @@ async fn serve(
             why = &mut *stop => break why.unwrap_or("terminated"),
             _ = tokio::time::sleep_until(idle_at) => break "idle",
             _ = recheck.tick() => {
-                match still_allowed(state, ticket).await {
+                match allowed().await {
                     Some(true) => recheck_failures = 0,
                     Some(false) => break "access-revoked",
                     None => {

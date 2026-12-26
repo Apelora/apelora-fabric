@@ -113,6 +113,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    def do_PUT(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.do_GET()
     def log_message(self, *a):
         pass
 http.server.HTTPServer(("127.0.0.1", 8080), H).serve_forever()
@@ -140,4 +143,12 @@ for host in studio.example.internal console.example.internal; do
   route "$host" / "<title>ok</title>"
   route "$host" /metrics-history "<title>ok</title>"
 done
+# A file for a module may be larger than any other request.
+head -c 5000000 /dev/zero > "$tmp/file"
+put() { # path, prints the status
+  curl -sS --noproxy '*' --cacert "$tmp/studio.crt" --max-time 20 -o /dev/null -w '%{http_code}' -T "$tmp/file" \
+    --resolve "studio.example.internal:443:127.0.0.1" "https://studio.example.internal$1"
+}
+got="$(put '/api/v1/applications/shop/instances/shop-web-01/file?path=/tmp/a') $(put /api/v1/applications/shop/draft)"
+[ "$got" = "200 413" ] || { echo "a 5 MB file, then a 5 MB draft: expected 200 413, got $got" >&2; exit 1; }
 echo "nginx routes: ok (/api/ and /metrics to the control plane)"

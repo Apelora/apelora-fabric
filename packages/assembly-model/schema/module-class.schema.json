@@ -231,6 +231,11 @@
                 "command"
               ],
               "additionalProperties": false
+            },
+            "packages": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
             }
           },
           "required": [
@@ -410,6 +415,11 @@
                 "command"
               ],
               "additionalProperties": false
+            },
+            "packages": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
             }
           },
           "required": [

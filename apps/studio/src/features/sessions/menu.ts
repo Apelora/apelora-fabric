@@ -1,4 +1,4 @@
-import { KIND_ACTION, instancesOf, kindOf, unavailableReason, useSessions } from "./sessions";
+import { KIND_ACTION, filesOf, instancesOf, kindOf, unavailableReason, useSessions } from "./sessions";
 
 /** Menu entries (as the canvas menu models them) for sessions into one module's instances. */
 export interface SessionMenuItem {
@@ -14,14 +14,14 @@ export interface SessionMenuItem {
 /**
  * Right-click entries for a module of the application on screen. Empty unless the control
  * plane knows deployed instances of it, so the design canvas of an undeployed draft never offers
- * a session. Each entry says why it is unavailable instead of silently disappearing.
+ * a session or a file copy. Each entry says why it is unavailable instead of silently disappearing.
  */
 export function sessionMenuItems(moduleId: string): SessionMenuItem[] {
-  const { access, app, open } = useSessions.getState();
+  const { access, app, open, openFiles } = useSessions.getState();
   const instances = instancesOf(access, moduleId);
   if (!app || !access?.observed || instances.length === 0) return [];
   const kinds = [...new Set(instances.flatMap((i) => i.kinds.map((k) => k.kind)))];
-  return kinds.map((kind): SessionMenuItem => {
+  const sessions = kinds.map((kind): SessionMenuItem => {
     const offers = instances.flatMap((i) => {
       const k = kindOf(i, kind);
       return k ? [{ i, k }] : [];
@@ -44,4 +44,20 @@ export function sessionMenuItems(moduleId: string): SessionMenuItem[] {
     if (entries.length === 1) return entries[0]!;
     return { type: "item", id: `session-${kind}`, label: action, children: entries };
   });
+  const files = instances.flatMap((i) => {
+    const f = filesOf(app, access, i);
+    return f ? [{ i, ...f }] : [];
+  });
+  const entries = files.map(({ i, target, reason }): SessionMenuItem => {
+    const hint = [files.length === 1 && i.instance, reason || (target.approvalRequired && "needs approval")].filter(Boolean).join(" · ");
+    return {
+      type: "item",
+      id: `files-${i.instance}`,
+      label: files.length > 1 ? i.instance : "Copy a file…",
+      ...(hint && { hint }),
+      ...(reason ? { disabled: true } : { disabled: false, run: () => openFiles(target) }),
+    };
+  });
+  if (entries.length > 1) return [...sessions, { type: "item", id: "files-", label: "Copy a file…", children: entries }];
+  return [...sessions, ...entries];
 }

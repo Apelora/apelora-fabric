@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Instance lifecycle jobs (`instance.create|start|stop|restart|delete|resize|rebuild`).
+//! Instance lifecycle jobs (`instance.create|start|stop|restart|delete|resize|packages|rebuild`).
 //!
 //! Level-triggered and idempotent: every step re-reads the instance from Incus and decides the
 //! next call from what it finds, so a retried or reclaimed job converges instead of repeating
@@ -9,7 +9,9 @@
 use std::time::Duration;
 
 use apelora_domain::{ClusterMember, InstanceAction, InstanceSpec, is_valid_name};
-use apelora_incus_adapter::{AdapterError, InstanceState, OperationOutcome, Provider};
+use apelora_incus_adapter::{
+    AdapterError, InstanceState, OperationOutcome, PackageFailure, Provider,
+};
 use apelora_persistence::{ClaimedJob, Outcome, Pool, StoreError, record_operation};
 use serde::Deserialize;
 
@@ -20,8 +22,13 @@ use crate::secrets::KeySource;
 /// is renewed meanwhile.
 pub(crate) const OPERATION_BUDGET: Duration = Duration::from_secs(600);
 /// Calls one job may make; each converges one step (e.g. create, add volumes, write secrets,
-/// start).
-const MAX_STEPS: usize = 7;
+/// start, install packages).
+const MAX_STEPS: usize = 8;
+/// How long an instance that runs may take to start its first program (a virtual machine's agent
+/// comes up after its system has).
+const GUEST_ANSWERS: Duration = Duration::from_secs(300);
+/// How long one attempt may install packages. The lease is renewed meanwhile.
+const PACKAGES_BUDGET: Duration = Duration::from_secs(900);
 
 /// What a lifecycle job wants to be true.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +44,8 @@ pub enum Goal {
     Absent(Target),
     /// Its resource limits are these (`None` removes one): CPU and memory changed in place.
     Limits(Target, std::collections::BTreeMap<String, Option<String>>),
+    /// These packages are installed in the running instance (ADR 0039).
+    Packages(Target, Vec<String>),
     /// The existing instance runs what the spec asks for, by the spec's fingerprint: stopped,
     /// rebuilt from the spec's image when that changed, given the spec's settings, started.
     /// Its name, member, devices and volumes are kept (an update of a singleton or stateful
@@ -95,6 +104,19 @@ impl Goal {
                 }
                 Ok(Goal::Limits(t, limits))
             }),
+            "instance.packages" => target().and_then(|t| {
+                let packages = serde_json::from_value::<Vec<String>>(payload["packages"].clone())
+                    .map_err(|e| format!("invalid payload: {e}"))?;
+                if packages.is_empty()
+                    || packages.len() > apelora_domain::packages::MAX_PACKAGES
+                    || !packages
+                        .iter()
+                        .all(|p| apelora_domain::packages::is_valid_package(p))
+                {
+                    return Err("packages must be a list of plain package names".into());
+                }
+                Ok(Goal::Packages(t, packages))
+            }),
             _ => return None,
         })
     }
@@ -106,7 +128,8 @@ impl Goal {
             | Goal::PoweredOff(t)
             | Goal::Restarted(t)
             | Goal::Absent(t)
-            | Goal::Limits(t, _) => (&t.project, &t.name),
+            | Goal::Limits(t, _)
+            | Goal::Packages(t, _) => (&t.project, &t.name),
         }
     }
 }
@@ -126,6 +149,8 @@ pub enum Step {
     Delete,
     /// Change the instance's resource limits in place.
     Limits,
+    /// Install these packages, which the running instance lacks.
+    Packages(Vec<String>),
     /// Rebuild the stopped instance's root disk from the spec's image, then give it the spec's
     /// settings.
     Rebuild,
@@ -161,6 +186,9 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
                 .iter()
                 .any(|v| !s.volume_devices.contains(&v.device()))
     };
+    let lacks = |wanted: &[String], s: &InstanceState| {
+        apelora_domain::packages::missing(wanted, &s.packages)
+    };
     match (goal, now) {
         (Goal::Exists(_), None) => Step::Create,
         (Goal::Exists(_), Some(s)) if !s.managed => not_ours(),
@@ -175,6 +203,9 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
             None if waits(s).is_some() => Step::Secrets,
             None if spec.start && s.status != "Running" => {
                 Step::Change(InstanceAction::Start, false)
+            }
+            None if spec.start && !lacks(&spec.packages, s).is_empty() => {
+                Step::Packages(lacks(&spec.packages, s))
             }
             None => Step::Done,
         },
@@ -237,6 +268,9 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
                 _ if s.built_from.as_deref() == Some(want.as_str()) => {
                     if spec.start && s.status != "Running" {
                         Step::Change(InstanceAction::Start, false)
+                    } else if spec.start && !lacks(&spec.packages, s).is_empty() {
+                        // A new root disk has none of them.
+                        Step::Packages(lacks(&spec.packages, s))
                     } else {
                         Step::Done
                     }
@@ -266,6 +300,16 @@ pub fn next_step(goal: &Goal, now: Option<&InstanceState>) -> Step {
                 Step::Limits
             }
         }
+        (Goal::Packages(..), None) => {
+            Step::Reject(format!("instance {project}/{name} does not exist"))
+        }
+        (Goal::Packages(..), Some(s)) if !s.managed => not_ours(),
+        (Goal::Packages(_, wanted), Some(s)) if lacks(wanted, s).is_empty() => Step::Done,
+        (Goal::Packages(..), Some(s)) if s.status != "Running" => Step::Reject(format!(
+            "instance {project}/{name} is {}, and packages are installed only while it runs; start it, then deploy again",
+            s.status.to_lowercase()
+        )),
+        (Goal::Packages(_, wanted), Some(s)) => Step::Packages(lacks(wanted, s)),
     }
 }
 
@@ -346,6 +390,8 @@ pub fn safe_point(goal: &Goal, step: &Step) -> Option<&'static str> {
     match (goal, step) {
         (_, Step::Done | Step::Reject(_)) => None,
         (Goal::Exists(_), Step::Create) => Some("creating"),
+        // It runs, with all else its design gives it; the next deployment installs them.
+        (_, Step::Packages(_)) => Some("installing the packages of"),
         (Goal::Exists(_), _) => None,
         (_, Step::Change(InstanceAction::Start, _)) => Some("starting"),
         (_, Step::Change(InstanceAction::Stop, _)) => Some("stopping"),
@@ -816,6 +862,30 @@ async fn converge(
                     None => continue,
                 }
             }
+            Step::Packages(packages) => {
+                let names = packages.join(", ");
+                tracing::info!(instance = %format!("{project}/{name}"), packages = %names, "installing packages");
+                match provider
+                    .install_packages(project, name, &packages, GUEST_ANSWERS, PACKAGES_BUDGET)
+                    .await?
+                {
+                    Ok(()) => {
+                        tracing::info!(instance = %format!("{project}/{name}"), packages = %names, "packages installed");
+                        continue;
+                    }
+                    // The instance stays: it runs, and may be in use.
+                    Err(PackageFailure::Final(why)) => {
+                        return Ok(Outcome::Rejected(format!(
+                            "{project}/{name} runs, but {names} could not be installed: {why}. Correct the module's extra packages, then deploy again"
+                        )));
+                    }
+                    Err(PackageFailure::Failed(why)) => {
+                        return Err(Failure::Retry(format!(
+                            "{project}/{name} runs, but {names} could not be installed: {why}"
+                        )));
+                    }
+                }
+            }
             Step::Limits => {
                 let Goal::Limits(_, wanted) = goal else {
                     unreachable!("limits are only decided for a Limits goal")
@@ -932,6 +1002,7 @@ mod tests {
             volumes: Vec::new(),
             root_pool: None,
             secrets: Vec::new(),
+            packages: Vec::new(),
         }))
     }
     fn t() -> Target {
@@ -953,6 +1024,7 @@ mod tests {
             limits: Default::default(),
             built_from: None,
             settings: Default::default(),
+            packages: Vec::new(),
         })
     }
 
@@ -1276,6 +1348,65 @@ mod tests {
                 matches!(Goal::from_job("instance.resize", &bad), Some(Err(_))),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn packages_are_installed_only_in_a_running_instance_that_lacks_them() {
+        let names = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let Goal::Exists(mut s) = spec(true) else {
+            unreachable!()
+        };
+        s.packages = names(&["htop", "git"]);
+        let mut now = InstanceState {
+            packages: names(&["git"]),
+            ..st("Stopped", true).expect("state")
+        };
+        now.built_from = Some(apelora_domain::plan::spec_fingerprint(&s));
+        let lacks = Step::Packages(names(&["htop"]));
+        for goal in [Goal::Exists(s.clone()), Goal::Rebuilt(s.clone())] {
+            now.status = "Stopped".into();
+            assert_eq!(
+                next_step(&goal, Some(&now)),
+                Step::Change(InstanceAction::Start, false)
+            );
+            now.status = "Running".into();
+            assert_eq!(next_step(&goal, Some(&now)), lacks);
+            // Until then it may be cancelled: the instance runs, and nothing is half done.
+            assert_eq!(
+                safe_point(&goal, &lacks),
+                Some("installing the packages of")
+            );
+        }
+        // An instance that is created but not started has nothing that could install them.
+        s.start = false;
+        now.status = "Stopped".into();
+        assert_eq!(next_step(&Goal::Exists(s), Some(&now)), Step::Done);
+
+        let job = |packages: serde_json::Value| {
+            let payload =
+                serde_json::json!({ "project": "apelora", "name": "web-01", "packages": packages });
+            Goal::from_job("instance.packages", &payload).expect("a known kind")
+        };
+        let goal = job(serde_json::json!(["htop"])).expect("valid");
+        assert!(
+            matches!(next_step(&goal, Some(&now)), Step::Reject(m) if m.contains("only while it runs"))
+        );
+        now.status = "Running".into();
+        assert_eq!(next_step(&goal, Some(&now)), lacks);
+        now.packages.push("htop".into());
+        assert_eq!(next_step(&goal, Some(&now)), Step::Done);
+        assert!(matches!(next_step(&goal, None), Step::Reject(_)));
+        now.managed = false;
+        assert!(matches!(next_step(&goal, Some(&now)), Step::Reject(m) if m.contains("untouched")));
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!(["-y"]),
+            serde_json::json!(["a b"]),
+            serde_json::json!("htop"),
+            serde_json::Value::Null,
+        ] {
+            assert!(job(bad.clone()).is_err(), "{bad}");
         }
     }
 

@@ -16,7 +16,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use apelora_incus_adapter::{
-    AdapterError, IncusClient, Provider, ShellInput, ShellRequest, ShellSession,
+    AdapterError, FileRefusal, GuestFile, IncusClient, PackageFailure, Provider, ShellInput,
+    ShellRequest, ShellSession,
 };
 use common::{Pem, cfg, incus_like};
 use futures_util::{SinkExt, StreamExt};
@@ -87,6 +88,90 @@ struct Seen {
     control: Vec<Value>,
     /// Bytes received on a separate standard-input socket (sessions without a terminal).
     stdin: Vec<u8>,
+    /// Bodies of the instance's changes.
+    patches: Vec<Value>,
+    /// The program of the last exec call, when the fixture runs them.
+    program: Option<Program>,
+}
+
+/// A program the fixture really runs, on this machine.
+struct Program {
+    stdin: Option<tokio::process::ChildStdin>,
+    stdout: Option<tokio::process::ChildStdout>,
+    stderr: Option<tokio::process::ChildStderr>,
+    pid: Option<u32>,
+    /// Its exit status, once it has ended; 127 when there is no such program.
+    exit: tokio::sync::watch::Receiver<Option<i32>>,
+}
+
+fn start(body: &Value, path: &std::path::Path) -> Program {
+    let args: Vec<&str> = body["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    // A name is looked up in `path` only: this machine's own package manager is never started.
+    let program = if args[0].starts_with('/') {
+        args[0].into()
+    } else {
+        path.join(args[0])
+    };
+    let search = format!("{}:/usr/bin:/bin", path.display());
+    let (tx, exit) = tokio::sync::watch::channel(None);
+    let piped = || std::process::Stdio::piped();
+    let child = tokio::process::Command::new(program)
+        .args(&args[1..])
+        .env_clear()
+        .env("PATH", search)
+        .stdin(piped())
+        .stdout(piped())
+        .stderr(piped())
+        .spawn();
+    let Ok(mut child) = child else {
+        tx.send_replace(Some(127));
+        return Program {
+            stdin: None,
+            stdout: None,
+            stderr: None,
+            pid: None,
+            exit,
+        };
+    };
+    let program = Program {
+        stdin: child.stdin.take(),
+        stdout: child.stdout.take(),
+        stderr: child.stderr.take(),
+        pid: child.id(),
+        exit,
+    };
+    tokio::spawn(async move {
+        let status = child.wait().await.unwrap();
+        tx.send_replace(Some(status.code().unwrap_or(137)));
+    });
+    program
+}
+
+/// Sends a stream of the program the way Incus does: binary messages, then an empty text message.
+async fn mirror(
+    ws: &mut tokio_tungstenite::WebSocketStream<impl AsyncRead + AsyncWrite + Unpin>,
+    from: Option<impl AsyncRead + Unpin>,
+) {
+    if let Some(mut from) = from {
+        let mut chunk = vec![0u8; 32 * 1024];
+        while let Ok(n) = from.read(&mut chunk).await {
+            if n == 0
+                || ws
+                    .send(Message::Binary(chunk[..n].to_vec().into()))
+                    .await
+                    .is_err()
+            {
+                break;
+            }
+        }
+    }
+    let _ = ws.send(Message::Text(String::new().into())).await;
+    let _ = ws.close(None).await;
 }
 
 #[derive(Clone)]
@@ -95,6 +180,8 @@ struct Fixture {
     managed: bool,
     /// Does the fixture's exec call hand out the right secret for the data socket?
     data_secret_ok: bool,
+    /// Runs the programs asked for without a terminal, looking for them in this folder.
+    runs: Option<std::path::PathBuf>,
 }
 
 fn envelope(kind: &str, metadata: Value) -> String {
@@ -167,6 +254,30 @@ async fn serve_one(
         let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, check).await else {
             return;
         };
+        if fx.runs.is_some() && !is_control {
+            if is_stdin {
+                let mut to = seen.lock().unwrap().program.as_mut().unwrap().stdin.take();
+                while let Some(Ok(m)) = ws.next().await {
+                    match (m, &mut to) {
+                        (Message::Binary(b), Some(to)) => {
+                            if to.write_all(&b).await.is_err() {
+                                break;
+                            }
+                        }
+                        // The end of the input.
+                        (Message::Text(_), _) => to = None,
+                        _ => {}
+                    }
+                }
+            } else if is_stdout {
+                let from = seen.lock().unwrap().program.as_mut().unwrap().stdout.take();
+                mirror(&mut ws, from).await;
+            } else {
+                let from = seen.lock().unwrap().program.as_mut().unwrap().stderr.take();
+                mirror(&mut ws, from).await;
+            }
+            return;
+        }
         if is_stdin {
             while let Some(Ok(m)) = ws.next().await {
                 if let Message::Binary(b) = m {
@@ -199,7 +310,16 @@ async fn serve_one(
                 if let Message::Text(t) = m
                     && let Ok(v) = serde_json::from_str::<Value>(&t)
                 {
-                    seen.lock().unwrap().control.push(v);
+                    let mut seen = seen.lock().unwrap();
+                    if let (Some(signal), Some(pid)) = (
+                        v["signal"].as_i64(),
+                        seen.program.as_ref().and_then(|p| p.pid),
+                    ) {
+                        let _ = std::process::Command::new("/bin/kill")
+                            .args([format!("-{signal}"), pid.to_string()])
+                            .status();
+                    }
+                    seen.control.push(v);
                 }
             }
         } else {
@@ -247,12 +367,44 @@ async fn serve_one(
             "sync",
             json!({
                 "name": "web-01", "status": fx.status, "architecture": "x86_64",
-                "config": if fx.managed { json!({"user.apelora.managed": "true"}) } else { json!({}) },
+                "config": if let Some(p) = seen.lock().unwrap().patches.last() {
+                    let mut c = p["config"].clone();
+                    c["user.apelora.managed"] = json!("true");
+                    c
+                } else if fx.managed { json!({"user.apelora.managed": "true"}) } else { json!({}) },
             }),
+        )
+    } else if method == "PATCH" && path.starts_with("/1.0/instances/web-01") {
+        let v = serde_json::from_slice(&buf[head_end..head_end + content_length]).unwrap();
+        seen.lock().unwrap().patches.push(v);
+        envelope("sync", json!({}))
+    } else if method == "GET" && path.starts_with(&format!("/1.0/operations/{OP}/wait")) {
+        let exit = seen
+            .lock()
+            .unwrap()
+            .program
+            .as_ref()
+            .map(|p| p.exit.clone());
+        let mut exit = exit.expect("a program was started");
+        let ended = tokio::time::timeout(Duration::from_secs(2), exit.wait_for(|e| e.is_some()));
+        let ended = ended.await.ok().map(|e| e.unwrap().unwrap());
+        envelope(
+            "sync",
+            match ended {
+                None => json!({"id": OP, "status": "Running"}),
+                Some(127) => {
+                    json!({"id": OP, "status": "Failure", "err": "Command not found", "metadata": {"return": 127}})
+                }
+                Some(exit) => json!({"id": OP, "status": "Success", "metadata": {"return": exit}}),
+            },
         )
     } else if method == "POST" && path.starts_with("/1.0/instances/web-01/exec") {
         let v: Value = serde_json::from_slice(&buf[head_end..head_end + content_length])
             .unwrap_or(Value::Null);
+        if let Some(path) = &fx.runs {
+            let program = start(&v, path);
+            seen.lock().unwrap().program = Some(program);
+        }
         let fds = if v["interactive"] == json!(false) {
             json!({"0": STDIN_SECRET, "1": STDOUT_SECRET, "2": STDERR_SECRET, "control": CONTROL_SECRET})
         } else {
@@ -339,6 +491,7 @@ fn running() -> Fixture {
         status: "Running",
         managed: true,
         data_secret_ok: true,
+        runs: None,
     }
 }
 
@@ -555,4 +708,358 @@ async fn the_mock_provider_runs_a_labelled_fake_shell_and_refuses_unknown_instan
         .await
         .expect_err("no such instance");
     assert!(matches!(err, AdapterError::NotFound(_)), "{err:?}");
+}
+
+// ---- programs with an exit status: the fixture really runs them --------------------------------
+
+/// An empty folder of this test's own, removed with it.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("apelora-exec-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Folder(dir)
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().to_owned()
+    }
+
+    /// A program that notes how it was called in `calls`, then runs `body`.
+    fn program(&self, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let at = self.0.join(name);
+        std::fs::write(
+            &at,
+            format!(
+                "#!/bin/sh\necho \"{name} $*\" >> {}\n{body}\n",
+                self.path("calls")
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.0.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut all: Vec<String> = std::fs::read_dir(&self.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        all.sort();
+        all
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn running_programs(folder: &Folder) -> (Provider, Arc<Mutex<Seen>>) {
+    connect(Fixture {
+        runs: Some(folder.0.clone()),
+        ..running()
+    })
+    .await
+}
+
+fn file(path: String) -> GuestFile {
+    GuestFile {
+        project: "apelora".into(),
+        name: "web-01".into(),
+        shell: "/bin/sh".into(),
+        uid: 1000,
+        gid: 1000,
+        path,
+    }
+}
+
+async fn write(
+    p: &Provider,
+    path: String,
+    announced: u64,
+    content: &[u8],
+    replace: bool,
+) -> Result<(), FileRefusal> {
+    let mut up = p
+        .write_guest_file(&file(path), announced, replace, "a1b2c3")
+        .await
+        .expect("started");
+    for piece in content.chunks(10_000) {
+        if !up.send(piece.to_vec()).await {
+            break;
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(20), up.finish())
+        .await
+        .expect("in time")
+}
+
+async fn read(p: &Provider, path: String, max: u64) -> Result<Vec<u8>, FileRefusal> {
+    let mut down = p
+        .read_guest_file(&file(path), max)
+        .await
+        .expect("started")?;
+    let mut out = Vec::new();
+    while let Some(b) = tokio::time::timeout(Duration::from_secs(20), down.chunk())
+        .await
+        .expect("in time")
+    {
+        out.extend_from_slice(&b);
+    }
+    assert_eq!(out.len() as u64, down.size);
+    Ok(out)
+}
+
+#[tokio::test]
+async fn a_file_goes_in_and_comes_out_unchanged_as_the_sessions_user() {
+    let dir = Folder::new("copy");
+    let (p, seen) = running_programs(&dir).await;
+    // Every byte value, larger than all the buffers on the way together.
+    let content: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    // A name a shell would take apart, if one ever saw it as anything but an argument.
+    let name = "it's $(touch owned) `x`; -rf \"q\" é.bin";
+    let size = content.len() as u64;
+    assert_eq!(
+        write(&p, dir.path(name), size, &content, false).await,
+        Ok(())
+    );
+    assert_eq!(std::fs::read(dir.0.join(name)).unwrap(), content);
+    assert_eq!(dir.names(), [name], "nothing else is left behind");
+    assert_eq!(read(&p, dir.path(name), size).await, Ok(content));
+
+    let seen = seen.lock().unwrap();
+    for body in &seen.exec {
+        assert_eq!(body["user"], json!(1000), "not root");
+        assert_eq!(body["group"], json!(1000));
+        assert_eq!(body["interactive"], json!(false));
+        assert_eq!(body["record-output"], json!(false));
+        let command = body["command"].as_array().unwrap();
+        assert_eq!(command[4], json!(dir.path(name)), "an argument of its own");
+        assert!(!command[2].as_str().unwrap().contains("owned"));
+    }
+    assert!(
+        !seen.http.iter().any(|r| r.contains("/files")),
+        "never through Incus's file API: {:?}",
+        seen.http
+    );
+}
+
+#[tokio::test]
+async fn a_copy_that_breaks_off_or_is_refused_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("refused");
+    let (p, _) = running_programs(&dir).await;
+    std::fs::write(dir.0.join("there"), b"old").unwrap();
+    std::fs::set_permissions(dir.0.join("there"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let there = || dir.path("there");
+    assert_eq!(
+        write(&p, there(), 3, b"new", false).await,
+        Err(FileRefusal::Exists)
+    );
+    assert_eq!(
+        write(&p, there(), 100, b"short", true).await,
+        Err(FileRefusal::Incomplete)
+    );
+    assert_eq!(std::fs::read(dir.0.join("there")).unwrap(), b"old");
+    assert_eq!(dir.names(), ["there"], "what had arrived is removed");
+    assert_eq!(write(&p, there(), 3, b"new", true).await, Ok(()));
+    assert_eq!(std::fs::read(dir.0.join("there")).unwrap(), b"new");
+    let mode = std::fs::metadata(dir.0.join("there"))
+        .unwrap()
+        .permissions();
+    assert_eq!(mode.mode() & 0o777, 0o755, "a program stays one");
+
+    assert_eq!(
+        write(&p, dir.path("no/such/x"), 1, b"x", false).await,
+        Err(FileRefusal::NoFolder)
+    );
+    let folder = dir.0.to_str().unwrap().to_owned();
+    assert_eq!(
+        write(&p, folder.clone(), 1, b"x", true).await,
+        Err(FileRefusal::NotAFile)
+    );
+    assert_eq!(read(&p, folder, 10).await, Err(FileRefusal::NotAFile));
+    assert_eq!(
+        read(&p, dir.path("absent"), 10).await,
+        Err(FileRefusal::NotFound)
+    );
+    assert_eq!(read(&p, there(), 2).await, Err(FileRefusal::TooLarge(3)));
+    std::fs::write(dir.0.join("empty"), b"").unwrap();
+    assert_eq!(read(&p, dir.path("empty"), 0).await, Ok(Vec::new()));
+
+    for bad in ["relative", "/", "/tmp/", "/tmp/a\nb", ""] {
+        assert!(
+            matches!(
+                p.read_guest_file(&file(bad.into()), 1).await,
+                Err(AdapterError::InvalidConfig(_))
+            ),
+            "{bad:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_copy_stops_and_cleans_up() {
+    let dir = Folder::new("dropped");
+    let (p, seen) = running_programs(&dir).await;
+    let mut up = p
+        .write_guest_file(&file(dir.path("half")), 1_000_000, false, "a1b2c3")
+        .await
+        .expect("started");
+    assert!(up.send(vec![7; 1000]).await);
+    drop(up);
+    let mut left = dir.names();
+    for _ in 0..100 {
+        if left.is_empty() && !seen.lock().unwrap().control.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        left = dir.names();
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
+
+async fn install(p: &Provider, names: &[&str], budget: Duration) -> Result<(), PackageFailure> {
+    let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+    p.install_packages("apelora", "web-01", &names, Duration::ZERO, budget)
+        .await
+        .expect("answered")
+}
+
+const LONG: Duration = Duration::from_secs(60);
+
+#[tokio::test]
+async fn packages_are_installed_by_the_guests_own_manager_as_root_and_recorded() {
+    let dir = Folder::new("apt");
+    dir.program("apt-get", "");
+    dir.program("dpkg", "");
+    let (p, seen) = running_programs(&dir).await;
+    assert_eq!(install(&p, &["htop", "g++"], LONG).await, Ok(()));
+    assert_eq!(
+        dir.calls(),
+        [
+            "apt-get --version",
+            "dpkg --force-confold --configure -a",
+            "apt-get -q -o APT::Update::Error-Mode=any update",
+            "apt-get -q -y --no-remove -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold -o APT::Cmd::Pattern-Only=true install htop g++",
+        ]
+    );
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen.exec.iter().all(|b| b["user"] == json!(0)));
+        assert_eq!(
+            seen.patches,
+            [json!({"config": {"user.apelora.packages": "g++ htop"}})]
+        );
+    }
+    // More, later: added to what is recorded.
+    assert_eq!(install(&p, &["jq"], LONG).await, Ok(()));
+    assert_eq!(
+        seen.lock().unwrap().patches[1]["config"]["user.apelora.packages"],
+        json!("g++ htop jq")
+    );
+}
+
+#[tokio::test]
+async fn each_other_manager_is_found_by_its_program() {
+    for (program, line) in [
+        ("dnf", "dnf -y install htop"),
+        ("apk", "apk --wait 120 --no-cache add htop"),
+        ("zypper", "zypper --non-interactive install htop"),
+    ] {
+        let dir = Folder::new(program);
+        // zypper also ends with 102 when it has installed something that asks for a restart.
+        dir.program(
+            program,
+            if program == "zypper" {
+                r#"[ "$1" = --version ] || exit 102"#
+            } else {
+                ""
+            },
+        );
+        let (p, _) = running_programs(&dir).await;
+        assert_eq!(install(&p, &["htop"], LONG).await, Ok(()), "{program}");
+        assert_eq!(dir.calls()[1], line);
+    }
+    let none = Folder::new("none");
+    let (p, seen) = running_programs(&none).await;
+    assert!(matches!(
+        install(&p, &["htop"], LONG).await,
+        Err(PackageFailure::Final(why)) if why.contains("no package manager")
+    ));
+    assert!(seen.lock().unwrap().patches.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_installation_says_the_managers_last_lines_and_records_nothing() {
+    let dir = Folder::new("fails");
+    dir.program(
+        "apk",
+        r#"[ "$1" = --version ] && exit 0
+echo "fetch https://user:hunter2@mirror.example/APKINDEX"
+printf '\033[31mERROR:\033[0m unable to select packages:\n  nosuch (no such package)\n' >&2
+exit 1"#,
+    );
+    let (p, seen) = running_programs(&dir).await;
+    let Err(PackageFailure::Final(why)) = install(&p, &["nosuch"], LONG).await else {
+        panic!("it cannot succeed, now or later")
+    };
+    assert_eq!(
+        why,
+        "apk ended with status 1: fetch https://mirror.example/APKINDEX | ERROR: unable to select packages: | nosuch (no such package)"
+    );
+    assert!(seen.lock().unwrap().patches.is_empty());
+    // It could not read the package lists: that may pass.
+    dir.program(
+        "apk",
+        r#"[ "$1" = --version ] && exit 0
+printf 'WARNING: fetching main: temporary error\\nERROR: unable to select packages:\\n  htop (no such package)\\n' >&2
+exit 1"#,
+    );
+    assert!(matches!(
+        install(&p, &["htop"], LONG).await,
+        Err(PackageFailure::Failed(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_installation_that_takes_too_long_is_stopped() {
+    let dir = Folder::new("slow");
+    dir.program(
+        "dnf",
+        r#"[ "$1" = --version ] && exit 0
+echo "Downloading Packages:"
+exec sleep 60"#,
+    );
+    let (p, seen) = running_programs(&dir).await;
+    let Err(PackageFailure::Failed(why)) = install(&p, &["htop"], Duration::from_millis(500)).await
+    else {
+        panic!("it cannot succeed")
+    };
+    assert!(
+        why.starts_with("dnf was stopped") && why.ends_with("Downloading Packages:"),
+        "{why}"
+    );
+    for _ in 0..50 {
+        if !seen.lock().unwrap().control.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        seen.lock().unwrap().control[0],
+        json!({"command": "signal", "signal": 15})
+    );
 }

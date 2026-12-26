@@ -19,6 +19,7 @@ pub mod lifecycle;
 pub mod mobility;
 pub mod network;
 pub mod outbound;
+pub mod packages;
 pub mod plan;
 pub mod preflight;
 pub mod readiness;
@@ -170,6 +171,10 @@ pub struct Instance {
     /// instance created before Apelora recorded it. Read by the planner, not part of the API.
     #[serde(skip)]
     pub built_from: Option<String>,
+    /// The packages Apelora has installed in it ([`packages::PACKAGES_KEY`]). Read by the
+    /// planner, not part of the API.
+    #[serde(skip)]
+    pub packages: Vec<String>,
     /// The member it was moved away from when that member was evacuated
     /// (`volatile.evacuate.origin`); restoring the member moves it back. Not part of the API.
     #[serde(skip)]
@@ -429,6 +434,11 @@ pub struct InstanceSpec {
     /// before it starts. Containers of an application only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<secrets::SecretFile>,
+    /// Extra packages, by name, that Apelora installs inside the running instance with its
+    /// distribution's package manager. System containers and virtual machines only. Packages
+    /// are only added: one left out later stays until the instance is rebuilt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
 }
 
 impl InstanceSpec {
@@ -497,6 +507,7 @@ impl InstanceSpec {
         {
             return Err(format!("invalid root disk pool name {p:?}"));
         }
+        packages::validate(self)?;
         storage::validate_volumes(&self.name, self.kind, &self.volumes)?;
         secrets::validate_files(self.kind, &self.secrets, &self.volumes)
     }
@@ -923,6 +934,7 @@ mod tests {
             volumes: Vec::new(),
             root_pool: None,
             secrets: Vec::new(),
+            packages: Vec::new(),
         }
     }
 

@@ -257,6 +257,7 @@ mod tests {
             evacuate: None,
             unreachable: false,
             built_from: None,
+            packages: Vec::new(),
             evacuated_from: None,
             limits: Default::default(),
         }
@@ -284,6 +285,7 @@ mod tests {
                 volumes: Vec::new(),
                 root_pool: None,
                 secrets: Vec::new(),
+                packages: Vec::new(),
             },
             replicas: 2,
             availability,

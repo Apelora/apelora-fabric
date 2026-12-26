@@ -79,7 +79,7 @@ Until now the web server and the control plane were on one machine. From now on 
    grep -n "server $HOST_A\|server $HOST_B\|^proxy_ssl" apelora.conf; grep -c 'https://apelora_api' api-proxy.conf
    ```
 
-   You should see the two `server` lines, four lines that start with `proxy_ssl`, and `3`.
+   You should see the two `server` lines, four lines that start with `proxy_ssl`, and `4`.
 
 ## 2. Open the ports between the two hosts
 

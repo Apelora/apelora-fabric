@@ -128,9 +128,9 @@ Web servers (4) · Language runtimes (5) · Linux systems (8)
 | **Debian** (`debian`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages |
 | **Ubuntu** (`ubuntu`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages |
 | **Alpine Linux** (`alpine`) | `net` network (1) | — | 1 / 256 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages |
-| **Rocky Linux** (`rocky`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname |
-| **AlmaLinux** (`almalinux`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname |
-| **Fedora** (`fedora`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default, **unverified** | Version, Hostname |
+| **Rocky Linux** (`rocky`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname, Extra packages |
+| **AlmaLinux** (`almalinux`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname, Extra packages |
+| **Fedora** (`fedora`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default, **unverified** | Version, Hostname, Extra packages |
 | **openSUSE** (`opensuse`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default, **unverified** | Version, Hostname, Extra packages |
 
 ## Data

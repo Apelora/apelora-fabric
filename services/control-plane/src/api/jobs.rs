@@ -150,7 +150,10 @@ pub fn safe_points(kind: &str) -> &'static str {
             "Before each change it asks Incus for. A change already sent is waited on to its end, so the instance is left running or stopped, never in between."
         }
         "instance.create" => {
-            "Only before the instance is created. Once it exists, its volumes are attached and it is started, so a cancelled create never leaves a half-built instance."
+            "Only before the instance is created. Once it exists, its volumes are attached and it is started, so a cancelled create never leaves a half-built instance. Its extra packages may be left out: the next deployment installs them."
+        }
+        "instance.packages" => {
+            "Before the package manager is started. An installation that has begun goes on to its end."
         }
         "instance.move" => {
             "While the instance is still on its original member: it is started again there if the move had stopped it. Once it is on the new member, the move is finished."

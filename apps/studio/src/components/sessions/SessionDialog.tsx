@@ -4,8 +4,9 @@ import { clientHint } from "@apelora/terminal";
 import { TerminalScreen } from "@apelora/terminal/screen";
 
 import { messageOf } from "../../features/deploy/api";
-import { KIND_ACTION, KIND_LABEL, openSession, requestApproval, useSessions, type Target } from "../../features/sessions/sessions";
+import { KIND_ACTION, KIND_LABEL, openSession, useSessions, type Target } from "../../features/sessions/sessions";
 import { useModal } from "../chrome/useModal";
+import { ApprovalFields } from "./ApprovalFields";
 
 type Phase = "prepare" | "connecting" | "live" | "ended";
 
@@ -14,9 +15,7 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
   const [ticket, setTicket] = useState<SessionTicket | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [reason, setReason] = useState("");
   const [approval, setApproval] = useState("");
-  const [asked, setAsked] = useState(false);
   const [ended, setEnded] = useState<string | null>(null);
   const endSession = useRef<(() => void) | null>(null);
   // Ctrl+Shift+X in the terminal comes here: the first of the dialog's buttons.
@@ -35,20 +34,6 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
       setBusy(false);
     }
   }, [target, approval]);
-
-  const ask = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const id = await requestApproval(target, reason.trim());
-      setApproval(id);
-      setAsked(true);
-    } catch (e) {
-      setError(messageOf(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [target, reason]);
 
   const connected = phase === "connecting" || phase === "live";
   // Escape belongs to the program in the terminal while it runs; the buttons end the session.
@@ -74,25 +59,7 @@ function Session({ target, onClose }: { target: Target; onClose: () => void }) {
               <li>Apelora logs session details. It does not record what you type or see.</li>
             </ul>
             {target.approvalRequired && (
-              <fieldset className="flex flex-col gap-2 rounded-box border border-warning/50 bg-warning/10 p-3" data-testid="session-approval">
-                <legend className="px-1 text-xs font-medium">Another person must approve this first</legend>
-                <p className="text-xs">{target.app} runs in a production environment. Ask an administrator or owner of its project or organization to approve the request, then open the session with the approval.</p>
-                {!asked ? (
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                    <label className="form-control flex-1 text-xs">
-                      <span className="mb-1 block">Why do you need access?</span>
-                      <input className="input input-sm w-full" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} data-testid="approval-reason" />
-                    </label>
-                    <button type="button" className="btn btn-sm" disabled={busy || reason.trim().length < 3} onClick={() => void ask()} data-testid="approval-request">Request approval</button>
-                  </div>
-                ) : (
-                  <p className="text-xs" role="status" data-testid="approval-asked">Requested. Approval id <span className="font-mono">{approval}</span>. Once it is approved, open the session.</p>
-                )}
-                <label className="form-control text-xs">
-                  <span className="mb-1 block">Approval id</span>
-                  <input className="input input-sm w-full font-mono" value={approval} onChange={(e) => setApproval(e.target.value)} data-testid="approval-id" autoComplete="off" />
-                </label>
-              </fieldset>
+              <ApprovalFields target={target} approval={approval} onApproval={setApproval} then="open the session" busy={busy} />
             )}
           </div>
         )}

@@ -5,6 +5,8 @@ export const API_VERSION = "v1";
 
 /** What the caller may open on each instance of the application now. */
 export type AccessList = {
+  /** The most bytes a file copied into or out of an instance may have. Whoever may open a terminal in a Linux instance may copy files; 0: copying is turned off. */
+  fileMaxBytes: number;
   /** A session ends after this many seconds without input. */
   idleSecs: number;
   /** One entry per instance. */
@@ -1090,6 +1092,18 @@ export type Connection = {
   to: string;
   /** `tcp` or `udp`. */
   transport: string;
+};
+
+/** A file that was copied into an instance. */
+export type CopiedFile = {
+  /** How many bytes were copied. */
+  bytes: number;
+  /** The instance's name in Incus. */
+  instance: string;
+  /** The file's path in it. */
+  path: string;
+  /** The SHA-256 of the bytes, in hexadecimal. */
+  sha256: string;
 };
 
 /** What happens to images from a server here. */
@@ -2292,6 +2306,8 @@ export type InstanceSpec = {
   name: string;
   network?: NetworkAttachment | null;
   owner?: Owner | null;
+  /** Extra packages, by name, that Apelora installs inside the running instance with its distribution's package manager. System containers and virtual machines only. Packages are only added: one left out later stays until the instance is rebuilt. */
+  packages?: string[];
   /** Profiles to apply, in order; empty applies the project's `default` profile. A caller may name only `default`. */
   profiles?: string[];
   /** The Incus project to create it in. */
@@ -2447,7 +2463,7 @@ export type Job = {
   incusOperation?: string | null;
   /** Every Incus operation the job started, oldest first (kept after they finish). */
   incusOperations: string[];
-  /** `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`, `instance.recover`, `volume.backup`, `volume.restore`, `network.sync`, `network.resync` or `application.operation`. */
+  /** `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.packages`, `instance.move`, `instance.recover`, `volume.backup`, `volume.restore`, `network.sync`, `network.resync` or `application.operation`. */
   kind: string;
   /** The error of the most recent failed attempt; absent when none failed. */
   lastError?: string | null;
@@ -3600,8 +3616,8 @@ export type Plan = {
   warnings: string[];
 };
 
-/** What applying the plan does to one instance: `create`, `keep`, `resize`, `replace`, `rebuild`, `remove` or `conflict`. */
-export type PlanAction = "create" | "keep" | "resize" | "replace" | "rebuild" | "remove" | "conflict";
+/** What applying the plan does to one instance: `create`, `keep`, `resize`, `install`, `replace`, `rebuild`, `remove` or `conflict`. */
+export type PlanAction = "create" | "keep" | "resize" | "install" | "replace" | "rebuild" | "remove" | "conflict";
 
 /** One instance of the plan and what applying it would do. */
 export type PlanItem = {
@@ -3615,6 +3631,8 @@ export type PlanItem = {
   module: string;
   /** What the running instance was built from that the design now asks differently: `image`, `settings` or `storage`. A stateless replica is replaced (`replace`); a singleton or stateful module is kept as it is (updating those is not built yet). */
   outdated?: string[];
+  /** For `install`, and a `resize` that also installs: the packages the instance lacks. */
+  packages?: string[];
   /** Why, in a sentence (e.g. what the conflicting instance is). */
   reason: string;
   /** 1-based replica number. */
@@ -5308,6 +5326,8 @@ export const operations = {
   application_draft: { method: "GET", path: "/api/v1/applications/{name}/draft", params: ["name"], public: false },
   save_application_draft: { method: "PUT", path: "/api/v1/applications/{name}/draft", params: ["name"], public: false },
   application_events: { method: "GET", path: "/api/v1/applications/{name}/events", params: ["name"], public: false },
+  copy_file_out: { method: "GET", path: "/api/v1/applications/{name}/instances/{instance}/file", params: ["name","instance"], public: false },
+  copy_file_in: { method: "PUT", path: "/api/v1/applications/{name}/instances/{instance}/file", params: ["name","instance"], public: false },
   open_remote_session: { method: "POST", path: "/api/v1/applications/{name}/instances/{instance}/remote-sessions", params: ["name","instance"], public: false },
   preview_application_migration: { method: "GET", path: "/api/v1/applications/{name}/migration", params: ["name"], public: false },
   application_operations: { method: "GET", path: "/api/v1/applications/{name}/operations", params: ["name"], public: false },
@@ -5544,6 +5564,10 @@ export type Responses = {
   save_application_draft: DraftDto;
   /** What happened to the application, newest first. Needs `application.view`. A caller who also holds `audit.read` on the application gets its audit rows as the audit log holds them: creation, saves, versions, deployments, operations, sessions and refusals, with their `detail`. Anyone else gets only its lifecycle actions (`application.*`) that were carried out or failed, with an empty `detail`: no refusals, no other actions and nothing of what was sent. */
   application_events: AuditList;
+  /** Copies a file out of a running Linux module, read as the user a terminal session runs as. Needs `instance.console` on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. Not for personal tokens. An answer that ends before `Content-Length` bytes is incomplete. */
+  copy_file_out: Blob;
+  /** Copies a file into a running Linux module, written as the user a terminal session runs as. The body is the file; `Content-Length` is needed. The file appears, or changes, only once all of it has arrived. Needs `instance.console` on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. Not for personal tokens. */
+  copy_file_in: CopiedFile;
   /** Opens a session: checks the caller, the instance and the approval rule, and answers with a single-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell) or `instance.desktop` (RDP) on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. */
   open_remote_session: SessionTicket;
   /** Dry run of migrating the application to another server: for each instance whether it keeps running, what is copied and what blocks it. Changes nothing. Needs `application.operate`. */
@@ -5946,6 +5970,8 @@ export type Bodies = {
   application_draft: never;
   save_application_draft: SaveDraft;
   application_events: never;
+  copy_file_out: never;
+  copy_file_in: Blob;
   open_remote_session: NewSession;
   preview_application_migration: never;
   application_operations: never;

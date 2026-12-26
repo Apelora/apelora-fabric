@@ -1149,7 +1149,7 @@ pub const SETTINGS: &[Setting] = &[
         reads: Worker,
         unset: "`instance.move=1,volume.backup=1,volume.restore=1,volume.export=1,volume.import=1`",
         what: "How many ordinary jobs of a kind this worker runs at once. Moves, backups, restores, exports and imports copy whole instances or volumes, so by default one of each runs at a time. A kind you name replaces its default; the kinds you do not name keep theirs.",
-        values: "A comma-separated list of `kind=number`. The kind is one the worker runs: `application.operation`, `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`, `volume.backup`, `volume.restore`, `volume.export`, `volume.import`, `network.sync` or `network.resync`. The number is from `1` to `APELORA_WORKER_JOBS`. `instance.recover` cannot be limited.",
+        values: "A comma-separated list of `kind=number`. The kind is one the worker runs: `application.operation`, `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.packages`, `instance.move`, `volume.backup`, `volume.restore`, `volume.export`, `volume.import`, `network.sync` or `network.resync`. The number is from `1` to `APELORA_WORKER_JOBS`. `instance.recover` cannot be limited.",
         example: "`volume.backup=2,instance.move=2`",
         wrong: "Not in that form, an unknown kind, `instance.recover`, or a number out of range: the worker refuses to start.",
         related: &["APELORA_WORKER_JOBS"],
@@ -1605,6 +1605,17 @@ pub const SETTINGS: &[Setting] = &[
         example: "`5`",
         wrong: STOPS,
         related: &[],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_CONSOLE_FILE_MAX_MIB",
+        group: Sessions,
+        default: Some("64"),
+        what: "The largest file, in MiB, that may be copied into or out of a module. `0` turns copying files off; terminals stay on. Files pass through the control plane, so the proxy in front of it must let bodies of this size through: `client_max_body_size` in `api-proxy.conf`.",
+        values: "A whole number from 0 to 1024.",
+        example: "`256`",
+        wrong: STOPS,
+        related: &["APELORA_CONSOLE_ACCESS", "APELORA_CONSOLE_UID"],
         ..BASE
     },
     Setting {

@@ -2440,6 +2440,324 @@
         }
       }
     },
+    "/api/v1/applications/{name}/instances/{instance}/file": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Copies a file out of a running Linux module, read as the user a terminal session runs as. Needs\n`instance.console` on the application; in production also an approval (`Apelora-Approval:\n<id>`) of `instance.console` on `instance:<application>/<instance>`. Not for personal tokens.\nAn answer that ends before `Content-Length` bytes is incomplete.",
+        "operationId": "copy_file_out",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "path",
+            "description": "Instance name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Absolute path of the file inside the instance.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's content",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`, `personal_token_refused`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `file_not_found`, `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `file_unavailable`, `instance_state_unknown`, `session_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": " `error.code`: `file_too_large`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `file_copy_failed`, `incus_api_error`, `incus_authentication`, `incus_bad_response`, `incus_not_found`, `incus_unreachable`, `incus_unsupported_capability`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `console_disabled`, `database_not_configured`, `file_copy_disabled`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Copies a file into a running Linux module, written as the user a terminal session runs as. The\nbody is the file; `Content-Length` is needed. The file appears, or changes, only once all of\nit has arrived. Needs `instance.console` on the application; in production also an approval\n(`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. Not\nfor personal tokens.",
+        "operationId": "copy_file_in",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Application name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "path",
+            "description": "Instance name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Absolute path the file gets inside the instance. Its folder must exist.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "replace",
+            "in": "query",
+            "description": "Replace a file that is there already; without it such a copy is refused.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The file's content",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopiedFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`, `personal_token_refused`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `file_exists`, `file_unavailable`, `instance_state_unknown`, `session_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": " `error.code`: `file_too_large`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `file_copy_failed`, `incus_api_error`, `incus_authentication`, `incus_bad_response`, `incus_not_found`, `incus_unreachable`, `incus_unsupported_capability`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `changes_wait`, `console_disabled`, `database_not_configured`, `file_copy_disabled`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/applications/{name}/instances/{instance}/remote-sessions": {
       "post": {
         "tags": [
@@ -23367,9 +23685,16 @@
           "observed",
           "provider",
           "idleSecs",
-          "maxSecs"
+          "maxSecs",
+          "fileMaxBytes"
         ],
         "properties": {
+          "fileMaxBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most bytes a file copied into or out of an instance may have. Whoever may open a\nterminal in a Linux instance may copy files; 0: copying is turned off.",
+            "minimum": 0
+          },
           "idleSecs": {
             "type": "integer",
             "format": "int64",
@@ -26453,6 +26778,36 @@
           "transport": {
             "type": "string",
             "description": "`tcp` or `udp`."
+          }
+        }
+      },
+      "CopiedFile": {
+        "type": "object",
+        "description": "A file that was copied into an instance.",
+        "required": [
+          "instance",
+          "path",
+          "bytes",
+          "sha256"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many bytes were copied.",
+            "minimum": 0
+          },
+          "instance": {
+            "type": "string",
+            "description": "The instance's name in Incus."
+          },
+          "path": {
+            "type": "string",
+            "description": "The file's path in it."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The SHA-256 of the bytes, in hexadecimal."
           }
         }
       },
@@ -29912,6 +30267,13 @@
               }
             ]
           },
+          "packages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra packages, by name, that Apelora installs inside the running instance with its\ndistribution's package manager. System containers and virtual machines only. Packages\nare only added: one left out later stays until the instance is rebuilt."
+          },
           "profiles": {
             "type": "array",
             "items": {
@@ -30388,7 +30750,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`instance.create`, `instance.start`, `instance.stop`, `instance.restart`,\n`instance.delete`, `instance.rebuild`, `instance.resize`, `instance.move`,\n`instance.recover`, `volume.backup`, `volume.restore`, `network.sync`, `network.resync` or\n`application.operation`."
+            "description": "`instance.create`, `instance.start`, `instance.stop`, `instance.restart`,\n`instance.delete`, `instance.rebuild`, `instance.resize`, `instance.packages`,\n`instance.move`, `instance.recover`, `volume.backup`, `volume.restore`, `network.sync`, `network.resync` or\n`application.operation`."
           },
           "lastError": {
             "type": [
@@ -33521,11 +33883,12 @@
       },
       "PlanAction": {
         "type": "string",
-        "description": "What applying the plan does to one instance: `create`, `keep`, `resize`, `replace`, `rebuild`,\n`remove` or `conflict`.",
+        "description": "What applying the plan does to one instance: `create`, `keep`, `resize`, `install`, `replace`,\n`rebuild`, `remove` or `conflict`.",
         "enum": [
           "create",
           "keep",
           "resize",
+          "install",
           "replace",
           "rebuild",
           "remove",
@@ -33568,6 +33931,13 @@
               "type": "string"
             },
             "description": "What the running instance was built from that the design now asks differently:\n`image`, `settings` or `storage`. A stateless replica is replaced (`replace`); a singleton\nor stateful module is kept as it is (updating those is not built yet)."
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For `install`, and a `resize` that also installs: the packages the instance lacks."
           },
           "reason": {
             "type": "string",

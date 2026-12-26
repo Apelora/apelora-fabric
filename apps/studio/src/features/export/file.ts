@@ -14,8 +14,11 @@ export function catalogFile(classes: readonly ModuleClass[]): { name: string; te
 }
 
 /** Offers text to the person as a download. */
-export function saveText(name: string, text: string, type = "application/json"): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+export const saveText = (name: string, text: string, type = "application/json"): void => saveBlob(name, new Blob([text], { type }));
+
+/** Offers a file to the person as a download. */
+export function saveBlob(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;

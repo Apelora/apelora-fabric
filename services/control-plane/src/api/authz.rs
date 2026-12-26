@@ -395,10 +395,20 @@ pub(super) const POLICY_APPROVALS: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "instance.console",
-        &[(
-            "POST",
-            "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
-        )],
+        &[
+            (
+                "POST",
+                "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
+            ),
+            (
+                "GET",
+                "/api/v1/applications/{name}/instances/{instance}/file",
+            ),
+            (
+                "PUT",
+                "/api/v1/applications/{name}/instances/{instance}/file",
+            ),
+        ],
     ),
     (
         "instance.desktop",
@@ -530,6 +540,17 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
         "POST",
         "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
         &["instance.console", "instance.desktop"],
+    ),
+    // A file copied by the person's own hand, as the user their terminal has (ADR 0039).
+    (
+        "GET",
+        "/api/v1/applications/{name}/instances/{instance}/file",
+        &["instance.console"],
+    ),
+    (
+        "PUT",
+        "/api/v1/applications/{name}/instances/{instance}/file",
+        &["instance.console"],
     ),
     // The handlers show a person their own sessions, and those of applications they operate.
     (

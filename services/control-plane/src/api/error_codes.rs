@@ -42,6 +42,17 @@ const INCUS: &[&str] = &[
     "incus_unsupported_capability",
 ];
 
+/// [`INCUS`], and a file that did not arrive.
+const FILE_COPY: &[&str] = &[
+    "file_copy_failed",
+    "incus_api_error",
+    "incus_authentication",
+    "incus_bad_response",
+    "incus_not_found",
+    "incus_unreachable",
+    "incus_unsupported_capability",
+];
+
 pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     (
         "acknowledge_alert",
@@ -481,6 +492,69 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ),
             ("500", &["internal"]),
             ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
+        "copy_file_in",
+        &[
+            ("400", &["invalid_request"]),
+            (
+                "403",
+                &["forbidden", "mfa_required", "personal_token_refused"],
+            ),
+            ("404", &["not_found"]),
+            (
+                "409",
+                &[
+                    "approval_invalid",
+                    "approval_required",
+                    "file_exists",
+                    "file_unavailable",
+                    "instance_state_unknown",
+                    "session_unavailable",
+                ],
+            ),
+            ("413", &["file_too_large"]),
+            ("502", FILE_COPY),
+            (
+                "503",
+                &[
+                    "console_disabled",
+                    "database_not_configured",
+                    "file_copy_disabled",
+                ],
+            ),
+        ],
+    ),
+    (
+        "copy_file_out",
+        &[
+            ("400", &["invalid_request"]),
+            (
+                "403",
+                &["forbidden", "mfa_required", "personal_token_refused"],
+            ),
+            ("404", &["file_not_found", "not_found"]),
+            (
+                "409",
+                &[
+                    "approval_invalid",
+                    "approval_required",
+                    "file_unavailable",
+                    "instance_state_unknown",
+                    "session_unavailable",
+                ],
+            ),
+            ("413", &["file_too_large"]),
+            ("502", FILE_COPY),
+            (
+                "503",
+                &[
+                    "console_disabled",
+                    "database_not_configured",
+                    "file_copy_disabled",
+                ],
+            ),
         ],
     ),
     (

@@ -12,7 +12,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -347,6 +347,96 @@ impl IncusClient {
     /// Starts `req.command` in a running, Apelora-owned instance with a terminal and returns the
     /// channels of the session.
     pub async fn open_shell(&self, req: &ShellRequest) -> Result<ShellSession, AdapterError> {
+        let (_, mut sockets) = self.attach(req).await?;
+        let control = sockets
+            .pop()
+            .ok_or_else(|| AdapterError::Decode("no control".into()))?;
+        if req.interactive {
+            let data = sockets
+                .pop()
+                .ok_or_else(|| AdapterError::Decode("no data".into()))?;
+            return Ok(pump(data, control));
+        }
+        let mut it = sockets.into_iter();
+        match (it.next(), it.next(), it.next()) {
+            (Some(stdin), Some(stdout), Some(stderr)) => {
+                Ok(pump_streams(stdin, stdout, stderr, control))
+            }
+            _ => Err(AdapterError::Decode("missing exec channels".into())),
+        }
+    }
+
+    /// Runs `req.command` without a terminal in a running, Apelora-owned instance, to its end:
+    /// its input, its output and how it ended. `stall`: how long the program or the caller may
+    /// leave the other waiting before the run is stopped.
+    pub(crate) async fn run_program(
+        &self,
+        req: &ShellRequest,
+        stall: Duration,
+    ) -> Result<GuestRun, AdapterError> {
+        if req.interactive {
+            return Err(AdapterError::InvalidConfig(
+                "a program with an exit status runs without a terminal".into(),
+            ));
+        }
+        let (id, sockets) = self.attach(req).await?;
+        let mut it = sockets.into_iter();
+        match (it.next(), it.next(), it.next(), it.next()) {
+            (Some(stdin), Some(stdout), Some(stderr), Some(control)) => {
+                let client = self.clone();
+                let ended = async move { client.wait_exit(&id).await };
+                Ok(pump_run([stdin, stdout, stderr, control], ended, stall))
+            }
+            _ => Err(AdapterError::Decode("missing exec channels".into())),
+        }
+    }
+
+    /// Waits for an exec operation to end and reads the program's exit status. Asked from the
+    /// start: Incus forgets an operation a few seconds after it ends.
+    async fn wait_exit(&self, id: &str) -> Result<i32, AdapterError> {
+        let mut misses = 0;
+        loop {
+            let waited = self
+                .get::<Value>(&format!("/1.0/operations/{id}/wait?timeout=15"))
+                .await;
+            let op = match waited {
+                Ok(op) => op,
+                Err(AdapterError::Connectivity(_)) if misses < 3 => {
+                    misses += 1;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            misses = 0;
+            let exit = op["metadata"]["return"]
+                .as_i64()
+                .and_then(|r| i32::try_from(r).ok());
+            match (op["status"].as_str().unwrap_or_default(), exit) {
+                ("Success", Some(exit)) => return Ok(exit),
+                ("Success", None) => {
+                    return Err(AdapterError::Decode(
+                        "the exec operation has no exit status".into(),
+                    ));
+                }
+                ("Failure" | "Cancelled", _) => {
+                    return Err(AdapterError::Api {
+                        status: 500,
+                        message: op["err"]
+                            .as_str()
+                            .filter(|e| !e.is_empty())
+                            .unwrap_or("Incus could not run the program")
+                            .to_owned(),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Starts `req.command` and connects to its channels, in Incus's order: the terminal, or
+    /// standard input, output and error; then the control channel. Also returns the operation.
+    async fn attach(&self, req: &ShellRequest) -> Result<(String, Vec<Ws>), AdapterError> {
         req.check()?;
         self.ws_target()?;
         match self.instance(&req.project, &req.name).await? {
@@ -433,34 +523,18 @@ impl IncusClient {
             Ok::<_, AdapterError>(sockets)
         })
         .await;
-        let mut sockets = match connected {
-            Ok(Ok(all)) => all,
+        match connected {
+            Ok(Ok(sockets)) => Ok((id, sockets)),
             Ok(Err(e)) => {
                 self.cancel_operation(&id).await;
-                return Err(e);
+                Err(e)
             }
             Err(_) => {
                 self.cancel_operation(&id).await;
-                return Err(AdapterError::Connectivity(
+                Err(AdapterError::Connectivity(
                     "websocket: timed out connecting to the session".into(),
-                ));
+                ))
             }
-        };
-        let control = sockets
-            .pop()
-            .ok_or_else(|| AdapterError::Decode("no control".into()))?;
-        if req.interactive {
-            let data = sockets
-                .pop()
-                .ok_or_else(|| AdapterError::Decode("no data".into()))?;
-            return Ok(pump(data, control));
-        }
-        let mut it = sockets.into_iter();
-        match (it.next(), it.next(), it.next()) {
-            (Some(stdin), Some(stdout), Some(stderr)) => {
-                Ok(pump_streams(stdin, stdout, stderr, control))
-            }
-            _ => Err(AdapterError::Decode("missing exec channels".into())),
         }
     }
 
@@ -598,6 +672,146 @@ fn pump_streams(stdin: Ws, stdout: Ws, stderr: Ws, control: Ws) -> ShellSession 
     ShellSession {
         input: in_tx,
         output: out_rx,
+    }
+}
+
+/// A program running in a guest without a terminal.
+#[derive(Debug)]
+pub(crate) struct GuestRun {
+    /// Its standard input. Dropping it is the end of the input.
+    pub input: mpsc::Sender<Vec<u8>>,
+    /// Its standard output, until it closes it. Dropping it stops the program.
+    pub output: mpsc::Receiver<Vec<u8>>,
+    /// How it ended, once it has.
+    pub ended: oneshot::Receiver<RunEnded>,
+}
+
+/// How a program in a guest ended.
+#[derive(Debug)]
+pub(crate) struct RunEnded {
+    /// Its exit status, or why there is none.
+    pub exit: Result<i32, AdapterError>,
+    /// The last of what it wrote to standard error.
+    pub errors: Vec<u8>,
+}
+
+/// How much of a program's standard error is kept.
+const ERRORS_KEPT: usize = 4 * 1024;
+/// How long a program may take to end once it was told to, and output may follow its end.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// Appends to `kept` and drops its beginning beyond `max` bytes.
+pub(crate) fn keep_last(kept: &mut Vec<u8>, more: &[u8], max: usize) {
+    kept.extend_from_slice(more);
+    if kept.len() > max {
+        kept.drain(..kept.len() - max);
+    }
+}
+
+/// Moves a program's bytes and waits for its exit status (`ended`). In both directions Incus
+/// marks the end of a stream with an empty text message, before it closes the websocket.
+fn pump_run(
+    [stdin, stdout, stderr, control]: [Ws; 4],
+    ended: impl Future<Output = Result<i32, AdapterError>> + Send + 'static,
+    stall: Duration,
+) -> GuestRun {
+    let (in_tx, mut in_rx) = mpsc::channel::<Vec<u8>>(8);
+    let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(8);
+    let (end_tx, end_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        let (mut in_w, mut in_r) = stdin.split();
+        let (mut out_w, mut out_r) = stdout.split();
+        let (mut err_w, mut err_r) = stderr.split();
+        let (mut ctl_w, mut ctl_r) = control.split();
+        let (mut out_open, mut err_open, mut ctl_open, mut in_open) = (true, true, true, true);
+        let mut feeding = true;
+        let mut errors = Vec::new();
+        let mut exit = None;
+        let mut ended = std::pin::pin!(ended);
+        while exit.is_none() || out_open || err_open {
+            tokio::select! {
+                msg = out_r.next(), if out_open => match msg {
+                    Some(Ok(Message::Binary(b))) => {
+                        if !matches!(tokio::time::timeout(stall, out_tx.send(b.to_vec())).await, Ok(Ok(()))) { break; }
+                    }
+                    Some(Ok(Message::Text(_) | Message::Close(_))) | None | Some(Err(_)) => out_open = false,
+                    Some(Ok(_)) => {}
+                },
+                msg = err_r.next(), if err_open => match msg {
+                    Some(Ok(Message::Binary(b))) => keep_last(&mut errors, &b, ERRORS_KEPT),
+                    Some(Ok(Message::Text(_) | Message::Close(_))) | None | Some(Err(_)) => err_open = false,
+                    Some(Ok(_)) => {}
+                },
+                c = ctl_r.next(), if ctl_open => {
+                    if matches!(c, None | Some(Err(_))) { ctl_open = false; }
+                }
+                // Incus never writes to the standard-input socket; drain its closing.
+                i = in_r.next(), if in_open => {
+                    if matches!(i, None | Some(Err(_)) | Some(Ok(Message::Close(_)))) { in_open = false; }
+                }
+                input = in_rx.recv(), if feeding => {
+                    let sent = tokio::time::timeout(stall, async {
+                        match &input {
+                            Some(d) => for chunk in d.chunks(MAX_CHUNK) {
+                                in_w.send(Message::Binary(chunk.to_vec().into())).await?;
+                            },
+                            None => in_w.send(Message::Text(String::new().into())).await?,
+                        }
+                        Ok::<(), tokio_tungstenite::tungstenite::Error>(())
+                    })
+                    .await;
+                    match sent {
+                        Ok(Ok(())) => feeding = input.is_some(),
+                        // The program ended, or closed its input: its exit status says why.
+                        Ok(Err(_)) => {
+                            feeding = false;
+                            in_rx.close();
+                        }
+                        Err(_) => break,
+                    }
+                }
+                () = out_tx.closed() => break,
+                r = &mut ended, if exit.is_none() => {
+                    exit = Some(r);
+                    // Nothing reads the input any more: whoever feeds it hears so.
+                    feeding = false;
+                    in_rx.close();
+                }
+                // Something the program left behind may hold its output open.
+                () = tokio::time::sleep(LAST_WORDS), if exit.is_some() => break,
+            }
+        }
+        let exit = match exit {
+            Some(exit) => exit,
+            None => {
+                // Stopped: asked to end first, so that it can clean up. Closing the control
+                // channel kills what is left of it.
+                let m = json!({"command": "signal", "signal": 15});
+                if ctl_open {
+                    let _ = send_within(&mut ctl_w, Message::Text(m.to_string().into())).await;
+                }
+                // A shell acts on the signal once what it runs has read its input to the end.
+                if feeding {
+                    let _ = send_within(&mut in_w, Message::Text(String::new().into())).await;
+                }
+                match tokio::time::timeout(LAST_WORDS, ended).await {
+                    Ok(exit) => exit,
+                    Err(_) => Err(AdapterError::Connectivity(
+                        "the program was stopped before it ended".into(),
+                    )),
+                }
+            }
+        };
+        drop(out_tx);
+        let _ = end_tx.send(RunEnded { exit, errors });
+        for w in [&mut in_w, &mut out_w, &mut err_w, &mut ctl_w] {
+            let _ = tokio::time::timeout(SEND_TIMEOUT, w.close()).await;
+        }
+    });
+    GuestRun {
+        input: in_tx,
+        output: out_rx,
+        ended: end_rx,
     }
 }
 

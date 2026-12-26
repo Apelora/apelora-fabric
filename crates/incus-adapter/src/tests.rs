@@ -528,6 +528,7 @@ fn oci_spec() -> InstanceSpec {
         volumes: Vec::new(),
         root_pool: None,
         secrets: Vec::new(),
+        packages: Vec::new(),
     }
 }
 
@@ -827,6 +828,7 @@ async fn reads_ownership_and_reports_failed_operations() {
             kind: InstanceKind::Unknown,
             stateful: false,
             limits: Default::default(),
+            packages: Vec::new(),
             built_from: None,
             settings: Default::default(),
         }))
@@ -898,6 +900,7 @@ async fn mock_lifecycle_is_shared_between_clones_and_marks_ownership() {
             kind: InstanceKind::Container,
             stateful: false,
             limits: std::collections::BTreeMap::from([("limits.cpu".to_owned(), "1".to_owned())]),
+            packages: Vec::new(),
             built_from: Some(apelora_domain::plan::spec_fingerprint(&InstanceSpec {
                 name: "web-01".into(),
                 config: [("limits.cpu".to_owned(), "1".to_owned())].into(),
@@ -2365,6 +2368,10 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
     ];
     const CHANGES: &[&str] = &[
         "open_shell",
+        "install_packages",
+        "record_packages",
+        "read_guest_file",
+        "write_guest_file",
         "set_server_config",
         "create_instance",
         "create_instance_on",
@@ -2416,6 +2423,7 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         include_str!("lib.rs"),
         include_str!("tenancy.rs"),
         include_str!("plane.rs"),
+        include_str!("guest.rs"),
     ] {
         let start = source.find("\nimpl Provider {").expect("impl Provider");
         // The block ends at the first line that closes something at column 0.
@@ -2424,8 +2432,10 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         let mut fns: Vec<(usize, &str)> = Vec::new();
         for prefix in [
             "\n    pub async fn ",
+            "\n    pub(crate) async fn ",
             "\n    async fn ",
             "\n    pub fn ",
+            "\n    pub(crate) fn ",
             "\n    fn ",
         ] {
             for (i, _) in block.match_indices(prefix) {

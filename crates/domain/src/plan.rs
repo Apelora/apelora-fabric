@@ -164,8 +164,8 @@ impl DesiredModule {
     }
 }
 
-/// What applying the plan does to one instance: `create`, `keep`, `resize`, `replace`, `rebuild`,
-/// `remove` or `conflict`.
+/// What applying the plan does to one instance: `create`, `keep`, `resize`, `install`, `replace`,
+/// `rebuild`, `remove` or `conflict`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -175,8 +175,12 @@ pub enum PlanAction {
     /// The application's instance already exists and is left as it is.
     Keep,
     /// The application's instance exists with other resource limits than the design asks for:
-    /// its CPU and memory limits are changed in place (`changes` says which).
+    /// its CPU and memory limits are changed in place (`changes` says which). Packages it lacks
+    /// are installed too (`packages`).
     Resize,
+    /// The running instance lacks packages the design lists (`packages` says which): they are
+    /// installed in it, without a restart. Packages the design no longer lists stay installed.
+    Install,
     /// The instance runs another image or settings than the design asks for (`outdated` says
     /// which): a new replica is created beside it with the design's, and this one is removed
     /// once the new one is healthy, one replica at a time. Stateless modules only.
@@ -216,6 +220,9 @@ pub struct PlanItem {
     /// or stateful module is kept as it is (updating those is not built yet).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outdated: Vec<String>,
+    /// For `install`, and a `resize` that also installs: the packages the instance lacks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
 }
 
 /// The instance config keys a resize may change: the resource limits Apelora writes from a
@@ -595,6 +602,7 @@ pub fn plan(
                 reason,
                 changes: Vec::new(),
                 outdated: Vec::new(),
+                packages: Vec::new(),
             };
             if !is_valid_name(&name) {
                 items.push(item(
@@ -679,20 +687,45 @@ pub fn plan(
                     } else {
                         format!("; keeps its previous {what} (a change of a module's volumes is not applied to a running instance: move its data to a new module)")
                     };
-                    if changes.is_empty() {
-                        PlanItem {
+                    let lacks = crate::packages::missing(&d.spec.packages, &i.packages);
+                    let stay = crate::packages::missing(&i.packages, &d.spec.packages);
+                    let kept = if stay.is_empty() {
+                        kept
+                    } else {
+                        format!("{kept}; keeps the installed {}, which the design no longer lists (a package is not removed)", stay.join(", "))
+                    };
+                    // Packages are installed by a program inside the instance, so it must run.
+                    let (lacks, kept) = if lacks.is_empty() || i.status == "Running" {
+                        (lacks, kept)
+                    } else {
+                        (Vec::new(), format!("{kept}; {} not installed while it does not run: start it, then deploy again", lacks.join(", ")))
+                    };
+                    match (changes.is_empty(), lacks.is_empty()) {
+                        (true, true) => PlanItem {
                             reason: format!("{role}already deployed ({}){kept}", i.status),
                             outdated,
                             ..base
-                        }
-                    } else {
-                        PlanItem {
+                        },
+                        (true, false) => PlanItem {
+                            action: PlanAction::Install,
+                            reason: format!("{role}installs {} ({}){kept}", lacks.join(", "), i.status),
+                            outdated,
+                            packages: lacks,
+                            ..base
+                        },
+                        (false, none) => PlanItem {
                             action: PlanAction::Resize,
-                            reason: format!("{role}resources change: {} ({}){kept}", describe(&changes), i.status),
+                            reason: format!(
+                                "{role}resources change: {}{} ({}){kept}",
+                                describe(&changes),
+                                if none { String::new() } else { format!("; installs {}", lacks.join(", ")) },
+                                i.status
+                            ),
                             changes,
                             outdated,
+                            packages: lacks,
                             ..base
-                        }
+                        },
                     }
                 });
             }
@@ -729,6 +762,7 @@ pub fn plan(
             reason: "no longer in the design".into(),
             changes: Vec::new(),
             outdated: Vec::new(),
+            packages: Vec::new(),
         });
     }
 
@@ -807,6 +841,7 @@ mod tests {
                 volumes: Vec::new(),
                 root_pool: None,
                 secrets: Vec::new(),
+                packages: Vec::new(),
             },
             replicas: 1,
             availability: Availability::Singleton,
@@ -989,6 +1024,71 @@ mod tests {
     }
 
     #[test]
+    fn packages_are_installed_in_the_running_instance_and_never_rebuild_it() {
+        let names = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut web = desired("web-01");
+        web.spec
+            .config
+            .insert("limits.memory".into(), "512MiB".into());
+        let bare = spec_fingerprint(&web.spec);
+        web.spec.packages = names(&["htop", "git"]);
+        assert_eq!(
+            spec_fingerprint(&web.spec),
+            bare,
+            "packages are not part of what an instance is built from"
+        );
+        let mut i = observed("shop-web-01", "apelora", true, Some(("shop", "web-01", 1)));
+        i.limits = [("limits.memory".to_owned(), "512MiB".to_owned())].into();
+        i.built_from = Some(bare);
+        i.packages = names(&["git", "vim"]);
+        let item = |d: &DesiredModule, i: &Instance| {
+            plan(
+                "shop",
+                "apelora",
+                std::slice::from_ref(d),
+                std::slice::from_ref(i),
+            )
+            .items
+            .remove(0)
+        };
+        let p = item(&web, &i);
+        assert_eq!(
+            (p.action, p.packages.clone(), p.outdated.len()),
+            (PlanAction::Install, names(&["htop"]), 0)
+        );
+        assert!(
+            p.reason.starts_with("installs htop (Running)")
+                && p.reason.contains("keeps the installed vim"),
+            "{}",
+            p.reason
+        );
+        // With new limits too: one item, both changes.
+        let mut bigger = web.clone();
+        bigger
+            .spec
+            .config
+            .insert("limits.memory".into(), "1GiB".into());
+        let p = item(&bigger, &i);
+        assert_eq!(
+            (p.action, p.changes.len(), p.packages.clone()),
+            (PlanAction::Resize, 1, names(&["htop"]))
+        );
+        // Not running: nothing can be installed, and the plan says so.
+        i.status = "Stopped".into();
+        let p = item(&web, &i);
+        assert_eq!((p.action, p.packages.len()), (PlanAction::Keep, 0));
+        assert!(
+            p.reason.contains("htop not installed while"),
+            "{}",
+            p.reason
+        );
+        // All there: nothing to do.
+        i.status = "Running".into();
+        i.packages = names(&["git", "htop"]);
+        assert_eq!(item(&web, &i).action, PlanAction::Keep);
+    }
+
+    #[test]
     fn a_settings_patch_sets_the_design_removes_what_it_dropped_and_keeps_the_rest() {
         let mut spec = desired("db-01").spec;
         spec.config
@@ -1133,6 +1233,7 @@ mod tests {
             evacuate: None,
             unreachable: false,
             built_from: None,
+            packages: Vec::new(),
             evacuated_from: None,
             limits: Default::default(),
         }
@@ -1231,6 +1332,7 @@ mod tests {
                 reason: "no longer in the design".into(),
                 changes: vec![],
                 outdated: vec![],
+                packages: vec![],
             }
         );
         // A replica label that does not match the name is somebody else's instance.

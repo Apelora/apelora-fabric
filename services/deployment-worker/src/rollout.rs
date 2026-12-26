@@ -422,6 +422,7 @@ mod tests {
                 volumes: Vec::new(),
                 root_pool: None,
                 secrets: Vec::new(),
+                packages: Vec::new(),
             },
             replicas,
             availability,

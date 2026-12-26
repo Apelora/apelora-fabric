@@ -39,6 +39,9 @@ interface Rig {
   posted: { path: string; body: { kind: string; cols: number; rows: number }; approval: string | null }[];
   approvals: Record<string, unknown>[];
   sockets: { url: string }[];
+  /** File copies that were asked for; `file` answers one. */
+  copies: { method: string; instance: string; query: string; approval: string | null; body: string | null }[];
+  file?: (route: Route) => Promise<void>;
   /** Replies the stub websocket gives. */
   onSocket?: (ws: WebSocketRoute) => void;
 }
@@ -66,7 +69,7 @@ async function install(page: Page, rig: Rig) {
     if (p === "/applications/shop/draft") return json({ document: doc, version: 1, updatedAt: T, updatedBy: "bob", validationErrors: [] });
     if (p === "/applications/shop/events") return json({ items: [] });
     if (p === "/applications/shop/access") {
-      return json({ observed: true, provider: "incus", idleSecs: 900, maxSecs: 3600, items: INSTANCES.map((i) => {
+      return json({ observed: true, provider: "incus", idleSecs: 900, maxSecs: 3600, fileMaxBytes: 1024 * 1024, items: INSTANCES.map((i) => {
         const a = rig.access[i] ?? { allowed: true };
         return { instance: i, module: MODULE, guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: a.allowed, reason: a.allowed ? undefined : (a.reason ?? "you do not have instance.console on this application"), approvalRequired: !!a.approvalRequired }] };
       }) });
@@ -78,6 +81,14 @@ async function install(page: Page, rig: Rig) {
       const a = rig.access[open[1]!] ?? { allowed: true };
       if (a.approvalRequired && !approval) return err(409, "approval_required", "instance.console needs another person's approval");
       return json({ id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: req.postDataJSON().kind, instance: open[1], idleSecs: 900, maxSecs: 3600, provider: "mock" }, 201);
+    }
+    const file = /^\/applications\/shop\/instances\/([^/]+)\/file$/.exec(p);
+    if (file) {
+      const url = new URL(req.url());
+      rig.copies.push({ method: req.method(), instance: file[1]!, query: url.search, approval: req.headers()["apelora-approval"] ?? null, body: req.postData() });
+      if (rig.file) return rig.file(route);
+      if (req.method() === "GET") return route.fulfill({ status: 200, contentType: "application/octet-stream", body: "line one\n" });
+      return json({ instance: file[1], path: url.searchParams.get("path"), bytes: req.postDataBuffer()?.length ?? 0, sha256: "ab".repeat(32) });
     }
     if (p === "/approvals" && req.method() === "POST") {
       rig.approvals.push(req.postDataJSON());
@@ -103,7 +114,7 @@ async function install(page: Page, rig: Rig) {
   });
 }
 
-const rig = (over: Partial<Rig> = {}): Rig => ({ access: {}, posted: [], approvals: [], sockets: [], ...over });
+const rig = (over: Partial<Rig> = {}): Rig => ({ access: {}, posted: [], approvals: [], sockets: [], copies: [], ...over });
 
 test.describe("sessions on the Monitoring page", () => {
   test("each instance offers what the person may open, and says why not", { tag: "@smoke" }, async ({ page }) => {
@@ -231,6 +242,122 @@ test.describe("sessions on the Monitoring page", () => {
     await waitForDialogTransitions(page.getByTestId("session-dialog"));
     const results = await new AxeBuilder({ page }).include("[data-testid=session-dialog]").analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+  });
+});
+
+test.describe("copying files", () => {
+  const settings = { name: "settings.conf", mimeType: "text/plain", buffer: Buffer.from("port = 8080\n") };
+  const openFiles = async (page: Page, r: Rig) => {
+    await install(page, r);
+    await page.goto("/studio/applications/shop/monitoring");
+    await page.getByTestId("replica-row").first().getByTestId("copy-file").click();
+    const dialog = page.getByTestId("files-dialog");
+    await expect(dialog).toBeVisible();
+    return dialog;
+  };
+
+  test("a file goes into the module at the path that is shown, and one comes back", { tag: "@smoke" }, async ({ page }) => {
+    const r = rig();
+    const dialog = await openFiles(page, r);
+    await expect(dialog).toContainText("at most 1 MiB");
+    await dialog.getByTestId("files-file").setInputFiles(settings);
+    await expect(dialog.getByTestId("files-path")).toHaveValue("/tmp/settings.conf");
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-done")).toHaveText("Copied settings.conf (12 bytes) to /tmp/settings.conf.");
+    expect(r.copies[0]).toEqual({ method: "PUT", instance: INSTANCES[0], query: "?path=%2Ftmp%2Fsettings.conf", approval: null, body: "port = 8080\n" });
+
+    await dialog.getByTestId("files-out").check();
+    await dialog.getByTestId("files-path").fill("/var/log/app.log");
+    const download = page.waitForEvent("download");
+    await page.keyboard.press("Enter");
+    expect((await download).suggestedFilename()).toBe("app.log");
+    await expect(dialog.getByTestId("files-done")).toHaveText("Downloaded app.log (9 bytes).");
+    expect(r.copies[1]).toMatchObject({ method: "GET", query: "?path=%2Fvar%2Flog%2Fapp.log" });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("replica-row").first().getByTestId("copy-file")).toBeFocused();
+  });
+
+  test("what is wrong stands beside its field, and nothing is replaced without asking", async ({ page }) => {
+    const exists = (route: Route) => route.fulfill({ status: 409, json: { error: { code: "file_exists", message: "exists" } } });
+    const r = rig({ file: exists });
+    const dialog = await openFiles(page, r);
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-file-problem")).toHaveText("Choose a file from this computer.");
+    await expect(dialog.getByTestId("files-file")).toBeFocused();
+    await dialog.getByTestId("files-file").setInputFiles({ ...settings, buffer: Buffer.alloc(1024 * 1024 + 1) });
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-file-problem")).toContainText("at most 1 MiB");
+    await dialog.getByTestId("files-file").setInputFiles(settings);
+    await dialog.getByTestId("files-path").fill("etc/settings.conf");
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-path-problem")).toContainText("Start the path with /");
+    expect(r.copies).toHaveLength(0);
+    await dialog.getByTestId("files-path").fill("/srv/settings.conf");
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-path-problem")).toContainText("exists already");
+    r.file = undefined;
+    await dialog.getByTestId("files-replace").check();
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-done")).toBeVisible();
+    expect(r.copies.map((c) => c.query)).toEqual(["?path=%2Fsrv%2Fsettings.conf", "?path=%2Fsrv%2Fsettings.conf&replace=true"]);
+  });
+
+  test("in production another person approves each copy", async ({ page }) => {
+    const r = rig({ access: { [INSTANCES[0]!]: { allowed: true, approvalRequired: true } } });
+    const dialog = await openFiles(page, r);
+    await dialog.getByTestId("files-out").check();
+    await dialog.getByTestId("files-path").fill("/var/log/app.log");
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-approval-problem")).toContainText("Ask for an approval first");
+    expect(r.copies).toHaveLength(0);
+    await dialog.getByTestId("approval-reason").fill("the log of last night");
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByTestId("approval-asked")).toContainText("99999999");
+    expect(r.approvals).toEqual([{ action: "instance.console", target: `instance:shop/${INSTANCES[0]}`, reason: "the log of last night" }]);
+    expect(r.copies).toHaveLength(0);
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-done")).toBeVisible();
+    expect(r.copies[0]!.approval).toBe("99999999-2222-4333-8444-555555555555");
+    // It is spent: the next copy needs its own.
+    await expect(dialog.getByTestId("approval-id")).toHaveValue("");
+    await expect(dialog.getByTestId("approval-request")).toBeVisible();
+  });
+
+  test("a copy can be stopped, and a refusal keeps what was entered", async ({ page }) => {
+    const r = rig({ file: () => new Promise(() => {}) });
+    const dialog = await openFiles(page, r);
+    await dialog.getByTestId("files-file").setInputFiles(settings);
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-copy")).toBeDisabled();
+    await dialog.getByRole("button", { name: "Stop" }).click();
+    await expect(dialog.getByTestId("files-copy")).toBeEnabled();
+    await expect(dialog.getByTestId("files-done")).toHaveCount(0);
+    r.file = (route) => route.fulfill({ status: 409, json: { error: { code: "file_unavailable", message: "the terminal's user may not write there" } } });
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-error")).toContainText("may not write there");
+    await expect(dialog.getByTestId("files-path")).toHaveValue("/tmp/settings.conf");
+  });
+
+  test("it is offered only where a terminal is, and has no serious accessibility violations", async ({ page }) => {
+    const r = rig({ access: { [INSTANCES[0]!]: { allowed: true, approvalRequired: true }, [INSTANCES[1]!]: { allowed: false } } });
+    const dialog = await openFiles(page, r);
+    await expect(page.getByTestId("copy-file")).toHaveCount(1);
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-file-problem")).toBeVisible();
+    await waitForDialogTransitions(dialog);
+    const results = await new AxeBuilder({ page }).include("[data-testid=files-dialog]").analyze();
+    expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+  });
+
+  test("the canvas menu copies into the instance that is chosen", async ({ page }) => {
+    await install(page, rig());
+    await page.goto("/studio/applications/shop/designer");
+    await page.waitForSelector("[data-testid=module-node]");
+    await page.locator(`[data-testid=module-node][data-node-id="${MODULE}"]`).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Copy a file…" }).click();
+    await page.getByTestId(`menu-files-${INSTANCES[1]}`).click();
+    await expect(page.getByTestId("files-dialog")).toContainText(INSTANCES[1]!);
   });
 });
 

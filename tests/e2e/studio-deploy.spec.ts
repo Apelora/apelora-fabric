@@ -1,5 +1,5 @@
 import { test, type Page, type Request } from "@playwright/test";
-import { assemblyState, expect, open, openDeploy, openProps } from "./helpers";
+import { assemblyState, catalogTile, expect, open, openDeploy, openProps } from "./helpers";
 
 // Deploying from the Studio, against a stubbed control plane: the Studio must only deploy
 // modules that have a runtime, show the server's plan before changing anything, follow the
@@ -370,6 +370,44 @@ test.describe("deploying from the Studio", () => {
     await expect(rows.nth(1)).toContainText("Keep · outdated");
     await expect(rows.nth(1)).toContainText("keeps its previous storage");
     await expect(page.getByTestId("deploy-dialog")).toContainText("deploying does not change a running instance's volumes");
+  });
+
+  test("extra packages are checked where they are typed, shown before the deployment and installed as one change", async ({ page }) => {
+    let planBody: { modules: { module: string; internet: string; spec: { packages?: string[] } }[] } | null = null;
+    await stub(page, {
+      "GET /api/v1/health": () => ({ json: health }),
+      "GET /api/v1/whoami": () => ({ json: operator }),
+      "GET /api/v1/applications/commerce-stack/secrets": () => ({ json: { configured: true, items: [secret("db-password", 1)] } }),
+      "POST /api/v1/applications/commerce-stack/plan": (req) => { planBody = req.postDataJSON(); return { json: { items: [item("debian-01", "install", "installs htop (Running)")], warnings: [] } }; },
+    });
+    await open(page);
+    await (await catalogTile(page, "debian")).dragTo(page.getByTestId("canvas"), { targetPosition: { x: 300, y: 560 } });
+    await openProps(page, "debian-01", "config");
+    await page.locator("[data-testid=cfg-group][data-group=System] summary").click();
+    const list = page.getByTestId("cfg-packages");
+    await list.fill("htop;reboot");
+    await list.press("Enter");
+    await expect(page.getByTestId("cfg-error")).toContainText('"htop;reboot" is not a package name');
+    await list.fill("htop curl");
+    await list.press("Enter");
+    await expect(page.getByTestId("cfg-error")).toHaveCount(0);
+    // Only the host name is still kept in the design.
+    await expect(page.getByTestId("cfg-applied-summary")).toContainText("2 of 3 settings change the running module");
+    await expect(page.getByTestId("cfg-packages-offline")).toContainText("Set it to Web and DNS on the General tab.");
+    await page.getByTestId("props-tab-general").click();
+    await page.getByTestId("internet-access").selectOption("web");
+    await page.getByTestId("props-tab-config").click();
+    await expect(page.getByTestId("cfg-packages-offline")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("apelora.studio.v1") ?? "")).toContain("htop curl");
+    await openDeploy(page);
+    await expect(page.getByTestId("deploy-packages")).toHaveText("Installs htop, curl");
+    await page.getByTestId("deploy-preview").click();
+    const row = page.getByTestId("plan-row");
+    await expect(row).toContainText("Install packages");
+    await expect(row).toContainText("installs htop (Running)");
+    await expect(page.getByTestId("deploy-apply")).toHaveText("Deploy 1 change");
+    expect(planBody!.modules.find((m) => m.module === "debian-01")).toMatchObject({ internet: "web", spec: { packages: ["htop", "curl"] } });
   });
 
   test("an outdated stateless replica is replaced by a rolling update the dialog follows to the end", async ({ page }) => {

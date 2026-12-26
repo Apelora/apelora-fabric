@@ -59,6 +59,7 @@ Pick what fits. You will often do several.
 | Did they try things they were not allowed to do? | `access.denied`, `session.denied`, refused approvals (`approval.reject`) |
 | Did they give themselves or others more access? | `role.assign`, `role.revoke`, `role.create`, `group.member.add`, `group.member.remove`, `emergency_access.request`, `emergency_access.grant`, `token.create`, `token.create_admin`, `personal_token.create`, `service_identity.create` |
 | Did they get a shell? | `session.request`, `session.open`, `session.close` (instance, source address, duration) |
+| Did they copy files into or out of a module? | `file.copy` (instance, path, `direction` `in` or `out`, size, SHA-256), `file.request` (also for a copy that never ended), `file.denied` |
 | Did they change or remove workloads? | `application.deploy.requested`, `application.<operation>.requested` (start, stop, shutdown, restart, migrate, update), `application.archive`, `application.volume.delete`, `application.volume.restore` (from a snapshot), `application.volume.restore.requested` (from a backup), `instance.<action>.requested` (create, start, stop, delete, move), `cluster.member.evacuate`, `cluster.member.remove` |
 | Did they read data out? | `audit.exported`, `support.bundle.downloaded` |
 | Did they change security settings? | Changes to sign-in providers, directories, access policies and approval rules |

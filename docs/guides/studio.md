@@ -128,6 +128,16 @@ Some fields are **asked when the application is deployed**. They are a name, a p
 - A secret field takes a short name, such as `db-password`. Never type the secret itself. You give it a value when you deploy ([secrets](deploying-applications.md#secrets)).
 - The value reaches the instance as an environment variable. When the module's image does not read it, the field says so. See [names and addresses](#names-and-addresses) for the variable names.
 
+#### Extra packages
+
+The Linux modules have the field **Extra packages**: Linux base, Debian, Ubuntu, Alpine, Rocky Linux, AlmaLinux, Fedora and openSUSE. Apelora installs what you list with the module's own package manager.
+
+1. Type the package names with spaces between them, for example `htop curl`. Use the names of that distribution.
+2. On the **General** tab, set **Internet access** to **Web and DNS**. Without it the packages cannot be downloaded, and the field says so.
+3. Publish and deploy.
+
+You can add a name later. The next deployment installs it while the module keeps running. If you take a name out, the package stays installed: remove it yourself in a terminal, as root.
+
 ### Ports and Issues
 
 **Ports** lists the inputs and outputs with their name, link tag, protocol, *multi* and *required*. Here you add, reorder and delete ports.
@@ -197,6 +207,8 @@ Errors do not stop the design from saving or being published. Fix them anyway: a
 | *These ports are already connected.* | Select the existing cable instead |
 | *Tag “…” has … input but nothing feeds it.* / *Tag “…” has no listening input.* | Give an output, or an input, the same tag |
 | *…: … is required.* / *must be a whole number.* / *must be at least …* / *is not an allowed option.* | Fix the field on the module's Configuration tab |
+| *…: … is not a package name.* | Put spaces between the names, not commas. A name has only letters, digits and `. _ + -` |
+| *…: its extra packages cannot be downloaded, because its Internet access is None.* (warning) | Set **Internet access** to **Web and DNS** on the module's General tab |
 | *…: … must be a secret reference name.* | Enter a short name such as `db-password`. Never paste the secret |
 | *…: module class … is not in the catalog.* | The design uses a module this Studio does not know, often a custom module from another browser. Import its catalog file, or replace the module |
 | *The application asks for … vCPU, above the maximum of …* | Lower a module's vCPU or replicas, or raise the budget in Assembly properties |

@@ -98,6 +98,14 @@ describe("a copy of a catalog module", () => {
     expect(copy.ports.map((p) => [p.id, p.name])).toEqual([["http", "in"], ["upstream", "shop"], ["net", "net"], ["upstream-2", "upstream"]]);
   });
 
+  it("installs the packages its field lists, and none without the field", () => {
+    const draft = draftFromClass(builtin("debian"), false);
+    expect(built(draft).runtime).toMatchObject({ packages: "packages" });
+    const without = built({ ...draft, properties: draft.properties.filter((p) => p.id !== "packages") });
+    expect(without.runtime).toMatchObject({ packages: undefined });
+    expect(without.runtime?.imageBy).toBeDefined();
+  });
+
   it("takes the volumes of the module it was saved from", () => {
     const db = builtin("postgresql");
     const volumes = [{ name: "data", sizeMiB: 2048, path: "/var/lib/postgresql/data" }];

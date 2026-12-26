@@ -25,6 +25,7 @@ const ACTION: Record<PlanAction, { label: string; tone: string }> = {
   create: { label: "Create", tone: "status-success" },
   keep: { label: "Keep", tone: "status-neutral" },
   resize: { label: "Resize", tone: "status-info" },
+  install: { label: "Install packages", tone: "status-info" },
   replace: { label: "Replace", tone: "status-info" },
   rebuild: { label: "Rebuild", tone: "status-warning" },
   remove: { label: "Remove", tone: "status-warning" },
@@ -203,7 +204,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
     }
   };
 
-  const changes = (plan: Plan) => plan.items.filter((i) => i.action === "create" || i.action === "resize" || i.action === "replace" || i.action === "rebuild" || (i.action === "remove" && removeMissing)).length;
+  const changes = (plan: Plan) => plan.items.filter((i) => i.action === "create" || i.action === "resize" || i.action === "install" || i.action === "replace" || i.action === "rebuild" || (i.action === "remove" && removeMissing)).length;
   const rebuilt = (plan: Plan) => plan.items.filter((i) => i.action === "rebuild").map((i) => i.module);
   const conflicts = (plan: Plan) => plan.items.some((i) => i.action === "conflict");
   const overQuota = (plan: Plan) => plan.quota?.allowed === false;
@@ -295,7 +296,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             <ul className="divide-y divide-base-300 rounded-box border border-base-300" data-testid="deploy-modules">
               {split.deployable.map((d) => (
                 <li key={d.module} className="flex items-center justify-between gap-3 px-3 py-2" data-testid="deploy-deployable">
-                  <span className="font-medium">{d.name}{d.replicas > 1 && <span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-replicas">× {d.replicas} replicas</span>}<span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-resources">{d.resources.cpu} CPU · {d.resources.memoryMiB} MiB{d.replicas > 1 ? " each" : ""}</span>{d.liveMigration && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-live-migration">Keeps running when moved</span>}{d.readiness && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-readiness">Ready when <code>{d.readiness.command.join(" ")}</code> exits 0</span>}{d.volumes.length > 0 && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-volumes">Keeps {d.volumes.map((v) => `${v.name} (${v.class === "data-replicated" ? "shared, " : ""}${v.sizeMiB >= 1024 && v.sizeMiB % 1024 === 0 ? `${v.sizeMiB / 1024} GiB` : `${v.sizeMiB} MiB`}) at ${v.path}`).join(", ")}{d.volumes.every((v) => v.class === "data-replicated") ? ". Restarts on another server after its server fails and is fenced." : ""}</span>}</span>
+                  <span className="font-medium">{d.name}{d.replicas > 1 && <span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-replicas">× {d.replicas} replicas</span>}<span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-resources">{d.resources.cpu} CPU · {d.resources.memoryMiB} MiB{d.replicas > 1 ? " each" : ""}</span>{d.liveMigration && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-live-migration">Keeps running when moved</span>}{d.readiness && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-readiness">Ready when <code>{d.readiness.command.join(" ")}</code> exits 0</span>}{!!d.spec.packages?.length && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-packages">Installs {d.spec.packages.join(", ")}{d.internet === "none" ? ". Its Internet access is None, so they cannot be downloaded: set it to Web and DNS in the module's properties" : ""}</span>}{d.volumes.length > 0 && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-volumes">Keeps {d.volumes.map((v) => `${v.name} (${v.class === "data-replicated" ? "shared, " : ""}${v.sizeMiB >= 1024 && v.sizeMiB % 1024 === 0 ? `${v.sizeMiB / 1024} GiB` : `${v.sizeMiB} MiB`}) at ${v.path}`).join(", ")}{d.volumes.every((v) => v.class === "data-replicated") ? ". Restarts on another server after its server fails and is fenced." : ""}</span>}</span>
                   <span className="flex min-w-0 flex-col items-end">
                     <span className="max-w-full truncate font-mono text-xs text-base-content/60">{d.spec.source.alias}</span>
                     {target.mayDesign && <NewerBuild cls={classOf(d.module)} />}

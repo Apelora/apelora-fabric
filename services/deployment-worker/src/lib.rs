@@ -2006,6 +2006,94 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn packages_are_installed_after_the_start_again_after_a_rebuild_and_later_in_place(
+        pool: Pool,
+    ) {
+        use apelora_incus_adapter::PackageFailure;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        let spec = |alias: &str, packages: &[&str]| {
+            json!({ "project": "apelora", "name": "web-01", "kind": "container",
+                    "source": { "protocol": "simplestreams", "server": "https://images.example", "alias": alias },
+                    "packages": packages, "start": true })
+        };
+        let state = async || {
+            let s = provider.instance("apelora", "web-01").await.expect("read");
+            let s = s.expect("exists");
+            (s.status, s.packages)
+        };
+        let ends = async |id| {
+            drain(&pool, &provider).await;
+            let j = get_job(&pool, id).await.expect("job");
+            (j.status, j.attempts, j.last_error.unwrap_or_default())
+        };
+        let create = job(
+            &pool,
+            "instance.create",
+            spec("debian/13", &["htop", "git"]),
+        )
+        .await;
+        assert_eq!(ends(create).await.0, "succeeded");
+        assert_eq!(
+            state().await,
+            ("Running".into(), vec!["git".into(), "htop".into()])
+        );
+
+        // The same job again finds them there and asks the guest nothing.
+        let again = job(
+            &pool,
+            "instance.create",
+            spec("debian/13", &["htop", "git"]),
+        )
+        .await;
+        assert_eq!(ends(again).await.0, "succeeded");
+        assert_eq!(mock.guests().installs.len(), 1);
+
+        // One more, in place: only what is missing.
+        let more = json!({ "project": "apelora", "name": "web-01", "packages": ["git", "jq"] });
+        let more = job(&pool, "instance.packages", more).await;
+        assert_eq!(ends(more).await.0, "succeeded");
+        assert_eq!(
+            mock.guests().installs[1],
+            ("web-01".into(), vec!["jq".into()])
+        );
+
+        // A new root disk has none of them: the design's are installed again.
+        let rebuild = job(&pool, "instance.rebuild", spec("debian/14", &["htop"])).await;
+        assert_eq!(ends(rebuild).await.0, "succeeded");
+        assert_eq!(state().await, ("Running".into(), vec!["htop".into()]));
+
+        // The package servers are out of reach: tried again, and the instance is left running.
+        mock.guests().install_failures.insert(
+            "web-01".into(),
+            PackageFailure::Failed("apt-get ended with status 100: Temporary failure".into()),
+        );
+        let jq = json!({ "project": "apelora", "name": "web-01", "packages": ["jq"] });
+        let late = job(&pool, "instance.packages", jq.clone()).await;
+        let (status, _, why) = ends(late).await;
+        assert_ne!(status, "succeeded");
+        assert!(
+            why.contains("jq could not be installed") && why.contains("Temporary failure"),
+            "{why}"
+        );
+        assert_eq!(state().await, ("Running".into(), vec!["htop".into()]));
+
+        // No such package: not tried again. The new instance stays, since it may be in use.
+        mock.guests().install_failures.insert(
+            "api-01".into(),
+            PackageFailure::Final("E: Unable to locate package nosuch".into()),
+        );
+        let mut api = spec("debian/13", &["nosuch"]);
+        api["name"] = json!("api-01");
+        let api = job(&pool, "instance.create", api).await;
+        let (status, attempts, why) = ends(api).await;
+        assert_eq!((status.as_str(), attempts), ("failed", 1), "{why}");
+        assert!(why.contains("Correct the module's extra packages"), "{why}");
+        let left = provider.instance("apelora", "api-01").await.expect("read");
+        assert_eq!(left.expect("it stays").status, "Running");
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
     async fn instance_lifecycle_converges_through_the_queue(pool: Pool) {
         let provider = mock();
         let target = json!({ "project": "apelora", "name": "web-01" });

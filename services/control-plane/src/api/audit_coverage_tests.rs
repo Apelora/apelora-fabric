@@ -77,6 +77,11 @@ const EXEMPT: &[(&str, &str, &str)] = &[
         "issues a single-use ticket held in memory, discarded when its audit row (session.request) cannot be written; sessions_tests::a_ticket_opens_the_labelled_mock_shell_once_and_the_session_is_audited_without_content",
     ),
     (
+        "PUT",
+        "/api/v1/applications/{name}/instances/{instance}/file",
+        "changes a file inside an instance, never Apelora's state, and only once its audit row (file.request) is written; files_tests::a_file_is_copied_in_and_out_and_the_audit_trail_has_no_content",
+    ),
+    (
         "DELETE",
         "/api/v1/remote-sessions/{id}",
         "ends a session held in memory after its audit row (session.terminate) is written; sessions_tests::sessions_end_when_idle_when_too_long_when_terminated_and_when_access_is_revoked",

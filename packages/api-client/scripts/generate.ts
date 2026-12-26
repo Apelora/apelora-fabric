@@ -20,7 +20,7 @@ type Operation = {
   summary?: string;
   security?: unknown[];
   parameters?: Parameter[];
-  requestBody?: { content: { "application/json": { schema: Schema } } };
+  requestBody?: { content: Record<string, { schema: Schema } | undefined> };
   responses: Record<string, { content?: Record<string, { schema: Schema } | undefined> }>;
 };
 type Doc = { info: { version: string }; paths: Record<string, Partial<Record<Method, Operation>>>; components: { schemas: Record<string, Schema> } };
@@ -104,8 +104,11 @@ out.push("};", "");
 out.push("/** Request body of each operation (`never` when it takes none). */");
 out.push("export type Bodies = {");
 for (const { op } of ops) {
-  const body = op.requestBody?.content["application/json"].schema;
-  out.push(`  ${op.operationId}: ${body ? ts(body, "  ") : "never"};`);
+  const content = op.requestBody?.content ?? {};
+  const body = content["application/json"]?.schema;
+  const file = Object.keys(content).some(isBinary);
+  if (op.requestBody && !body && !file) throw new Error(`${op.operationId}: no JSON or file request body`);
+  out.push(`  ${op.operationId}: ${body ? ts(body, "  ") : file ? "Blob" : "never"};`);
 }
 out.push("};", "");
 

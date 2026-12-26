@@ -152,6 +152,7 @@ mod tests {
             evacuate: None,
             unreachable: false,
             built_from: None,
+            packages: Vec::new(),
             evacuated_from: None,
             limits: Default::default(),
         }

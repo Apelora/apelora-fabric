@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use apelora_persistence::{ClaimFilter, ClaimedJob, Priority};
 
 /// Kinds a worker runs, which `APELORA_WORKER_KIND_JOBS` may limit.
-pub const LIMITABLE_KINDS: [&str; 15] = [
+pub const LIMITABLE_KINDS: [&str; 16] = [
     "application.operation",
     "instance.create",
     "instance.start",
@@ -22,6 +22,7 @@ pub const LIMITABLE_KINDS: [&str; 15] = [
     "instance.delete",
     "instance.rebuild",
     "instance.resize",
+    "instance.packages",
     "instance.move",
     "volume.backup",
     "volume.restore",

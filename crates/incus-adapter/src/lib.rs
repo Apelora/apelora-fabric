@@ -13,6 +13,7 @@
 mod client;
 pub mod config;
 mod endpoints;
+mod guest;
 pub mod plane;
 mod shell;
 mod simplestreams;
@@ -22,6 +23,10 @@ mod wire;
 pub use client::{
     HEALTH_CHECK_INTERVAL_SECS, IncusCertificates, IncusClient, IncusConfig, ServerTrust,
     certificate_not_after,
+};
+pub use guest::{
+    FileRefusal, GuestDownload, GuestFile, GuestUpload, MAX_PATH, MockGuests, PackageFailure,
+    valid_path,
 };
 pub use plane::{PlaneRead, PlaneRecord, PlaneWrite, PlaneWritten};
 pub use shell::{MAX_CHUNK, MockShell, ShellInput, ShellRequest, ShellSession};
@@ -133,6 +138,8 @@ pub struct InstanceState {
     pub built_from: Option<String>,
     /// The settings a design sets that the instance has ([`apelora_domain::design_setting`]).
     pub settings: std::collections::BTreeMap<String, String>,
+    /// The packages Apelora has installed in it ([`apelora_domain::packages::PACKAGES_KEY`]).
+    pub packages: Vec<String>,
 }
 
 /// A secret file on its way into an instance. Prints without its content.
@@ -684,6 +691,7 @@ impl Provider {
                 limits: i.instance.limits.clone(),
                 built_from: i.instance.built_from.clone(),
                 settings: i.settings.clone(),
+                packages: i.instance.packages.clone(),
             })),
             Provider::Incus(c) => c.instance(project, name).await,
         }
@@ -860,6 +868,15 @@ impl Provider {
         designed.validate().map_err(AdapterError::InvalidConfig)?;
         let spec = mirrored(designed)?.into_owned();
         let server = image_server(designed, &spec, login)?;
+        // Its packages go with its root disk. Forgotten first: should the rebuild fail, they are
+        // installed again, which changes nothing where they still are.
+        if self
+            .instance(&spec.project, &spec.name)
+            .await?
+            .is_some_and(|s| !s.packages.is_empty())
+        {
+            self.record_packages(&spec.project, &spec.name, "").await?;
+        }
         match self {
             Provider::Mock(m) => {
                 m.sign_in(&spec, &server);
@@ -3212,6 +3229,8 @@ pub struct MockIncus {
     pub images: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     /// The plane record per project (ADR 0027, `plane.rs`).
     pub plane: Arc<Mutex<plane::MockPlaneRecords>>,
+    /// Files and packages inside the instances (`guest.rs`, ADR 0039).
+    pub guests: Arc<Mutex<MockGuests>>,
     next_op: Arc<Mutex<u64>>,
     /// Asked before each change ([`Provider::fenced`]); none by default.
     fence: Fence,
@@ -3707,6 +3726,7 @@ impl MockIncus {
                     .filter_map(|k| spec.config.get(*k).map(|v| ((*k).to_owned(), v.clone())))
                     .collect(),
                 built_from: spec.config.get(apelora_domain::SPEC_KEY).cloned(),
+                packages: Vec::new(),
                 evacuated_from: None,
             },
             base_image: spec.source.fingerprint.clone(),
@@ -4064,6 +4084,7 @@ impl Default for MockIncus {
             evacuate: None,
             unreachable: false,
             built_from: None,
+            packages: Vec::new(),
             evacuated_from: None,
             limits: Default::default(),
         };
@@ -4122,6 +4143,7 @@ impl Default for MockIncus {
             sectors: Arc::default(),
             images: Arc::default(),
             plane: Arc::default(),
+            guests: Arc::default(),
             join_tokens: Arc::new(Mutex::new(Vec::new())),
             network: Arc::default(),
             storage: Arc::default(),

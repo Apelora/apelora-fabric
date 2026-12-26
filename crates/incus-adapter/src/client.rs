@@ -1259,7 +1259,7 @@ impl IncusClient {
         Ok((env, etag))
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, AdapterError> {
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, AdapterError> {
         self.call(Method::GET, path, None)
             .await?
             .metadata
@@ -1370,6 +1370,11 @@ impl IncusClient {
                     .get("migration.stateful")
                     .is_some_and(|v| v == "true"),
                 built_from: d.config.get(apelora_domain::SPEC_KEY).cloned(),
+                packages: apelora_domain::packages::installed(
+                    d.config
+                        .get(apelora_domain::packages::PACKAGES_KEY)
+                        .map(String::as_str),
+                ),
                 settings: d
                     .config
                     .iter()
@@ -2209,6 +2214,40 @@ impl IncusClient {
             Some(&json!({ "config": patch, "profiles": profiles })),
         )
         .await
+    }
+
+    /// Records the packages an instance has (nothing else on it is changed) and waits until
+    /// Incus has applied it. An empty value removes the key.
+    pub(crate) async fn record_packages(
+        &self,
+        project: &str,
+        name: &str,
+        packages: &str,
+    ) -> Result<(), AdapterError> {
+        let key = apelora_domain::packages::PACKAGES_KEY;
+        let op = self
+            .start_operation_or_done(
+                Method::PATCH,
+                &format!("/1.0/instances/{name}?project={project}"),
+                Some(&json!({ "config": { key: packages } })),
+            )
+            .await?;
+        let Some(op) = op else { return Ok(()) };
+        let done = self.wait_operation(&op, 15).await?;
+        match done.status.as_str() {
+            "Success" => Ok(()),
+            _ => Err(AdapterError::Api {
+                status: 500,
+                message: format!(
+                    "Incus did not record the packages: {}",
+                    if done.err.is_empty() {
+                        &done.status
+                    } else {
+                        &done.err
+                    }
+                ),
+            }),
+        }
     }
 
     pub(crate) async fn set_instance_limits(
@@ -3403,6 +3442,11 @@ impl IncusClient {
                 Instance {
                     unreachable,
                     built_from: config.get(apelora_domain::SPEC_KEY).cloned(),
+                    packages: apelora_domain::packages::installed(
+                        config
+                            .get(apelora_domain::packages::PACKAGES_KEY)
+                            .map(String::as_str),
+                    ),
                     evacuated_from: config.get("volatile.evacuate.origin").cloned(),
                     kind: match i.kind.as_str() {
                         "container" => InstanceKind::Container,

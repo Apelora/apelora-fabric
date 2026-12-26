@@ -61,6 +61,15 @@ describe("api client", () => {
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer apu_x");
   });
 
+  it("sends a file as it is, not as JSON", async () => {
+    const fetch = vi.fn(async () => json(200, { instance: "shop-web-01", path: "/tmp/a b", bytes: 5, sha256: "x" }));
+    const file = new Blob(["ustar"]);
+    await createClient({ fetch }).request("copy_file_in", { params: { name: "shop", instance: "shop-web-01" }, query: { path: "/tmp/a b" }, body: file, approvalId: "a1" });
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/applications/shop/instances/shop-web-01/file?path=%2Ftmp%2Fa+b");
+    expect(init).toMatchObject({ method: "PUT", body: file, headers: { "content-type": "application/octet-stream", "apelora-approval": "a1" } });
+  });
+
   it("turns error bodies into typed errors with the stable code", async () => {
     const api = createClient({ fetch: async () => json(401, { error: { code: "unauthenticated", message: "token required" } }) });
     const err = await api.get("cluster").catch((e: unknown) => e);
@@ -183,6 +192,7 @@ describe("api client", () => {
       "GET /api/v1/applications/{name}/access",
       "GET /api/v1/applications/{name}/draft",
       "GET /api/v1/applications/{name}/events",
+      "GET /api/v1/applications/{name}/instances/{instance}/file",
       "GET /api/v1/applications/{name}/migration",
       "GET /api/v1/applications/{name}/operations",
       "GET /api/v1/applications/{name}/operations/{id}",
@@ -348,6 +358,7 @@ describe("api client", () => {
       "PUT /api/v1/alerts/channels/{id}",
       "PUT /api/v1/alerts/rules/{rule}",
       "PUT /api/v1/applications/{name}/draft",
+      "PUT /api/v1/applications/{name}/instances/{instance}/file",
       "PUT /api/v1/applications/{name}/secrets/{secret}",
       "PUT /api/v1/applications/{name}/volumes/{volume}/schedules",
       "PUT /api/v1/identity/groups/{group}/external",

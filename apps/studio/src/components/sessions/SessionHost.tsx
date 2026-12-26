@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect } from "react";
 import { useBackend } from "../../features/applications/backend";
 import { useSessions } from "../../features/sessions/sessions";
 import { useModal, useReturnFocus } from "../chrome/useModal";
+import { FileDialog } from "./FileDialog";
 
 // The terminal library is large and only needed once someone opens a session.
 const SessionDialog = lazy(() => import("./SessionDialog").then((m) => ({ default: m.SessionDialog })));
@@ -30,7 +31,7 @@ function Open() {
   return <Suspense fallback={<Opening />}><SessionDialog /></Suspense>;
 }
 
-/** Follows what the signed-in person may open on the application and hosts the session dialog. */
+/** Follows what the signed-in person may open on the application and hosts the session and file dialogs. */
 export function SessionHost({ app }: { app: string }) {
   const kind = useBackend((s) => s.backend.kind);
   const open = useSessions((s) => s.target !== null);
@@ -38,5 +39,5 @@ export function SessionHost({ app }: { app: string }) {
     useSessions.getState().watch(kind === "api" ? app : null);
     return () => useSessions.getState().watch(null);
   }, [app, kind]);
-  return open ? <Open /> : null;
+  return open ? <Open /> : <FileDialog />;
 }

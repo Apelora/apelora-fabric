@@ -540,6 +540,10 @@ fn routes(state: AppState) -> Router {
             "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
             post(sessions::open),
         )
+        .route(
+            "/api/v1/applications/{name}/instances/{instance}/file",
+            get(files::copy_out).put(files::copy_in),
+        )
         .route("/api/v1/remote-sessions", get(sessions::list))
         .route("/api/v1/remote-sessions/{id}", delete(sessions::terminate))
         .route(
@@ -2242,6 +2246,7 @@ impl Modify for ErrorResponses {
         identity::audit_history, identity::approvals, identity::request_approval,
         identity::approve_request, identity::reject_request, identity::cancel_request,
         sessions::access, sessions::open, sessions::list, sessions::terminate,
+        files::copy_out, files::copy_in,
         fabric_health::components, fabric_health::servers, fabric_health::capacity,
         networks::settings, networks::applications,
         storage::pool_usage, storage::volumes, storage::orphans, storage::backups, storage::back_up,
@@ -2294,6 +2299,7 @@ mod error_codes;
 mod exports;
 mod extract;
 mod fabric_health;
+mod files;
 pub mod headers;
 mod health_cache;
 mod identity;
@@ -2348,6 +2354,8 @@ mod directories_tests;
 mod exports_tests;
 #[cfg(test)]
 mod fabric_health_tests;
+#[cfg(test)]
+mod files_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]

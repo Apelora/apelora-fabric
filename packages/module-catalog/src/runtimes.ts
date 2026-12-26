@@ -49,6 +49,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // (docs/design/mobility-and-ha.md).
   "linux-base": {
     kind: "incus-vm",
+    packages: "packages",
     image: { server: "https://images.linuxcontainers.org", alias: "debian/13" },
   },
   // Optional (ADR 0004): not added to an application unless the design includes it.
@@ -107,6 +108,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   },
   debian: {
     kind: "incus-system-container",
+    packages: "packages",
     imageBy: {
       property: "version",
       images: {
@@ -118,6 +120,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Long-term releases offered by the image server on 2026-12-10 (the interim 26.10 is left out).
   ubuntu: {
     kind: "incus-system-container",
+    packages: "packages",
     imageBy: {
       property: "version",
       images: {
@@ -130,6 +133,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Releases offered by the image server on 2026-12-10 (3.19 and 3.20 are gone from it; edge is left out).
   alpine: {
     kind: "incus-system-container",
+    packages: "packages",
     imageBy: {
       property: "version",
       images: {
@@ -144,6 +148,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Releases offered by the image server on 2026-12-10.
   rocky: {
     kind: "incus-system-container",
+    packages: "packages",
     imageBy: {
       property: "version",
       images: {
@@ -156,6 +161,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Releases offered by the image server on 2026-12-10.
   almalinux: {
     kind: "incus-system-container",
+    packages: "packages",
     imageBy: {
       property: "version",
       images: {
@@ -168,6 +174,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Releases offered by the image server on 2026-12-10 (40 to 42 are gone from it).
   fedora: {
     kind: "incus-system-container",
+    packages: "packages",
     imageBy: {
       property: "version",
       images: {
@@ -180,6 +187,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Leap and Tumbleweed as offered by the image server on 2026-12-10 (Leap 15.6 is gone from it).
   opensuse: {
     kind: "incus-system-container",
+    packages: "packages",
     imageBy: {
       property: "version",
       images: {

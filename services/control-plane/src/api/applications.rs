@@ -381,6 +381,31 @@ fn network_warnings(
             ));
         }
     }
+    if uplink.is_some() && connections.is_some() {
+        let mut shut: Vec<&str> = desired
+            .iter()
+            .filter(|d| d.internet == Internet::None && !d.spec.packages.is_empty())
+            .map(|d| d.module.as_str())
+            // Only where something is to be installed: later the module needs no way out.
+            .filter(|module| {
+                plan.items.iter().any(|i| {
+                    i.module == *module
+                        && (!i.packages.is_empty()
+                            || matches!(
+                                i.action,
+                                PlanAction::Create | PlanAction::Replace | PlanAction::Rebuild
+                            ))
+                })
+            })
+            .collect();
+        shut.sort_unstable();
+        if !shut.is_empty() {
+            plan.warnings.push(format!(
+                "extra packages of {} cannot be downloaded: Internet access is None. Choose Web and DNS in the module's settings; otherwise the installation fails and the module runs without them",
+                shut.join(", ")
+            ));
+        }
+    }
     match (connections, uplink) {
         (Some(c), None) if !c.is_empty() && away.is_some() => plan.warnings.push(format!(
             "connections are not enforced in sector {}: application networks are managed on the home sector only; instances share the project's network",
@@ -1080,8 +1105,16 @@ pub(super) async fn deploy(
         Default::default()
     };
     let mut jobs = Vec::new();
+    let installs = |item: &apelora_domain::plan::PlanItem| {
+        (
+            PlanAction::Install,
+            "instance.packages",
+            json!({ "project": req.project, "name": item.instance, "packages": item.packages }),
+        )
+    };
     for item in &applied.items {
-        let (kind, payload) = match item.action {
+        let mut changes = Vec::new();
+        match item.action {
             PlanAction::Create => {
                 let desired = req
                     .modules
@@ -1098,50 +1131,61 @@ pub(super) async fn deploy(
                     spec_for(&state, &name, &req.project, desired, item.replica, enforce),
                     &env,
                 );
-                (
+                changes.push((
+                    item.action,
                     "instance.create",
                     serde_json::to_value(&spec).map_err(|e| bad_request(e.to_string()))?,
-                )
+                ));
             }
-            PlanAction::Resize => (
-                "instance.resize",
-                json!({
-                    "project": req.project,
-                    "name": item.instance,
-                    "limits": item.changes.iter()
-                        .map(|c| (c.key.clone(), c.to.clone()))
-                        .collect::<std::collections::BTreeMap<_, _>>(),
-                }),
-            ),
-            PlanAction::Remove if req.remove_missing => (
+            PlanAction::Resize => {
+                changes.push((
+                    item.action,
+                    "instance.resize",
+                    json!({
+                        "project": req.project,
+                        "name": item.instance,
+                        "limits": item.changes.iter()
+                            .map(|c| (c.key.clone(), c.to.clone()))
+                            .collect::<std::collections::BTreeMap<_, _>>(),
+                    }),
+                ));
+                if !item.packages.is_empty() {
+                    changes.push(installs(item));
+                }
+            }
+            PlanAction::Install => changes.push(installs(item)),
+            PlanAction::Remove if req.remove_missing => changes.push((
+                item.action,
                 "instance.delete",
                 json!({ "project": req.project, "name": item.instance }),
-            ),
-            _ => continue,
-        };
-        let job_key = key
-            .as_ref()
-            .map(|k| format!("{k}:{}:{kind}", item.instance));
-        let job_id = apelora_persistence::enqueue_job_from(
-            &mut tx,
-            kind,
-            Some(app.id),
-            &payload,
-            job_key.as_deref(),
-            &apelora_persistence::JobOrigin {
-                request_id: super::requests::current().as_deref(),
-                queued_by: Some(&p.actor_ref()),
-                ..Default::default()
-            },
-        )
-        .await?
-        .id();
-        jobs.push(QueuedChange {
-            module: item.module.clone(),
-            instance: item.instance.clone(),
-            action: item.action,
-            job_id,
-        });
+            )),
+            _ => {}
+        }
+        for (action, kind, payload) in changes {
+            let job_key = key
+                .as_ref()
+                .map(|k| format!("{k}:{}:{kind}", item.instance));
+            let job_id = apelora_persistence::enqueue_job_from(
+                &mut tx,
+                kind,
+                Some(app.id),
+                &payload,
+                job_key.as_deref(),
+                &apelora_persistence::JobOrigin {
+                    request_id: super::requests::current().as_deref(),
+                    queued_by: Some(&p.actor_ref()),
+                    ..Default::default()
+                },
+            )
+            .await?
+            .id();
+            jobs.push(QueuedChange {
+                module: item.module.clone(),
+                instance: item.instance.clone(),
+                action,
+                job_id,
+            });
+        }
     }
     // Outdated stateless replicas are replaced one at a time by a rolling update: for each, its
     // update (`<replica>-u<n>`) is created beside it, must be healthy, then the old one leaves
@@ -1334,6 +1378,7 @@ pub(super) async fn deploy(
                 "create": applied.count(PlanAction::Create),
                 "keep": applied.count(PlanAction::Keep),
                 "resize": applied.count(PlanAction::Resize),
+                "install": applied.count(PlanAction::Install),
                 "replace": applied.count(PlanAction::Replace),
                 "rebuild": applied.count(PlanAction::Rebuild),
                 "confirmedDisruption": req.confirm_disruption,

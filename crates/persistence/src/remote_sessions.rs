@@ -125,6 +125,36 @@ pub async fn count_request(db: impl PgExecutor<'_>, user: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Counts a request that needs no ticket (copying a file) against the person's requests per minute,
+/// unless they are over it. Open sessions do not matter.
+pub async fn admit_request(
+    pool: &PgPool,
+    user: Uuid,
+    requests_per_minute: i64,
+) -> Result<std::result::Result<(), Refusal>> {
+    let mut tx = pool.begin().await?;
+    one_at_a_time(&mut tx, user).await?;
+    let limits = Limits {
+        requests_per_minute,
+        open: i64::MAX,
+    };
+    if let Err(why) = admit(&mut tx, user, limits).await? {
+        return Ok(Err(why));
+    }
+    count_request(&mut *tx, user).await?;
+    tx.commit().await?;
+    Ok(Ok(()))
+}
+
+/// Holds up other requests of this person until the transaction ends.
+async fn one_at_a_time(conn: &mut PgConnection, user: Uuid) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("apelora-remote-sessions:{user}"))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Stores a ticket that lasts `ttl_secs`, unless the person is over a limit. Two requests of one
 /// person at once, in whichever processes, are counted one after the other. Returns when it expires.
 pub async fn issue(
@@ -135,10 +165,7 @@ pub async fn issue(
     limits: Limits,
 ) -> Result<std::result::Result<OffsetDateTime, Refusal>> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("apelora-remote-sessions:{}", s.user_id))
-        .execute(&mut *tx)
-        .await?;
+    one_at_a_time(&mut tx, s.user_id).await?;
     if let Err(why) = admit(&mut tx, s.user_id, limits).await? {
         return Ok(Err(why));
     }

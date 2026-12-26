@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { useBackend } from "../../../features/applications/backend";
-import { KIND_ACTION, KIND_LABEL, unavailableReason, useSessions } from "../../../features/sessions/sessions";
+import { KIND_ACTION, KIND_LABEL, filesOf, unavailableReason, useSessions } from "../../../features/sessions/sessions";
 import { eventLabel, outcomeLabel, type AppDetailView, type AuditItem } from "../../../features/applications/model";
 import { ScrollTable, timeAgo } from "../common";
 
@@ -17,6 +17,7 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
   }, [backend, name, detail.operations.length]);
   const access = useSessions((s) => s.app === name && s.access?.observed ? s.access : null);
   const openSession = useSessions((s) => s.open);
+  const openFiles = useSessions((s) => s.openFiles);
   const d = detail.application.deployment;
   const rows = detail.modules.flatMap((a) => a.instances.map((i) => ({ module: a.module, ...i })));
   return (
@@ -35,6 +36,8 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
               <thead><tr><th>Module</th><th>Instance</th><th>Status</th><th>Location</th><th>Health</th>{backend.kind === "api" && <th>Access</th>}</tr></thead>
               <tbody>{rows.map((r) => {
                 const instance = access?.items.find((i) => i.instance === r.instance && i.module === r.module);
+                // Where a terminal is refused, its reason stands under the terminal's button.
+                const files = access && instance ? filesOf(name, access, instance) : null;
                 return (
                   <tr key={r.instance} className={r.unhealthy ? "bg-warning/10" : ""} data-testid="replica-row" data-unhealthy={r.unhealthy}>
                     <td>{r.module}</td><td className="font-mono text-xs">{r.instance}</td><td>{r.status}</td><td>{r.location || "—"}</td><td>{r.unhealthy ? "Unhealthy" : "Healthy"}</td>
@@ -60,6 +63,11 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
                               </span>
                             );
                           })}
+                          {files && !files.reason && (
+                            <button type="button" className="btn btn-xs shadow-none" onClick={() => openFiles(files.target)} data-testid="copy-file">
+                              Copy a file{files.target.approvalRequired ? " · needs approval" : ""}
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}

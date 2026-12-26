@@ -157,6 +157,8 @@ A program on a Linux module gets no such help: it reads the address of each modu
 | What you changed | What happens |
 |---|---|
 | CPU or memory | The instance is resized in place (**Resize**). Disk size is separate: grow a volume in the Fabric Console ([volumes](../runbooks/volumes.md)) |
+| **Extra packages**, a name added | It is installed while the module runs (**Install packages**) |
+| **Extra packages**, a name taken out | Nothing. The package stays, and the plan says so. Remove it in a terminal, as root |
 | Image or settings of a stateless module | Its replicas are replaced one at a time (**Replace**). See [rolling replacement](#rolling-replacement) |
 | Image or settings of a single-instance or stateful module | It is rebuilt in place after you confirm (**Rebuild**). Its clients lose service while it is rebuilt. From `v0.1.0-alpha.27`, a new image is downloaded before that, while the module still runs |
 | A module's volumes | Not applied to a running instance. The plan keeps the instance and says so. To apply the change, move the data to a new module |
@@ -361,6 +363,8 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | *the registry wants a sign-in, or refuses the account it was given…* in a job | The same, found when Incus asked for the image | The same. Then deploy again |
 | *This image is not built for x86-64 or ARM64 Linux…* | No server can run it | Use a build for one of them |
 | *The update of … stopped: the new image of … cannot be had, and the instance keeps running as it is…* | Incus could not download the image: the registry does not answer, or the image is gone from it | The module runs as before. Check the image with **Look up**, then deploy again |
+| *extra packages of … cannot be downloaded: Internet access is None…* in the plan | The module may not reach the distribution's servers | Set **Internet access** to **Web and DNS** on its General tab, publish and deploy again |
+| A job fails with lines from `apt-get`, `dnf`, `apk` or `zypper` | A name does not exist in that distribution, or its servers did not answer | The module runs, without the new packages. Correct the name or the access, then deploy again |
 | A module of your own image stops right after it starts | The program ended, often because it cannot write to its storage or misses a variable | Read its console log. Check **User number**, **Variables** and **Command** on the **Image** tab |
 | *This installation cannot keep secrets yet…* | The control plane has no key file for secrets | An administrator makes it ([hardening guide, section 2.4](hardening-apelora.md#24-the-key-for-the-secrets-of-applications)) |
 | A **Conflict** row | An instance with that name exists, and this application did not create it | Rename the module, or create the application under another name |
@@ -403,6 +407,7 @@ Roles and scopes are explained in [access, roles and security](../architecture/A
 | **Keep** | It exists as designed and is left as it is |
 | **Keep · outdated** | It exists, but differs from the design in something deploying does not change: its volumes. A warning says so |
 | **Resize** | Its CPU or memory limits differ. They are changed in place, without stopping it |
+| **Install packages** | The design lists packages that the running instance does not have yet. They are installed in place ([extra packages](studio.md#extra-packages)) |
 | **Replace** | A stateless replica runs another image or other settings. A new replica starts beside it, and the old one is removed once the new one is healthy |
 | **Rebuild** | A single-instance or stateful module runs another image or other settings. It is stopped, rebuilt with the design's image and settings, and started again. Its name, server, address and volumes are kept. An instance whose creation stopped halfway is also shown as **Rebuild**: it is given its missing volumes or secrets, then started |
 | **Left running** / **Remove** | The instance is no longer in the design. It is left running unless you tick *Also delete the instances no longer in the design* |
@@ -426,5 +431,6 @@ Roles and scopes are explained in [access, roles and security](../architecture/A
 - This has been run only against a simulated cluster: a rolling update that stops on a failing replica.
 - An image of your own has been run on a real test cluster: looked up, deployed with storage as an ordinary user, reached on its own port, and replaced by a newer image with its data kept. One image from one public registry was used. Try yours on a test application first.
 - Resizing a virtual machine has not been tried.
+- Extra packages have been installed in simulated instances only. The commands for Debian, Ubuntu, Alpine, Rocky Linux and openSUSE were run in containers of those systems. Fedora and AlmaLinux were not tried. Try yours on a test application first.
 - The Migrate dialog and its dry run have been tried only against a simulated cluster. The migrations themselves were run on a real one. Try a migration on a test application before you rely on it, especially for virtual machines.
 - The capacity check is advice. Incus reserves nothing for limits, and root disks are not counted.

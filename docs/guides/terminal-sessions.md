@@ -1,6 +1,6 @@
 # Terminal sessions into instances
 
-Open a terminal into a running module from the Fabric Console or the Studio, get approval in production, and see or end open sessions. You need to be signed in with permission to open terminals.
+Open a terminal into a running module from the Fabric Console or the Studio, copy a file into or out of it, get approval in production, and see or end open sessions. You need to be signed in with permission to open terminals.
 
 That permission is called `instance.console`. The **Instance Access** role includes it, and so do the project administrator and organisation owner roles. Automation identities and API tokens never get a session: only a signed-in person does. The full rules are in [Identity and authorization, section 7](../architecture/IDENTITY-AND-AUTHORIZATION.md#7-interactive-access-to-modules-terminal-powershell).
 
@@ -37,6 +37,25 @@ Each Linux replica can have different programs. Apelora checks the files and the
 
 An installed client does not guarantee a running service or a database account. The SQL clients use their default user and database settings. If you need a different user, open a shell and specify the user in the client. Enter passwords only at a trusted password prompt.
 
+## Copy a file
+
+You can copy one file at a time into or out of a running Linux module, from the Studio. Whoever may open a terminal in the module may copy files.
+
+1. Open the application's **Monitoring** tab and choose **Copy a file** beside the instance. You can also right-click the module on the **Designer** tab and choose **Copy a file…**.
+2. Choose the direction: **Into the module** or **Out of the module**.
+3. For a file that goes in, choose it from your computer. The dialog says how large it may be.
+4. Enter the path in the module, for example `/tmp/settings.conf`. For a file that goes in, the folder must exist.
+5. In production, ask for an [approval](#production-ask-for-approval-first) in the same dialog. Each copy uses one.
+6. Choose **Copy into the module** or **Download the file**. The dialog says what was copied, and its size.
+
+What to know:
+
+- A copy has the rights of a terminal session, not of root. The default user can write to `/tmp`, but not to `/etc`. Copy the file to `/tmp`, then move it in a terminal if that user may use `sudo`.
+- A file that is there already is replaced only if you tick **Replace a file that is there already**.
+- The new file appears only when all of it has arrived. If you choose **Stop** or the connection breaks, the module keeps what it had.
+- The new file belongs to the session's user, with mode 0644. It is executable if the file it replaces was.
+- To copy a folder, pack it into one file first, for example with `tar`.
+
 ## Production: ask for approval first
 
 In a production environment another person approves each terminal session before you open it. An approval works once, within 30 minutes, for that one instance. It covers a shell and every application client on that instance, whichever one the request was made for, so approve it as you would approve a shell.
@@ -68,6 +87,8 @@ Identity & Access → **Sessions** shows who is inside which instance now, and l
 - A session ends after 15 minutes without typing, and after 60 minutes in any case.
 - Your access is checked again every 30 seconds. If your role is removed, the session ends.
 - Each person may have at most 3 sessions or unused tickets at a time.
+- A file copy follows the same rules. It counts as one of the 10 requests, it stops when your access ends, and it may last at most as long as a session.
+- For a file copy, the audit trail records who, which instance, the path, the direction, the size and a checksum (SHA-256). The content is never recorded.
 - The audit trail records who, which instance, which program, when, why the session ended and how many bytes moved. What you type or see is never recorded.
 
 These limits are settings; see [settings and details](#settings-and-details).
@@ -97,6 +118,7 @@ When remote desktop is available, the Studio shows *Open the desktop tunnel from
 | No typing for this long ends a session | 900 s (15 min), 30 s to 1 day | `APELORA_CONSOLE_IDLE_SECS` |
 | Absolute limit of a session | 3600 s (60 min), 60 s to 8 h | `APELORA_CONSOLE_MAX_SECS` |
 | Sessions and unused tickets per person | 3, 1 to 20 | `APELORA_CONSOLE_MAX_SESSIONS` |
+| The largest file that can be copied | 64 MiB, 0 to 1024 | `APELORA_CONSOLE_FILE_MAX_MIB` (`0` turns copying off) |
 | PowerShell for Windows modules | off | `APELORA_CONSOLE_POWERSHELL=enabled` |
 | Remote desktop for Windows modules | off | `APELORA_RDP_GATEWAY=enabled` |
 | Browser origins besides the API's own host | none | `APELORA_ALLOWED_ORIGINS` |
@@ -105,6 +127,8 @@ When remote desktop is available, the Studio shows *Open the desktop tunnel from
 | An approval is valid for | 30 min, once, for one instance | fixed |
 
 **API.** A session starts with a single-use ticket from `POST /api/v1/applications/{name}/instances/{instance}/remote-sessions`, then a websocket to `/api/v1/remote-sessions/connect`. The Studio and the Console use the same two requests.
+
+A file goes in with `PUT` and comes out with `GET` on `/api/v1/applications/{name}/instances/{instance}/file?path=…`. The body is the file itself. `PUT` needs a `Content-Length`, and takes `replace=true`. In the audit trail, look for `file.request`, `file.copy` and `file.denied`.
 
 **Browser origins.** The websocket accepts a page only from the control plane's own host name, or from an origin listed in `APELORA_ALLOWED_ORIGINS`. There is no wildcard.
 
@@ -143,6 +167,10 @@ When remote desktop is available, the Studio shows *Open the desktop tunnel from
 | *The control plane cannot read Incus right now, so it cannot tell whether the instance is running. Try again in a moment.* | Incus cannot be reached, so the instance's state is unknown | Try again. Check the [Health page](../runbooks/health-page.md) |
 | *Not available: Its cluster member cannot be reached.* | The server the instance runs on is offline | See [a server fails](../runbooks/member-failure.md) |
 | *you already have the most sessions allowed; close one first* | You have 3 sessions or unused tickets open | End one on the Sessions page |
+| There is no **Copy a file** button | Copying is turned off, the module runs Windows, or you may not open a terminal there | Ask an administrator about `APELORA_CONSOLE_FILE_MAX_MIB`, or for the Instance Access role |
+| A copy is refused for the file or its folder | The session's user may not read the file or write to the folder | Use `/tmp`, or change the rights in a terminal |
+| *… exists already* | A file has that path | Choose another path, or tick **Replace a file that is there already** |
+| A large file is refused with `413` by the web server | The proxy's files are from an earlier release, which limit every request to 4 MB | Install the current `api-proxy.conf` ([install Apelora, step 7](installing-apelora.md#7-serve-the-studio-and-the-console)) |
 | *Not available: The remote desktop gateway is not set up on this control plane.* | Remote desktop is off | Ask an administrator to set `APELORA_RDP_GATEWAY=enabled` |
 | The terminal never connects | The websocket was refused, usually by the origin check | Check that the proxy passes `Upgrade` and `Host`, or list the origin in `APELORA_ALLOWED_ORIGINS` |
 | The tunnel says *Apelora refused the session (401 …)* | The ticket was used, expired, or issued to another page | Ask for a new one in the Console and paste it within a minute. Keep `--origin` as the dialog shows it |
@@ -154,4 +182,5 @@ When remote desktop is available, the Studio shows *Open the desktop tunnel from
 - A local account has opened a Debian shell and Valkey CLI through the Studio on the Incus test cluster.
 - The SQL clients have been checked with simulated instances only. No session has used sign-in through a live identity provider.
 - PowerShell and remote desktop remain untested on Windows guests.
+- Copying files has been checked with simulated instances only.
 - Open a session on a test application before you rely on it.

@@ -34,7 +34,7 @@ export type ClientOptions = {
 
 type Params<K extends Operation> = { [P in (typeof operations)[K]["params"][number]]: string };
 
-/** Options for one request. `params` fills the path template; `body` is sent as JSON. */
+/** Options for one request. `params` fills the path template; `body` is sent as JSON, a file as it is. */
 export type RequestOptions<K extends Operation> = ([keyof Params<K>] extends [never] ? { params?: undefined } : { params: Params<K> }) &
   ([Bodies[K]] extends [never] ? { body?: undefined } : { body: Bodies[K] }) & {
     /** Sent as `Idempotency-Key`: repeating a request with the same key returns the first result. */
@@ -43,6 +43,8 @@ export type RequestOptions<K extends Operation> = ([keyof Params<K>] extends [ne
     approvalId?: string;
     /** Query string parameters (the OpenAPI document lists them per route); `undefined` values are left out. */
     query?: Query;
+    /** Stops the request. */
+    signal?: AbortSignal;
   };
 
 export type Query = Record<string, string | number | boolean | undefined>;
@@ -72,10 +74,11 @@ export function createClient({ baseUrl = "", token, fetch: doFetch = globalThis.
     if (t) headers.authorization = `Bearer ${t}`;
     if (options.idempotencyKey) headers["idempotency-key"] = options.idempotencyKey;
     if (options.approvalId) headers["apelora-approval"] = options.approvalId;
-    if (options.body !== undefined) headers["content-type"] = "application/json";
+    const file = options.body instanceof Blob;
+    if (options.body !== undefined) headers["content-type"] = file ? "application/octet-stream" : "application/json";
     let res: Response;
     try {
-      res = await doFetch(baseUrl + url + queryString(options.query), { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+      res = await doFetch(baseUrl + url + queryString(options.query), { method, headers, signal: options.signal, body: options.body === undefined ? undefined : file ? (options.body as Blob) : JSON.stringify(options.body) });
     } catch (e) {
       throw new ApiRequestError(0, "network_error", e instanceof Error ? e.message : String(e));
     }
@@ -84,7 +87,9 @@ export function createClient({ baseUrl = "", token, fetch: doFetch = globalThis.
     const type = res.headers.get("content-type") ?? "";
     if (res.ok && (type.startsWith("text/") || type.startsWith("application/x-ndjson"))) return (await res.text()) as Responses[K];
     // Files to save (the support bundle) are returned as a Blob.
-    if (res.ok && /^application\/(x-tar|zip|octet-stream)\b/.test(type)) return (await res.blob()) as Responses[K];
+    if (res.ok && /^application\/(x-tar|zip|octet-stream)\b/.test(type)) {
+      return (await res.blob().catch((e: unknown) => { throw new ApiRequestError(0, "network_error", `the file did not arrive whole: ${e instanceof Error ? e.message : String(e)}`); })) as Responses[K];
+    }
     const body = (await res.json().catch(() => null)) as Responses[K] | ErrorBody | null;
     if (!res.ok || body === null) {
       const err = (body as ErrorBody | null)?.error;

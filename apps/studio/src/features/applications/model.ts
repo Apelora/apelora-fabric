@@ -122,6 +122,9 @@ const EVENT_LABEL: Record<string, string> = {
   "application.shutdown.requested": "Shut down requested",
   "application.stop.requested": "Stop requested",
   "application.migrate.requested": "Migration requested",
+  "file.request": "File copy requested",
+  "file.copy": "File copied",
+  "file.denied": "File copy refused",
 };
 const OUTCOME_LABEL: Record<string, string> = { success: "Succeeded", denied: "Denied", failed: "Failed" };
 

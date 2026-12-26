@@ -3,7 +3,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import { buildMenu, type MenuItem } from "../../features/editor/menus";
 import { useSessions } from "../../features/sessions/sessions";
-import { IconCheck, IconChevron, IconTerminal } from "../icons";
+import { IconCheck, IconChevron, IconFile, IconTerminal } from "../icons";
 
 function Panel({ items, level, title, pos, onRun, onClose, autoFocus }: {
   items: MenuItem[]; level: number; title?: string; pos: { x: number; y: number }; onRun: () => void; onClose: (all: boolean) => void; autoFocus: boolean;
@@ -60,7 +60,8 @@ function Panel({ items, level, title, pos, onRun, onClose, autoFocus }: {
         if (it.type === "header") return <li key={`h${i}`} role="presentation" className="menu-title px-2 pb-1 pt-2 text-xs text-base-content/70">{it.label}</li>;
         const hasSub = !!it.children;
         const open = sub === it.id;
-        const session = it.id.startsWith("session-");
+        const files = it.id.startsWith("files-");
+        const session = files || it.id.startsWith("session-");
         return (
           <li key={it.id} role="none" className="relative" onMouseEnter={() => setSub(hasSub ? it.id : null)}>
             <button
@@ -78,7 +79,7 @@ function Panel({ items, level, title, pos, onRun, onClose, autoFocus }: {
               onClick={() => { if (hasSub) { setSub(it.id); return; } onRun(); it.run?.(); }}
               onKeyDown={(e) => { if (hasSub && (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); setSub(it.id); } }}
             >
-              <span className="inline-flex w-3 justify-center">{it.checked ? <IconCheck size={12} /> : session && level === 0 ? <IconTerminal size={14} /> : null}</span>
+              <span className="inline-flex w-3 justify-center">{it.checked ? <IconCheck size={12} /> : session && level === 0 ? (files ? <IconFile size={14} /> : <IconTerminal size={14} />) : null}</span>
               <span className="flex min-w-0 flex-1 flex-col text-left">
                 <span className={session ? "whitespace-normal wrap-anywhere font-medium text-base-content/80" : "truncate"}>{it.label}</span>
                 {it.hint && <span className="whitespace-normal wrap-anywhere text-xs text-base-content/75" data-testid={`menu-${it.id}-hint`}>{it.hint}</span>}
