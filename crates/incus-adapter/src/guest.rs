@@ -440,7 +440,10 @@ exec cat "$1""#;
 
 /// Writes standard input to file `$1`: under another name first, renamed when all `$2` bytes are
 /// there, so a copy that breaks off leaves the file as it was. `$3`: `replace` or `new`. `$4`:
-/// makes the other name, which `-C` never lets an existing file or link take.
+/// makes the other name, which `-C` never lets an existing file or link take. Until then only the
+/// session's user can read it; a replaced file keeps its permissions and a new one gets 0644.
+/// What is at `$1` is looked at again at the end, because an upload takes a while: `ln` never
+/// takes the name of something that is there, and `mv -T` never moves into a folder.
 const WRITE_FILE: &str = r#"d=${1%/*}/
 [ -d "$1" ] && exit 21
 [ -d "$d" ] || exit 22
@@ -451,7 +454,7 @@ if [ -e "$1" ] || [ -L "$1" ]; then
 [ -w "$1" ] || exit 23
 fi
 t="$d.apelora-copy-$4"
-umask 022
+umask 077
 set -C
 : > "$t" || exit 23
 set +C
@@ -460,7 +463,18 @@ trap 'exit 25' HUP INT TERM
 cat > "$t" || exit 1
 n=$(wc -c < "$t") || exit 1
 [ "$n" -eq "$2" ] || exit 25
-if [ -x "$1" ]; then chmod 755 "$t"; fi
+m=644
+if [ -e "$1" ]; then
+m=$(stat -L -c %a "$1" 2>/dev/null) || { m=600; if [ -x "$1" ]; then m=755; fi; }
+fi
+chmod "$(printf %o $((0$m & 0777)))" "$t" || exit 1
+[ -d "$1" ] && exit 21
+if [ "$3" != replace ]; then
+ln "$t" "$1" 2>/dev/null && exit 0
+if [ -e "$1" ] || [ -L "$1" ]; then exit 24; fi
+fi
+mv -fT "$t" "$1" 2>/dev/null && exit 0
+[ -d "$1" ] && exit 21
 mv -f "$t" "$1""#;
 
 /// Whether `path` may be asked for: absolute, naming something, and without control characters.

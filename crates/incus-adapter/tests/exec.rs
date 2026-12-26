@@ -880,6 +880,19 @@ async fn a_copy_that_breaks_off_or_is_refused_changes_nothing() {
         .unwrap()
         .permissions();
     assert_eq!(mode.mode() & 0o777, 0o755, "a program stays one");
+    let mode_of = |name: &str| {
+        std::fs::metadata(dir.0.join(name))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    std::fs::write(dir.0.join("secret"), b"old").unwrap();
+    std::fs::set_permissions(dir.0.join("secret"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(write(&p, dir.path("secret"), 3, b"new", true).await, Ok(()));
+    assert_eq!(mode_of("secret"), 0o600, "a private file stays private");
+    assert_eq!(write(&p, dir.path("fresh"), 3, b"new", false).await, Ok(()));
+    assert_eq!(mode_of("fresh"), 0o644);
 
     assert_eq!(
         write(&p, dir.path("no/such/x"), 1, b"x", false).await,
@@ -906,6 +919,51 @@ async fn a_copy_that_breaks_off_or_is_refused_changes_nothing() {
                 Err(AdapterError::InvalidConfig(_))
             ),
             "{bad:?}"
+        );
+    }
+}
+
+/// An upload takes a while, and any program in the guest may put something at its path meanwhile.
+#[tokio::test]
+async fn what_appears_at_the_path_during_a_copy_is_not_replaced_or_followed() {
+    let dir = Folder::new("raced");
+    let other = Folder::new("raced-other");
+    let (p, _) = running_programs(&dir).await;
+    for (name, replace, refused) in [
+        ("file", false, FileRefusal::Exists),
+        ("folder", false, FileRefusal::NotAFile),
+        ("folder", true, FileRefusal::NotAFile),
+    ] {
+        let at = dir.0.join(name);
+        let mut up = p
+            .write_guest_file(&file(dir.path(name)), 8, replace, "a1b2c3")
+            .await
+            .expect("started");
+        assert!(up.send(b"half".to_vec()).await);
+        let temporary = dir.0.join(".apelora-copy-a1b2c3");
+        for _ in 0..200 {
+            if temporary.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(temporary.exists(), "the copy is under way");
+        if name == "file" {
+            std::fs::write(&at, b"mine").unwrap();
+        } else {
+            std::os::unix::fs::symlink(&other.0, &at).unwrap();
+        }
+        assert!(up.send(b"half".to_vec()).await);
+        assert_eq!(up.finish().await, Err(refused), "{name}, replace {replace}");
+        if name == "file" {
+            assert_eq!(std::fs::read(&at).unwrap(), b"mine");
+        }
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(dir.names(), Vec::<String>::new());
+        assert_eq!(
+            other.names(),
+            Vec::<String>::new(),
+            "nothing lands in the folder"
         );
     }
 }

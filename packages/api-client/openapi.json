@@ -2528,7 +2528,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `file_unavailable`, `instance_state_unknown`, `session_unavailable`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `file_unavailable`, `instance_state_unknown`, `session_unavailable`, `too_many_sessions`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2696,7 +2696,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `file_exists`, `file_unavailable`, `instance_state_unknown`, `session_unavailable`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `approval_invalid`, `approval_required`, `file_exists`, `file_unavailable`, `instance_state_unknown`, `session_unavailable`, `too_many_sessions`.",
             "content": {
               "application/json": {
                 "schema": {

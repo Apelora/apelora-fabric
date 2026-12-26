@@ -32,8 +32,10 @@ pub const LIMITABLE_KINDS: [&str; 16] = [
     "network.resync",
 ];
 
-/// The default limits per kind: the jobs that copy whole instances or volumes.
-pub const DEFAULT_KIND_JOBS: [(&str, usize); 5] = [
+/// The default limits per kind: the jobs that copy whole instances or volumes, or wait for a
+/// distribution's servers.
+pub const DEFAULT_KIND_JOBS: [(&str, usize); 6] = [
+    ("instance.packages", 1),
     ("instance.move", 1),
     ("volume.backup", 1),
     ("volume.restore", 1),
@@ -219,7 +221,8 @@ mod tests {
         assert_eq!(s.kind_jobs["volume.restore"], 1);
         assert_eq!(s.kind_jobs["volume.export"], 1, "one archive at a time");
         assert_eq!(s.kind_jobs["volume.import"], 1);
-        assert_eq!(s.kind_jobs.len(), 5);
+        assert_eq!(s.kind_jobs["instance.packages"], 1);
+        assert_eq!(s.kind_jobs.len(), 6);
         assert_eq!(Slots::one().sector_jobs, 1);
         assert_eq!(Slots::with_jobs(9).sector_jobs, 4);
     }

@@ -906,11 +906,11 @@ How many jobs this worker runs at once in any one registered sector before it le
 
 ### `APELORA_WORKER_KIND_JOBS`
 
-How many ordinary jobs of a kind this worker runs at once. Moves, backups, restores, exports and imports copy whole instances or volumes, so by default one of each runs at a time. A kind you name replaces its default; the kinds you do not name keep theirs.
+How many ordinary jobs of a kind this worker runs at once. Moves, backups, restores, exports and imports copy whole instances or volumes, and installing packages waits for a distribution's servers, so by default one of each runs at a time. A kind you name replaces its default; the kinds you do not name keep theirs.
 
 - **Read by:** worker
 - **Required:** No
-- **Default:** `instance.move=1,volume.backup=1,volume.restore=1,volume.export=1,volume.import=1`
+- **Default:** `instance.packages=1,instance.move=1,volume.backup=1,volume.restore=1,volume.export=1,volume.import=1`
 - **Allowed values:** A comma-separated list of `kind=number`. The kind is one the worker runs: `application.operation`, `instance.create`, `instance.start`, `instance.stop`, `instance.restart`, `instance.delete`, `instance.rebuild`, `instance.resize`, `instance.packages`, `instance.move`, `volume.backup`, `volume.restore`, `volume.export`, `volume.import`, `network.sync` or `network.resync`. The number is from `1` to `APELORA_WORKER_JOBS`. `instance.recover` cannot be limited.
 - **Example:** `volume.backup=2,instance.move=2`
 - **If it is wrong:** Not in that form, an unknown kind, `instance.recover`, or a number out of range: the worker refuses to start.

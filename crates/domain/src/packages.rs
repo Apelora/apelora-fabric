@@ -15,13 +15,17 @@ pub const MAX_PACKAGES: usize = 50;
 pub const MAX_PACKAGE_NAME: usize = 100;
 
 /// Whether `name` is a plain package name. The names become arguments of a package manager, so
-/// nothing that any of them reads as more than a name is accepted: an option (`-y`), a version
-/// (`a=1`), an architecture (`a:i386`), a path or URL, a pattern, a group (`@a`), or the
-/// trailing `-` with which one of them removes a package.
+/// none may become an option (`-y`), a path or URL, a package file, a pattern, a group (`@a`), or
+/// the trailing `-` with which one of them removes a package. `a=1` and `a:i386` are refused too.
+/// dnf still reads a version or an architecture in `a-1.2` and `a.i686`, which cannot be told from
+/// a name; that changes only the module's own system.
 pub fn is_valid_package(name: &str) -> bool {
     name.len() <= MAX_PACKAGE_NAME
         && name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && !name.ends_with('-')
+        && ![".rpm", ".deb", ".apk"]
+            .iter()
+            .any(|file| name.ends_with(file))
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
@@ -111,6 +115,8 @@ mod tests {
             "nginx/stable",
             "/etc/passwd",
             "./x.deb",
+            "x.rpm",
+            "tool.apk",
             "https://example.test/x.rpm",
             "*",
             "lib*",

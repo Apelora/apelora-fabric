@@ -53,7 +53,8 @@ What to know:
 - A copy has the rights of a terminal session, not of root. The default user can write to `/tmp`, but not to `/etc`. Copy the file to `/tmp`, then move it in a terminal if that user may use `sudo`.
 - A file that is there already is replaced only if you tick **Replace a file that is there already**.
 - The new file appears only when all of it has arrived. If you choose **Stop** or the connection breaks, the module keeps what it had.
-- The new file belongs to the session's user, with mode 0644. It is executable if the file it replaces was.
+- The new file belongs to the session's user, with mode 0644. A file that replaces another keeps its permissions.
+- You can copy three files at once by default, as many as you can have sessions open.
 - To copy a folder, pack it into one file first, for example with `tar`.
 
 ## Production: ask for approval first

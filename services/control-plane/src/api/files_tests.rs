@@ -434,3 +434,37 @@ async fn a_copy_that_breaks_off_changes_nothing_and_is_recorded(pool: Pool) {
     assert_eq!(r.file("/tmp/a"), None);
     copy.abort();
 }
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_person_copies_only_so_many_files_at_once(pool: Pool) {
+    let r = rig(pool).await;
+    let state = r.console(|c| c.max_per_user = 1);
+    // An upload whose bytes do not come: it runs until its sender goes away.
+    let (never, body) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
+    let body = Body::from_stream(futures_util::stream::unfold(body, |mut b| async move {
+        b.recv().await.map(|piece| (piece, b))
+    }));
+    let approval = r.approval(&r.bob, WEB).await;
+    let (first, person) = (state.clone(), r.bob.clone());
+    let slow = tokio::spawn(async move {
+        let path = url(WEB, "path=/tmp/slow");
+        send(first, "PUT", &path, &person, Some(&approval), Some(4), body).await
+    });
+    for _ in 0..100 {
+        if !r.audit("file.request").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (s, b) = r.copy_in(state.clone(), "path=/tmp/b", b"x").await;
+    assert_eq!(
+        (s, code(&b)),
+        (StatusCode::CONFLICT, Some("too_many_sessions"))
+    );
+    assert_eq!(r.audit("file.denied").await[0]["reason"], "cap");
+    drop(never);
+    let (s, _, _) = slow.await.unwrap();
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "it broke off");
+    let (s, b) = r.copy_in(state, "path=/tmp/b", b"x").await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+}

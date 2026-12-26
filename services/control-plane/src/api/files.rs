@@ -10,6 +10,8 @@
 //! The bytes pass through in small pieces and are never stored. The audit trail has who, which
 //! instance, the path, the direction, the number of bytes and their SHA-256, never the content.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use apelora_auth::Resource;
@@ -46,6 +48,41 @@ type Res<T> = Result<T, ApiError>;
 
 /// How long the person's side may stand still before the copy is given up.
 const STALL: Duration = Duration::from_secs(30);
+
+/// How long the rest of a refused file is still read, so that a browser gets to see why.
+const DRAIN: Duration = Duration::from_secs(60);
+
+/// Copies that run now, by person, in this process.
+static RUNNING: Mutex<Option<HashMap<Uuid, usize>>> = Mutex::new(None);
+
+/// One running copy of a person; counts until it is dropped.
+struct Running(Uuid);
+
+impl Running {
+    /// `None` when the person has `most` copies running already.
+    fn start(person: Uuid, most: usize) -> Option<Self> {
+        let mut all = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = all.get_or_insert_default().entry(person).or_default();
+        if *n >= most {
+            return None;
+        }
+        *n += 1;
+        Some(Self(person))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut all = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = all.get_or_insert_default();
+        if let Some(n) = all.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
 
 /// Which file of the instance.
 #[derive(Deserialize, IntoParams)]
@@ -91,6 +128,7 @@ struct Copy {
     /// `in` or `out`, seen from the instance.
     direction: &'static str,
     file: GuestFile,
+    _running: Running,
 }
 
 impl Copy {
@@ -173,6 +211,14 @@ impl Copy {
             deny(reason).await;
             return Err(error);
         }
+        // As many at once as sessions: each holds connections to Incus and a program in the guest.
+        let Some(running) = Running::start(caller.id, state.console.max_per_user) else {
+            deny("cap").await;
+            return Err(conflict(
+                "too_many_sessions",
+                "you already copy the most files allowed at once; wait until one is done",
+            ));
+        };
         let soon = tokio::time::Instant::now() + Duration::from_secs(3);
         let shell = match linux_program(&state, &inst, kind, soon).await {
             Ok(shell) => shell,
@@ -224,6 +270,7 @@ impl Copy {
             id,
             direction,
             file,
+            _running: running,
         })
     }
 
@@ -295,6 +342,12 @@ impl Copy {
 
     /// What the caller is told when the guest did not do it.
     fn refusal(&self, why: &FileRefusal) -> ApiError {
+        // The log gets the copy's id, by which the audit trail has the path.
+        self.explain(why)
+            .with_detail(format!("copy {} was refused", self.id))
+    }
+
+    fn explain(&self, why: &FileRefusal) -> ApiError {
         let path = &self.file.path;
         let uid = self.file.uid;
         match why {
@@ -422,8 +475,14 @@ async fn send_out(
     let mut hash = Sha256::new();
     let moving = async {
         while sent < size {
-            let Some(mut piece) = down.chunk().await else {
-                return Some("incomplete");
+            let next = tokio::select! {
+                next = tokio::time::timeout(STALL, down.chunk()) => next,
+                () = to.closed() => return Some("client-closed"),
+            };
+            let mut piece = match next {
+                Ok(Some(piece)) => piece,
+                Ok(None) => return Some("incomplete"),
+                Err(_) => return Some("stalled"),
             };
             // A file that grows meanwhile is copied as long as it was.
             piece.truncate(usize::try_from(size - sent).unwrap_or(usize::MAX));
@@ -503,12 +562,19 @@ pub(super) async fn copy_in(
     let mut body = body.into_data_stream();
     let mut to = Some(to);
     // Read to its end even when the instance has refused the file already: a browser shows the
-    // answer only once it has sent everything. The size is bounded above.
-    while let Ok(Some(Ok(piece))) = tokio::time::timeout(STALL, body.next()).await {
+    // answer only once it has sent everything. The size is bounded above, and so is the time.
+    let mut refused = None;
+    loop {
+        let patience = tokio::time::Instant::now() + STALL;
+        let until = refused.map_or(patience, |end: tokio::time::Instant| end.min(patience));
+        let Ok(Some(Ok(piece))) = tokio::time::timeout_at(until, body.next()).await else {
+            break;
+        };
         if let Some(open) = &to
             && open.send(piece).await.is_err()
         {
             to = None;
+            refused = Some(tokio::time::Instant::now() + DRAIN);
         }
     }
     drop(to);

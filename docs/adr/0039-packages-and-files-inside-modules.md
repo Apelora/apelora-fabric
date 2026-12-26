@@ -13,7 +13,7 @@ file into a module was to paste it into a terminal. Both need a program to run i
 
 1. **The class names the setting** (`runtime.packages`). The Studio sends the names as `packages` of the
    instance. The Studio and the control plane check them: at most 50, each of letters, digits and
-   `. _ + -`, starting with a letter or a digit. So a name is never an option or a version pin.
+   `. _ + -`, starting with a letter or a digit. So a name is never an option, a path or a package file. dnf reads a version in `a-1.2`, which cannot be told from a name; that changes only the module's own system.
 2. **The worker installs them as root through Incus**, once the instance runs, with the guest's own
    package manager: `apt-get`, `dnf`, `apk` or `zypper`, whichever answers. Every argument is fixed or a
    checked name, and no shell reads them.
@@ -30,11 +30,12 @@ file into a module was to paste it into a terminal. Both need a program to run i
 
 6. **A copy is a terminal session in another form**, with the same rule at every point: `instance.console`,
    an approval of its own in production, people only, the same checks of the instance, the same limit of
-   requests, the same off switch, and the access checked again while it runs.
+   requests and of how many at once, the same off switch, and the access checked again while it runs.
 7. **It runs as the session's user**, as a fixed script that gets the path as an argument. Incus's own
    file interface is not used, because it acts as root and follows links that the module may have placed.
 8. **An incoming file is written under another name and renamed** once every byte is there. A copy that
-   breaks off changes nothing. An existing file is replaced only when the person asks for it.
+   breaks off changes nothing. An existing file is replaced only when the person asks for it, and it keeps
+   its permissions. What is at the path is looked at again just before the rename.
 9. **The bytes are streamed and never stored.** The audit trail has the person, the instance, the path,
    the direction, the number of bytes and their SHA-256. `APELORA_CONSOLE_FILE_MAX_MIB` limits the size.
 
