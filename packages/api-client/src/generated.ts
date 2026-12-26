@@ -1185,6 +1185,8 @@ export type DeployResponse = {
 export type DeploymentInfo = {
   /** The published version the application was last deployed from. */
   deployedVersion?: number | null;
+  /** The images of your own that it runs, and whether their tags have a newer build. An image that was entered by its digest, or that belongs to the catalog, is not listed. */
+  images: ImageStatus[];
   /** When the application was last deployed or an operation on it last finished (RFC 3339); absent when neither has happened. */
   lastActivityAt?: string | null;
   /** Modules in the deployed version; 0 until a version is deployed. */
@@ -2044,6 +2046,9 @@ export type ImageMirrorsReport = {
   servers: ImageServerUse[];
 };
 
+/** What a registry says about an image that runs. */
+export type ImageNews = "newest" | "newer" | "not-checked";
+
 /** A port an image says it listens on. */
 export type ImagePort = {
   /** 1 to 65535. */
@@ -2082,6 +2087,21 @@ export type ImageSource = {
   protocol: ImageProtocol;
   /** Image server URL, e.g. a simplestreams server or an OCI registry. */
   server: string;
+};
+
+/** An image of your own that runs, and whether its tag has a newer build. Checked once a day unless `APELORA_IMAGE_CHECK_HOURS` says otherwise. */
+export type ImageStatus = {
+  /** When the registry last answered (RFC 3339); absent when it never did. */
+  checkedAt?: string | null;
+  /** The image with the tag it was looked up by, for example `ghcr.io/acme/shop:1.4`. */
+  image: string;
+  /** The modules that run it. */
+  modules: string[];
+  /** Since when a newer build is known (RFC 3339); absent when there is none. */
+  newerSince?: string | null;
+  /** Why the last check had no answer; absent when it had one. */
+  problem?: string | null;
+  state: ImageNews;
 };
 
 /** Confirms importing an export. */

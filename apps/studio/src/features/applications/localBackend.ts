@@ -71,7 +71,7 @@ function view(a: LocalApp): AppView {
       source: "none",
       deployedVersion: null,
       modules: count,
-      replicas: { desired: 0, running: 0, healthy: 0, unhealthy: 0 },
+      images: [], replicas: { desired: 0, running: 0, healthy: 0, unhealthy: 0 },
       lastActivityAt: a.updatedAt,
       operation: null,
     },

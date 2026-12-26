@@ -259,11 +259,16 @@ A module can run a container image that you or somebody else made. You name the 
 8. Choose **Create module**. The module is in the **Custom** group of the catalog.
 9. Place it, connect it, publish and deploy as [above](#deploy-a-version).
 
-**Take a newer image**
+### Take a newer image
 
 A tag that moves changes nothing here. You decide when a newer build runs.
 
-The Studio tells you when the tag of an image has a newer build. It looks when you open the module's Properties, and in the deploy dialog. It cannot see that there is a newer tag, such as 1.5 after 1.4.
+Apelora tells you when the tag of an image has a newer build:
+
+- **For what is deployed**, Apelora asks the registry once a day. The list of applications says *Newer image*. The application's page names the image under **Images**. Administrators also get the alert [*An image has a newer build*](../runbooks/alerts.md#an-image-has-a-newer-build).
+- **For the design you have open**, the Studio asks when you open a module's Properties, and in the deploy dialog.
+
+It does not tell you about a newer tag, such as 1.5 after 1.4.
 
 1. Double-click the module to open its Properties. Beside **Build** you see *Newest of 1.4*, or *A newer 1.4 is available*.
 2. Choose **Use it** to take the newer build. For another tag, right-click the module instead and choose **Edit module class…**. Enter the tag, choose **Look up**, then **Save changes**. Either way, the modules of this class in the open design follow.
@@ -275,7 +280,7 @@ If you see no **Build** line, the Studio is not connected to Apelora, the image 
 
 Other designs keep the image they were saved with. Open such a design, open the module's Properties, and choose **Use the one in my catalog** to take the newer one.
 
-> **Security fixes do not arrive by themselves.** Nobody is told while the design is closed. Open it from time to time, or when the image's maker publishes a fix, take the newer build and deploy.
+> **Security fixes do not arrive by themselves.** Apelora tells you about a newer build, and runs it only after you take it and deploy. A fix that its maker publishes under another tag is not reported: follow the maker's news too.
 
 ### Use an image that needs a sign-in
 

@@ -442,6 +442,66 @@ async fn real_registries_answer() {
             found.architectures.contains(&"x86_64".to_owned()),
             "{alias}"
         );
-        assert!(found.alias.contains("@sha256:"), "{alias}");
+        let newest = r
+            .newest(server, alias, &ImageMirrors::default(), None)
+            .await;
+        let (_, pinned) = found.alias.split_once('@').expect("pinned");
+        assert_eq!(newest.expect(alias), pinned, "{alias}");
     }
+}
+
+/// A registry without a sign-in that answers every request alike and notes its method.
+async fn stating(digest: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = format!("http://{}", l.local_addr().expect("address"));
+    let log = seen.clone();
+    let app = Router::new().fallback(move |req: Request| {
+        log.lock()
+            .expect("log")
+            .push(format!("{} {}", req.method(), req.uri()));
+        async move { ([("docker-content-digest", digest)], "a manifest") }
+    });
+    tokio::spawn(async move { axum::serve(l, app).await });
+    (address, seen)
+}
+
+#[tokio::test]
+async fn the_newest_build_is_asked_for_without_a_download() {
+    const STATED: &str = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    let newest = |address: String| async move {
+        Registries::of(vec![address.clone()], true)
+            .newest(&address, "acme/shop:1.4", &ImageMirrors::default(), None)
+            .await
+    };
+    let (address, seen) = stating(STATED).await;
+    assert_eq!(newest(address).await.expect("an answer"), STATED);
+    assert_eq!(
+        *seen.lock().expect("log"),
+        ["HEAD /v2/acme/shop/manifests/1.4"]
+    );
+    // A registry that states none, or something else, is read instead.
+    let (address, seen) = stating("sha256:../../x").await;
+    assert_eq!(
+        newest(address).await.expect("an answer"),
+        digest_of(b"a manifest")
+    );
+    assert_eq!(seen.lock().expect("log").len(), 2);
+
+    let (files, index) = shop();
+    let stub = registry(files).await;
+    assert_eq!(newest(stub.address.clone()).await.expect("found"), index);
+    // Only listed registries are asked, by this check too.
+    let refused = Registries::of(Vec::new(), true)
+        .newest(
+            &stub.address,
+            "acme/shop:1.4",
+            &ImageMirrors::default(),
+            None,
+        )
+        .await
+        .expect_err("not listed");
+    assert_eq!(refused.code, "registry_not_listed");
 }

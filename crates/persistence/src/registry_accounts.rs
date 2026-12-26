@@ -202,6 +202,20 @@ pub async fn of_application(
     Ok(row.map(Into::into))
 }
 
+/// The account of one organisation at `server`.
+pub async fn of_organization(
+    db: impl sqlx::PgExecutor<'_>,
+    organization: Uuid,
+    server: &str,
+) -> Result<Option<Stored>> {
+    let row: Option<Row> = sqlx::query_as(&format!("{STORED} WHERE o.id = $1 AND r.server = $2"))
+        .bind(organization)
+        .bind(server)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.map(Into::into))
+}
+
 /// The accounts at `server` of the organisations in which `f` reaches anything, by organisation:
 /// the first `most`.
 pub async fn reachable(

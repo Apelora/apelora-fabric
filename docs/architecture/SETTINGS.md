@@ -302,7 +302,19 @@ The container registries in which the Studio can look up an image of your own ([
 - **Allowed values:** `https://` addresses separated by commas, without credentials, or `none`. The list replaces the default one.
 - **Example:** `https://docker.io,https://registry.example.org`
 - **If it is wrong:** An address that is not https, or one with credentials: the control plane refuses to start. A registry that is not listed: the lookup is refused, and an image from it can be used by typing its digest.
-- **Related:** `APELORA_IMAGE_MIRRORS`, `APELORA_IMAGE_SERVERS`
+- **Related:** `APELORA_IMAGE_MIRRORS`, `APELORA_IMAGE_SERVERS`, `APELORA_IMAGE_CHECK_HOURS`
+
+### `APELORA_IMAGE_CHECK_HOURS`
+
+How often the control plane asks the registries whether the tags of deployed images of your own have a newer build ([ADR 0034](../adr/0034-your-own-images-are-looked-up-and-pinned.md)). It only tells, on the application and as an alert. It asks the registries in `APELORA_IMAGE_REGISTRIES` and your image mirrors, with the organisation's account when there is one.
+
+- **Read by:** control plane
+- **Required:** No
+- **Default:** `24`
+- **Allowed values:** Hours, 1 to 720. `0` turns the check off.
+- **Example:** `168`
+- **If it is wrong:** Another value: the control plane refuses to start.
+- **Related:** `APELORA_IMAGE_REGISTRIES`
 
 ## Serving the API
 

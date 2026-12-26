@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 use super::authz::{allow, audit_scoped, begin, commit, filter_for};
 use super::deploy::{bad_request, ensure_project_allowed, store};
+use super::image_checks::ImageStatus;
 use super::mobility;
 use super::{ApiError, AppState, AuditItem, AuditList, ErrorBody, Principal, document};
 
@@ -160,6 +161,9 @@ pub struct DeploymentInfo {
     pub modules: u32,
     /// Instance counts across all modules.
     pub replicas: ReplicaSummary,
+    /// The images of your own that it runs, and whether their tags have a newer build. An image
+    /// that was entered by its digest, or that belongs to the catalog, is not listed.
+    pub images: Vec<ImageStatus>,
     /// When the application was last deployed or an operation on it last finished (RFC 3339);
     /// absent when neither has happened.
     pub last_activity_at: Option<String>,
@@ -448,6 +452,7 @@ async fn build_info(
     let may_operate = allow(p, "application.operate", &resource_of(&row)).is_ok();
     let actions = action_states(status, running, may_operate, dep.is_some());
     let design = design_of(&row);
+    let images = images_of(pool, &row, &desired).await?;
     let modules = if desired.is_empty() {
         0
     } else {
@@ -491,6 +496,7 @@ async fn build_info(
                 healthy: running.saturating_sub(unhealthy_n),
                 unhealthy: unhealthy_n,
             },
+            images,
             last_activity_at: [
                 deployed_at,
                 latest_op.map(|o| o.finished_at.unwrap_or(o.created_at)),
@@ -509,6 +515,31 @@ async fn build_info(
         },
         actions,
     })
+}
+
+/// The images of one's own that run and what their registries say about them.
+async fn images_of(
+    pool: &apelora_persistence::Pool,
+    row: &db::ApplicationRow,
+    desired: &[DesiredModule],
+) -> Res<Vec<ImageStatus>> {
+    if !desired.iter().any(|m| m.spec.source.alias.contains('@')) {
+        return Ok(Vec::new());
+    }
+    Ok(
+        apelora_persistence::image_checks::current(pool, Some(&[row.id]))
+            .await?
+            .into_iter()
+            .map(|c| {
+                let runs = |m: &&DesiredModule| {
+                    m.spec.source.alias == c.deployed && m.spec.source.server == c.server
+                };
+                let modules = desired.iter().filter(runs).map(|m| m.module.clone());
+                let modules = modules.collect();
+                ImageStatus::of(c, modules)
+            })
+            .collect(),
+    )
 }
 
 /// A row the caller may view, with the resource it stands for. Unknown or invisible: 404.

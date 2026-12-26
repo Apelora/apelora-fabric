@@ -20,7 +20,7 @@ use apelora_domain::images::{Coverage, ImageMirrors, normalise};
 use apelora_domain::outbound::forbidden_address;
 use apelora_persistence::registry_accounts::Account;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::{Extension, Json};
 use reqwest::header::{ACCEPT, WWW_AUTHENTICATE};
 use serde::{Deserialize, Serialize};
@@ -338,11 +338,38 @@ impl Registries {
             let _place = self.places.acquire().await;
             let mut asked = Asked::new(self, client, &account.server, "", Some(account))?;
             let url = format!("{}/v2/", asked.origin);
-            match asked.ask(&url).await?.status().as_u16() {
+            match asked.ask(Method::GET, &url).await?.status().as_u16() {
                 200 => Ok(!matches!(asked.pass, Pass::None)),
                 401 | 403 => Err(account_refused()),
                 code => Err(unreachable(format!("HTTP {code}"))),
             }
+        })
+        .await
+        .map_err(|_| unreachable("no answer in time"))?
+    }
+
+    /// The digest the tag of an image has now, for the check that runs by itself. Asks for the
+    /// answer's header only, which Docker Hub does not count as a download.
+    pub(super) async fn newest(
+        &self,
+        server: &str,
+        image: &str,
+        mirrors: &ImageMirrors,
+        account: Option<&Account>,
+    ) -> Result<String, ApiError> {
+        let name = Name::parse(image).map_err(invalid)?;
+        let address = self.address(server, mirrors)?;
+        self.trusted.add(&address);
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| unreachable("the client could not be started"))?;
+        tokio::time::timeout(DEADLINE, async {
+            let _place = self.places.acquire().await;
+            let account = account.filter(|_| address == normalise(server));
+            Asked::new(self, client, &address, &name.repository, account)?
+                .digest(&name)
+                .await
         })
         .await
         .map_err(|_| unreachable("no answer in time"))?
@@ -429,7 +456,7 @@ fn not_found() -> ApiError {
 pub(super) const REFUSED: &str = "registry_account_refused";
 
 /// Its account was not accepted, or may not read the image: many registries do not say which.
-fn account_refused() -> ApiError {
+pub(super) fn account_refused() -> ApiError {
     ApiError::new(
         StatusCode::BAD_GATEWAY,
         REFUSED,
@@ -691,6 +718,24 @@ impl<'a> Asked<'a> {
         })
     }
 
+    /// The digest of what a name stands for: as the registry states it, or computed from the
+    /// manifest when it does not.
+    async fn digest(&mut self, name: &Name) -> Result<String, ApiError> {
+        let path = format!("manifests/{}", name.reference);
+        let url = format!("{}/v2/{}/{path}", self.origin, self.repository);
+        let answer = self.ask(Method::HEAD, &url).await?;
+        let stated = answer
+            .headers()
+            .get("docker-content-digest")
+            .and_then(|v| v.to_str().ok())
+            .filter(|d| Name::parse(&format!("x@{d}")).is_ok());
+        match (answer.status().as_u16(), stated) {
+            (200, Some(d)) => Ok(d.to_owned()),
+            // Also for a registry that does not answer such a question.
+            _ => Ok(digest_of(&self.get(&path).await?)),
+        }
+    }
+
     /// A file of the image by its digest, which must be what arrives.
     async fn verified(&mut self, kind: &str, digest: &str) -> Result<Vec<u8>, ApiError> {
         // The digest came from the registry: it goes into a path, so its form is checked.
@@ -709,7 +754,7 @@ impl<'a> Asked<'a> {
 
     async fn get(&mut self, path: &str) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}/v2/{}/{path}", self.origin, self.repository);
-        let answer = self.ask(&url).await?;
+        let answer = self.ask(Method::GET, &url).await?;
         match answer.status().as_u16() {
             200 => body(answer).await,
             401 | 403 if self.account.is_some() => Err(account_refused()),
@@ -719,8 +764,8 @@ impl<'a> Asked<'a> {
     }
 
     /// The registry's answer, after signing in the way it asks for.
-    async fn ask(&mut self, url: &str) -> Result<reqwest::Response, ApiError> {
-        let answer = self.send(url).await?;
+    async fn ask(&mut self, method: Method, url: &str) -> Result<reqwest::Response, ApiError> {
+        let answer = self.send(method.clone(), url).await?;
         if answer.status() != StatusCode::UNAUTHORIZED || !matches!(self.pass, Pass::None) {
             return Ok(answer);
         }
@@ -740,11 +785,11 @@ impl<'a> Asked<'a> {
             (None, Some(_)) if wants.to_ascii_lowercase().starts_with("basic") => Pass::Account,
             _ => return Err(not_found()),
         };
-        self.send(url).await
+        self.send(method, url).await
     }
 
-    async fn send(&self, url: &str) -> Result<reqwest::Response, ApiError> {
-        let r = self.client.get(url).header(ACCEPT, MANIFESTS);
+    async fn send(&self, method: Method, url: &str) -> Result<reqwest::Response, ApiError> {
+        let r = self.client.request(method, url).header(ACCEPT, MANIFESTS);
         let r = match (&self.pass, self.account) {
             (Pass::Token(t), _) => r.bearer_auth(t),
             (Pass::Account, Some(a)) => r.basic_auth(&a.username, Some(&a.password)),

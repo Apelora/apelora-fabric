@@ -267,6 +267,28 @@ async fn volume_schedules(pool: &Pool) -> Result<(Vec<Observation>, Vec<Observat
     Ok((failed, age))
 }
 
+/// One observation per application, also when several of its images are behind.
+async fn newer_builds(pool: &Pool) -> Result<Vec<Observation>, StoreError> {
+    // The images are named on the application's page only: alerts go to people and webhooks of the
+    // whole installation, and a repository's name can say more than an application's.
+    let mut behind: BTreeMap<String, usize> = BTreeMap::new();
+    for c in apelora_persistence::image_checks::current(pool, None).await? {
+        if c.newer_since.is_some() {
+            *behind.entry(c.application).or_default() += 1;
+        }
+    }
+    Ok(behind
+        .into_iter()
+        .map(|(app, images)| {
+            let summary = format!(
+                "application {app}: there is a newer build of {}",
+                plural(images as f64, "image", "images")
+            );
+            Observation::new(&app, 1.0, summary)
+        })
+        .collect())
+}
+
 async fn outbox_age(pool: &Pool) -> Result<Vec<Observation>, StoreError> {
     let b = apelora_persistence::outbox::backlog(pool).await?;
     let age = b.oldest_age_secs.floor();
@@ -588,6 +610,7 @@ pub async fn gather(
         restore_drill(cfg.restore_drill_record.as_deref(), now),
     );
     out.insert("upgrade-needs-person", upgrade(&cfg.upgrade_record));
+    out.insert("image-newer-build", observed(newer_builds(pool).await));
     out.insert(
         "audit-altered",
         match apelora_persistence::audit_seals::last_check(pool).await {
@@ -1217,6 +1240,76 @@ mod tests {
             .expect("pass");
         assert_eq!(p.resolved.len(), 1);
         assert_eq!(p.sources["supervisor-actions"], "disabled");
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_newer_build_of_an_image_that_runs_is_told_once_per_application(pool: Pool) {
+        let app = apelora_persistence::ensure_application(&pool, "shop")
+            .await
+            .expect("application")
+            .id;
+        let build = |n: &str, d: &str| format!("acme/{n}@sha256:{}", d.repeat(64));
+        let module = |id: &str, alias: String| {
+            json!({ "module": id, "spec": { "source": { "protocol": "oci",
+                "server": "https://ghcr.io", "alias": alias } } })
+        };
+        apelora_persistence::record_deployment(
+            &pool,
+            &apelora_persistence::NewDeployment {
+                application_id: app,
+                project: "apelora",
+                revision: 1,
+                desired: &json!([
+                    module("web", build("shop", "a")),
+                    module("jobs", build("jobs", "a")),
+                    module("mail", build("mail", "a"))
+                ]),
+                connections: None,
+                uplink: None,
+                service_range: None,
+                published: None,
+            },
+        )
+        .await
+        .expect("deployed");
+        for (name, newer) in [("shop", true), ("jobs", true), ("mail", false)] {
+            sqlx::query(
+                "INSERT INTO image_checks (application_id, server, deployed, tag, newer_since, checked_at, next_at)
+                 VALUES ($1, 'https://ghcr.io', $2, '1.4', CASE WHEN $3 THEN now() END, now(), now() + interval '1 day')",
+            )
+            .bind(app)
+            .bind(build(name, "a"))
+            .bind(newer)
+            .execute(&pool)
+            .await
+            .expect("checked");
+        }
+        let provider = Provider::Mock(MockIncus::default());
+        let p = evaluate_once(&pool, &provider, &cfg(), None, "worker-a")
+            .await
+            .expect("pass");
+        let subject = ("image-newer-build".to_owned(), "shop".to_owned());
+        assert!(p.fired.contains(&subject), "{:?}", p.fired);
+        let open = db::open_alerts(&pool).await.expect("open");
+        let alert = open
+            .iter()
+            .find(|a| a.rule == "image-newer-build")
+            .expect("open");
+        assert_eq!(
+            alert.summary,
+            "application shop: there is a newer build of 2 images"
+        );
+        assert_eq!(alert.severity, "info");
+
+        // It ends when the newer builds run.
+        sqlx::query("UPDATE application_deployments SET desired = '[]'")
+            .execute(&pool)
+            .await
+            .expect("deployed");
+        let p = evaluate_once(&pool, &provider, &cfg(), None, "worker-a")
+            .await
+            .expect("pass");
+        assert!(p.resolved.contains(&subject), "{:?}", p.resolved);
     }
 
     fn set_member_status(mock: &MockIncus, name: &str, status: &str) {

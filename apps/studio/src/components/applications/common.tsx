@@ -126,3 +126,8 @@ export function Skeleton({ rows = 3 }: { rows?: number }) {
     </div>
   );
 }
+
+/** Beside the module count in the list. News, not a fault: the application runs as it was deployed. */
+export function NewerImage() {
+  return <span className="font-medium text-base-content" data-testid="app-newer-image"> · Newer image</span>;
+}

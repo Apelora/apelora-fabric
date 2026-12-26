@@ -180,7 +180,7 @@ export async function openDeploy(page: Page, opts: { name?: string; stopAt?: "li
     environment: { id: "e1", name: "production", slug: "production", kind: "production", incusProject: "apelora" },
     actions: { start: ok, restart: ok, stop: ok },
     design: { status: "published", draftVersion: 1, publishedVersion: 1, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: now },
-    deployment: { status: "not-deployed", modules: 6, replicas: { desired: 0, healthy: 0, running: 0, unhealthy: 0 }, observedAt: now, stale: false, source: "incus", lastActivityAt: now, deployedVersion: null, operation: null },
+    deployment: { status: "not-deployed", modules: 6, images: [], replicas: { desired: 0, healthy: 0, running: 0, unhealthy: 0 }, observedAt: now, stale: false, source: "incus", lastActivityAt: now, deployedVersion: null, operation: null },
   };
   await page.route("**/api/v1/applications**", async (route) => {
     const req = route.request();

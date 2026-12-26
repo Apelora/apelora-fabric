@@ -1,8 +1,8 @@
 import { plural } from "@apelora/assembly-model";
 
-import { healthLine, type AppView } from "../../features/applications/model";
+import { hasNewerImage, healthLine, type AppView } from "../../features/applications/model";
 import { onLinkClick, paths } from "../../features/router";
-import { AppIcon, DesignBadge, RuntimeBadge, timeAgo } from "./common";
+import { AppIcon, DesignBadge, NewerImage, RuntimeBadge, timeAgo } from "./common";
 import { ApplicationActions } from "./ApplicationActions";
 import { MoreMenu } from "./MoreMenu";
 
@@ -15,7 +15,7 @@ export function ApplicationRow({ app }: { app: AppView }) {
           <AppIcon icon={app.icon} size={30} />
           <div className="min-w-0">
             <a href={paths.application(app.name)} onClick={onLinkClick} className="block truncate text-sm font-semibold hover:underline" data-testid="app-name">{app.name}</a>
-            <span className="text-xs text-base-content/60" data-testid="app-modules">{plural(d.modules, "module")}</span>
+            <span className="text-xs text-base-content/60" data-testid="app-modules">{plural(d.modules, "module")}{hasNewerImage(app) && <NewerImage />}</span>
           </div>
         </div>
       </td>

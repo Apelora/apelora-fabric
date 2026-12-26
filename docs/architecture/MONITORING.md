@@ -8,7 +8,7 @@ This page explains how to watch an Apelora installation: what Apelora measures a
 - Apelora's metrics are in the standard text format, on the control plane's `GET /metrics` behind a permission, and on the worker's loopback listener.
 - Labels come from small fixed sets, so metrics stay cheap and never carry personal data.
 - Apelora pushes nothing. Collectors ask, and traces are sent only when you name a receiver inside the site.
-- Apelora's nineteen built-in alerts complement the collector's alerts. They do not replace them.
+- Apelora's twenty built-in alerts complement the collector's alerts. They do not replace them.
 
 ## 1. Principles
 
@@ -190,7 +190,7 @@ The layers are those in [connections and scale §1](CONNECTIONS-AND-SCALE.md#1-w
 
 ### Built-in alerts and the collector's alerts
 
-Apelora also raises a small set of **built-in alerts** itself ([design](../design/alerts.md), [runbook](../runbooks/alerts.md)). The worker holding the `alert-evaluator` lease checks nineteen rules every 30 s against what Apelora already knows: jobs, worker heartbeats, leader leases, supervisor actions, replica health, application status, Incus reachability and members, certificate expiry, volume schedules, the outbox, the restore drill's record, the record of the last Apelora upgrade, and the daily check of the audit trail's seals. It shows the alerts in the Console and sends them to webhooks through the outbox.
+Apelora also raises a small set of **built-in alerts** itself ([design](../design/alerts.md), [runbook](../runbooks/alerts.md)). The worker holding the `alert-evaluator` lease checks twenty rules every 30 s against what Apelora already knows: jobs, worker heartbeats, leader leases, supervisor actions, replica health, application status, Incus reachability and members, certificate expiry, volume schedules, the outbox, the restore drill's record, the record of the last Apelora upgrade, the daily check of the audit trail's seals, and the daily check for newer builds of deployed images. It shows the alerts in the Console and sends them to webhooks through the outbox.
 
 - **They do not replace the rows above.** They cannot see what only the lower layers measure: instance memory, OVN, SAN paths, PostgreSQL replication, the API's error ratio. They also stop when no worker runs. Alert on those in your collector.
 - **The overlap is intended.** Some rows above and some built-in rules watch the same thing: oldest runnable job, expired leases, member status, certificate expiry, backup age, outbox age. The built-in rule exists so that an installation without a collector still hears about it. With a collector you get both, which is harmless. To route a condition through your collector only, turn the built-in rule off (Console → Alerts → Rules).

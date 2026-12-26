@@ -224,7 +224,7 @@ test.describe("built applications under the serving policy", () => {
       environment: { id: "e1", name: "production", slug: "production", kind: "production", incusProject: "shop-prod" },
       actions: { start: { allowed: false, reason: "running" }, restart: { allowed: false, reason: "-" }, stop: { allowed: true, reason: null } },
       design: { status: "published", draftVersion: 1, publishedVersion: 1, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: T },
-      deployment: { status: "running", modules: 1, replicas: { desired: 1, healthy: 1, running: 1, unhealthy: 0 }, observedAt: T, stale: false, source: "incus", lastActivityAt: T, deployedVersion: 1, operation: null },
+      deployment: { status: "running", modules: 1, images: [], replicas: { desired: 1, healthy: 1, running: 1, unhealthy: 0 }, observedAt: T, stale: false, source: "incus", lastActivityAt: T, deployedVersion: 1, operation: null },
     };
     const instance = "shop-web-01";
     await page.route("**/api/**", (route) => {

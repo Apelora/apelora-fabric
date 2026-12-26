@@ -259,6 +259,16 @@ If somebody removed entries on purpose, for example to delete old ones, the seal
 
 The rule is **Not set up** until a worker of a release with seals has run its first check, right after it starts.
 
+### An image has a newer build
+`image-newer-build` · subject: the application.
+
+The application runs an image of your own, and the image's tag has another build at its registry by now. The alert says how many images. Their names are on the application's page only, because alerts go to people and webhooks of the whole installation. The newer build can hold a security fix. Nothing changes by itself.
+
+1. Tell the people who own the application. They also see it in the Studio, on the application's page under **Images**.
+2. They take the newer build and deploy, as in [take a newer image](../guides/deploying-applications.md#take-a-newer-image). The alert ends when every module of the application runs the newer build.
+
+If the application stays on its build on purpose, silence the alert for that application. The control plane asks the registries once a day (`APELORA_IMAGE_CHECK_HOURS`), so the alert can come up to a day after the build. A registry that does not answer raises no alert: the application's page then says *Not checked* and why.
+
 ## Details
 
 ### The evaluator
@@ -296,6 +306,7 @@ The threshold can be changed within its bounds. Rules marked *while it lasts* ha
 | Apelora's database restore is not proven | `restore-drill-age` | days since the last verified restore reach | 35 (1–365) | 0 s | Warning |
 | An Apelora upgrade needs a person | `upgrade-needs-person` | while it lasts | — | 0 s | Warning |
 | The audit trail was altered | `audit-altered` | while it lasts | — | 0 s | Critical |
+| An image has a newer build | `image-newer-build` | while it lasts | — | 0 s | Info |
 
 ### Webhook requests
 

@@ -26742,7 +26742,8 @@
           "stale",
           "source",
           "modules",
-          "replicas"
+          "replicas",
+          "images"
         ],
         "properties": {
           "deployedVersion": {
@@ -26752,6 +26753,13 @@
             ],
             "format": "int32",
             "description": "The published version the application was last deployed from."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageStatus"
+            },
+            "description": "The images of your own that it runs, and whether their tags have a newer build. An image\nthat was entered by its digest, or that belongs to the catalog, is not listed."
           },
           "lastActivityAt": {
             "type": [
@@ -29220,6 +29228,15 @@
           }
         }
       },
+      "ImageNews": {
+        "type": "string",
+        "description": "What a registry says about an image that runs.",
+        "enum": [
+          "newest",
+          "newer",
+          "not-checked"
+        ]
+      },
       "ImagePort": {
         "type": "object",
         "description": "A port an image says it listens on.",
@@ -29321,6 +29338,53 @@
           "server": {
             "type": "string",
             "description": "Image server URL, e.g. a simplestreams server or an OCI registry."
+          }
+        }
+      },
+      "ImageStatus": {
+        "type": "object",
+        "description": "An image of your own that runs, and whether its tag has a newer build. Checked once a day\nunless `APELORA_IMAGE_CHECK_HOURS` says otherwise.",
+        "required": [
+          "modules",
+          "image",
+          "state"
+        ],
+        "properties": {
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the registry last answered (RFC 3339); absent when it never did."
+          },
+          "image": {
+            "type": "string",
+            "description": "The image with the tag it was looked up by, for example `ghcr.io/acme/shop:1.4`."
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The modules that run it."
+          },
+          "newerSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when a newer build is known (RFC 3339); absent when there is none."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last check had no answer; absent when it had one."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImageNews"
           }
         }
       },

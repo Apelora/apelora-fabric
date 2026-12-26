@@ -30,12 +30,16 @@ What shapes the design:
    stays a drawing.
 2. **Apelora looks the image up and pins it.** `GET /api/v1/images/lookup` asks the registry which
    digest a name has now, and returns it with the processors, ports, volumes and user of the image.
-   The class stores the digest. The tag is kept only to be shown. A design never holds a tag to
+   The class stores the digest. The tag is kept only to be shown and to ask for a newer build. A design never holds a tag to
    deploy.
 3. **Taking a newer image is a change to the module.** Look it up again and deploy. The plan shows
    the change, and replicas are replaced one at a time as for any other change. The Studio looks the
    tag up when somebody opens the module's properties or the deploy dialog, says when it has a newer
    build, and takes that build in one step. It never takes one by itself.
+   For what is deployed, the control plane asks the registries once a day
+   (`APELORA_IMAGE_CHECK_HOURS`), with the account of the application's organisation. It asks for
+   the digest only, which Docker Hub does not count as a download. The answer is on the application
+   and raises the alert `image-newer-build`.
 4. **The lookup asks only listed registries:** `APELORA_IMAGE_REGISTRIES`, and the installation's
    image mirrors. The list decides whom the control plane contacts. It does not decide what may be
    deployed, which is what `APELORA_IMAGE_SERVERS` does. An image from a registry that is not listed
@@ -60,8 +64,10 @@ What shapes the design:
 - An image of your own is code that nobody at Apelora has looked at. It runs in an unprivileged
   container, on the application's network, with only the connections that are drawn. The right to
   deploy an application is the right to run such code in it.
-- A security fix in an image arrives only when somebody takes the newer build and deploys. The
-  Studio's notice reaches only a person who has the design open.
+- A security fix in an image arrives only when somebody takes the newer build and deploys. A fix
+  under another tag is not noticed.
+- The control plane contacts the listed registries by itself, once a day for each image that runs. A
+  registry can see from that which images an installation uses.
 - A registry that needs a sign-in needs an account
   ([ADR 0035](0035-registry-accounts-belong-to-an-organisation.md)).
 - The control plane needs outgoing HTTPS to the listed registries for a lookup. Without it, a digest

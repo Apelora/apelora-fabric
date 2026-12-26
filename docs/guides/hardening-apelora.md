@@ -729,7 +729,7 @@ By default a design may use any image server its module classes name, on the int
    ```
 
    Good: `2`, one line per service. In **Servers → Preflight**, the `image-mirrors` check passes.
-3. **Decide which registries people may ask about images.** `APELORA_IMAGE_REGISTRIES` lists them. The control plane contacts Docker Hub, `ghcr.io` and `quay.io` for that when the setting is empty. Set `none` where the control plane must not reach the internet. Lookups through your mirrors still work. An organisation can keep an [account](deploying-applications.md#use-an-image-that-needs-a-sign-in) only at a listed registry that no mirror stands in for. Ask for tokens that can only read images.
+3. **Decide which registries people may ask about images.** `APELORA_IMAGE_REGISTRIES` lists them. The control plane contacts Docker Hub, `ghcr.io` and `quay.io` for that when the setting is empty. Set `none` where the control plane must not reach the internet. Lookups through your mirrors still work. Once a day it also asks them, by itself, whether deployed images have a newer build. `APELORA_IMAGE_CHECK_HOURS=0` turns that off. An organisation can keep an [account](deploying-applications.md#use-an-image-that-needs-a-sign-in) only at a listed registry that no mirror stands in for. Ask for tokens that can only read images.
 4. **Keep the other outbound settings inside your network.** `APELORA_OTLP_ENDPOINT` names a receiver inside the installation, or stays `off`. Alert webhooks use `https://`.
 
 ## 12. Incus

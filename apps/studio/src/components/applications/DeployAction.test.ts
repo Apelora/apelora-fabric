@@ -23,7 +23,7 @@ function app(patch: Partial<AppView> = {}): AppView {
     deployment: {
       modules: 1,
       observedAt: "2026-01-01T00:00:00Z",
-      replicas: { desired: 1, healthy: 1, running: 1, unhealthy: 0 },
+      images: [], replicas: { desired: 1, healthy: 1, running: 1, unhealthy: 0 },
       source: "incus",
       stale: false,
       status: "running",

@@ -290,7 +290,7 @@ function actionsFor(status: Status, busy: boolean, denied = false) {
   }
 }
 
-interface Sim { apps: Record<string, { status: Status; denied?: boolean; versions: number; error?: string; needsConfirm?: boolean }>; ops: Record<string, { name: string; kind: string; polls: number; fail?: boolean; error?: string }>; posted: unknown[]; previews?: string[]; staleAll?: boolean; listFails?: boolean; provider?: "mock"; events?: unknown[] }
+interface Sim { apps: Record<string, { status: Status; denied?: boolean; versions: number; error?: string; needsConfirm?: boolean; images?: unknown[] }>; ops: Record<string, { name: string; kind: string; polls: number; fail?: boolean; error?: string }>; posted: unknown[]; previews?: string[]; staleAll?: boolean; listFails?: boolean; provider?: "mock"; events?: unknown[] }
 
 function appInfo(sim: Sim, name: string) {
   const a = sim.apps[name]!;
@@ -300,7 +300,7 @@ function appInfo(sim: Sim, name: string) {
     name, description: `${name} description`, icon: name === "web-shop" ? "nginx" : "generic-box", archived: false, createdAt: T, updatedAt: T, latestRevision: a.versions || null,
     project, environment, actions: sim.staleAll ? { start: no("Status unknown"), restart: no("Status unknown"), stop: no("Status unknown"), shutdown: no("Status unknown"), migrate: no("Status unknown") } : actionsFor(a.status, busy, a.denied),
     design: { status: a.versions ? "published" : "draft", draftVersion: 1, publishedVersion: a.versions || null, hasUnpublishedChanges: !a.versions, validationErrors: 0, updatedAt: T },
-    deployment: { status, modules: 2, replicas: { desired: 2, healthy: status === "running" ? 2 : status === "degraded" ? 1 : 0, running: status === "running" ? 2 : status === "degraded" ? 1 : 0, unhealthy: status === "degraded" ? 1 : 0 }, observedAt: T, stale: !!sim.staleAll, source: "incus", lastActivityAt: T, deployedVersion: a.status === "not-deployed" ? null : 1, operation: null },
+    deployment: { status, modules: 2, images: a.images ?? [], replicas: { desired: 2, healthy: status === "running" ? 2 : status === "degraded" ? 1 : 0, running: status === "running" ? 2 : status === "degraded" ? 1 : 0, unhealthy: status === "degraded" ? 1 : 0 }, observedAt: T, stale: !!sim.staleAll, source: "incus", lastActivityAt: T, deployedVersion: a.status === "not-deployed" ? null : 1, operation: null },
   };
 }
 
@@ -717,4 +717,44 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await page.getByTestId("view-list").click();
     await expect(page.getByTestId("app-row")).toHaveCount(2);
   });
+});
+
+test("an application says which of its images have a newer build", async ({ page }) => {
+  const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const images = [
+    { image: "ghcr.io/acme/shop:1.4", modules: ["web", "jobs"], state: "newer", newerSince: at(50), checkedAt: at(2) },
+    { image: "quay.io/acme/mail:2", modules: ["mail"], state: "newest", checkedAt: at(5) },
+    { image: "docker.io/acme/old:1", modules: ["old"], state: "newest", checkedAt: at(72), problem: "The registry does not answer as it should right now." },
+    { image: "registry.example.org/private/reports-and-invoices:2026.12", modules: ["reports"], state: "not-checked", problem: "The registry refuses your organisation's account." },
+  ];
+  await installApi(page, { apps: { "web-shop": { status: "running", versions: 1, images }, "plain-shop": { status: "running", versions: 1, images: images.slice(1, 2) } }, ops: {}, posted: [] });
+  await page.goto("/studio/applications");
+  for (const [view, box] of [["view-cards", "app-card"], ["view-list", "app-row"]] as const) {
+    await page.getByTestId(view).click();
+    await expect(page.locator(`[data-testid=${box}][data-app=web-shop]`).getByTestId("app-newer-image")).toHaveText("· Newer image");
+    await expect(page.getByTestId("app-newer-image")).toHaveCount(1); // only where there is one
+  }
+  await page.goto("/studio/applications/web-shop");
+  const row = page.getByTestId("image-row");
+  await expect(row).toHaveCount(4);
+  await expect(row.nth(0)).toContainText("ghcr.io/acme/shop:1.4");
+  await expect(row.nth(0)).toContainText("web, jobs");
+  await expect(row.nth(0)).toContainText("Newer build, found 2 days ago");
+  await expect(row.nth(1)).toContainText("Newest, checked 5 hours ago");
+  await expect(row.nth(2)).toContainText("Newest, checked 3 days ago");
+  await expect(row.nth(2)).toContainText("Not checked since. The registry does not answer");
+  await expect(row.nth(3)).toContainText("Not checked. The registry refuses your organisation's account.");
+  await expect(page.getByRole("link", { name: /Take a newer image/ })).toHaveAttribute("href", /\/start\/deploy-and-update\/#take-a-newer-image$/);
+  const { violations } = await new AxeBuilder({ page }).include("div[data-testid=tab-overview]").analyze();
+  expect(violations).toEqual([]);
+  // On a phone the news is on the screen without scrolling the table sideways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await row.nth(0).scrollIntoViewIfNeeded();
+  await expect(row.nth(0).getByText("Newer build, found 2 days ago")).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Nothing to say, nothing shown.
+  await page.goto("/studio/applications/plain-shop");
+  await expect(row).toHaveCount(1);
+  await expect(page.getByRole("link", { name: /Take a newer image/ })).toHaveCount(0);
 });

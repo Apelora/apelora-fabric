@@ -2267,6 +2267,7 @@ mod fabric_health;
 pub mod headers;
 mod health_cache;
 mod identity;
+pub mod image_checks;
 mod sectors;
 pub use identity::bind_unsourced_mappings;
 // The command line names a token's role exactly as the API does.

@@ -15,6 +15,8 @@ export const DOCS = {
   namesInside: `${DOCS_URL}/install/certificates-and-names/#names-inside-an-application`,
   /** Making a module that runs an image of your own. */
   ownImages: `${DOCS_URL}/start/deploy-and-update/#run-an-image-of-your-own`,
+  /** Taking a newer build of such an image. */
+  newerImage: `${DOCS_URL}/start/deploy-and-update/#take-a-newer-image`,
 } as const;
 
 /** A link into the documentation; it opens in a new tab, and says so to screen readers. */

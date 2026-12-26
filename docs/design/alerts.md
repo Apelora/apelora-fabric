@@ -48,6 +48,7 @@ Rules are defined in code (`apelora_domain::alerts::RULES`); the table `alert_ru
 | `outbox-stuck` | the outbox | seconds the oldest undelivered message has waited ≥ 600 | 0 | warning | `outbox` |
 | `restore-drill-age` | Apelora's database | days since the last verified restore ≥ 35 | 0 | warning | `APELORA_RESTORE_DRILL_RECORD` (the drill's `restore-drill-last-verified.json`, where the worker can read it) |
 | `upgrade-needs-person` | Apelora | 1 while the last upgrade by `apelora-upgrade` failed, or the nightly one stopped for a decision | 0 | warning | `/var/lib/apelora-upgrade-last.json`, which the command writes on the worker's host |
+| `image-newer-build` | an application | 1 while an image of its own has another build under its tag at the registry ([ADR 0034](../adr/0034-your-own-images-are-looked-up-and-pinned.md)) | 0 | info | `image_checks`, which the control plane fills once a day |
 | `audit-altered` | the audit trail | 1 while the last daily check found entries or seals that do not match ([ADR 0031](../adr/0031-the-audit-trail-is-sealed-in-a-chain.md)) | 0 | critical | `audit_seal_check` |
 
 A rule whose source is not available says so instead of guessing: `not-configured` (no drill record path, mock provider without certificates) or `unavailable` (Incus could not be read). When a source is unavailable, open alerts of that rule are **kept as they are**, never resolved for lack of data.

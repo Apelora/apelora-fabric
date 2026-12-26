@@ -160,6 +160,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
     apelora_incus_adapter::set_image_mirrors(mirrors.clone());
     let registries = api::registry::Registries::from_env(|k| std::env::var(k).ok())?;
+    let image_checks = api::image_checks::every_from_env(|k| std::env::var(k).ok())?;
     // Set when the process is asked to stop; the embedded worker (development) stops on it.
     // Holds the moment the stop was asked for, which every stop step's time limit counts from.
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(None::<tokio::time::Instant>);
@@ -404,6 +405,9 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!(error = %e.cause(), "saved sign-in settings could not be read; using the environment's");
     }
     tokio::spawn(api::auth_config::retry_unreachable(state.clone()));
+    if let Some(every) = image_checks {
+        tokio::spawn(api::image_checks::run(state.clone(), every));
+    }
     // Once after migration 0033: group mappings made before sources were recorded (ADR 0016).
     if let Err(e) = api::bind_unsourced_mappings(&state).await {
         tracing::warn!(error = %e.cause(), "group mappings without a source could not be checked; they match nobody until a source is set");

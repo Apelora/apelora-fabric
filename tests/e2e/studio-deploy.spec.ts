@@ -160,7 +160,7 @@ test.describe("deploying from the Studio", () => {
       environment: { id: "e1", name: "production", slug: "production", kind: "production", incusProject: "apelora" },
       actions: { start: ok, restart: ok, stop: ok },
       design: { status: "published", draftVersion: 1, publishedVersion: 1, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: now },
-      deployment: { status: "not-deployed", modules: 0, replicas: { desired: 0, healthy: 0, running: 0, unhealthy: 0 }, observedAt: now, stale: false, source: "incus", lastActivityAt: now, deployedVersion: null, operation: null },
+      deployment: { status: "not-deployed", modules: 0, images: [], replicas: { desired: 0, healthy: 0, running: 0, unhealthy: 0 }, observedAt: now, stale: false, source: "incus", lastActivityAt: now, deployedVersion: null, operation: null },
     };
     await page.addInitScript(() => { localStorage.setItem("apelora.studio.tour.v1", "1"); sessionStorage.setItem("apelora.apiToken", "apl_test_token_for_stub"); });
     await stub(page, {
@@ -216,7 +216,7 @@ test.describe("deploying from the Studio", () => {
       environment: { id: "e1", name: "production", slug: "production", kind: "production", incusProject: "apelora" },
       actions: { start: ok, restart: ok, stop: ok },
       design: { status: "published", draftVersion: 1, publishedVersion: 1, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: now },
-      deployment: { status: "running", modules: 1, replicas: { desired: 2, healthy: 2, running: 2, unhealthy: 0 }, observedAt: now, stale: false, source: "incus", lastActivityAt: now, deployedVersion: 1, operation: null },
+      deployment: { status: "running", modules: 1, images: [], replicas: { desired: 2, healthy: 2, running: 2, unhealthy: 0 }, observedAt: now, stale: false, source: "incus", lastActivityAt: now, deployedVersion: 1, operation: null },
     };
     await page.addInitScript(() => { localStorage.setItem("apelora.studio.tour.v1", "1"); sessionStorage.setItem("apelora.apiToken", "apl_test_token_for_stub"); });
     await page.goto("/");

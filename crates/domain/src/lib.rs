@@ -333,6 +333,9 @@ pub enum ImageProtocol {
     Oci,
 }
 
+/// Most characters of an image server's address, and of an image alias, in a caller's spec.
+const MAX_IMAGE_ADDRESS: usize = 200;
+
 /// Where an instance's root image comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -526,6 +529,21 @@ impl InstanceSpec {
     /// spec Apelora will create with the caller's own `owner` put back (see `applications::check`).
     pub fn validate_from_caller(&self) -> Result<(), String> {
         self.validate()?;
+        // Limits of the designer's own schema. A sign-in in the address would be stored and shown
+        // with it. Not in `validate`: the worker checks what is deployed already with that.
+        if self.source.server.len() > MAX_IMAGE_ADDRESS
+            || self.source.alias.len() > MAX_IMAGE_ADDRESS
+        {
+            return Err(format!(
+                "the image server and the image alias have at most {MAX_IMAGE_ADDRESS} characters each"
+            ));
+        }
+        if self.source.server.contains('@') {
+            return Err(
+                "the image server must not contain a sign-in; an administrator adds an account for the registry instead"
+                    .into(),
+            );
+        }
         // A profile can carry any config or device, so naming another one would get around the
         // allow-list below in a project that does not restrict them. Apelora's runtimes name
         // none (the adapter then applies `default`).
@@ -940,6 +958,38 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_callers_image_address_is_short_and_holds_no_sign_in() {
+        let with = |server: &str, alias: &str| InstanceSpec {
+            source: ImageSource {
+                server: server.into(),
+                alias: alias.into(),
+                ..spec().source
+            },
+            ..spec()
+        };
+        let long = "a".repeat(200);
+        let ok = with(&format!("https://{}", &long[8..]), &long);
+        assert_eq!(ok.validate_from_caller(), Ok(()));
+        for (server, alias, why) in [
+            (format!("https://{long}"), "shop", "at most 200"),
+            (
+                "https://ghcr.io".to_owned(),
+                &*format!("{long}a"),
+                "at most 200",
+            ),
+            ("https://ada:x@ghcr.io".to_owned(), "shop", "sign-in"),
+        ] {
+            let spec = with(&server, alias);
+            assert!(spec.validate_from_caller().expect_err(why).contains(why));
+            assert_eq!(
+                spec.validate(),
+                Ok(()),
+                "what is deployed already still works"
+            );
+        }
     }
 
     #[test]

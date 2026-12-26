@@ -1,7 +1,8 @@
-import { environmentLabel, replicaLine, type AppDetailView } from "../../../features/applications/model";
+import { environmentLabel, hasNewerImage, replicaLine, type AppDetailView, type ImageStatus } from "../../../features/applications/model";
 import { onLinkClick, paths } from "../../../features/router";
 import { DesignBadge, RuntimeBadge, ScrollTable, timeAgo } from "../common";
 import { IconAlert } from "../../icons";
+import { DOCS, DocsLink } from "../../chrome/DocsLink";
 import { OperationList } from "./Deployments";
 
 function Card({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }) {
@@ -10,6 +11,17 @@ function Card({ title, children, testId }: { title: string; children: React.Reac
       <h2 className="text-sm font-semibold">{title}</h2>
       {children}
     </section>
+  );
+}
+
+/** What the registry said last, and why it said nothing since. */
+function ImageBuild({ i }: { i: ImageStatus }) {
+  if (i.state === "newer") return <span className="font-medium">Newer build, found {timeAgo(i.newerSince ?? "")}</span>;
+  return (
+    <>
+      {i.state === "newest" && <span>Newest, checked {timeAgo(i.checkedAt ?? "")}</span>}
+      {i.problem && <span className="block max-w-prose whitespace-normal text-base-content/70">{i.state === "newest" ? "Not checked since. " : "Not checked. "}{i.problem}</span>}
+    </>
   );
 }
 
@@ -61,6 +73,20 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
           </ScrollTable>
         )}
       </section>
+      {d.images.length > 0 && (
+        <section className="flex flex-col gap-2" aria-label="Images">
+          <h2 className="text-sm font-semibold">Images</h2>
+          {hasNewerImage(a) && <p className="text-xs text-base-content/70">A newer build does not run by itself. Take it in the designer, then publish and deploy. <DocsLink href={DOCS.newerImage}>Take a newer image</DocsLink></p>}
+          <ScrollTable label="Images">
+            <table className="table table-sm" data-testid="overview-images">
+              <thead><tr><th>Image</th><th>Build</th><th>Modules</th></tr></thead>
+              <tbody>{d.images.map((i) => (
+                <tr key={`${i.image} ${i.modules.join(" ")}`} data-testid="image-row" data-state={i.state}><td className="min-w-36 font-mono text-xs wrap-anywhere">{i.image}</td><td className="min-w-44"><ImageBuild i={i} /></td><td>{i.modules.join(", ")}</td></tr>
+              ))}</tbody>
+            </table>
+          </ScrollTable>
+        </section>
+      )}
       <section className="flex flex-col gap-2" aria-label="Recent operations">
         <h2 className="text-sm font-semibold">Recent operations</h2>
         <OperationList operations={detail.operations.slice(0, 5)} deployedVersion={d.deployedVersion ?? null} />

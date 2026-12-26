@@ -21,7 +21,7 @@ function app(status: AppView["deployment"]["status"], replicas: { desired: numbe
     deployment: {
       modules: 1,
       observedAt: "2026-01-01T00:00:00Z",
-      replicas: { desired: replicas.desired, healthy: replicas.healthy, running: replicas.healthy, unhealthy: 0 },
+      images: [], replicas: { desired: replicas.desired, healthy: replicas.healthy, running: replicas.healthy, unhealthy: 0 },
       source: "none",
       stale: false,
       status,

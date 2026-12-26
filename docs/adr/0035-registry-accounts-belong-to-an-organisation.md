@@ -33,8 +33,10 @@ What shapes the design:
    and the user name are sealed together with the password. A row whose address was changed in the
    database does not open, so nobody with access to the database alone can have the password sent
    elsewhere.
-3. **The control plane opens an account for one purpose:** to look an image up for a person who
-   designs applications in that organisation. This is an exception to ADR 0033, decision 5, for
+3. **The control plane opens an account only to ask its registry about an image:** for a person who
+   designs applications in that organisation, and once a day, by itself, for the images that the
+   organisation's applications run ([ADR 0034](0034-your-own-images-are-looked-up-and-pinned.md)).
+   This is an exception to ADR 0033, decision 5, for
    accounts only. The secrets of applications are still never opened there.
 4. **The worker opens it when Incus is asked for the image.** It is added to the address of that one
    request. It is in no job, plan, log line or error of Apelora, and not in the instance's

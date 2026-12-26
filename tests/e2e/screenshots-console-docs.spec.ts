@@ -258,7 +258,7 @@ test("studio applications list screenshots 1440x900", async ({ page }) => {
   const app = (name: string, status: string, actions: Record<string, { allowed: boolean; reason: string | null }>, extra: Record<string, unknown> = {}) => ({
     name, description: `${name} for customers`, icon: "nginx", archived: false, createdAt: NOW, updatedAt: NOW, latestRevision: 2, project: proj, environment: env, actions,
     design: { status: "published", draftVersion: 2, publishedVersion: 2, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: NOW },
-    deployment: { status, modules: 4, replicas: { desired: 4, healthy: status === "running" ? 4 : 0, running: status === "running" ? 4 : 0, unhealthy: 0 }, observedAt: NOW, stale: false, source: "incus", lastActivityAt: NOW, deployedVersion: 2, operation: null }, ...extra,
+    deployment: { status, modules: 4, images: [], replicas: { desired: 4, healthy: status === "running" ? 4 : 0, running: status === "running" ? 4 : 0, unhealthy: 0 }, observedAt: NOW, stale: false, source: "incus", lastActivityAt: NOW, deployedVersion: 2, operation: null }, ...extra,
   });
   const running = { start: a(false, "already running"), restart: a(false, "running normally"), shutdown: a(true), stop: a(true), migrate: a(true) };
   const stopped = { start: a(true), restart: a(false, "nothing is running"), shutdown: a(false, "nothing is running"), stop: a(false, "nothing is running"), migrate: a(true) };
@@ -293,7 +293,7 @@ test("studio migrate dialog screenshot 1440x900", async ({ page }) => {
   const shop = {
     name: "shop", description: "shop for customers", icon: "nginx", archived: false, createdAt: NOW, updatedAt: NOW, latestRevision: 2, project: proj, environment: env, actions: running,
     design: { status: "published", draftVersion: 2, publishedVersion: 2, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: NOW },
-    deployment: { status: "running", modules: 4, replicas: { desired: 4, healthy: 4, running: 4, unhealthy: 0 }, observedAt: NOW, stale: false, source: "incus", lastActivityAt: NOW, deployedVersion: 2, operation: null },
+    deployment: { status: "running", modules: 4, images: [], replicas: { desired: 4, healthy: 4, running: 4, unhealthy: 0 }, observedAt: NOW, stale: false, source: "incus", lastActivityAt: NOW, deployedVersion: 2, operation: null },
   };
   await stub(page, { ...common,
     "GET /api/v1/applications": { json: { items: [shop], observedAt: NOW, stale: false } },

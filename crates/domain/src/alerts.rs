@@ -142,7 +142,7 @@ const fn state_rule(
     }
 }
 
-use AlertSeverity::{Critical, Warning};
+use AlertSeverity::{Critical, Info, Warning};
 
 /// Every built-in rule, in the order the Console lists them.
 pub const RULES: &[AlertRule] = &[
@@ -345,6 +345,15 @@ pub const RULES: &[AlertRule] = &[
         "Audit seals",
         "alerts.md#the-audit-trail-was-altered",
     ),
+    state_rule(
+        "image-newer-build",
+        "An image has a newer build",
+        "An application runs an image of its own whose tag has another build at the registry by now, which can hold a security fix. It runs after somebody takes the build in the Studio and deploys.",
+        0,
+        Info,
+        "Image check",
+        "alerts.md#an-image-has-a-newer-build",
+    ),
 ];
 
 pub fn alert_rule(id: &str) -> Option<&'static AlertRule> {
@@ -540,7 +549,7 @@ mod tests {
             assert_eq!(r.check(&r.defaults()), Ok(()), "{}", r.id);
             assert!(r.threshold_min <= r.threshold && r.threshold <= r.threshold_max);
         }
-        assert_eq!(RULES.len(), 19);
+        assert_eq!(RULES.len(), 20);
         assert!(alert_rule("job-failures").is_some());
         assert!(alert_rule("nope").is_none());
     }

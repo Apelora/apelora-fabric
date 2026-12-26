@@ -92,6 +92,12 @@ export const DESIGN_LABEL: Record<DesignStatus, string> = { draft: "Draft", vali
 export const NEEDS_ATTENTION: ReadonlySet<DeploymentStatus> = new Set(["degraded", "failed"]);
 
 /** "2/2 healthy", "Not running" … — one line a row or card can show. */
+/** An image that runs, and what its registry says about its tag. */
+export type ImageStatus = ApplicationInfo["deployment"]["images"][number];
+
+/** Whether anything that runs has a newer build at its registry. */
+export const hasNewerImage = (a: AppView): boolean => a.deployment.images.some((i) => i.state === "newer");
+
 export function healthLine(a: AppView): string {
   const d = a.deployment;
   if (d.status === "not-deployed") return "Not deployed";

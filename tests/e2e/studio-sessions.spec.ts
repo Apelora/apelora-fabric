@@ -52,7 +52,7 @@ async function install(page: Page, rig: Rig) {
     name: "shop", description: "The shop", icon: "nginx", archived: false, createdAt: T, updatedAt: T, latestRevision: 1, project, environment,
     actions: { start: no("Already running"), restart: no("Nothing is failing"), stop: ok },
     design: { status: "published", draftVersion: 1, publishedVersion: 1, hasUnpublishedChanges: false, validationErrors: 0, updatedAt: T },
-    deployment: { status: "running", modules: 1, replicas: { desired: 2, healthy: 2, running: 2, unhealthy: 0 }, observedAt: T, stale: false, source: "incus", lastActivityAt: T, deployedVersion: 1, operation: null },
+    deployment: { status: "running", modules: 1, images: [], replicas: { desired: 2, healthy: 2, running: 2, unhealthy: 0 }, observedAt: T, stale: false, source: "incus", lastActivityAt: T, deployedVersion: 1, operation: null },
   };
   await page.route("**/api/**", async (route: Route) => {
     const req = route.request();

@@ -23,6 +23,7 @@ pub mod exports;
 pub mod first_policy;
 mod health;
 pub mod identity;
+pub mod image_checks;
 pub mod jobs;
 pub mod lifecycle;
 pub mod local_accounts;

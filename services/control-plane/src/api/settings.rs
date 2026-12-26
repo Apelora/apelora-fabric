@@ -576,7 +576,22 @@ pub const SETTINGS: &[Setting] = &[
         values: "`https://` addresses separated by commas, without credentials, or `none`. The list replaces the default one.",
         example: "`https://docker.io,https://registry.example.org`",
         wrong: "An address that is not https, or one with credentials: the control plane refuses to start. A registry that is not listed: the lookup is refused, and an image from it can be used by typing its digest.",
-        related: &["APELORA_IMAGE_MIRRORS", "APELORA_IMAGE_SERVERS"],
+        related: &[
+            "APELORA_IMAGE_MIRRORS",
+            "APELORA_IMAGE_SERVERS",
+            "APELORA_IMAGE_CHECK_HOURS",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_IMAGE_CHECK_HOURS",
+        group: Incus,
+        default: Some("24"),
+        what: "How often the control plane asks the registries whether the tags of deployed images of your own have a newer build ([ADR 0034](../adr/0034-your-own-images-are-looked-up-and-pinned.md)). It only tells, on the application and as an alert. It asks the registries in `APELORA_IMAGE_REGISTRIES` and your image mirrors, with the organisation's account when there is one.",
+        values: "Hours, 1 to 720. `0` turns the check off.",
+        example: "`168`",
+        wrong: "Another value: the control plane refuses to start.",
+        related: &["APELORA_IMAGE_REGISTRIES"],
         ..BASE
     },
     // Serving the API
