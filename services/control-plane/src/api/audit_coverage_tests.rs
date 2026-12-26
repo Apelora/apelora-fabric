@@ -136,7 +136,7 @@ async fn call(
 async fn snapshot(pool: &Pool) -> BTreeMap<String, String> {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public'
-         AND tablename NOT IN ('audit_events', 'outbox', '_sqlx_migrations') ORDER BY 1",
+         AND tablename NOT IN ('audit_events', 'outbox', '_sqlx_migrations', 'rate_limits') ORDER BY 1",
     )
     .fetch_all(pool)
     .await
@@ -177,10 +177,10 @@ impl Story {
             .with_backup_pool(Some("mock-backup".into()))
             .with_exports(true)
             .with_secret_keys(Some(super::secrets_tests::keys()));
-        l.state.sign_in_attempts = std::sync::Arc::new(sessions_auth::Attempts::new(
-            1000,
-            std::time::Duration::from_secs(60),
-        ));
+        l.state.sign_in_attempts = rate_limit::Rate {
+            per_minute: 1000,
+            burst: 1000,
+        };
         sqlx::query(
             "CREATE FUNCTION test_audit_unwritable() RETURNS trigger LANGUAGE plpgsql AS $$
              BEGIN RAISE EXCEPTION 'the audit table is not writable (test)'; END $$",

@@ -87,8 +87,8 @@ pub struct AppState {
     console: Arc<sessions::ConsoleSettings>,
     /// Tickets and running interactive sessions (in this process's memory).
     sessions: Arc<sessions::Sessions>,
-    /// Password sign-in attempts per client address (in this process's memory).
-    sign_in_attempts: Arc<sessions_auth::Attempts>,
+    /// Password sign-in attempts per client address, over all processes.
+    sign_in_attempts: rate_limit::Rate,
     /// Refused sign-ins (bearer credentials and passwords) per client address, so each address's
     /// run of refusals is logged at warn once (see `sign_in_refusal_begins`).
     failed_sign_ins: Arc<apelora_telemetry::Episodes<std::net::IpAddr>>,
@@ -172,7 +172,7 @@ impl AppState {
             legacy_tokens: true,
             console: Arc::new(sessions::ConsoleSettings::default()),
             sessions: Arc::new(sessions::Sessions::default()),
-            sign_in_attempts: Arc::new(sessions_auth::Attempts::default()),
+            sign_in_attempts: rate_limit::SIGN_IN,
             failed_sign_ins: Arc::new(apelora_telemetry::Episodes::new(
                 FAILED_SIGN_IN_QUIET,
                 10_000,

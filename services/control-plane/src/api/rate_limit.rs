@@ -26,8 +26,11 @@
 //! limit, buckets that have refilled completely (idle callers, indistinguishable from new ones)
 //! are dropped, and if none has, the least recently used one is.
 //!
-//! **Per process.** With several API processes each keeps its own buckets, so the effective limit
-//! is N times the configured one (`docs/architecture/CONNECTIONS-AND-SCALE.md` §4).
+//! **Several processes** (ADR 0037). The public and the write limits protect this process, so each
+//! process counts its own. The limits on guessing and on what is asked outside are counted
+//! together, in the database ([`shared`]): refused credentials here, sign-in attempts
+//! (`sessions_auth::limit`) and image lookups. A process learns what the others refused when it
+//! refuses a credential of that address itself, so a request with a good token costs nothing more.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -40,6 +43,31 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use super::{ApiError, AppState, Auth, Principal};
+
+/// Sign-in attempts per client address (password, setup link, second factor, password change).
+pub const SIGN_IN: Rate = Rate {
+    per_minute: 10,
+    burst: 10,
+};
+
+/// Takes one from the bucket that all processes share.
+pub(super) async fn shared(
+    pool: &apelora_persistence::Pool,
+    limit: &'static str,
+    rate: Rate,
+    key: &str,
+) -> apelora_persistence::Result<Verdict> {
+    if rate.off() {
+        return Ok(Verdict::Allowed);
+    }
+    use apelora_persistence::rate_limits::{Taken, take};
+    Ok(
+        match take(pool, limit, key, rate.per_minute, rate.burst).await? {
+            Taken::Left(_) => Verdict::Allowed,
+            Taken::Refused { retry_after, first } => Verdict::Refused { retry_after, first },
+        },
+    )
+}
 
 /// One limit: tokens per minute and the most that can be saved up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,7 +275,7 @@ struct Bucket {
 
 /// What a bucket said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Verdict {
+pub(super) enum Verdict {
     Allowed,
     /// Refused; wait this long. `first`: the first refusal since the bucket last allowed one.
     Refused {
@@ -315,6 +343,15 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
         }
     }
 
+    /// The other processes have refused this one too: no more than `left` are there.
+    fn at_most(&self, key: &K, left: f64, now: Instant) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(b) = map.get_mut(key) {
+            self.refill(b, now);
+            b.tokens = b.tokens.min(left);
+        }
+    }
+
     /// Makes room: drops buckets that have refilled completely, else the least recently used.
     fn evict(&self, map: &mut HashMap<K, Bucket>, now: Instant) {
         let full = f64::from(self.rate.burst);
@@ -378,6 +415,27 @@ impl Limiter {
             writes: Buckets::new(c.writes, c.max_clients),
             lookups: Buckets::new(LOOKUPS, c.max_clients),
         }
+    }
+
+    /// Counts a refused credential for all processes, and keeps to what they have left of it.
+    async fn count_refused_credential(&self, pool: &apelora_persistence::Pool, key: IpAddr) {
+        use apelora_persistence::rate_limits::{Taken, take};
+        let rate = self.failed_auth.rate;
+        if rate.off() {
+            return;
+        }
+        let name = "failed-sign-in";
+        let left = match take(pool, name, &key.to_string(), rate.per_minute, rate.burst).await {
+            Ok(Taken::Left(n)) => n,
+            Ok(Taken::Refused { retry_after, .. }) => {
+                (1.0 - retry_after.as_secs_f64() * rate.per_sec()).max(0.0)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "rate limit: a refused credential was counted in this process only");
+                return;
+            }
+        };
+        self.failed_auth.at_most(&key, left, Instant::now());
     }
 
     fn client(&self, req: &Request) -> Option<IpAddr> {
@@ -479,6 +537,9 @@ pub async fn per_address(State(state): State<AppState>, req: Request, next: Next
     let res = next.run(req).await;
     if bearer && res.status() == StatusCode::UNAUTHORIZED {
         limits.failed_auth.ask(&key, Instant::now(), true);
+        if let Auth::Tokens(pool) = &state.auth {
+            limits.count_refused_credential(pool, key).await;
+        }
     }
     res
 }
@@ -506,9 +567,16 @@ pub async fn per_principal(State(state): State<AppState>, req: Request, next: Ne
         .map(Principal::actor_ref);
     for (name, limit) in limits.into_iter().flatten() {
         let Some(who) = who.as_deref() else { break };
-        if let Verdict::Refused { retry_after, first } =
-            limit.ask(&who.to_owned(), Instant::now(), true)
+        let mut verdict = limit.ask(&who.to_owned(), Instant::now(), true);
+        if let (Verdict::Allowed, "image-lookups", Auth::Tokens(pool)) =
+            (verdict, name, &state.auth)
         {
+            verdict = match shared(pool, name, limit.rate, who).await {
+                Ok(v) => v,
+                Err(e) => return ApiError::from(e).into_response(),
+            };
+        }
+        if let Verdict::Refused { retry_after, first } = verdict {
             return refused(name, retry_after, first, Who::Actor(who));
         }
     }

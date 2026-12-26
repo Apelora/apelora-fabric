@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use super::*;
 
 fn login(f: impl FnOnce(&mut LocalLogin)) -> LocalLogin {
@@ -93,41 +95,6 @@ async fn hashes_are_argon2id_with_the_agreed_cost_and_verify() {
         "same cost as a real hash"
     );
     assert!(started.elapsed() > Duration::from_millis(1));
-}
-
-#[test]
-fn ten_attempts_a_minute_per_address() {
-    let a = Attempts::default();
-    let ip: IpAddr = "192.0.2.7".parse().expect("ip");
-    let other: IpAddr = "192.0.2.8".parse().expect("ip");
-    let t0 = Instant::now();
-    for _ in 0..10 {
-        assert!(a.check(ip, t0).is_ok());
-    }
-    let wait = a
-        .check(ip, t0 + Duration::from_secs(20))
-        .expect_err("limited");
-    assert_eq!(
-        wait,
-        Limited {
-            wait_secs: 40,
-            first: true
-        }
-    );
-    assert!(
-        !a.check(ip, t0 + Duration::from_secs(21))
-            .expect_err("limited")
-            .first,
-        "only the first refusal of an episode is logged at warn"
-    );
-    assert!(
-        a.check(other, t0).is_ok(),
-        "addresses are counted separately"
-    );
-    assert!(
-        a.check(ip, t0 + Duration::from_secs(61)).is_ok(),
-        "the window moves on"
-    );
 }
 
 #[test]

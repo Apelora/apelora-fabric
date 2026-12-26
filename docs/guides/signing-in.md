@@ -231,7 +231,7 @@ Local accounts are marked *Local account* in the Users list; their issuer is `ap
 
 1. **Your first password.** Open the setup link an administrator sent you. Type your new password twice and choose **Set password**, then **Go to sign-in**. The link works once and for 24 hours; if it says *This setup link does not work*, ask for a new one. The secret in the link stays in the part of the address after `#`, which the browser never sends to a server.
 2. **Sign in** with **Username** and **Password** (section 4).
-3. **Wrong password.** The page always says *The username or password is incorrect.*, whether the username exists or not. After five wrong passwords in a row the account is locked for 15 minutes (the message stays the same). One address may try at most 10 times a minute (*Too many attempts from this address*).
+3. **Wrong password.** The page always says *The username or password is incorrect.*, whether the username exists or not. After five wrong passwords in a row the account is locked for 15 minutes (the message stays the same). One address may try 10 times at once, and then once every six seconds (*Too many attempts from this address*).
 4. **Forgot your password?** Ask an administrator for a new setup link (**Reset password…**).
 
 ### Two-step sign-in
@@ -417,7 +417,7 @@ Stop it with `docker compose -f infra/dev/compose.yaml --profile oidc down`.
 | The identity provider did not sign you in: … | The provider reported an error, for example you cancelled | Try again, or read the provider's reason |
 | The identity provider did not answer (…) / names a different issuer than this control plane expects | The browser could not read the provider's discovery document, or it names another issuer | Check the issuer URL and the provider's cross-origin settings |
 | The username or password is incorrect. | Wrong username or password, the account is locked for 15 minutes after five failures, it is disabled, or its setup link was not used yet. The page does not say which | An administrator sees the reason in the audit history (`auth.password.failed`) |
-| Too many attempts from this address. Try again in … seconds. | More than 10 password attempts a minute came from your address (behind a shared proxy, everyone shares it) | Wait, then try again |
+| Too many attempts from this address. Try again in … seconds. | More than 10 password attempts in a row came from your address (behind a shared proxy, everyone shares it) | Wait, then try again |
 | The directory … cannot be reached right now | The directory cannot be used | Use another way in; see *Troubleshooting directories* |
 | This setup link does not work | The setup link was used, is older than 24 hours, or was replaced by a reset | Ask an administrator for a new one |
 | *token commands need DATABASE_URL* (command line) | `token create` ran without the environment file | Use the wrapper in section 2 |

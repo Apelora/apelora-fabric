@@ -382,7 +382,7 @@ The proxies whose `X-Forwarded-For` header is believed. The client address found
 
 ### `APELORA_RATE_LIMIT_PUBLIC_PER_MIN`
 
-Requests per minute, per client address, to public paths: health, sign-in, the OpenAPI document and session connections. With a database, also every request without a token.
+Requests per minute, per client address, to public paths: health, sign-in, the OpenAPI document and session connections. With a database, also every request without a token. Each control plane process counts its own.
 
 - **Read by:** control plane
 - **Required:** No
@@ -406,7 +406,7 @@ Public requests one client address may make at once, before the per-minute rate 
 
 ### `APELORA_RATE_LIMIT_FAILED_AUTH_PER_MIN`
 
-Refused tokens per minute, per client address. Past the limit, every request with a token from that address gets 429 before its token is checked.
+Refused tokens per minute, per client address. Past the limit, every request with a token from that address gets 429 before its token is checked. Counted over all control plane processes.
 
 - **Read by:** control plane
 - **Required:** No
@@ -430,7 +430,7 @@ Refused tokens one client address may send at once, before the per-minute rate a
 
 ### `APELORA_RATE_LIMIT_WRITES_PER_MIN`
 
-Changes per minute, per caller: every request other than GET, HEAD and OPTIONS.
+Changes per minute, per caller: every request other than GET, HEAD and OPTIONS. Each control plane process counts its own.
 
 - **Read by:** control plane
 - **Required:** No

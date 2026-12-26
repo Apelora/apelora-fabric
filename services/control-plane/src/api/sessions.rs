@@ -476,7 +476,7 @@ async fn forget(pool: &Pool, id: Uuid) {
     }
 }
 
-/// Every ten minutes, forgets what is long over. A session whose process went without a word gets
+/// Every ten minutes, forgets what is long over, rate limits that are full again too. A session whose process went without a word gets
 /// its end in the audit trail here (`process-gone`).
 pub async fn tidy(state: AppState) {
     let Auth::Tokens(pool) = &state.auth else {
@@ -486,6 +486,9 @@ pub async fn tidy(state: AppState) {
         tokio::time::sleep(Duration::from_secs(600)).await;
         if let Err(e) = tidy_once(pool).await {
             tracing::warn!(error = %e, "sessions: old records could not be removed; trying again in ten minutes");
+        }
+        if let Err(e) = apelora_persistence::rate_limits::forget_full(pool).await {
+            tracing::warn!(error = %e, "rate limits: old records could not be removed; trying again in ten minutes");
         }
     }
 }

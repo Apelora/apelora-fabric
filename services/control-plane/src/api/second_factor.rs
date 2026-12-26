@@ -522,7 +522,7 @@ pub(super) async fn start(
     body: Result<Json<SecondFactorStart>, JsonRejection>,
 ) -> Response {
     let ip = address(&client);
-    if let Some(r) = limit(&state, ip) {
+    if let Some(r) = limit(&state, ip).await {
         return r;
     }
     let run = async {
@@ -573,7 +573,7 @@ pub(super) async fn confirm(
     body: Result<Json<SecondFactorProof>, JsonRejection>,
 ) -> Response {
     let ip = address(&client);
-    if let Some(r) = limit(&state, ip) {
+    if let Some(r) = limit(&state, ip).await {
         return r;
     }
     let run = async {
@@ -635,7 +635,7 @@ pub(super) async fn remove(
     body: Result<Json<SecondFactorProof>, JsonRejection>,
 ) -> Response {
     let ip = address(&client);
-    if let Some(r) = limit(&state, ip) {
+    if let Some(r) = limit(&state, ip).await {
         return r;
     }
     let run = async {

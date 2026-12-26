@@ -5882,7 +5882,7 @@ export type Responses = {
   effective_settings: EffectiveSettings;
   /** Public. How people can sign in to this control plane. */
   sign_in_options: SignInOptions;
-  /** Public. Signs a person in with a username and password and returns an Apelora session. Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except after the right password of an account with a second factor: `second_factor_required` without a code, `invalid_code` with a wrong or used one, which counts towards the lock. Limited to 10 attempts a minute per client address. */
+  /** Public. Signs a person in with a username and password and returns an Apelora session. Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except after the right password of an account with a second factor: `second_factor_required` without a code, `invalid_code` with a wrong or used one, which counts towards the lock. Limited per client address: 10 attempts at once, then one every six seconds. */
   sign_in_with_password: PasswordSignInResult;
   /** Public. Sets a local account's password with its one-time setup link (24 hours, single use). `setup_invalid` when the link was used, expired or is unknown; `weak_password` with the rule when the password does not follow it. */
   complete_password_setup: null;

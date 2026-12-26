@@ -6,17 +6,16 @@
 //! too). Passwords are hashed with Argon2id (19 MiB, 2 passes, 1 lane) off the request thread;
 //! a sign-in for an unknown, disabled or locked account verifies against a dummy hash so it
 //! takes about as long and answers the same. Five failures in a row lock an account for 15
-//! minutes, and every client address may try at most 10 times a minute.
+//! minutes, and every client address may try 10 times at once and then once every six seconds,
+//! whichever control plane process it asks.
 //!
 //! Administrators never learn a password: creating or resetting an account returns a one-time
 //! setup link (24 hours), and the person chooses the password. Passwords, setup tokens and
 //! session tokens are never logged, audited or echoed in an error.
 
-use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use super::extract::Path;
 use apelora_persistence::Pool;
@@ -43,6 +42,7 @@ use super::authz::{
 };
 use super::deploy::store;
 use super::identity::{UserDto, user_dto};
+use super::rate_limit::Verdict;
 use super::second_factor;
 use super::sessions::ClientAddress;
 use super::{ApiError, AppState, ErrorBody, Principal};
@@ -54,8 +54,6 @@ pub const ABSOLUTE_SECS: i64 = 8 * 60 * 60;
 /// Password length, in characters.
 pub const MIN_PASSWORD: usize = 12;
 pub const MAX_PASSWORD: usize = 128;
-/// Sign-in attempts (password, setup, password change) per client address per minute.
-pub const ATTEMPTS_PER_MINUTE: usize = 10;
 /// The saved key for "local accounts are accepted" (default off).
 pub const LOCAL_ACCOUNTS: &str = "auth.local_accounts";
 
@@ -288,95 +286,28 @@ pub fn plan(login: Option<&LocalLogin>) -> Plan {
 
 // ---- attempts per client address ------------------------------------------------------------------
 
-/// Sign-in attempts per client address in the last minute (this process's memory). The client
-/// address is the one the rate limits use: behind a proxy listed in `APELORA_TRUSTED_PROXIES`,
-/// the address it forwarded for; IPv6 clients are counted per /64.
-pub struct Attempts {
-    window: Duration,
-    max: usize,
-    seen: Mutex<HashMap<IpAddr, Window>>,
-}
-
-/// One address's recent attempts, and whether it is being refused (so only the first refusal of
-/// an episode is logged at warn, as the rate limits do).
-#[derive(Debug, Default)]
-struct Window {
-    times: VecDeque<Instant>,
-    refusing: bool,
-}
-
-/// An address that has used its allowance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Limited {
-    /// Seconds until the next attempt is allowed.
-    pub wait_secs: u64,
-    /// The first refusal since the address was last allowed an attempt.
-    pub first: bool,
-}
-
-impl Default for Attempts {
-    fn default() -> Self {
-        Self::new(ATTEMPTS_PER_MINUTE, Duration::from_secs(60))
-    }
-}
-
-impl Attempts {
-    pub fn new(max: usize, window: Duration) -> Self {
-        Self {
-            window,
-            max,
-            seen: Mutex::default(),
-        }
-    }
-
-    /// Records an attempt; `Err` when the address has used its allowance.
-    pub fn check(&self, ip: IpAddr, now: Instant) -> Result<(), Limited> {
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.len() > 10_000 {
-            seen.retain(|_, w| {
-                w.times
-                    .back()
-                    .is_some_and(|t| now.duration_since(*t) < self.window)
-            });
-        }
-        let w = seen.entry(ip).or_default();
-        while w
-            .times
-            .front()
-            .is_some_and(|t| now.duration_since(*t) >= self.window)
-        {
-            w.times.pop_front();
-        }
-        if w.times.len() >= self.max {
-            let wait = w.times.front().map_or(self.window, |t| {
-                self.window.saturating_sub(now.duration_since(*t))
-            });
-            let first = !w.refusing;
-            w.refusing = true;
-            return Err(Limited {
-                wait_secs: wait.as_secs().max(1),
-                first,
-            });
-        }
-        w.refusing = false;
-        w.times.push_back(now);
-        Ok(())
-    }
-}
-
 pub(super) fn address(client: &ClientAddress) -> IpAddr {
     client.0.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
 }
 
-/// 429 `rate_limited` with `Retry-After` when the address has tried too often.
-pub(super) fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
-    let Limited {
-        wait_secs: wait,
-        first,
-    } = state
-        .sign_in_attempts
-        .check(super::rate_limit::bucket_key(ip), Instant::now())
-        .err()?;
+/// Counts a sign-in attempt of this address, together with those that other processes got. 429
+/// `rate_limited` with `Retry-After` when it has used its allowance. The address is the one the
+/// rate limits use: behind a proxy listed in `APELORA_TRUSTED_PROXIES`, the address it forwarded
+/// for; IPv6 clients are counted per /64.
+pub(super) async fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
+    let super::Auth::Tokens(pool) = &state.auth else {
+        return None;
+    };
+    let key = super::rate_limit::bucket_key(ip).to_string();
+    let verdict = super::rate_limit::shared(pool, "sign-in", state.sign_in_attempts, &key).await;
+    let (wait, first) = match verdict {
+        Ok(Verdict::Allowed) => return None,
+        Ok(Verdict::Refused { retry_after, first }) => {
+            (retry_after.as_secs_f64().ceil().max(1.0) as u64, first)
+        }
+        // An attempt that cannot be counted is not made.
+        Err(e) => return Some(ApiError::from(e).into_response()),
+    };
     // Anyone can repeat this, so only the first refusal of an episode is a warning.
     if first {
         tracing::warn!(client_ip = %ip, retry_after_secs = wait, "sign-in: attempts limited for this address");
@@ -579,7 +510,7 @@ pub struct PasswordSignInResult {
 /// Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except
 /// after the right password of an account with a second factor: `second_factor_required` without a
 /// code, `invalid_code` with a wrong or used one, which counts towards the lock.
-/// Limited to 10 attempts a minute per client address.
+/// Limited per client address: 10 attempts at once, then one every six seconds.
 #[utoipa::path(post, path = "/api/v1/sign-in/password", tag = "system", security(()), operation_id = "sign_in_with_password",
     request_body = PasswordSignInRequest,
     responses((status = 200, body = PasswordSignInResult), (status = 400, body = ErrorBody),
@@ -590,7 +521,7 @@ pub(super) async fn sign_in_password(
     body: Result<Json<PasswordSignInRequest>, JsonRejection>,
 ) -> Response {
     let ip = address(&client);
-    if let Some(r) = limit(&state, ip) {
+    if let Some(r) = limit(&state, ip).await {
         return r;
     }
     match password_sign_in(&state, ip, body).await {
@@ -806,7 +737,7 @@ pub(super) async fn complete_setup(
     body: Result<Json<PasswordSetupRequest>, JsonRejection>,
 ) -> Response {
     let ip = address(&client);
-    if let Some(r) = limit(&state, ip) {
+    if let Some(r) = limit(&state, ip).await {
         return r;
     }
     match setup(&state, ip, body).await {
@@ -898,7 +829,7 @@ pub(super) async fn change_password(
     body: Result<Json<PasswordChangeRequest>, JsonRejection>,
 ) -> Response {
     let ip = address(&client);
-    if let Some(r) = limit(&state, ip) {
+    if let Some(r) = limit(&state, ip).await {
         return r;
     }
     match change(&state, &p, ip, body).await {

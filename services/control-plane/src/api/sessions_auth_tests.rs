@@ -47,14 +47,22 @@ pub(super) async fn call(
     )
 }
 
+/// The real allowance at once; so slow to come back that a slow test does not see it.
+fn slow_to_refill() -> rate_limit::Rate {
+    rate_limit::Rate {
+        per_minute: 1,
+        ..rate_limit::SIGN_IN
+    }
+}
+
 /// A control plane with an identity provider (from the environment) and API tokens on; the
 /// address limit is raised so tests can make many attempts (one test checks the real limit).
 pub(super) async fn setup_lab(pool: Pool) -> (super::identity_tests::Lab, String) {
     let mut l = lab(pool);
-    l.state.sign_in_attempts = std::sync::Arc::new(sessions_auth::Attempts::new(
-        1000,
-        std::time::Duration::from_secs(60),
-    ));
+    l.state.sign_in_attempts = rate_limit::Rate {
+        per_minute: 1000,
+        burst: 1000,
+    };
     let admin = apelora_persistence::create_token(&l.pool, "admin", "fabric-admin", None)
         .await
         .expect("token")
@@ -611,16 +619,23 @@ async fn people_change_their_own_password_and_their_other_sessions_end(pool: Poo
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
-async fn ten_attempts_a_minute_per_address_then_429_with_retry_after(pool: Pool) {
+async fn ten_attempts_per_address_over_all_processes_then_429_with_retry_after(pool: Pool) {
     let (mut l, admin) = setup_lab(pool).await;
-    l.state.sign_in_attempts = std::sync::Arc::new(sessions_auth::Attempts::default());
+    l.state.sign_in_attempts = slow_to_refill();
     let _ = admin;
-    for _ in 0..10 {
+    // Another process has its own memory and the same database.
+    let mut other = AppState::new((*l.state.provider).clone(), l.state.auth.clone());
+    assert!(auth_config::reload(&other).await.is_ok());
+    other.sign_in_attempts = slow_to_refill();
+    for n in 0..10 {
+        let process = if n % 2 == 0 { &l.state } else { &other };
         assert_eq!(
-            sign_in(&l.state, "nobody", "whatever it is").await.0,
+            sign_in(process, "nobody", "whatever it is").await.0,
             StatusCode::UNAUTHORIZED
         );
     }
+    let (status, _) = set_up(&other, "apw_x", PASSWORD).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     let (status, e, headers) = call(
         &l.state,
         "POST",
@@ -680,7 +695,7 @@ async fn behind_a_trusted_proxy_each_client_has_its_own_sign_in_allowance(pool: 
             trusted_proxies: vec![rate_limit::Cidr::parse("10.0.0.0/24").expect("cidr")],
             ..rate_limit::RateLimitConfig::default()
         });
-    l.state.sign_in_attempts = std::sync::Arc::new(sessions_auth::Attempts::default());
+    l.state.sign_in_attempts = slow_to_refill();
     let proxy = "10.0.0.2";
     for _ in 0..10 {
         assert_eq!(

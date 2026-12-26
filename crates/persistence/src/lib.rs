@@ -33,6 +33,7 @@ pub mod outbox;
 pub mod personal_tokens;
 pub mod plane;
 pub mod pool;
+pub mod rate_limits;
 pub mod recovery;
 pub mod registry_accounts;
 pub mod remote_sessions;

@@ -111,7 +111,9 @@ Later refusals are logged at debug, so a flood of requests does not flood the lo
 | `limit="writes"` with `actor=user:…`, `service:…` or `token:…` | One caller sent many changes, typically a script in a loop. | Slow the caller down, or raise `APELORA_RATE_LIMIT_WRITES_*`. |
 | Every browser is limited at once | The control plane sits behind a proxy and sees only the proxy's address. The start-up warning `APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES` says so too. | Set `APELORA_TRUSTED_PROXIES` to the proxy's address. |
 
-The limits are kept in memory, per API process. With several processes, the effective limit is that many times larger. The settings and their defaults are in Details.
+Password sign-ins have a limit of their own per address: ten at once, then one every six seconds. Its line is `WARN sign-in: attempts limited for this address`.
+
+Sign-in attempts, refused credentials and image look-ups are counted over all control plane processes, in the database. The public limit and the limit on changes are counted in each process, so with several processes a caller can get that many times more. The settings and their defaults are in Details.
 
 ### The control plane refuses to start (listening and TLS)
 

@@ -22240,7 +22240,7 @@
         "tags": [
           "system"
         ],
-        "summary": "Public. Signs a person in with a username and password and returns an Apelora session.\nEvery refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except\nafter the right password of an account with a second factor: `second_factor_required` without a\ncode, `invalid_code` with a wrong or used one, which counts towards the lock.\nLimited to 10 attempts a minute per client address.",
+        "summary": "Public. Signs a person in with a username and password and returns an Apelora session.\nEvery refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except\nafter the right password of an account with a second factor: `second_factor_required` without a\ncode, `invalid_code` with a wrong or used one, which counts towards the lock.\nLimited per client address: 10 attempts at once, then one every six seconds.",
         "operationId": "sign_in_with_password",
         "requestBody": {
           "content": {

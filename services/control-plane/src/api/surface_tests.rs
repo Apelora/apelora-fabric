@@ -467,3 +467,36 @@ async fn malformed_path_and_query_values_answer_the_json_error_body() {
         assert!(message.len() < 120, "{method} {path}: {message}");
     }
 }
+
+/// Guessing tokens through several processes gets no further than through one: each learns what
+/// the others refused when it refuses a guess itself.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn refused_credentials_count_over_all_processes(pool: apelora_persistence::Pool) {
+    let process = || {
+        AppState::new(
+            Provider::Mock(MockIncus::default()),
+            Auth::Tokens(pool.clone()),
+        )
+        .with_rate_limits(limits((600, 200), (1, 4), (600, 200)))
+    };
+    let processes = [process(), process(), process()];
+    let guess = async |n: usize, from: &str| {
+        let token = [("authorization", "Bearer apl_guess")];
+        let state = &processes[n % 3];
+        send(state, "GET", "/api/v1/instances", from, &token)
+            .await
+            .0
+    };
+    let mut refused = 0;
+    for n in 0..30 {
+        if guess(n, "192.0.2.9:1").await == StatusCode::UNAUTHORIZED {
+            refused += 1;
+        }
+    }
+    // The four, and at most one more in each of the other processes.
+    assert!(
+        (4..=6).contains(&refused),
+        "{refused} guesses were looked at"
+    );
+    assert_eq!(guess(0, "192.0.2.10:1").await, StatusCode::UNAUTHORIZED);
+}
