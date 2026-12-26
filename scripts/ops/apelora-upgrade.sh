@@ -396,6 +396,15 @@ keep_previous() {
   rm -rf "$STATE/previous"
   mv "$dir" "$STATE/previous"
 }
+# The release that took the place of the kept one. Releases up to v0.1.0-alpha.27 only wrote it to
+# the record of the last upgrade.
+replaced_by() {
+  if [[ -f $STATE/previous/replaced-by ]]; then
+    cat "$STATE/previous/replaced-by"
+  else
+    jq -r 'select(.result == "upgraded") | .to' "$STATE/last.json" 2>/dev/null || true
+  fi
+}
 mode_of() { case $1 in *.sh) echo 0755 ;; *) echo 0644 ;; esac; }
 install_new() {
   local f what live
@@ -569,6 +578,8 @@ apply() {  # <tag> <attended: 1 or 0>
   fi
   if [[ -n $why ]]; then go_back "$tag" "$why"; fi
   trap - INT TERM HUP
+  # Which release the kept one was replaced by: `rollback` undoes this upgrade and no other.
+  echo "$tag" >"$STATE/previous/replaced-by"
   rm -rf "$STATE/shipped"
   cp -R "$NEW/files" "$STATE/shipped"
   echo "$tag" >"$STATE/shipped/tag"
@@ -593,7 +604,7 @@ go_back() {  # <tag> <why>: never returns
 }
 
 main() {
-  local cmd=${1:-} tag="" wait
+  local cmd=${1:-} tag="" by wait
   [[ $# -gt 0 ]] && shift
   RECORDED=0 TARGET="" WHY_FILE=""
   FROM="" TRUST="" ACCEPT_RESTORE=0 INCUS_BEFORE=0 OFFERED="" AWAY=0 STOPPED_AT=0
@@ -636,6 +647,9 @@ main() {
     [[ -f $STATE/previous/tag ]] || die "there is no earlier release to put back"
     tag=$(<"$STATE/previous/tag")
     [[ $tag != "$CURRENT" ]] || die "$tag runs already"
+    by=$(replaced_by)
+    [[ -z $by || $by == "$CURRENT" ]] ||
+      die "$CURRENT was not installed by this command: the release it kept is $tag, from before its upgrade to $by. To go back, install the release from before $CURRENT by hand (docs/guides/installing-apelora.md, Upgrading Apelora). Nothing was changed"
     if incus_connected; then INCUS_BEFORE=1; fi
     say "putting $tag back in place of $CURRENT; the database stays as it is"
     STOPPED_AT=$SECONDS

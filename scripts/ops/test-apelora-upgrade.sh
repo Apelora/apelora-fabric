@@ -228,6 +228,25 @@ ok "the web server file is this host's old one" grep -q "keepalive 16" "$R/etc/a
 run 0 "the timer leaves a release alone that was rolled back" auto
 ok "it still runs $OLD" runs "$OLD"
 
+echo "== going back after an upgrade by hand"
+# by_hand <tag>: what the guide's route by hand leaves: other programs, and no word to this command.
+by_hand() {
+  tar -xzf "$releases/$1/apelora-control-plane-$1-linux-$ARCH.tar.gz" -C "$R/usr/local/bin" --strip-components=1
+  tar -xzf "$releases/$1/apelora-deployment-worker-$1-linux-$ARCH.tar.gz" -C "$R/usr/local/bin" --strip-components=1
+  echo "${1#v}" | tee "$R/run/apelora-control-plane.up" >"$R/run/apelora-deployment-worker.up"
+}
+for record in new old; do
+  installed
+  run 0 "apply" apply "$GOOD"
+  if [[ $record == old ]]; then rm "$R/var/lib/apelora-upgrade/previous/replaced-by"; fi
+  by_hand v0.1.0-alpha.95
+  before=$(snapshot)
+  run 1 "rollback does not put back a release from before another upgrade ($record record)" rollback
+  ok "  … because: was not installed by this command" grep -qF -- "v0.1.0-alpha.95 was not installed by this command" "$log"
+  ok "nothing was changed" test "$before" = "$(snapshot)"
+  ok "v0.1.0-alpha.95 still runs" runs v0.1.0-alpha.95
+done
+
 echo "== the timer"
 installed
 offer "$OLD:20" "$GOOD:5"

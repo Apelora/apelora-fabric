@@ -110,6 +110,8 @@ apelora-upgrade rollback
 
 You should see `done: <previous tag> runs`. The command puts back the programs, screens and configuration files from before the last upgrade. The database stays as it is, so nothing is lost. The timer does not install the release you left again.
 
+This undoes the last upgrade that the command made. If you installed a release by hand since then, the command refuses, because the release it kept is an older one.
+
 ## Without internet access
 
 1. **Carry in the release's files** as in [update without internet access](offline-update.md): the bundle, its `.sig` and `SHA256SUMS-services-<arch>`.
@@ -134,6 +136,7 @@ The bundle must be `v0.1.0-alpha.24` or later, and signed. You need no network f
 | `kept as it is: <file>` in the plan | You and the release changed the same lines of that file | After the upgrade, compare it with `<file>.apelora-new`, take over what you need, and delete the `.apelora-new` file |
 | `a configuration file needs a person` in the timer's log | The same, found by the timer | Run `apelora-upgrade apply` |
 | `run it again with --accept-restore` | The previous release cannot use the new tables, so going back would need the backup | Read the release notes. Choose a quiet time, then run it with `--accept-restore` |
+| `<tag> was not installed by this command` | You ran `apelora-upgrade rollback`, and the installed release came by hand | Go back [by hand](../guides/installing-apelora.md#by-hand-from-the-release-archives) with the archives of the release you had |
 | `<tag> was tried or rolled back before` | The timer does not try a release twice | Install it with `apelora-upgrade apply <tag>`, or wait for the next one |
 
 ## Details
