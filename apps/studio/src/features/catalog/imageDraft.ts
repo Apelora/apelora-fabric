@@ -128,8 +128,8 @@ export const shortDigest = (reference: string): string => reference.slice(refere
 
 const KNOWN: ReadonlySet<string> = new Set(ARCHITECTURES);
 
-/** Asks the control plane which build a name has now. A name that is pinned already works without a registry that answers. */
-export async function lookUpImage(text: string): Promise<{ ok: true; pinned: PinnedImage } | { ok: false; error: string }> {
+/** Asks the control plane which build a name has now. `offline`: nobody was asked, for want of a control plane or a sign-in. A name that is pinned already works without a registry that answers. */
+export async function lookUpImage(text: string): Promise<{ ok: true; pinned: PinnedImage } | { ok: false; error: string; offline?: true }> {
   const name = parseImageName(text);
   if (!name.ok) return name;
   const { registry, repository, tag, digest } = name.image;
@@ -147,8 +147,8 @@ export async function lookUpImage(text: string): Promise<{ ok: true; pinned: Pin
     if (digest && (!refused || ["registry_not_listed", "registry_unreachable"].includes(e.code))) {
       return { ok: true, pinned: { image: { registry, reference: `${repository}@${digest}`, ...version }, architectures: [...ARCHITECTURES] } };
     }
-    if (!refused) return { ok: false, error: "The Studio cannot reach the control plane, which looks images up. Connect it first, or enter the image with its digest (name@sha256:…)." };
-    if (e.unauthenticated) return { ok: false, error: "Sign in first: the control plane looks images up for people who are signed in." };
+    if (!refused) return { ok: false, offline: true, error: "The Studio cannot reach the control plane, which looks images up. Connect it first, or enter the image with its digest (name@sha256:…)." };
+    if (e.unauthenticated) return { ok: false, offline: true, error: "Sign in first: the control plane looks images up for people who are signed in." };
     return { ok: false, error: messageOf(e) };
   }
 }

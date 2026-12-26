@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ModuleInstanceSchema, formatImageName, isDesignCopy, runtimeImage, MAX_VOLUMES, MAX_REPLICAS, PLATFORMS, PLATFORM_INFO, applicationDemand, availabilityOf, budgetIssues, cableColorOf, readinessOf, ReadinessSchema, restartsElsewhere, effectiveSize, formatMemory, platformOf, portOf, replicasOf, tagNet, volumesOf, type ModuleClass, type OciImage, type ApplicationAssembly, type InternetAccess, type PlatformId, type Readiness, type ResourceBudget, type Volume } from "@apelora/assembly-model";
+import { ModuleInstanceSchema, isDesignCopy, runtimeImage, MAX_VOLUMES, MAX_REPLICAS, PLATFORMS, PLATFORM_INFO, applicationDemand, availabilityOf, budgetIssues, cableColorOf, readinessOf, ReadinessSchema, restartsElsewhere, effectiveSize, formatMemory, platformOf, portOf, replicasOf, tagNet, volumesOf, type ModuleClass, type ApplicationAssembly, type InternetAccess, type PlatformId, type Readiness, type ResourceBudget, type Volume } from "@apelora/assembly-model";
 import type { InstanceViewAddress } from "@apelora/api-client";
 import { allClasses, lookupClass } from "@apelora/module-catalog";
 import { whatRuns } from "../../features/catalog/runs";
@@ -7,7 +7,9 @@ import { client, messageOf } from "../../features/deploy/api";
 import { useLive } from "../../features/deploy/live";
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import { diagnosticsFor, type PropsTarget } from "../../features/editor/store";
-import { draftFromPorts, useCustomCatalog } from "../../features/catalog/customCatalog";
+import { draftFromPorts, useCustomCatalog, withBuild } from "../../features/catalog/customCatalog";
+import { followed, imageName, useNewestBuild } from "../../features/catalog/newerBuild";
+import type { PinnedImage } from "../../features/catalog/imageDraft";
 import { categoryColor } from "../../features/editor/categories";
 import { IconBox, IconTrash, IconX } from "../icons";
 import { ConfigForm } from "./ConfigForm";
@@ -18,9 +20,6 @@ import { moveChoice, tabStop } from "../chrome/roving";
 import { DOCS, DocsLink } from "../chrome/DocsLink";
 
 const W = 420;
-
-/** An image as people write it: its name with the version it was pinned from. */
-const imageName = (i: OciImage) => { const [repository, digest] = i.reference.split("@") as [string, string]; return formatImageName({ registry: i.registry, repository, ...(i.version ? { tag: i.version } : { digest }) }); };
 
 type Api = ReturnType<typeof useStudioApi>;
 
@@ -212,6 +211,34 @@ function ReadinessSection({ appId, cls, current, own }: { appId: string; cls: Mo
   );
 }
 
+/** Whether the module's own image is the newest build of its tag, and one step to take a newer one. */
+function BuildRow({ cls }: { cls: ModuleClass }) {
+  const api = useStudioApi();
+  const image = followed(cls);
+  const build = useNewestBuild(image);
+  if (!image || !build || build.kind === "offline") return null;
+  const take = (pinned: PinnedImage) => {
+    const next = withBuild(cls, pinned);
+    useCustomCatalog.getState().save(next);
+    api.getState().followClass(cls, next);
+    api.getState().toast("success", `${cls.displayName} has the newer build. It runs after you publish and deploy.`);
+  };
+  return (
+    <>
+      <dt className="self-baseline text-base-content/60">Build</dt>
+      <dd className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 self-baseline" data-testid="module-build" data-state={build.kind}>
+        <span role="status" className={`min-w-0 break-words ${build.kind === "asking" ? "text-base-content/70" : ""}`}>
+          {build.kind === "asking" ? "Checking…"
+            : build.kind === "newest" ? `Newest of ${image.version}`
+            : build.kind === "unknown" ? `Not checked. ${build.why}`
+            : `A newer ${image.version} is available.`}
+        </span>
+        {build.kind === "newer" && <button type="button" className="btn btn-xs" data-testid="take-build" onClick={() => take(build.pinned)}>Use it</button>}
+      </dd>
+    </>
+  );
+}
+
 function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "ports" | "issues" }) {
   const api = useStudioApi();
   const assembly = useStudio((s) => s.assembly);
@@ -243,6 +270,7 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
         <dt className="text-base-content/60">Class</dt><dd className="truncate">{cls?.displayName ?? app.classRef.name} <span className="text-base-content/70">v{app.classRef.version.replace(/-c[0-9a-f]{8}.*$/, "")}</span></dd>
         {image && <><dt className="text-base-content/60">Image</dt><dd className="truncate font-mono" title={image.reference} data-testid="module-image">{imageName(image)}</dd></>}
+        {cls && <BuildRow key={`${cls.id}@${cls.version}`} cls={cls} />}
         <dt className="text-base-content/60">Id</dt><dd className="truncate font-mono">{app.id}</dd>
         <dt className="text-base-content/60">Network</dt><dd className="truncate" data-testid="nic-status">{nicStatus(assembly, app.id)}</dd>
         <dt className="text-base-content/60">Size</dt><dd className="tabular-nums" data-testid="node-size">{size.width} × {size.height}{layout.custom && <button className="link ml-2" onClick={() => api.getState().resetSize(app.id)}>reset</button>}</dd>

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { allClasses, lookupClass, setCustomClasses } from "@apelora/module-catalog";
 import { ModuleClassSchema, SUBCATEGORIES, copyVersion, effectiveValue, isDesignCopy, migrateLegacyKeys, reconcileClasses, slug, validateProperty, type ApplicationAssembly, type ModuleClass, type ConfigValue, type Port, type Property, type Volume } from "@apelora/assembly-model";
 
-import { emptyImage, imageDraftOf, runtimeErrors, runtimeFromDraft, type DraftImage } from "./imageDraft";
+import { emptyImage, imageDraftOf, runtimeErrors, runtimeFromDraft, type DraftImage, type PinnedImage } from "./imageDraft";
 
 const KEY = "apelora.studio.catalog.v1";
 
@@ -164,11 +164,18 @@ export function draftFromPorts(name: string, ports: readonly Port[], res: { cpu:
 export const hasNumber = (p: Pick<Port, "direction" | "type">): boolean => (p.type === "metrics" ? p.direction === "output" : p.direction === "input" && p.type !== "network");
 
 /** An edited class keeps its version. A design's copy stays the design's own when the catalog lists another definition, which is not touched. */
-function versionAfter({ was }: Draft, cls: ModuleClass): string {
+function versionAfter({ was }: Pick<Draft, "was">, cls: ModuleClass): string {
   if (!was) return cls.version;
   if (!isDesignCopy(was)) return was.version;
   const own = listed(was.id);
   return own && !isDesignCopy(own) ? copyVersion(cls, (v) => lookupClass(cls.id, v)) : cls.version;
+}
+
+/** The class with another build of its image, and everything else as it was. */
+export function withBuild(cls: ModuleClass, { image, architectures }: PinnedImage): ModuleClass {
+  if (cls.runtime?.kind !== "incus-oci-container") return cls;
+  const next = { ...cls, architectures, runtime: { ...cls.runtime, image } };
+  return { ...next, version: versionAfter({ was: cls }, next) };
 }
 
 /** Builds and validates a class from a draft. Port ids are derived from names and kept unique. */

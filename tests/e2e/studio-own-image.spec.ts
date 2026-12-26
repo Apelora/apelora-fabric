@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { assemblyState, expectTargets, open, openProps } from "./helpers";
+import { assemblyState, expectTargets, open, openDeploy, openProps, waitForDialogTransitions } from "./helpers";
 
 // A module that runs an image of one's own (ADR 0034). Evidence: MOCK VERIFIED (the control
 // plane's lookup is answered by the test; the browser backend).
@@ -118,6 +118,74 @@ test.describe("a module that runs an image of one's own", () => {
     expect(m.ports.find((p) => p.type === "http")?.number).toBe(8181);
     await openProps(page, m.id);
     await expect(page.getByTestId("module-image")).toHaveText("ghcr.io/acme/shop:1.5");
+  });
+
+  test("says that the tag has a newer build, and takes it in one step", async ({ page }) => {
+    let build = "a";
+    let answers: "yes" | "refuses" | "offline" = "yes";
+    let asked = 0;
+    await page.route("**/api/v1/images/lookup?*", (route) => {
+      asked += 1;
+      if (answers === "offline") return route.abort();
+      if (answers === "refuses") return route.fulfill({ status: 502, json: { error: { code: "registry_unreachable", message: "ghcr.io did not answer" } } });
+      return route.fulfill({ json: answer(build, "1.4") });
+    });
+    await open(page);
+    await shop(page);
+    await page.getByTestId("designer-save").click();
+    await tile(page).click();
+    const m = await placed(page);
+    const row = page.getByTestId("module-build");
+    const reopen = async () => { await page.keyboard.press("Escape"); await expect(page.getByTestId("module-image")).toHaveCount(0); await openProps(page, m.id); await expect(page.getByTestId("module-image")).toBeVisible(); };
+
+    // Nobody to ask: nothing to say. A registry that does not answer is named, and asked again next time.
+    answers = "offline";
+    await openProps(page, m.id);
+    await expect(page.getByTestId("module-image")).toHaveText("ghcr.io/acme/shop:1.4");
+    await expect(row).toHaveCount(0);
+    answers = "refuses";
+    await reopen();
+    await expect(row).toHaveText("Not checked. ghcr.io did not answer");
+
+    answers = "yes"; build = "c";
+    await reopen();
+    await expect(row).toContainText("A newer 1.4 is available.");
+    expect(await page.getByTestId("take-build").evaluate((b) => (b as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(24);
+    // The window fades in: its colours count once it is open.
+    await waitForDialogTransitions(page.getByTestId("inspector"));
+    const { violations } = await new AxeBuilder({ page }).include("[data-testid=inspector]").analyze();
+    expect(violations).toEqual([]);
+    await page.getByTestId("take-build").click();
+    await expect(page.getByTestId("toast").last()).toContainText("Shop has the newer build. It runs after you publish and deploy.");
+    await expect(row).toHaveText("Newest of 1.4");
+    await expect(page.getByTestId("module-image")).toHaveAttribute("title", `acme/shop@${digest("c")}`);
+
+    // The answer is kept for a while: opening the window again asks nobody.
+    const before = asked;
+    await reopen();
+    await expect(row).toHaveText("Newest of 1.4");
+    expect(asked).toBe(before);
+  });
+
+  test("the deploy dialog says that a newer build exists and deploys the version as it is", async ({ page }) => {
+    let build = "a";
+    await page.route("**/api/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/v1/images/lookup") return route.fulfill({ json: answer(build, "1.4") });
+      if (path === "/api/v1/health") return route.fulfill({ json: { status: "ok", service: "control-plane", apiVersion: "v1", provider: "incus", auth: "tokens", incus: { connected: true }, checkedAt: "2026-10-20T00:00:00Z" } });
+      if (path === "/api/v1/whoami") return route.fulfill({ json: { name: "alex", role: "operator", permissions: ["read-inventory", "design-applications", "deploy"], deployProjects: ["apelora"] } });
+      return route.abort();
+    });
+    await open(page);
+    await shop(page);
+    await page.getByTestId("designer-save").click();
+    await tile(page).click();
+    build = "c";
+    await openDeploy(page);
+    const dialog = page.getByTestId("deploy-dialog");
+    await expect(dialog.getByTestId("deploy-newer-build")).toHaveText("A newer 1.4 is available"); // one: the catalog's own images say nothing
+    await expect(dialog.getByTestId("deploy-deployable").filter({ hasText: "Shop" })).toContainText(digest("a"));
+    await expect(dialog.getByTestId("deploy-preview")).toBeEnabled();
   });
 
   test("a design keeps the image it was saved with, and offers the catalog's", async ({ page }) => {

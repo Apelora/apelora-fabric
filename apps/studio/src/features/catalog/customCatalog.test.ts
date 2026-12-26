@@ -3,8 +3,9 @@ import { addModule, createEmptyAssembly, instanceRequestFor, isDesignCopy, type 
 import { MODULE_CLASSES, allClasses, lookupClass, setCustomClasses } from "@apelora/module-catalog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { classFromDraft, draftFromClass, draftFromPorts, emptyDraft, emptyProp, useCustomCatalog, type Draft } from "./customCatalog";
+import { classFromDraft, draftFromClass, draftFromPorts, emptyDraft, emptyProp, useCustomCatalog, withBuild, type Draft } from "./customCatalog";
 import { lookUpImage, missingVolumes, type PinnedImage } from "./imageDraft";
+import { followed, imageName } from "./newerBuild";
 import { client } from "../deploy/api";
 import { addSnapshot, peekSnapshot, readSnapshot } from "../snapshots/snapshots";
 import { ApiRequestError } from "@apelora/api-client";
@@ -160,6 +161,33 @@ describe("opening a design", () => {
   });
 });
 
+describe("a newer build of the image", () => {
+  it("changes the build and nothing else, and keeps the version of a class of one's own", () => {
+    const was = built(shop());
+    const now = withBuild(was, pinned("b"));
+    expect(now).toEqual({ ...was, architectures: ["x86_64"], runtime: { ...was.runtime, image: pinned("b").image } });
+  });
+
+  it("gives a design's own copy a name of its own and leaves the catalog's alone", () => {
+    const mine = built(shop());
+    useCustomCatalog.getState().save(mine);
+    const copy = { ...mine, version: "1.0.0-c0000000a" };
+    const now = withBuild(copy, pinned("b"));
+    expect(isDesignCopy(now)).toBe(true);
+    expect(now.version).not.toBe(copy.version);
+    expect(lookupClass(mine.id, mine.version)?.runtime).toEqual(mine.runtime);
+  });
+
+  it("is looked for under a tag, and only for an image of one's own", () => {
+    const mine = { ...built(shop()), custom: true };
+    expect(imageName(followed(mine)!)).toBe("ghcr.io/acme/shop:1.4");
+    const { version: _tag, ...byDigest } = pinned().image;
+    expect(followed(withBuild(mine, { ...pinned(), image: byDigest }))).toBeUndefined();
+    for (const c of MODULE_CLASSES) expect(followed(c), c.id).toBeUndefined();
+    expect(followed(undefined)).toBeUndefined();
+  });
+});
+
 describe("lookUpImage", () => {
   const answer = { server: "https://ghcr.io", alias: `acme/shop@${digest("a")}`, tag: "1.4", architectures: ["aarch64", "x86_64"], user: "1000", command: ["shop"], environment: [], ports: [{ number: 8080, transport: "tcp" }, { number: 9999, transport: "udp" }], volumes: ["/data", "/cache"] };
   const refuse = (status: number, code: string) => vi.spyOn(client, "request").mockRejectedValue(new ApiRequestError(status, code, `the reason for ${code}`));
@@ -186,9 +214,9 @@ describe("lookUpImage", () => {
 
   it("says what to do without a control plane or a sign-in", async () => {
     refuse(0, "network_error");
-    expect(await lookUpImage("nginx")).toMatchObject({ error: expect.stringMatching(/cannot reach the control plane/) });
+    expect(await lookUpImage("nginx")).toMatchObject({ offline: true, error: expect.stringMatching(/cannot reach the control plane/) });
     refuse(401, "unauthorized");
-    expect(await lookUpImage("nginx")).toMatchObject({ error: expect.stringMatching(/^Sign in first/) });
+    expect(await lookUpImage("nginx")).toMatchObject({ offline: true, error: expect.stringMatching(/^Sign in first/) });
     expect(await lookUpImage("Not An Image")).toMatchObject({ ok: false });
   });
 });
