@@ -1,6 +1,6 @@
 # A standby for Apelora's database
 
-Status: agreed, slice 1 built   Review item: B2   Date: 2026-12-26
+Status: agreed, slices 1 and 2 built   Review item: B2   Date: 2026-12-26
 
 ## 1. Problem and scope
 
@@ -58,9 +58,10 @@ MOCK VERIFIED on one workstation, PostgreSQL 18 in containers, the simulated clu
 
 | Question | Answer |
 |---|---|
-| How long are changes away? (`scripts/ops/test-db-standby.sh`: two control planes, four clients that read and four that deploy) | The first server vanished, and the standby was promoted 5 s later. Changes were accepted again 2.9 s after the promotion, 7.9 s after the loss |
-| Is a confirmed change ever lost? | No: 3,139 deployments were accepted in that run, and each was on the promoted server once |
-| What happens while the standby is lost? | Changes wait, and all go through when it is back. Reading goes on: 1,552 reads, none failed or took longer than 2 s. It did not at first. Every signed-in request records when its credential was used, and that write waited too; now it does not wait. From the code, reading still stops once waiting changes hold all ten connections of a control plane (slice 2) |
+| How long are changes away? (`scripts/ops/test-db-standby.sh`: two control planes with ten connections each, four clients that read and thirty that deploy) | The first server vanished, and the standby was promoted 5 s later. Changes were accepted again 2.7 s after the promotion, 7.7 s after the loss |
+| Is a confirmed change ever lost? | No: 15,995 deployments were accepted in that run, and each was on the promoted server once |
+| What happens while the standby is lost? | The first changes wait, and go through when it is back. After about four seconds new ones are refused with `503 changes_wait`. Reading goes on: of 510 reads, 4 begun in the first six seconds found every connection taken and failed after 10 s, and none after that. It did not at first. Every signed-in request records when its credential was used, and that write waited too; now it does not |
+| Does an ordinary role see that the standby is away before any change waits? | Yes: it may read the setting and see whether a standby is connected |
 | Does the statement limit cut that wait short, and confirm a change that only one server has? | No. With a limit of 2 s, a commit still waited after 8 s, in the simple and the extended protocol |
 | May the services' role read the timeline, and see that its own commits wait? | Yes, both |
 | What does the promoted server need? | `ALTER SYSTEM RESET synchronous_standby_names` before the promotion: its copied settings name a standby that it does not have, and every change would wait |
@@ -68,6 +69,6 @@ MOCK VERIFIED on one workstation, PostgreSQL 18 in containers, the simulated clu
 ## 6. Slices
 
 1. **Done:** the services choose and follow the server; the backup scripts read the same URL; the test and the drill above.
-2. Waiting changes never take the connections that reading needs. An administrator sees that changes wait for the standby: in the log, in **Health** and as a metric. An alert of Apelora's own cannot say it, because raising it is a change that waits too.
+2. **Done:** while the standby is away the control plane refuses changes and goes on reading, and an administrator sees why in **Health**, the log, a metric and an example collector rule. An alert of Apelora's own cannot say it, because raising it is a change that waits too. Runbook: [changes wait for the database's standby](../runbooks/api-outage.md#changes-wait-for-the-databases-standby).
 3. One script to set up a standby, to say how the pair is, to promote, to let the first server go on alone, and to make the old server the new standby.
 4. A drill on two lab machines with TLS, a worker and real instances, and then the guide.

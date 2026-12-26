@@ -42,6 +42,7 @@ pub mod second_factor;
 pub mod secrets;
 pub mod sectors;
 pub mod servers;
+pub mod standby;
 pub mod status;
 pub mod tenancy;
 pub mod transport;

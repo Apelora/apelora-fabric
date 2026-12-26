@@ -43,6 +43,18 @@ groups:
           description: The {{ $labels.job }} process on {{ $labels.instance }} could not get a database connection within 2 seconds for 2 minutes.
           runbook: docs/runbooks/api-outage.md#postgresql-is-down
 
+      - alert: ApeloraChangesWaitForStandby
+        # The database's synchronous standby is away. Apelora's own alerts cannot say it: raising
+        # one is a change, and that waits too.
+        expr: apelora_db_changes_held == 1
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: Changes wait because the database's standby is away
+          description: The {{ $labels.job }} process on {{ $labels.instance }} finds that PostgreSQL's synchronous standby is away or confirms nothing. Changes and sign-ins are refused, and jobs and recovery wait. Reading goes on.
+          runbook: docs/runbooks/api-outage.md#changes-wait-for-the-databases-standby
+
       - alert: ApeloraDatabasePoolExhausted
         # Every connection of the process's pool is in use: requests and jobs wait for one.
         expr: apelora_db_pool_connections{state="in_use"} >= ignoring(state) apelora_db_pool_connections{state="max"}

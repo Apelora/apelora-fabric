@@ -5,6 +5,7 @@
 use sqlx::{FromRow, Row};
 use time::OffsetDateTime;
 
+use crate::pool::DO_NOT_WAIT;
 use crate::{MIGRATOR, Pool, Result};
 
 /// Registers a worker that has just started (its start time resets) and forgets workers not
@@ -26,12 +27,13 @@ pub async fn worker_started(pool: &Pool, id: &str, host: &str, version: &str) ->
     Ok(())
 }
 
-/// The worker is alive. Recreates its row if someone deleted it.
+/// The worker is alive. Recreates its row if someone deleted it. Does not wait for a standby: a
+/// worker that waits for one is not lost.
 pub async fn worker_heartbeat(pool: &Pool, id: &str, host: &str, version: &str) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO worker_heartbeats (id, host, version) VALUES ($1, $2, $3)
-         ON CONFLICT (id) DO UPDATE SET last_seen = now(), stopped_at = NULL",
-    )
+    sqlx::query(&format!(
+        "INSERT INTO worker_heartbeats (id, host, version) SELECT $1, $2, $3 WHERE {DO_NOT_WAIT}
+         ON CONFLICT (id) DO UPDATE SET last_seen = now(), stopped_at = NULL"
+    ))
     .bind(id)
     .bind(host)
     .bind(version)

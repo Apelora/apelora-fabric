@@ -396,3 +396,59 @@ async fn health_needs_cluster_view_and_designers_see_numbered_capacity(pool: Poo
     );
     let _ = w.other_proj;
 }
+
+/// Every connection of the pool is taken by a change that waits for the database's standby.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn while_changes_wait_for_the_standby_reading_goes_on(pool: Pool) {
+    use apelora_persistence::standby::Standby;
+    let (token, _) = apelora_persistence::create_token(
+        &pool,
+        "t",
+        "fabric-admin",
+        Some(time::OffsetDateTime::now_utc() + std::time::Duration::from_secs(3600)),
+    )
+    .await
+    .expect("token");
+    let small = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(1))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .expect("pool");
+    let _waits = small.acquire().await.expect("the only connection");
+    let state = AppState::new(
+        Provider::Mock(MockIncus::default()),
+        Auth::Tokens(small.clone()),
+    )
+    .with_standby(Some(Standby::holding(
+        pool.clone(),
+        Some("The database's standby is not connected".into()),
+    )));
+    let ask = |method: &'static str, path: &'static str, body| {
+        send(state.clone(), method, path, &token, body, None)
+    };
+
+    let (status, h) = ask("GET", "/api/v1/health/components", None).await;
+    assert_eq!(status, StatusCode::OK, "{h}");
+    assert_eq!(h["database"]["state"], "down");
+    assert_eq!(h["overall"], "down");
+    let reason = h["database"]["reason"].as_str().expect("reason");
+    assert!(reason.contains("standby is not connected"), "{reason}");
+    assert!(h["database"]["nextStep"].is_string());
+    assert_eq!(ask("GET", "/api/v1/ready", None).await.0, StatusCode::OK);
+
+    let body = json!({ "name": "new", "role": "fabric-admin" });
+    let (status, refused) = ask("POST", "/api/v1/tokens", Some(body)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{refused}");
+    assert_eq!(code(&refused), Some("changes_wait"));
+    // A terminal is recorded before it opens.
+    let opens = axum::http::Request::get(super::sessions::CONNECT_PATH)
+        .header("upgrade", "websocket")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let answer = tower::ServiceExt::oneshot(router(state.clone()), opens)
+        .await
+        .expect("answer");
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(answer.headers()["retry-after"], "5");
+}

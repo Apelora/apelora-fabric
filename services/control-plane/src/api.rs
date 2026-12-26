@@ -98,6 +98,8 @@ pub struct AppState {
     rate_limits: Arc<rate_limit::Limiter>,
     /// Security headers; HSTS when this process serves TLS.
     headers: headers::HeaderPolicy,
+    /// Whether changes wait for the database's standby; `None` without a database.
+    standby: Option<Arc<apelora_persistence::standby::Standby>>,
     /// The public health summary, refreshed at most every 15 s.
     health: Arc<health_cache::HealthCache>,
     /// The public readiness answer (`GET /api/v1/ready`): the database answers and the process
@@ -180,6 +182,7 @@ impl AppState {
             started_at: jiff::Timestamp::now(),
             rate_limits: Arc::default(),
             headers: headers::HeaderPolicy::default(),
+            standby: None,
             health: Arc::default(),
             readiness: Arc::default(),
             db_backup_dir: None,
@@ -192,6 +195,15 @@ impl AppState {
             drain_wait: std::time::Duration::from_secs(DEFAULT_DRAIN_WAIT_SECS),
             web: None,
         }
+    }
+
+    /// Refuses changes while they wait for the database's standby, and reads through its reserve.
+    pub fn with_standby(
+        mut self,
+        standby: Option<Arc<apelora_persistence::standby::Standby>>,
+    ) -> Self {
+        self.standby = standby;
+        self
     }
 
     /// The certificate this process serves HTTPS with, for the certificate list and its reload.
@@ -368,6 +380,10 @@ pub struct Principal {
 }
 
 pub fn router(state: AppState) -> Router {
+    standby::router(state, routes)
+}
+
+fn routes(state: AppState) -> Router {
     let protected = Router::new()
         .route("/api/v1/whoami", get(whoami))
         .route("/api/v1/sign-out", post(sessions_auth::sign_out))
@@ -875,6 +891,10 @@ pub fn router(state: AppState) -> Router {
         .route(sessions::CONNECT_PATH, get(sessions::connect))
         .merge(protected)
         .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            standby::refuse_changes,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             rate_limit::per_address,
@@ -2302,6 +2322,7 @@ mod secrets_tests;
 pub mod sessions;
 pub mod sessions_auth;
 pub mod settings;
+pub mod standby;
 mod storage;
 mod support;
 pub mod tenancy;

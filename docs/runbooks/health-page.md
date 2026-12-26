@@ -25,7 +25,7 @@ Use the Health page when you want to know what is wrong and where to look first.
 |---|---|
 | Healthy | Observed and fine |
 | Degraded | Works, with a problem worth fixing soon: a server not online, memory above 90 %, a pool above 85 %, an unreachable identity provider, failed jobs |
-| Down | Something does not work for anyone: no worker runs, or the database or Incus cannot be reached |
+| Down | Something does not work for anyone: no worker runs, the database or Incus cannot be reached, or changes wait for the database's standby |
 | Unknown | Could not be observed. Never counted as healthy. |
 | Not set up | Deliberately absent. Development mode has no database, and mock data has no Incus. |
 
@@ -34,7 +34,7 @@ Use the Health page when you want to know what is wrong and where to look first.
 | Row | Down or degraded because | First checks |
 |---|---|---|
 | Control plane | Sign-in is off (development mode) | Start the control plane with `DATABASE_URL` set. |
-| Database | It cannot be reached; it is slow (a trivial query takes over 500 ms); or its schema is behind or ahead of this build | Check `DATABASE_URL` and that PostgreSQL runs. Schema behind: run `apelora-control-plane migrate` as the database owner ([install Apelora, step 6.1](../guides/installing-apelora.md#6-create-the-tables-and-start-the-services)), then restart the control plane. Schema ahead: a newer release uses the database; upgrade this control plane to it. |
+| Database | It cannot be reached; it is slow (a trivial query takes over 500 ms); its schema is behind or ahead of this build; or changes wait for its standby | Standby: [changes wait for the database's standby](api-outage.md#changes-wait-for-the-databases-standby). Otherwise check `DATABASE_URL` and that PostgreSQL runs. Schema behind: run `apelora-control-plane migrate` as the database owner ([install Apelora, step 6.1](../guides/installing-apelora.md#6-create-the-tables-and-start-the-services)), then restart the control plane. Schema ahead: a newer release uses the database; upgrade this control plane to it. |
 | Deployment workers | No heartbeat within 45 s; or a worker was lost in the last 10 minutes | Start `apelora-deployment-worker` with the same `DATABASE_URL`. Read its log ([troubleshooting](troubleshooting.md)). |
 | Job queue | Jobs wait and no worker runs; the oldest job waited over 2 minutes; a job's worker lease expired (stalled); or jobs failed in the last hour | Open **Operations** for the jobs and their last error. |
 | Incus | It cannot be reached; or a server is not Online | See [the control plane or the worker is down](api-outage.md) and [a server fails](member-failure.md). Use **Servers → Members** to evacuate and restore. |

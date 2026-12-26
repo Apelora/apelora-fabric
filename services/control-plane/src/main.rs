@@ -95,19 +95,19 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let check = (apelora_persistence::schema::OnConnect::Check, false);
     if args.first().map(String::as_str) == Some("identity") {
         let url = database_url.ok_or("identity commands need DATABASE_URL")?;
-        return identity_command(&args[1..], &connect_database(&url, check).await?).await;
+        return identity_command(&args[1..], &connect_database(&url, check).await?.0).await;
     }
     if args.first().map(String::as_str) == Some("token") {
         let url = database_url.ok_or("token commands need DATABASE_URL")?;
-        return token_command(&args[1..], &connect_database(&url, check).await?).await;
+        return token_command(&args[1..], &connect_database(&url, check).await?.0).await;
     }
     if args.first().map(String::as_str) == Some("audit") {
         let url = database_url.ok_or("audit commands need DATABASE_URL")?;
-        return audit_command(&args[1..], &connect_database(&url, check).await?).await;
+        return audit_command(&args[1..], &connect_database(&url, check).await?.0).await;
     }
     if args.first().map(String::as_str) == Some("plane") {
         let url = database_url.ok_or("plane commands need DATABASE_URL")?;
-        return plane_command(&args[1..], &connect_database(&url, check).await?).await;
+        return plane_command(&args[1..], &connect_database(&url, check).await?.0).await;
     }
     if !args.is_empty() {
         return Err(format!("unknown arguments: {}", args.join(" ")).into());
@@ -131,10 +131,14 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             "APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES: every client shares the proxy's address in the per-address rate limits"
         );
     }
+    let mut standby = None;
     let auth = match database_url {
         Some(url) => {
             let on_start = apelora_persistence::schema::on_start(|k| std::env::var(k).ok())?;
-            api::Auth::Tokens(connect_database(&url, on_start).await?)
+            let (pool, watched) = connect_database(&url, on_start).await?;
+            tokio::spawn(api::standby::watch(watched.clone()));
+            standby = Some(watched);
+            api::Auth::Tokens(pool)
         }
         None if addr.ip().is_loopback() => {
             tracing::warn!(
@@ -395,7 +399,8 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         )
         .with_monitoring(monitoring.clone())
         .with_web_certificate(web)
-        .with_environment(std::env::vars());
+        .with_environment(std::env::vars())
+        .with_standby(standby);
     api::certificates::start(&state);
     // The system's trusted authorities, read once in the background: on some systems this takes
     // seconds, which the first directory sign-in would otherwise spend inside its deadline.
@@ -710,10 +715,18 @@ fn oidc_from_env(
 /// (`apelora_persistence::pool`). Then the schema is checked
 /// (`apelora_persistence::schema::prepare`): `on` is `Check` for the command line tools, and the
 /// setting's choice for the service, with the deprecation warning while the setting is not set.
+/// With the pool comes what the service watches the database's standby with; it opens nothing
+/// until then.
 async fn connect_database(
     url: &str,
     on: (apelora_persistence::schema::OnConnect, bool),
-) -> Result<apelora_persistence::Pool, Box<dyn std::error::Error>> {
+) -> Result<
+    (
+        apelora_persistence::Pool,
+        std::sync::Arc<apelora_persistence::standby::Standby>,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let database = database(url)?;
     let chosen = database.choose(FIND_DATABASE).await?;
     if let Some(notice) = &chosen.notice {
@@ -725,6 +738,7 @@ async fn connect_database(
     if default {
         tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
     }
+    let standby = apelora_persistence::standby::Standby::new(options.clone(), &pool);
     let pool = apelora_persistence::connect_with(options, &pool, on).await?;
     // Another server took over: start again on it (`apelora_persistence::servers`). At once, as
     // after a crash: no request here can be finished, and the sessions' records are in the
@@ -738,7 +752,7 @@ async fn connect_database(
     if let Some(note) = apelora_persistence::schema::newer_note(&pool).await? {
         tracing::warn!("{note}");
     }
-    Ok(pool)
+    Ok((pool, standby))
 }
 
 /// How long a start waits for a database server that takes changes, when there are several.

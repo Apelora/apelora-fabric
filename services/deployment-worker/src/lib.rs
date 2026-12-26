@@ -1018,6 +1018,26 @@ fn host_name() -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
+/// Watches the database's standby for as long as the worker runs, and says in the log and as a
+/// metric when changes begin to wait for it and when they go on. The worker's own changes wait
+/// with the rest: it starts nothing that a promoted standby would not know about.
+pub async fn watch_standby(standby: std::sync::Arc<apelora_persistence::standby::Standby>) {
+    apelora_metrics::DB_CHANGES_HELD.set(&[], 0.0);
+    standby
+        .watch(|held_up| {
+            apelora_metrics::DB_CHANGES_HELD.set(&[], f64::from(u8::from(held_up.is_some())));
+            match held_up {
+                Some(why) => {
+                    tracing::error!("jobs and recovery wait until the standby is back: {why}")
+                }
+                None => tracing::info!(
+                    "the database's standby confirms changes again: jobs and recovery go on"
+                ),
+            }
+        })
+        .await;
+}
+
 /// Registers the worker, then writes a heartbeat every `every` until aborted. A database
 /// outage is logged when it starts and when it ends, not on every beat.
 pub async fn heartbeat(pool: Pool, worker: String, every: Duration) {

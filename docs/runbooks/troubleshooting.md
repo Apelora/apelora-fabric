@@ -213,6 +213,7 @@ A holder that stops renewing is replaced 15 s after its last renewal. A worker t
 | What you see | Why | What to do |
 |---|---|---|
 | `503 store_unavailable`, and `WARN store: the database is not reachable` in the log | PostgreSQL is down, refuses connections, or has no connections left. | Check `DATABASE_URL` and the PostgreSQL server. |
+| `503 changes_wait`, and `changes are refused until the standby is back` in the log | PostgreSQL has a synchronous standby, and it is away. Reading goes on. | [Changes wait for the database's standby](api-outage.md#changes-wait-for-the-databases-standby). |
 | `500 store_error` (the message names the request id), and `ERROR store: database error error=…` in the log line with that id | The database refused one statement. | Read the statement's error in the log. |
 
 ### The audit trail is not being written

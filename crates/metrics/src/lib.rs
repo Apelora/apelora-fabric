@@ -430,6 +430,12 @@ pub static DB_UP: Gauge = Gauge::new(
     &[],
 );
 
+pub static DB_CHANGES_HELD: Gauge = Gauge::new(
+    "apelora_db_changes_held",
+    "1 while changes wait because the database's standby is away or does not confirm them, 0 otherwise.",
+    &[],
+);
+
 // ---- inventory and capacity -------------------------------------------------------------------
 
 pub static MEMBERS: Gauge = Gauge::new(
@@ -525,6 +531,7 @@ pub static FAMILIES: &[&dyn Family] = &[
     &DB_CONNECTIONS,
     &DB_ACQUIRE,
     &DB_UP,
+    &DB_CHANGES_HELD,
     &MEMBERS,
     &INSTANCES,
     &APPLICATIONS,

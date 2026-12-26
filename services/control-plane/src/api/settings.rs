@@ -318,7 +318,7 @@ pub const SETTINGS: &[Setting] = &[
         group: Database,
         reads: Both,
         default: Some("10"),
-        what: "The most connections one service opens to PostgreSQL at once. Each control plane and each worker has its own connections, opened when needed and closed after ten minutes unused. A request that finds them all busy waits for one to come free, for up to 10 seconds. The worker keeps one open all the time, to hear about new jobs at once.",
+        what: "The most connections one service opens to PostgreSQL at once. Each control plane and each worker has its own connections, opened when needed and closed after ten minutes unused. A request that finds them all busy waits for one to come free, for up to 10 seconds. The worker keeps one open all the time, to hear about new jobs at once. Each service opens one more to watch the database's standby, and up to four more to read with while changes wait for it.",
         values: "A whole number from `4` to `1000`. Keep the sum over every service, plus a few for backups, `apelora-control-plane migrate` and administrators, below PostgreSQL's `max_connections` (100 unless changed). More connections rarely make PostgreSQL faster: each busy connection is a process that competes for the same CPU cores and disks.",
         example: "`20`",
         wrong: "Not a whole number in that range: the service refuses to start. Too high for the server: PostgreSQL refuses connections beyond its `max_connections` (`too many connections`), and requests that needed one fail with `503 store_unavailable`. Too low: requests wait for a connection, and fail with `503 store_unavailable` after 10 seconds.",

@@ -74,7 +74,7 @@ Whether a service applies schema changes when it starts. With `0`, only `apelora
 
 ### `APELORA_DATABASE_MAX_CONNECTIONS`
 
-The most connections one service opens to PostgreSQL at once. Each control plane and each worker has its own connections, opened when needed and closed after ten minutes unused. A request that finds them all busy waits for one to come free, for up to 10 seconds. The worker keeps one open all the time, to hear about new jobs at once.
+The most connections one service opens to PostgreSQL at once. Each control plane and each worker has its own connections, opened when needed and closed after ten minutes unused. A request that finds them all busy waits for one to come free, for up to 10 seconds. The worker keeps one open all the time, to hear about new jobs at once. Each service opens one more to watch the database's standby, and up to four more to read with while changes wait for it.
 
 - **Read by:** control plane and worker
 - **Required:** No

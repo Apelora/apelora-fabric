@@ -25,6 +25,8 @@ use super::{ApiError, AppState, Auth, AuthMode, ErrorBody, Principal, Source, so
 const SERVER_BUDGET: Duration = Duration::from_secs(5);
 /// How long a database check may take.
 const DATABASE_BUDGET: Duration = Duration::from_secs(3);
+/// What to do while changes wait for the database's standby.
+const HELD_UP_STEP: &str = "Start the standby server again. If it stays away, let the first server go on alone: as its administrator, run ALTER SYSTEM RESET synchronous_standby_names and SELECT pg_reload_conf()";
 
 fn timestamp(t: time::OffsetDateTime) -> String {
     t.format(&time::format_description::well_known::Rfc3339)
@@ -286,6 +288,7 @@ fn unknown_db() -> String {
 
 async fn database(
     pool: &apelora_persistence::Pool,
+    held_up: Option<String>,
 ) -> (
     HealthDatabase,
     Option<apelora_persistence::status::DatabaseCheck>,
@@ -365,6 +368,13 @@ async fn database(
                 "The database schema is at migration {v}, newer than this control plane ({expected}): a newer control plane or worker uses it"
             )),
             Some("Upgrade this control plane to the same version".into()),
+        ),
+        Some(_) if held_up.is_some() => (
+            HealthCondition::Down,
+            held_up.map(|why| {
+                format!("{why}: changes, sign-ins, jobs and recovery wait. Reading goes on")
+            }),
+            Some(HELD_UP_STEP.into()),
         ),
         Some(_) if check.round_trip_ms > cap::DATABASE_SLOW_MS => (
             HealthCondition::Degraded,
@@ -783,7 +793,8 @@ pub(super) async fn components(
     let db = async {
         match pool {
             Some(pool) => {
-                let (h, check) = database(pool).await;
+                let held_up = state.standby.as_ref().and_then(|s| s.held_up());
+                let (h, check) = database(pool, held_up).await;
                 let ok = check.is_some();
                 (h, ok)
             }

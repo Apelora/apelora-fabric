@@ -2,7 +2,7 @@
 //! The error codes each operation can answer, by status, for the OpenAPI document: the
 //! [`super::ErrorResponses`] modifier documents every status listed here and names its codes, so a
 //! client knows which `error.code` values to handle. The codes the middleware can answer on any
-//! request ([`EVERY_OPERATION`], [`SIGNED_IN`]) and the path and query extractors' refusal of a
+//! request ([`EVERY_OPERATION`], [`CHANGES`], [`SIGNED_IN`]) and the path and query extractors' refusal of a
 //! malformed parameter ([`PARAMETERS`]) are added there and not repeated here.
 //! Read from the handlers and the helpers they call; update it with the handler. The tests keep the
 //! table to operations that exist and codes the handlers use, give each code one status, and, in
@@ -12,6 +12,10 @@ pub(super) type Codes = &'static [(&'static str, &'static [&'static str])];
 
 /// What the middleware can answer on every operation: the rate limits (`rate_limit`).
 pub(super) const EVERY_OPERATION: Codes = &[("429", &["rate_limited"])];
+
+/// What the middleware can answer on every operation that changes something, while the database's
+/// standby is away (`standby`).
+pub(super) const CHANGES: Codes = &[("503", &["changes_wait"])];
 
 /// What the middleware can answer on every operation outside the public routes: `authenticate`
 /// (no credential or an unknown one, a disabled account, a legacy token with an unknown role, and
@@ -2200,6 +2204,9 @@ fn listed_for(op: Op<'_>) -> Vec<Codes> {
         parameters,
     } = op;
     let mut out = vec![EVERY_OPERATION];
+    if method != "GET" {
+        out.push(CHANGES);
+    }
     if !super::rate_limit::is_public_path(path) {
         out.push(SIGNED_IN);
     }
@@ -2507,6 +2514,7 @@ mod tests {
         let mut status_of: BTreeMap<&str, &str> = BTreeMap::new();
         let shared = [
             ("middleware", EVERY_OPERATION),
+            ("middleware", CHANGES),
             ("middleware", SIGNED_IN),
             ("middleware", PERSONAL_TOKEN_REFUSED),
             ("extractors", PARAMETERS),

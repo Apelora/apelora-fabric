@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # A first PostgreSQL server and its synchronous standby, two control planes with both in
 # DATABASE_URL, and clients that read or deploy without a pause (docs/design/database-standby.md).
-# The standby is lost and comes back: changes wait for it, reading must not. Then the first
+# The standby is lost and comes back: changes wait for it and are then refused; reading must go on. Then the first
 # server's host vanishes and the standby is promoted. Every deployment that was accepted must be
 # on the new server, once.
 #
@@ -32,7 +32,11 @@ docker run --rm -v "$repo":/src:ro -v apelora-linux-target:/target -v apelora-li
   -w /src -e CARGO_TARGET_DIR=/target rust:1.99.1-slim-trixie bash -c \
   'cargo build -q --release --locked -p apelora-control-plane && cp /target/release/apelora-control-plane /out/' 2>&1 | grep -v '^info:' || true
 
-docker network create "$n" >/dev/null
+# A range of its own: Docker's default ones run out on a machine with many projects.
+for _ in $(seq 1 20); do
+  docker network create --subnet "10.$((100 + RANDOM % 100)).$((RANDOM % 256)).$((RANDOM % 16 * 16))/28" "$n" >/dev/null 2>&1 && break
+done
+docker network inspect "$n" >/dev/null || { say "FAILED: no network for the drill"; exit 1; }
 ready() {
   for _ in $(seq 1 120); do docker exec "$n-$1" pg_isready -q -h 127.0.0.1 -U apelora 2>/dev/null && return; sleep 0.5; done
   docker logs --tail 20 "$n-$1"; exit 1
@@ -61,7 +65,7 @@ for cp in cp1 cp2; do
 done
 
 cat >"$run/clients.py" <<'EOF'
-# Four clients read and four deploy until /tmp/stop exists: one that did both would stop reading
+# Four clients read and thirty deploy, more than two control planes have connections, until /tmp/stop exists: one that did both would stop reading
 # while its change waits, and hide whether reading waits too. As the example web server does, a client
 # goes to the other control plane when one cannot be reached. A deployment that failed is sent
 # again with the same key.
@@ -101,7 +105,7 @@ def deployer(n):
         else:
             with lock: accepted.append(app)
         time.sleep(0.05)
-threads = [threading.Thread(target=(reader, deployer)[n % 2], args=(n // 2,)) for n in range(8)]
+threads = [threading.Thread(target=reader if n < 4 else deployer, args=(n,)) for n in range(34)]
 [t.start() for t in threads]; [t.join() for t in threads]
 json.dump({"seen": seen, "accepted": accepted}, open("/tmp/result", "w"))
 EOF
@@ -150,8 +154,10 @@ kept = {a: (int(b), int(c)) for a, b, c in (l.rstrip("\n").split("|") for l in o
 lost = [a for a in r["accepted"] if a not in kept]; twice = [a for a in r["accepted"] if a in kept and kept[a] != (1, 1)]
 print(f"{len(r['accepted'])} deployments accepted, {len(lost)} lost, {len(twice)} not there exactly once {twice[:3]}")
 alone = next(i for i, (_, name) in enumerate(steps) if name == "the standby is lost")
-waited = [s for s in seen if s[2] == "GET" and steps[alone][0] <= s[0] < steps[alone + 1][0] and (s[1] > 2 or not good(s))]
-print(f"{len(waited)} reads waited or failed while the standby was lost")
+slow = [s[0] - steps[alone][0] for s in seen if s[2] == "GET" and steps[alone][0] <= s[0] < steps[alone + 1][0] and (s[1] > 2 or not good(s))]
+# The services notice after about four seconds. A read before that may find every connection taken.
+waited = [t for t in slow if t > 6]
+print(f"Reads that waited or failed while the standby was lost: {len(slow) - len(waited)} begun in the first 6 s, {len(waited)} later")
 if lost or twice or waited or not back: sys.exit("FAILED")
 print("PASSED")
 EOF

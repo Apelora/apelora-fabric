@@ -55,7 +55,18 @@ impl Pair {
         let pair = Pair {
             name: format!("apelora-standby-{}", uuid::Uuid::new_v4().simple()),
         };
-        docker(&["network", "create", &pair.name]);
+        // A range of its own: Docker's default ones run out on a machine with many projects.
+        let made = (0..20).any(|_| {
+            let [a, b, c, ..] = *uuid::Uuid::new_v4().as_bytes();
+            let subnet = format!("--subnet=10.{}.{b}.{}/28", 100 + a % 100, c & 0xf0);
+            Command::new("docker")
+                .args(["network", "create", &subnet, &pair.name])
+                .output()
+                .expect("docker")
+                .status
+                .success()
+        });
+        assert!(made, "no network for the test");
         let password = format!("POSTGRES_PASSWORD={PASSWORD}");
         docker(&[
             "run",
@@ -85,7 +96,7 @@ impl Pair {
         sql(&pair.first(), "SELECT pg_reload_conf()");
         let copy = format!(
             "export PGPASSWORD={PASSWORD}; mkdir -p \"$PGDATA\"; chown postgres \"$PGDATA\"; chmod 700 \"$PGDATA\"; \
-             gosu postgres pg_basebackup -h {} -U postgres -D \"$PGDATA\" -R -X stream && exec gosu postgres postgres",
+             [ -s \"$PGDATA/PG_VERSION\" ] || gosu postgres pg_basebackup -h {} -U postgres -D \"$PGDATA\" -R -X stream && exec gosu postgres postgres",
             pair.first()
         );
         docker(&[
@@ -303,4 +314,88 @@ async fn a_signed_in_request_does_not_wait_for_a_lost_standby() {
         checked.is_ok(),
         "a signed-in request waited for the standby"
     );
+}
+
+/// The services' role sees that changes are held up: when no standby is connected, before any
+/// change waits, and when one is connected but does not answer.
+#[tokio::test]
+#[ignore = "needs docker"]
+async fn a_service_notices_that_changes_wait_for_the_standby() {
+    use apelora_persistence::standby::Standby;
+    let pair = Pair::start();
+    let database = Database::read(&pair.url(), |_| None).expect("url");
+    let chosen = database
+        .choose(Duration::from_secs(1))
+        .await
+        .expect("first");
+    let settings = apelora_persistence::pool::PoolSettings::DEFAULT;
+    let standby = Standby::new(database.options(&chosen), &settings);
+    let watched = standby.clone();
+    tokio::spawn(async move { watched.watch(|_| ()).await });
+    let becomes = async |held_up: bool| {
+        for _ in 0..100 {
+            if standby.held_up().is_some() == held_up {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    };
+
+    // No standby is asked for: losing it holds nothing up.
+    docker(&["stop", "-t", "2", &pair.standby()]);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(standby.held_up(), None);
+    sql(
+        &pair.first(),
+        "ALTER SYSTEM SET synchronous_standby_names = '*'",
+    );
+    sql(&pair.first(), "SELECT pg_reload_conf()");
+    assert!(becomes(true).await, "no standby is connected");
+    assert!(
+        standby
+            .held_up()
+            .is_some_and(|why| why.contains("not connected"))
+    );
+    // The runbook's way out, and back again.
+    sql(
+        &pair.first(),
+        "ALTER SYSTEM RESET synchronous_standby_names",
+    );
+    sql(&pair.first(), "SELECT pg_reload_conf()");
+    assert!(becomes(false).await, "the first server goes on alone");
+    sql(
+        &pair.first(),
+        "ALTER SYSTEM SET synchronous_standby_names = '*'",
+    );
+    sql(&pair.first(), "SELECT pg_reload_conf()");
+    assert!(becomes(true).await, "a standby is asked for again");
+    docker(&["start", &pair.standby()]);
+    assert!(becomes(false).await, "the standby is back");
+
+    // Its host hangs: the connection stands, and nothing is confirmed.
+    docker(&["pause", &pair.standby()]);
+    let options = database.options(&chosen);
+    let change = tokio::spawn(async move {
+        let mut c = sqlx::PgConnection::connect_with(&options)
+            .await
+            .expect("connect");
+        sqlx::query("CREATE TEMP TABLE t AS SELECT 1")
+            .execute(&mut c)
+            .await
+            .expect("temp");
+        sqlx::query("SELECT pg_logical_emit_message(true, 'a', 'change')")
+            .execute(&mut c)
+            .await
+            .expect("change");
+    });
+    assert!(becomes(true).await, "a change waits");
+    assert!(
+        standby
+            .held_up()
+            .is_some_and(|why| why.contains("does not confirm"))
+    );
+    docker(&["unpause", &pair.standby()]);
+    change.await.expect("the change went through");
+    assert!(becomes(false).await, "the standby confirms again");
 }

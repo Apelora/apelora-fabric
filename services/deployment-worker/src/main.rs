@@ -116,7 +116,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if default {
         tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
     }
+    let standby = apelora_persistence::standby::Standby::new(options.clone(), &pool_settings);
     let pool = apelora_persistence::connect_with(options, &pool_settings, on_start).await?;
+    tokio::spawn(apelora_deployment_worker::watch_standby(standby));
     // Another server took over: start again on it (`servers`). At once, as after a crash: the
     // jobs and roles of this process pass on when their leases run out, and it can write nothing.
     tokio::spawn(async move {
