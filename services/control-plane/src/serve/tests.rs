@@ -92,6 +92,7 @@ fn unreadable_or_mismatched_tls_files_are_named_in_the_error() {
     let e = WebCertificate::load(cert.to_str().expect("path"), key.to_str().expect("path"))
         .expect_err("mismatched pair");
     assert!(e.contains("do not form a usable pair"), "{e}");
+    assert!(e.contains("b.key") && e.contains("named_curve"), "{e}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

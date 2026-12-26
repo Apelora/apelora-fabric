@@ -212,8 +212,17 @@ fn parse_pair(
     let private = PrivateKeyDer::from_pem_slice(&key_pem)
         .map_err(|e| format!("APELORA_TLS_KEY ({key_path}): cannot read a PEM private key: {e}"))?;
     let provider = rustls::crypto::aws_lc_rs::default_provider();
-    let pair = rustls::sign::CertifiedKey::from_der(chain, private, &provider)
-        .map_err(|e| format!("APELORA_TLS_CERT/APELORA_TLS_KEY do not form a usable pair: {e}"))?;
+    let pair =
+        rustls::sign::CertifiedKey::from_der(chain, private, &provider).map_err(|e| match e {
+            // Also what a pair says whose elliptic curve is written out as numbers.
+            rustls::Error::InconsistentKeys(_) => format!(
+                "APELORA_TLS_CERT ({cert_path}) and APELORA_TLS_KEY ({key_path}) do not form a \
+                 usable pair: the key is another certificate's, or both were made by an openssl \
+                 that writes out the curve instead of naming it, as macOS's does (make them again \
+                 with -pkeyopt ec_param_enc:named_curve)"
+            ),
+            e => format!("APELORA_TLS_CERT/APELORA_TLS_KEY do not form a usable pair: {e}"),
+        })?;
     let leaf = &described[0];
     if let Some(now) = now {
         if leaf.not_after <= now {

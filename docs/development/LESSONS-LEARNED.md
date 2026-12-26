@@ -163,6 +163,9 @@ Read these first. Most entries below come from one of four causes:
 - **An audit seal test failed once under load** (2026-12-26) → each try moved the point it waited for, so overlapping transactions of other tests held it back without end. → A test that waits for others' transactions keeps its first point.
 - **A session that was still running could not be ended** (2026-12-26, found in review) → the list hides what no process has reported for 45 seconds, and the same query looked up what to end. → "Not heard of lately" may hide a record and stop counting it; it never decides whether somebody can be cut off (`remote_sessions::opened`).
 - **A test with two control plane processes passed without showing that two were used** (2026-12-26) → neither log says which one served the terminal. → When the claim is "the other process did it", the test counts what reached that process (`tests/lab/two-processes.mjs`).
+- **A new lab drill ended well although every request in it had failed** (2026-12-26, `two-control-planes.sh`) → it printed what clients saw and judged nothing. → A drill has a limit for each step from its first run, and counts "no requests at all" as a failure.
+- **A shared address stayed on the host whose web server was stopped** (2026-12-26) → the health check failed on both hosts from the start, so neither was better, and nothing said so. → Before testing that a check moves something, show that the check succeeds on every host.
+- **Two known traps of macOS's `openssl` cost three lab runs** (2026-12-26) → both were already in this file (SHA-1 signatures, curves written out as numbers), and it was not searched first. → Search this file for the tool's name before writing a script that uses it. The control plane's message about a pair that does not fit now names the second trap.
 
 ## Incus (REAL INCUS TESTED behaviour that the documentation did not make obvious)
 

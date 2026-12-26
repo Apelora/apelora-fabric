@@ -67,7 +67,7 @@ What the design has to respect:
 - A maintainer withdraws a bad release by putting "withdrawn" in its title: the command then skips
   it.
 - With one control plane, the API is away for a few seconds. Upgrades without that gap need
-  several control planes (enterprise readiness review, B1 and C8).
+  [several control planes](../guides/several-control-planes.md), upgraded one after the other.
 
 ## Alternatives considered
 

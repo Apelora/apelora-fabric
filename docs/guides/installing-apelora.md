@@ -27,7 +27,7 @@ You need all of these. Tick them off first.
 | Disk | 20 GiB, plus room for database backups | Apelora's own records are small. |
 | Address | A static address on the management network | Example `10.0.10.5`. [Install Incus, step 3](install-incus.md#3-prepare-each-server) shows how to set the address, host name and time; do the same here. |
 
-Before you choose the host, read [availability and recovery](../architecture/AVAILABILITY-AND-RECOVERY.md). It says what keeps working when each part fails, how long recovery took on the test cluster, and what you must plan for: a second worker on another host, continuous archiving of the database, and backups outside the cluster.
+Before you choose the host, read [availability and recovery](../architecture/AVAILABILITY-AND-RECOVERY.md). It says what keeps working when each part fails, how long recovery took on the test cluster, and what you must plan for: [a second control plane](several-control-planes.md) and a second worker on another host, continuous archiving of the database, and backups outside the cluster.
 
 ### Ports
 
@@ -40,7 +40,7 @@ Before you choose the host, read [availability and recovery](../architecture/AVA
 | Out | TCP 5432 | Apelora host → PostgreSQL | Only when PostgreSQL is on another machine; over TLS |
 | Out | TCP 443 | Apelora host → `github.com` | Downloading releases (optional) |
 
-Nothing else needs to reach the Apelora host. The control plane listens on `127.0.0.1:8080`, reached only by the web server on the same host. Browsers never reach Incus, OVN or PostgreSQL.
+Nothing else needs to reach the Apelora host, unless you [run several control planes](several-control-planes.md). The control plane listens on `127.0.0.1:8080`, reached only by the web server on the same host. Browsers never reach Incus, OVN or PostgreSQL.
 
 ## Values
 
