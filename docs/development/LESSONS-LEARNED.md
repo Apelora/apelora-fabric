@@ -154,6 +154,10 @@ Read these first. Most entries below come from one of four causes:
 
 - **One tenant's data could stop a background check for everybody** (2026-12-26, security review before the push) → one query read what every browser had sent: a very long address did not fit the index and failed the whole statement, thousands of classes made the join pass the statement limit, and never-checked rows always came first. → A query over all tenants' documents filters shape and length first, reduces each side to distinct values before joining, and shares its places between organisations (`take_due` in `crates/persistence/src/image_checks.rs`, with a test for each).
 
+- **Claiming a job took 0.9 s with 4,000 waiting, and 15 ms when tried by hand** (2026-12-26, first load test) → PostgreSQL reuses one plan for a prepared statement, made without its values; it expected one waiting job and read the job table again for each. → Try a slow query as the program sends it (`SET plan_cache_mode = force_generic_plan`), and read a small set once in a `MATERIALIZED` part instead of once per row. `claim_tests.rs` guards it.
+
+- **An "after" measurement was of the old program** (2026-12-26) → the build before it failed and the script went on. → A measurement script stops on a failed build, and checks that the binary is newer than the change.
+
 - **An audit seal test failed once under load** (2026-12-26) → each try moved the point it waited for, so overlapping transactions of other tests held it back without end. → A test that waits for others' transactions keeps its first point.
 
 ## Incus (REAL INCUS TESTED behaviour that the documentation did not make obvious)
