@@ -18,6 +18,7 @@ use tracing::Instrument;
 use super::extract::Path;
 use apelora_persistence::directories::{self as db, DirectoryFields, DirectoryRecord};
 use apelora_persistence::identity::{AuditEntry, UserRow, audit_event, upsert_user};
+use apelora_persistence::user_sessions;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderMap, StatusCode};
@@ -443,9 +444,10 @@ async fn save(
     allow_platform(p, MANAGE)?;
     let fields = validate(&input).map_err(bad_request)?;
     let pool = store(state)?;
-    if let Some(id) = id {
-        db::get_directory(pool, id).await?.ok_or_else(not_found)?;
-    }
+    let before = match id {
+        Some(id) => Some(db::get_directory(pool, id).await?.ok_or_else(not_found)?),
+        None => None,
+    };
     let approval = guard(
         state,
         p,
@@ -476,8 +478,15 @@ async fn save(
             "the directory was saved, but another change removed it; reload the sign-in settings",
         )
     })?;
+    // Turned off, or another directory now: who came through it is out, terminals included.
+    let revoked = match &before {
+        Some(d) if !saved.enabled || d.url != saved.url => {
+            user_sessions::revoke_directory(&mut *tx, &d.url).await?
+        }
+        _ => 0,
+    };
     audit_as(&mut tx, p, "identity.directory.saved", &format!("directory:{id}"),
-        &json!({ "id": id, "name": fields.name, "url": fields.url, "startTls": fields.start_tls, "enabled": fields.enabled, "approval": approval }))
+        &json!({ "id": id, "revokedSessions": revoked, "name": fields.name, "url": fields.url, "startTls": fields.start_tls, "enabled": fields.enabled, "approval": approval }))
         .await?;
     commit(tx).await?;
     // Probed after the commit: no transaction is held while a directory is asked.
@@ -503,7 +512,8 @@ pub(super) async fn create(
     ))
 }
 
-/// Changes a directory (including turning it off). Needs `platform.security.manage`; audited.
+/// Changes a directory. Turning it off, or giving it another address, ends the sign-ins of its
+/// people. Needs `platform.security.manage`; audited.
 #[utoipa::path(put, path = "/api/v1/identity/sign-in/directories/{id}", tag = "identity", operation_id = "update_directory",
     params(("id" = Uuid, Path, description = "Directory id")), request_body = DirectoryInput,
     responses((status = 200, body = DirectoryView), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
@@ -526,7 +536,7 @@ pub struct ConfirmDirectory {
     pub confirm: String,
 }
 
-/// Removes a directory: its people can no longer sign in with it; their accounts and roles in
+/// Removes a directory: its people are signed out and can no longer sign in with it; their accounts and roles in
 /// Apelora stay. Its name must be typed again. Needs `platform.security.manage`; audited.
 #[utoipa::path(delete, path = "/api/v1/identity/sign-in/directories/{id}", tag = "identity", operation_id = "delete_directory",
     params(("id" = Uuid, Path, description = "Directory id"), ConfirmDirectory),
@@ -559,12 +569,13 @@ pub(super) async fn delete(
     .await?;
     let mut tx = begin(pool).await?;
     db::delete_directory(&mut *tx, id).await?;
+    let revoked = user_sessions::revoke_directory(&mut *tx, &existing.url).await?;
     audit_as(
         &mut tx,
         &p,
         "identity.directory.deleted",
         &format!("directory:{id}"),
-        &json!({ "id": id, "name": existing.name, "url": existing.url, "approval": approval }),
+        &json!({ "id": id, "name": existing.name, "url": existing.url, "revokedSessions": revoked, "approval": approval }),
     )
     .await?;
     commit(tx).await?;

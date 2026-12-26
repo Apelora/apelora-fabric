@@ -1900,3 +1900,210 @@ async fn an_absent_client_cannot_be_requested_directly_or_spend_an_approval(pool
         .await;
     assert_eq!(status, StatusCode::CREATED);
 }
+
+/// The same installation, served by another control plane process.
+fn another_process(state: &AppState) -> AppState {
+    let mut other = state.clone();
+    other.sessions = Arc::default();
+    other
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_ticket_works_in_any_process_and_every_process_lists_and_ends_the_session(pool: Pool) {
+    let r = rig(pool).await;
+    let (a, b) = (r.l.state.clone(), another_process(&r.l.state));
+    let ticket = r.ticket(WEB).await;
+    let mut ws = connect_ws(serve(b.clone()).await, &protocols(&ticket), None)
+        .await
+        .expect("the other process takes it");
+    read_until(&mut ws, "$ ").await;
+    // Spent there, it is worth nothing here.
+    let again = connect_ws(serve(a.clone()).await, &protocols(&ticket), None)
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(&again), Some(401));
+    let list = async |state: &AppState| {
+        let (s, l) = call(
+            state.clone(),
+            "GET",
+            "/api/v1/remote-sessions",
+            &r.erin,
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{l}");
+        l["items"].as_array().unwrap().clone()
+    };
+    for state in [&a, &b] {
+        let items = list(state).await;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["id"], ticket["id"]);
+    }
+    let path = format!("/api/v1/remote-sessions/{}", ticket["id"].as_str().unwrap());
+    let (s, _) = call(a.clone(), "DELETE", &path, &r.mallory, None, &[]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "another organisation's owner");
+    let (s, _) = call(a.clone(), "DELETE", &path, &r.erin, None, &[]).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(closed_reason(&mut ws).await, "terminated");
+    for _ in 0..100 {
+        if list(&a).await.is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the ended session is still listed");
+}
+
+/// A person who came through a provider that is no longer accepted gets no terminal, and one that
+/// is open ends at the next check (`still_allowed` asks the same).
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_sign_in_that_is_no_longer_accepted_opens_nothing(pool: Pool) {
+    let r = rig(pool).await;
+    let mut without = another_process(&r.l.state);
+    without.oidc = None;
+    let ticket = r.ticket(WEB).await;
+    let mut ws = connect_ws(serve(without).await, &protocols(&ticket), None)
+        .await
+        .unwrap();
+    assert_eq!(closed_reason(&mut ws).await, "access-revoked");
+}
+
+/// Its process could not reach the database for a while, so the session is not listed. It can
+/// still be ended, and from any process.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_session_that_was_not_reported_for_a_while_can_still_be_ended(pool: Pool) {
+    let r = rig(pool).await;
+    let ticket = r.ticket(WEB).await;
+    let serving = serve(r.l.state.clone()).await;
+    let mut ws = connect_ws(serving, &protocols(&ticket), None)
+        .await
+        .unwrap();
+    read_until(&mut ws, "$ ").await;
+    sqlx::query("UPDATE remote_sessions SET seen_at = now() - interval '46 seconds'")
+        .execute(&r.l.pool)
+        .await
+        .unwrap();
+    let other = another_process(&r.l.state);
+    let list = "/api/v1/remote-sessions";
+    let (s, l) = call(other.clone(), "GET", list, &r.erin, None, &[]).await;
+    assert_eq!((s, &l["items"]), (StatusCode::OK, &json!([])));
+    let path = format!("{list}/{}", ticket["id"].as_str().unwrap());
+    let (s, b) = call(other, "DELETE", &path, &r.erin, None, &[]).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(closed_reason(&mut ws).await, "terminated");
+}
+
+/// Nobody could see or end a session without a record (the database was restored to an earlier
+/// state), so its process ends it.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_session_without_a_record_is_ended_by_its_process(pool: Pool) {
+    let r = rig(pool).await;
+    let serving = serve(r.l.state.clone()).await;
+    let mut ws = connect_ws(serving, &protocols(&r.ticket(WEB).await), None)
+        .await
+        .unwrap();
+    read_until(&mut ws, "$ ").await;
+    sqlx::query("DELETE FROM remote_sessions")
+        .execute(&r.l.pool)
+        .await
+        .unwrap();
+    // Noticed when it next reports its sessions, every ten seconds.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(closed_reason(&mut ws).await, "terminated");
+}
+
+/// A process that is gone wrote no end of its sessions; the audit trail gets one all the same.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_session_whose_process_is_gone_gets_its_end_in_the_audit_trail(pool: Pool) {
+    let r = rig(pool).await;
+    let ticket = r.ticket(WEB).await;
+    let hash: [u8; 32] =
+        <sha2::Sha256 as sha2::Digest>::digest(ticket["ticket"].as_str().unwrap()).into();
+    apelora_persistence::remote_sessions::spend(&r.l.pool, &hash, Uuid::new_v4(), 3600.0, 900)
+        .await
+        .unwrap()
+        .expect("spent by a process that dies now");
+    super::sessions::tidy_once(&r.l.pool).await.unwrap();
+    assert!(r.audit("session.close").await.is_empty(), "not yet");
+    sqlx::query("UPDATE remote_sessions SET seen_at = now() - interval '11 minutes'")
+        .execute(&r.l.pool)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        super::sessions::tidy_once(&r.l.pool).await.unwrap();
+    }
+    assert_eq!(
+        r.audit("session.close").await,
+        [json!({ "session": ticket["id"], "reason": "process-gone" })]
+    );
+}
+
+/// What a session runs is read from its record, and never taken for granted: with no program it
+/// would run as the instance's root user.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_ticket_that_names_no_program_of_ours_opens_nothing(pool: Pool) {
+    let r = rig(pool).await;
+    let addr = serve(r.l.state.clone()).await;
+    for program in [None, Some("/usr/bin/id"), Some("/usr/bin/psql")] {
+        let ticket = r.ticket(WEB).await;
+        sqlx::query("UPDATE remote_sessions SET program = $1")
+            .bind(program)
+            .execute(&r.l.pool)
+            .await
+            .unwrap();
+        let refused = connect_ws(addr, &protocols(&ticket), None)
+            .await
+            .unwrap_err();
+        assert_eq!(status_of(&refused), Some(401), "{program:?}");
+    }
+}
+
+/// Taking someone's second factor away ends the terminal that a policy lets only a multi-factor
+/// sign-in have.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn losing_the_second_factor_a_policy_asks_for_ends_the_session(pool: Pool) {
+    use super::sessions_auth_tests::{create, session, set_up};
+    let r = rig(pool).await;
+    let admin = &r.s.w.admin;
+    let on = Some(json!({ "enabled": true }));
+    let path = "/api/v1/identity/sign-in/local-accounts";
+    let (s, b) = r.l.req("PUT", path, admin, on).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (lena, link) = create(&r.l.state, admin, "lena").await;
+    let password = "correct horse battery";
+    let (s, _) = set_up(&r.l.state, &link, password).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let scope = json!({ "type": "project", "id": r.s.w.acme_prod });
+    let (s, b) = r.l.grant(admin, lena, "instance-access", scope).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let token = session(&r.l.state, "lena", password).await;
+    sqlx::query("UPDATE user_sessions SET mfa = true WHERE user_id = $1")
+        .bind(lena)
+        .execute(&r.l.pool)
+        .await
+        .unwrap();
+    let state = r.l.state.clone().with_console(ConsoleSettings {
+        recheck: Duration::from_millis(150),
+        ..ConsoleSettings::default()
+    });
+    let approval = r.approval(&token, WEB).await;
+    let (s, t) = r
+        .open_with(&token, WEB, &[("apelora-approval", &approval)])
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    let mut ws = connect_ws(serve(state).await, &protocols(&t), None)
+        .await
+        .unwrap();
+    read_until(&mut ws, "$ ").await;
+    let production = json!({ "environments": ["production"] });
+    apelora_persistence::identity::save_policy(&r.l.pool, "p", "mfa", &production, true, "test")
+        .await
+        .unwrap();
+    let early = tokio::time::timeout(Duration::from_millis(500), closed_reason(&mut ws)).await;
+    assert!(early.is_err(), "a multi-factor sign-in keeps it: {early:?}");
+    apelora_persistence::user_sessions::clear_multi_factor(&r.l.pool, lena)
+        .await
+        .unwrap();
+    assert_eq!(closed_reason(&mut ws).await, "access-revoked");
+}

@@ -510,6 +510,82 @@ async fn directory_settings_need_platform_security_manage(pool: Pool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// Whoever came through a directory is out when it is turned off, gets another address or is
+/// removed; the others stay.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_directory_that_is_turned_off_moved_or_removed_ends_the_sign_ins_of_its_people(
+    pool: Pool,
+) {
+    use apelora_persistence::user_sessions as sessions;
+    let state = admin_state(&pool);
+    let admin = admin_token(&pool).await;
+    let none = sessions::SessionGroups {
+        names: &[],
+        source: None,
+    };
+    let sign_in = async |issuer: &str, method: &str| {
+        let user = apelora_persistence::identity::upsert_user(
+            &pool,
+            issuer,
+            method,
+            Some("ada"),
+            None,
+            None,
+        )
+        .await
+        .expect("user");
+        let mut conn = pool.acquire().await.expect("connection");
+        let (_, s) = sessions::create_session_in(&mut conn, user.id, method, none, 3600)
+            .await
+            .expect("session");
+        s.id
+    };
+    let live = async |id: Uuid| {
+        let mfa = sessions::live_session_mfa(&pool, id).await.expect("asked");
+        mfa.is_some()
+    };
+    let (one, two) = ("ldaps://127.0.0.1:1", "ldaps://127.0.0.1:2");
+    let (path, off) = ("/api/v1/identity/sign-in/directories", {
+        let mut b = body("One", one, None);
+        b["enabled"] = json!(false);
+        b
+    });
+    let req = async |method: &str, path: &str, b: Option<Value>| {
+        let (status, b) = send(state.clone(), method, path, &admin, b, None).await;
+        assert!(status.is_success(), "{method} {path}: {status} {b}");
+        b
+    };
+    let made = req("POST", path, Some(body("One", one, None))).await;
+    let of_one = format!("{path}/{}", made["id"].as_str().expect("id"));
+
+    let elsewhere = sign_in(two, "directory").await;
+    let mut inside = sign_in(one, "directory").await;
+    req("PUT", &of_one, Some(body("Renamed", one, None))).await;
+    assert!(live(inside).await, "a new name changes nothing");
+    let removed = super::tests::confirmed(of_one.clone(), "One");
+    for (what, method, path, b) in [
+        (
+            "moved",
+            "PUT",
+            &of_one,
+            Some(body("One", "ldaps://127.0.0.1:3", None)),
+        ),
+        ("moved back", "PUT", &of_one, Some(body("One", one, None))),
+        ("turned off", "PUT", &of_one, Some(off)),
+        ("removed", "DELETE", &removed, None),
+    ] {
+        req(method, path, b).await;
+        // Moving back revokes those of the other address, so of these only the first time counts.
+        if what == "moved back" {
+            assert!(live(inside).await, "{what}");
+            continue;
+        }
+        assert!(!live(inside).await, "{what}");
+        inside = sign_in(one, "directory").await;
+    }
+    assert!(live(elsewhere).await, "another directory's people stay");
+}
+
 // ---- REAL DIRECTORY TESTED (ignored by default; see the top of this file) ----------------------
 
 const DEV_PASSWORD: &str = "apelora-dev-only";

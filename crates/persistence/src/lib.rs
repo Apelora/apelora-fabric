@@ -35,6 +35,7 @@ pub mod plane;
 pub mod pool;
 pub mod recovery;
 pub mod registry_accounts;
+pub mod remote_sessions;
 pub mod schema;
 pub mod second_factor;
 pub mod secrets;

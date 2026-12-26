@@ -124,6 +124,19 @@ impl AppState {
         }
     }
 
+    /// Whether people may sign in through `issuer`, whether it answers now or not.
+    pub(super) fn accepts_issuer(&self, issuer: &str) -> bool {
+        let issuer = issuer.trim_end_matches('/');
+        self.oidc
+            .as_ref()
+            .is_some_and(|v| v.config().issuer.trim_end_matches('/') == issuer)
+            || self
+                .runtime()
+                .providers
+                .iter()
+                .any(|p| p.record.enabled && p.record.issuer == issuer)
+    }
+
     /// Whether API tokens are accepted: never when the environment turned them off.
     pub(super) fn api_tokens_accepted(&self) -> bool {
         self.legacy_tokens && self.runtime().api_tokens.unwrap_or(true)

@@ -18,10 +18,11 @@
 //! - **Audited without content.** Who, which instance, start, end, why it ended, how many bytes
 //!   moved. Keystrokes and screen content are never recorded.
 //!
-//! Sessions live in this process's memory: they do not survive a restart and are not shared
-//! between several control plane replicas.
+//! Tickets and open sessions are recorded in the database (ADR 0036), so any control plane process
+//! takes a ticket, and lists and ends every session. The connection itself lives in the process
+//! that serves it: a session does not survive that process.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,7 +32,8 @@ use apelora_auth::Resource;
 use apelora_domain::access::{Facts, GuestOs, SessionKind, availability};
 use apelora_domain::{Instance, ProviderMode, is_valid_name};
 use apelora_incus_adapter::{AdapterError, ShellInput, ShellRequest};
-use apelora_persistence::lifecycle as db;
+use apelora_persistence::remote_sessions::{self as records, Limits, Refusal, RemoteSession};
+use apelora_persistence::{Pool, lifecycle as db};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, State};
 use axum::http::header::{HOST, ORIGIN, SEC_WEBSOCKET_PROTOCOL};
@@ -47,9 +49,12 @@ use tokio::sync::oneshot;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::authz::{Caller, allow, audit_alone, audit_failed, guard_on};
+use super::authz::{
+    Caller, CallerKind, allow, audit_alone, audit_failed, audit_scoped, begin, commit, guard_on,
+};
 use super::deploy::{bad_request, store};
 use super::manage::{desired_of, load, pick_deployment, resource_of};
+use super::sessions_auth::{SessionMethod, SessionRef};
 use super::{ApiError, AppState, Auth, ErrorBody, Principal};
 
 type Res<T> = Result<T, ApiError>;
@@ -61,17 +66,13 @@ pub const CONNECT_PATH: &str = "/api/v1/remote-sessions/connect";
 
 const MAX_INBOUND: usize = 16 * 1024;
 const MAX_INBOUND_BYTES_PER_SEC: usize = 256 * 1024;
-const TICKETS_PER_MINUTE: usize = 10;
+const TICKETS_PER_MINUTE: i64 = 10;
 
-/// Why a ticket was not issued.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refusal {
-    /// More than [`TICKETS_PER_MINUTE`] in the last minute: a request rate, lifted by waiting.
-    Rate { retry_after_secs: u64 },
-    /// The person already holds as many sessions and tickets as allowed.
-    Cap,
-}
 const RECHECK_FAILURES_TOLERATED: u32 = 3;
+/// How often a process says which sessions it still serves; well under `records::GONE_AFTER_SECS`.
+const REPORT_EVERY: Duration = Duration::from_secs(10);
+/// How often a process that serves sessions looks whether one was ended through another process.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// A peer that takes longer than this to accept a message has stopped reading.
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -200,53 +201,105 @@ impl ConsoleSettings {
     }
 }
 
-// ---- the store of tickets and running sessions ------------------------------------------------
+// ---- tickets and running sessions ---------------------------------------------------------------
 
+/// What a spent ticket was issued for.
 struct Ticket {
     id: Uuid,
     principal: Principal,
-    actor: String,
     resource: Resource,
     application: String,
     project: String,
     instance: String,
     module: String,
     kind: SessionKind,
-    program: Option<&'static str>,
+    program: Option<String>,
     cols: u16,
     rows: u16,
     origin: Option<String>,
     approval: Option<Uuid>,
-    expires: Instant,
 }
 
+impl Ticket {
+    /// The ticket's person as they are now: their sign-in and groups from when they asked, their
+    /// roles from the database.
+    async fn of(pool: &Pool, r: RemoteSession) -> Res<Option<Self>> {
+        let Some(kind) = SessionKind::parse(&r.kind) else {
+            return Ok(None);
+        };
+        // Without its program a Linux session would start as the instance's root user.
+        let programs = kind.programs();
+        let known = match r.program.as_deref() {
+            Some(program) => programs.contains(&program),
+            None => programs.is_empty(),
+        };
+        if !known {
+            tracing::warn!(session = %r.id, kind = %r.kind, "session refused: its record names no program Apelora offers");
+            return Ok(None);
+        }
+        let session = match (r.sign_in, r.sign_in_method.as_deref()) {
+            (None, _) => None,
+            (Some(id), method) => match method.and_then(SessionMethod::parse) {
+                Some(method) => Some(SessionRef { id, method }),
+                None => return Ok(None),
+            },
+        };
+        let groups = r.groups.iter().copied().collect();
+        let caller = super::caller_for(pool, CallerKind::User, r.user_id, groups, r.mfa).await?;
+        Ok(Some(Self {
+            id: r.id,
+            resource: r.resource(),
+            principal: Principal {
+                name: r.person,
+                role: None,
+                caller: Some(caller),
+                session,
+                personal_token: None,
+            },
+            application: r.application,
+            project: r.incus_project,
+            instance: r.instance,
+            module: r.module,
+            kind,
+            program: r.program,
+            cols: u16::try_from(r.cols).unwrap_or(80),
+            rows: u16::try_from(r.rows).unwrap_or(24),
+            origin: r.origin,
+            approval: r.approval,
+        }))
+    }
+}
+
+/// A session this process serves.
 struct Running {
-    actor: String,
-    person: String,
-    application: String,
-    instance: String,
-    kind: SessionKind,
-    resource: Resource,
-    started: time::OffsetDateTime,
-    ends_by: time::OffsetDateTime,
     /// The last time the person typed (or the start). Idle time counts from here.
     last_input: time::OffsetDateTime,
-    idle: Duration,
     stop: Option<oneshot::Sender<&'static str>>,
 }
 
 #[derive(Default)]
 struct Inner {
-    tickets: HashMap<[u8; 32], Ticket>,
     running: HashMap<Uuid, Running>,
-    issued: HashMap<String, VecDeque<Instant>>,
+    /// [`Sessions::watch`] runs.
+    watched: bool,
     /// The control plane is stopping: no ticket starts a session any more.
     closing: bool,
 }
 
-#[derive(Default)]
+/// The sessions this process serves.
 pub struct Sessions {
+    /// Names this process in the records.
+    process: Uuid,
     inner: Mutex<Inner>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self {
+            process: Uuid::new_v4(),
+            inner: Mutex::default(),
+        }
+    }
 }
 
 fn digest(ticket: &str) -> [u8; 32] {
@@ -265,137 +318,107 @@ fn random_ticket() -> Result<String, ApiError> {
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
+fn limits(cfg: &ConsoleSettings) -> Limits {
+    Limits {
+        requests_per_minute: TICKETS_PER_MINUTE,
+        open: i64::try_from(cfg.max_per_user).unwrap_or(i64::MAX),
+    }
+}
+
 impl Sessions {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stores a ticket unless the person is over a limit. Returns why not, if so.
-    fn issue(&self, hash: [u8; 32], t: Ticket, cfg: &ConsoleSettings) -> Result<(), Refusal> {
-        self.issue_at(hash, t, cfg, Instant::now())
-    }
-
-    /// [`Sessions::issue`] at a given moment (so the one-minute window can be tested).
-    fn issue_at(
-        &self,
-        hash: [u8; 32],
-        t: Ticket,
-        cfg: &ConsoleSettings,
-        now: Instant,
-    ) -> Result<(), Refusal> {
+    /// Serves the session from here on. `None`: the control plane is stopping.
+    fn start(self: &Arc<Self>, pool: &Pool, row: &RemoteSession) -> Option<Serving> {
+        let id = row.id;
+        let (tx, stop) = oneshot::channel();
         let mut g = self.lock();
-        Self::limits(&mut g, &t.actor, cfg, now)?;
-        g.issued.entry(t.actor.clone()).or_default().push_back(now);
-        g.tickets.insert(hash, t);
-        Ok(())
-    }
-
-    /// Whether the person is under their limits now. Asked before Incus is asked which program
-    /// the instance has, so a person over a limit costs Incus nothing.
-    fn admit(&self, actor: &str, cfg: &ConsoleSettings) -> Result<(), Refusal> {
-        self.admit_at(actor, cfg, Instant::now())
-    }
-
-    /// [`Sessions::admit`] at a given moment.
-    fn admit_at(&self, actor: &str, cfg: &ConsoleSettings, now: Instant) -> Result<(), Refusal> {
-        Self::limits(&mut self.lock(), actor, cfg, now)
-    }
-
-    /// Counts a request that got no ticket because the program check refused it. That check asks
-    /// Incus several questions, so repeating it is held to the same rate as tickets.
-    fn count_request(&self, actor: &str) {
-        self.count_request_at(actor, Instant::now());
-    }
-
-    /// [`Sessions::count_request`] at a given moment.
-    fn count_request_at(&self, actor: &str, now: Instant) {
-        self.lock()
-            .issued
-            .entry(actor.to_owned())
-            .or_default()
-            .push_back(now);
-    }
-
-    /// The request rate and the number of sessions one person may hold.
-    fn limits(
-        g: &mut Inner,
-        actor: &str,
-        cfg: &ConsoleSettings,
-        now: Instant,
-    ) -> Result<(), Refusal> {
-        g.tickets.retain(|_, t| t.expires > now);
-        g.issued.retain(|_, q| {
-            q.back()
-                .is_some_and(|at| now.duration_since(*at) <= Duration::from_secs(60))
-        });
-        if let Some(recent) = g.issued.get_mut(actor) {
-            while recent
-                .front()
-                .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
-            {
-                recent.pop_front();
-            }
-            if recent.len() >= TICKETS_PER_MINUTE {
-                // The oldest request leaves the window once more than 60 s have passed.
-                let oldest = recent
-                    .front()
-                    .map_or(0, |at| now.duration_since(*at).as_secs());
-                return Err(Refusal::Rate {
-                    retry_after_secs: 61u64.saturating_sub(oldest).max(1),
-                });
-            }
-        }
-        let open = g.running.values().filter(|r| r.actor == actor).count()
-            + g.tickets.values().filter(|x| x.actor == actor).count();
-        if open >= cfg.max_per_user {
-            return Err(Refusal::Cap);
-        }
-        Ok(())
-    }
-
-    /// Takes back a ticket that was stored but must not be used (a later check failed).
-    fn discard(&self, hash: &[u8; 32]) {
-        self.lock().tickets.remove(hash);
-    }
-
-    /// Records the approval that was spent for a stored ticket.
-    fn set_approval(&self, hash: &[u8; 32], approval: Option<Uuid>) {
-        if let Some(t) = self.lock().tickets.get_mut(hash) {
-            t.approval = approval;
-        }
-    }
-
-    /// Spends a ticket (the same value never works twice) and, in the same step, counts the
-    /// session as running, so the person's limit holds while Incus is still being asked.
-    fn activate(
-        &self,
-        hash: &[u8; 32],
-        cfg: &ConsoleSettings,
-    ) -> Option<(Ticket, oneshot::Receiver<&'static str>)> {
-        let mut g = self.lock();
-        let t = g.tickets.remove(hash)?;
-        if g.closing || t.expires <= Instant::now() {
+        if g.closing {
             return None;
         }
-        let (tx, rx) = oneshot::channel();
-        let now = time::OffsetDateTime::now_utc();
         g.running.insert(
-            t.id,
+            id,
             Running {
-                actor: t.actor.clone(),
-                person: t.principal.name.clone(),
-                application: t.application.clone(),
-                instance: t.instance.clone(),
-                kind: t.kind,
-                resource: t.resource.clone(),
-                started: now,
-                ends_by: now + cfg.max,
-                last_input: now,
-                idle: cfg.idle,
+                last_input: row
+                    .last_input_at
+                    .unwrap_or_else(time::OffsetDateTime::now_utc),
                 stop: Some(tx),
             },
         );
-        Some((t, rx))
+        if !std::mem::replace(&mut g.watched, true) {
+            tokio::spawn(self.clone().watch(pool.clone()));
+        }
+        Some(Serving {
+            sessions: self.clone(),
+            pool: pool.clone(),
+            id,
+            stop,
+            forgotten: false,
+        })
+    }
+
+    /// While this process serves sessions: says so in the records, and ends those that somebody
+    /// ended through another process.
+    async fn watch(self: Arc<Self>, pool: Pool) {
+        let failing = apelora_telemetry::Episode::new();
+        // The record says "seen now" when the session starts.
+        let mut reported = Instant::now();
+        loop {
+            tokio::time::sleep(LOOK_EVERY).await;
+            let serving: Vec<(Uuid, time::OffsetDateTime)> = {
+                let mut g = self.lock();
+                if g.running.is_empty() {
+                    g.watched = false;
+                    return;
+                }
+                g.running
+                    .iter()
+                    .map(|(id, r)| (*id, r.last_input))
+                    .collect()
+            };
+            // Whoever must be cut off comes first: a report that fails does not keep that back.
+            let look = async {
+                for id in records::to_stop(&pool, self.process).await? {
+                    self.stop(id, "terminated");
+                }
+                if reported.elapsed() < REPORT_EVERY {
+                    return Ok(());
+                }
+                let recorded = records::report(&pool, self.process, &serving).await?;
+                reported = Instant::now();
+                for (id, _) in serving.iter().filter(|(id, _)| !recorded.contains(id)) {
+                    // Without a record nobody could see it or end it.
+                    if self.stop(*id, "terminated") {
+                        tracing::warn!(session = %id, "sessions: an open session had no record and was ended");
+                    }
+                }
+                Ok::<(), apelora_persistence::StoreError>(())
+            };
+            let error = match tokio::time::timeout(REPORT_EVERY, look).await {
+                Ok(Ok(())) => {
+                    if failing.ends() {
+                        tracing::info!("sessions: the records of open sessions are kept again");
+                    }
+                    continue;
+                }
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => "no answer in time".to_owned(),
+            };
+            if failing.begins() {
+                tracing::warn!(
+                    error,
+                    "sessions: the records of open sessions cannot be kept; a session ended through another control plane process goes on until they can"
+                );
+            }
+        }
+    }
+
+    /// Tells a session this process serves to end; false when it does not serve it.
+    fn stop(&self, id: Uuid, reason: &'static str) -> bool {
+        let stop = self.lock().running.get_mut(&id).and_then(|r| r.stop.take());
+        stop.is_some_and(|tx| tx.send(reason).is_ok())
     }
 
     /// Notes that the person typed, for the sessions list (the idle timer itself runs in the
@@ -406,16 +429,11 @@ impl Sessions {
         }
     }
 
-    fn finish(&self, id: Uuid) {
-        self.lock().running.remove(&id);
-    }
-
-    /// The control plane is stopping: tells every running session to close with `reason`, and
-    /// refuses to start any other. Returns how many were told.
+    /// The control plane is stopping: tells every session it serves to close with `reason`, and
+    /// starts no other. Returns how many were told.
     pub(super) fn close_all(&self, reason: &'static str) -> usize {
         let mut g = self.lock();
         g.closing = true;
-        g.tickets.clear();
         g.running
             .values_mut()
             .filter_map(|r| r.stop.take())
@@ -429,22 +447,87 @@ impl Sessions {
         self.lock().closing
     }
 
-    /// Sessions running now (their slot is released when their task ends).
+    /// Sessions this process serves now (each is released when its task ends).
     pub(super) fn running(&self) -> usize {
         self.lock().running.len()
     }
 }
 
-/// Releases a running session's slot however its task ends: normally, by a panic, or because
-/// the websocket upgrade was never carried out.
-struct RunGuard {
+/// A session being served. Its slot and its record go however its task ends: normally, by a
+/// panic, or because the websocket upgrade was never carried out.
+struct Serving {
     sessions: Arc<Sessions>,
+    pool: Pool,
     id: Uuid,
+    stop: oneshot::Receiver<&'static str>,
+    forgotten: bool,
 }
 
-impl Drop for RunGuard {
+async fn forget(pool: &Pool, id: Uuid) {
+    match tokio::time::timeout(SEND_TIMEOUT, records::forget(pool, id)).await {
+        Ok(Ok(())) => {}
+        // It is no longer reported, so it stops counting after `records::GONE_AFTER_SECS`.
+        Ok(Err(e)) => {
+            tracing::warn!(session = %id, error = %e, "sessions: the record of an ended session could not be removed");
+        }
+        Err(_) => {
+            tracing::warn!(session = %id, "sessions: the record of an ended session was not removed in time");
+        }
+    }
+}
+
+/// Every ten minutes, forgets what is long over. A session whose process went without a word gets
+/// its end in the audit trail here (`process-gone`).
+pub async fn tidy(state: AppState) {
+    let Auth::Tokens(pool) = &state.auth else {
+        return;
+    };
+    loop {
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        if let Err(e) = tidy_once(pool).await {
+            tracing::warn!(error = %e, "sessions: old records could not be removed; trying again in ten minutes");
+        }
+    }
+}
+
+pub(super) async fn tidy_once(pool: &Pool) -> apelora_persistence::Result<()> {
+    let mut tx = begin(pool).await?;
+    for s in records::forget_old(&mut tx).await? {
+        apelora_persistence::identity::audit_event(
+            &mut *tx,
+            &apelora_persistence::identity::AuditEntry {
+                actor: &format!("user:{}", s.user_id),
+                actor_type: "user",
+                actor_name: Some(&s.person),
+                action: "session.close",
+                target: &approval_target(&s.application, &s.instance),
+                outcome: "success",
+                scope: Some(&s.resource()),
+                detail: &json!({ "session": s.id, "reason": "process-gone" }),
+            },
+        )
+        .await?;
+    }
+    commit(tx).await
+}
+
+impl Serving {
+    /// The session ended: takes its record away, then releases its slot.
+    async fn done(mut self) {
+        self.forgotten = true;
+        forget(&self.pool, self.id).await;
+    }
+}
+
+impl Drop for Serving {
     fn drop(&mut self) {
-        self.sessions.finish(self.id);
+        self.sessions.lock().running.remove(&self.id);
+        if !self.forgotten
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let (pool, id) = (self.pool.clone(), self.id);
+            runtime.spawn(async move { forget(&pool, id).await });
+        }
     }
 }
 
@@ -741,7 +824,7 @@ fn refused(why: Refusal) -> (&'static str, ApiError) {
 /// its place. bash would run `.bashrc` from the session's home directory, which is the working
 /// directory (`/tmp` by default) and may be writable by anything in the guest, so it starts
 /// without its start-up files.
-fn session_command(command: &[&str], program: Option<&'static str>) -> Vec<String> {
+fn session_command(command: &[&str], program: Option<&str>) -> Vec<String> {
     let mut command: Vec<String> = command.iter().map(|s| (*s).to_owned()).collect();
     if let Some(path) = program {
         command[0] = path.to_owned();
@@ -967,10 +1050,20 @@ pub(super) async fn open(
         deny(&reason).await;
         return Err(conflict("session_unavailable", reason));
     }
-    let actor = p.actor_ref();
+    // `permission_problem` above let only people through.
+    let Some(caller) = p.caller.as_deref() else {
+        return Err(not_found("person"));
+    };
     let program = if os == GuestOs::Linux {
         // The program check asks Incus several questions: a person over a limit is refused first.
-        if let Err(why) = state.sessions.admit(&actor, &state.console) {
+        let admitted = {
+            let mut conn = pool
+                .acquire()
+                .await
+                .map_err(apelora_persistence::StoreError::from)?;
+            records::admit(&mut conn, caller.id, limits(&state.console)).await?
+        };
+        if let Err(why) = admitted {
             let (reason, error) = refused(why);
             deny(reason).await;
             return Err(error);
@@ -985,7 +1078,7 @@ pub(super) async fn open(
         {
             Ok(path) => Some(path),
             Err(reason) => {
-                state.sessions.count_request(&actor);
+                records::count_request(pool, caller.id).await?;
                 deny(reason).await;
                 return Err(conflict("session_unavailable", reason));
             }
@@ -998,58 +1091,79 @@ pub(super) async fn open(
     let raw = random_ticket()?;
     let hash = digest(&raw);
     let id = Uuid::new_v4();
-    let ticket = Ticket {
+    let ticket = RemoteSession {
         id,
-        principal: p.clone(),
-        actor,
-        resource: res.clone(),
+        user_id: caller.id,
+        person: p.name.clone(),
+        groups: caller.subject.groups.iter().copied().collect(),
+        mfa: caller.subject.mfa,
+        sign_in: p.session.map(|s| s.id),
+        sign_in_method: p.session.map(|s| s.method.as_str().to_owned()),
+        organization_id: res.organization,
+        project_id: res.project,
+        application_id: res.application,
+        environment: res.environment.map(|e| e.as_str().to_owned()),
+        pool: res.pool.clone(),
         application: name.clone(),
-        project: inst.project.clone(),
+        incus_project: inst.project.clone(),
         instance: instance.clone(),
         module: inst
             .owner
             .as_ref()
             .map(|o| o.module.clone())
             .unwrap_or_default(),
-        kind: req.kind,
-        program,
-        cols: req.cols,
-        rows: req.rows,
+        kind: req.kind.as_str().to_owned(),
+        program: program.map(str::to_owned),
+        cols: i32::from(req.cols),
+        rows: i32::from(req.rows),
         origin: origin_of(&headers),
         approval: None,
-        expires: Instant::now() + state.console.ticket_ttl,
+        started_at: None,
+        ends_by: None,
+        idle_secs: None,
+        last_input_at: None,
     };
-    if let Err(why) = state.sessions.issue(hash, ticket, &state.console) {
-        let (reason, error) = refused(why);
-        deny(reason).await;
-        return Err(error);
-    }
+    let ttl = state.console.ticket_ttl.as_secs_f64();
+    let expires = match records::issue(pool, &hash, ttl, &ticket, limits(&state.console)).await? {
+        Ok(expires) => expires,
+        Err(why) => {
+            let (reason, error) = refused(why);
+            deny(reason).await;
+            return Err(error);
+        }
+    };
     let approval = match guard_on(&state, &p, &headers, req.kind.permission(), &target, &res).await
     {
         Ok(a) => a,
         Err(e) => {
-            state.sessions.discard(&hash);
+            forget(pool, id).await;
             deny("approval").await;
             return Err(e);
         }
     };
-    state.sessions.set_approval(&hash, approval);
-    if let Err(e) = audit_alone(
-        pool,
-        &p,
-        "session.request",
-        &target,
-        "success",
-        Some(&res),
-        &json!({ "session": id, "kind": req.kind.as_str(), "approval": approval }),
-    )
-    .await
-    {
-        // No record, no session.
-        state.sessions.discard(&hash);
-        return Err(e.into());
+    // Nobody has the ticket yet: without its audit row it is never handed out.
+    let recorded: Res<()> = async {
+        let mut tx = begin(pool).await?;
+        if let Some(approval) = approval {
+            records::set_approval(&mut *tx, id, approval).await?;
+        }
+        audit_scoped(
+            &mut tx,
+            &p,
+            "session.request",
+            &target,
+            "success",
+            Some(&res),
+            &json!({ "session": id, "kind": req.kind.as_str(), "approval": approval }),
+        )
+        .await?;
+        Ok(commit(tx).await?)
     }
-    let expires = time::OffsetDateTime::now_utc() + state.console.ticket_ttl;
+    .await;
+    if let Err(e) = recorded {
+        forget(pool, id).await;
+        return Err(e);
+    }
     Ok((
         StatusCode::CREATED,
         Json(SessionTicket {
@@ -1076,31 +1190,44 @@ pub(super) async fn list(
     State(state): State<AppState>,
     Extension(p): Extension<Principal>,
 ) -> Res<Json<SessionList>> {
-    let actor = p.actor_ref();
+    let me = p.caller.as_ref().map(|c| c.id);
+    // Development mode has no database, and opens no sessions.
+    let open = match &state.auth {
+        Auth::Tokens(pool) => records::open(pool).await?,
+        Auth::DisabledForDevelopment => Vec::new(),
+    };
     let g = state.sessions.lock();
-    let mut items: Vec<SessionInfo> = g
-        .running
-        .iter()
-        .filter(|(_, r)| r.actor == actor || allow(&p, "application.operate", &r.resource).is_ok())
-        .map(|(id, r)| SessionInfo {
-            id: *id,
-            application: r.application.clone(),
-            instance: r.instance.clone(),
-            kind: r.kind,
-            person: r.person.clone(),
-            started_at: rfc3339(r.started),
-            ends_by: rfc3339(r.ends_by),
-            last_activity_at: rfc3339(r.last_input),
-            idle_ends_at: rfc3339(r.last_input + r.idle),
-            mine: r.actor == actor,
+    let items = open
+        .into_iter()
+        .filter(|r| {
+            Some(r.user_id) == me || allow(&p, "application.operate", &r.resource()).is_ok()
+        })
+        .filter_map(|r| {
+            // For the sessions of this process the memory is a few seconds ahead of the record.
+            let typed = g
+                .running
+                .get(&r.id)
+                .map(|x| x.last_input)
+                .or(r.last_input_at)?;
+            Some(SessionInfo {
+                id: r.id,
+                kind: SessionKind::parse(&r.kind)?,
+                application: r.application,
+                instance: r.instance,
+                person: r.person,
+                started_at: rfc3339(r.started_at?),
+                ends_by: rfc3339(r.ends_by?),
+                last_activity_at: rfc3339(typed),
+                idle_ends_at: rfc3339(typed + time::Duration::seconds(r.idle_secs?)),
+                mine: Some(r.user_id) == me,
+            })
         })
         .collect();
-    items.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     Ok(Json(SessionList { items }))
 }
 
-/// Ends a session now. Allowed for the person who has it and for whoever may operate its
-/// application. Anything else answers 404.
+/// Ends a session within about a second, whichever control plane process serves it. Allowed for
+/// the person who has it and for whoever may operate its application. Anything else answers 404.
 #[utoipa::path(delete, path = "/api/v1/remote-sessions/{id}", tag = "sessions", operation_id = "end_remote_session",
     params(("id" = Uuid, Path, description = "Session id")),
     responses((status = 204), (status = 404, body = ErrorBody)))]
@@ -1110,34 +1237,28 @@ pub(super) async fn terminate(
     Path(id): Path<Uuid>,
 ) -> Res<StatusCode> {
     let pool = store(&state)?;
-    let actor = p.actor_ref();
-    let (stop, res, target) = {
-        let mut g = state.sessions.lock();
-        let Some(r) = g.running.get_mut(&id) else {
-            return Err(not_found("session"));
-        };
-        if r.actor != actor && allow(&p, "application.operate", &r.resource).is_err() {
-            return Err(not_found("session"));
-        }
-        (
-            r.stop.take(),
-            r.resource.clone(),
-            approval_target(&r.application, &r.instance),
-        )
-    };
-    audit_alone(
-        pool,
+    let me = p.caller.as_ref().map(|c| c.id);
+    let session = records::opened(pool, id)
+        .await?
+        .filter(|r| {
+            Some(r.user_id) == me || allow(&p, "application.operate", &r.resource()).is_ok()
+        })
+        .ok_or_else(|| not_found("session"))?;
+    let mut tx = begin(pool).await?;
+    records::ask_to_stop(&mut *tx, id).await?;
+    audit_scoped(
+        &mut tx,
         &p,
         "session.terminate",
-        &target,
+        &approval_target(&session.application, &session.instance),
         "success",
-        Some(&res),
+        Some(&session.resource()),
         &json!({ "session": id }),
     )
     .await?;
-    if let Some(tx) = stop {
-        let _ = tx.send("terminated");
-    }
+    commit(tx).await?;
+    // Served by another process, it ends there within about a second (`Sessions::watch`).
+    state.sessions.stop(id, "terminated");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1169,7 +1290,10 @@ fn ticket_from(headers: &HeaderMap) -> Option<String> {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .map(str::trim)
-        .find_map(|p| p.strip_prefix("ticket.").map(str::to_owned))
+        .find_map(|p| p.strip_prefix("ticket."))
+        // Anything else was never a ticket, and need not be looked up.
+        .filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned)
 }
 
 /// A browser's `Origin` is acceptable when it is this API's own host or one of the configured
@@ -1228,35 +1352,68 @@ pub(super) async fn connect(
             "a session ticket is required",
         );
     };
-    // Spending the ticket also counts the session as running, until the guard is dropped.
-    let Some((ticket, stop)) = state.sessions.activate(&digest(&raw), &state.console) else {
+    let Auth::Tokens(pool) = &state.auth else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             "ticket_invalid",
             "the session ticket is unknown, used or expired",
         );
     };
-    let guard = RunGuard {
-        sessions: state.sessions.clone(),
-        id: ticket.id,
+    // Spending the ticket also counts the session as open, until `serving` is dropped.
+    let spent = records::spend(
+        pool,
+        &digest(&raw),
+        state.sessions.process,
+        state.console.max.as_secs_f64(),
+        i64::try_from(state.console.idle.as_secs()).unwrap_or(i64::MAX),
+    )
+    .await;
+    let row = match spent {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return refuse(
+                StatusCode::UNAUTHORIZED,
+                "ticket_invalid",
+                "the session ticket is unknown, used or expired",
+            );
+        }
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+    let Some(serving) = state.sessions.start(pool, &row) else {
+        forget(pool, row.id).await;
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_ready",
+            "the control plane is stopping; open the session again in a moment",
+        );
+    };
+    let ticket = match Ticket::of(pool, row).await {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            // Another release issued it for something this one does not know.
+            return refuse(
+                StatusCode::UNAUTHORIZED,
+                "ticket_invalid",
+                "the session ticket is unknown, used or expired",
+            );
+        }
+        Err(e) => return e.into_response(),
     };
     if ticket.origin != origin {
         // Spent above, so a stolen ticket cannot be retried from the right place either.
-        if let Auth::Tokens(pool) = &state.auth {
-            audit_failed(
+        audit_failed(
+            "session.denied",
+            audit_alone(
+                pool,
+                &ticket.principal,
                 "session.denied",
-                audit_alone(
-                    pool,
-                    &ticket.principal,
-                    "session.denied",
-                    &approval_target(&ticket.application, &ticket.instance),
-                    "denied",
-                    Some(&ticket.resource),
-                    &json!({ "reason": "origin differs from the one the ticket was issued to" }),
-                )
-                .await,
-            );
-        }
+                &approval_target(&ticket.application, &ticket.instance),
+                "denied",
+                Some(&ticket.resource),
+                &json!({ "reason": "origin differs from the one the ticket was issued to" }),
+            )
+            .await,
+        );
         return refuse(
             StatusCode::FORBIDDEN,
             "origin_not_allowed",
@@ -1266,7 +1423,7 @@ pub(super) async fn connect(
     ws.protocols([PROTOCOL])
         .max_message_size(MAX_INBOUND)
         .max_frame_size(MAX_INBOUND)
-        .on_upgrade(move |socket| run(state, ticket, stop, guard, socket, client))
+        .on_upgrade(move |socket| run(state, ticket, serving, socket, client))
 }
 
 fn closing(reason: &'static str) -> Message {
@@ -1313,10 +1470,12 @@ async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
     let unverifiable = |what: &str, e: &dyn std::fmt::Display| {
         tracing::warn!(session = %t.id, check = what, error = %e, "session: cannot re-check access");
     };
+    let mut mfa = c.subject.mfa;
     if let Some(sign_in) = &t.principal.session {
-        match apelora_persistence::user_sessions::session_is_live(pool, sign_in.id).await {
-            Ok(true) => {}
-            Ok(false) => return Some(false),
+        match apelora_persistence::user_sessions::live_session_mfa(pool, sign_in.id).await {
+            // A second factor that was taken away since no longer counts.
+            Ok(Some(now)) => mfa &= now,
+            Ok(None) => return Some(false),
             Err(e) => {
                 unverifiable("sign-in", &e);
                 return None;
@@ -1324,7 +1483,18 @@ async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
         }
     }
     match apelora_persistence::identity::user(pool, c.id).await {
-        Ok(Some(u)) if u.disabled_at.is_none() => {}
+        Ok(Some(u)) if u.disabled_at.is_none() => {
+            // The way they signed in is still accepted: a session ends when it is turned off.
+            let accepted = match t.principal.session.map(|s| s.method) {
+                Some(SessionMethod::Password) => state.local_accounts_enabled(),
+                // Turning a directory off revokes the sign-ins of its people, read above.
+                Some(SessionMethod::Directory) => true,
+                None => state.accepts_issuer(&u.issuer),
+            };
+            if !accepted {
+                return Some(false);
+            }
+        }
         Ok(_) => return Some(false),
         Err(e) => {
             unverifiable("account", &e);
@@ -1341,7 +1511,7 @@ async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
             .map_err(|e| unverifiable("identity-provider groups", &e))
             .ok()?,
     );
-    match super::caller_for(pool, c.kind, c.id, groups, c.subject.mfa).await {
+    match super::caller_for(pool, c.kind, c.id, groups, mfa).await {
         Ok(fresh) => Some(fresh.check(t.kind.permission(), &t.resource).allowed),
         Err(e) => {
             unverifiable("role assignments", &e.message);
@@ -1353,27 +1523,39 @@ async fn still_allowed(state: &AppState, t: &Ticket) -> Option<bool> {
 async fn run(
     state: AppState,
     ticket: Ticket,
-    mut stop: oneshot::Receiver<&'static str>,
-    _guard: RunGuard,
+    mut serving: Serving,
+    socket: WebSocket,
+    client: Option<IpAddr>,
+) {
+    serve(
+        &state,
+        &ticket,
+        &mut serving.stop,
+        &serving.pool,
+        socket,
+        client,
+    )
+    .await;
+    serving.done().await;
+}
+
+async fn serve(
+    state: &AppState,
+    ticket: &Ticket,
+    stop: &mut oneshot::Receiver<&'static str>,
+    pool: &Pool,
     mut socket: WebSocket,
     client: Option<IpAddr>,
 ) {
     let cfg = state.console.clone();
     let target = approval_target(&ticket.application, &ticket.instance);
-    let pool = match &state.auth {
-        Auth::Tokens(pool) => pool.clone(),
-        Auth::DisabledForDevelopment => {
-            send_close(&mut socket, "error").await;
-            return;
-        }
-    };
     let Some(command) = ticket.kind.command() else {
         send_close(&mut socket, "unsupported").await;
         return;
     };
     let source = client.map(|a| a.to_string());
     // The ticket can be up to a minute old: check the person once more before opening anything.
-    match still_allowed(&state, &ticket).await {
+    match still_allowed(state, ticket).await {
         Some(true) => {}
         other => {
             let reason = if other == Some(false) {
@@ -1384,7 +1566,7 @@ async fn run(
             audit_failed(
                 "session.open",
                 audit_alone(
-                    &pool,
+                    pool,
                     &ticket.principal,
                     "session.open",
                     &target,
@@ -1400,7 +1582,7 @@ async fn run(
     }
     // Numeric users mean nothing in a Windows guest; do not pretend to drop privileges there.
     let linux = ticket.program.is_some();
-    let command = session_command(command, ticket.program);
+    let command = session_command(command, ticket.program.as_deref());
     // A remote desktop carries the RDP byte stream between the person's client and the guest:
     // no terminal, no environment, nothing in it that Apelora reads.
     let interactive = ticket.kind.interactive();
@@ -1434,7 +1616,7 @@ async fn run(
             audit_failed(
                 "session.open",
                 audit_alone(
-                    &pool,
+                    pool,
                     &ticket.principal,
                     "session.open",
                     &target,
@@ -1459,7 +1641,7 @@ async fn run(
     };
     // A session that cannot be recorded is not allowed to run.
     if audit_alone(
-        &pool,
+        pool,
         &ticket.principal,
         "session.open",
         &target,
@@ -1500,10 +1682,10 @@ async fn run(
         tokio::select! {
             biased;
             _ = tokio::time::sleep_until(max_at) => break "max-duration",
-            why = &mut stop => break why.unwrap_or("terminated"),
+            why = &mut *stop => break why.unwrap_or("terminated"),
             _ = tokio::time::sleep_until(idle_at) => break "idle",
             _ = recheck.tick() => {
-                match still_allowed(&state, &ticket).await {
+                match still_allowed(state, ticket).await {
                     Some(true) => recheck_failures = 0,
                     Some(false) => break "access-revoked",
                     None => {
@@ -1572,7 +1754,7 @@ async fn run(
     audit_failed(
         "session.close",
         audit_alone(
-            &pool,
+            pool,
             &ticket.principal,
             "session.close",
             &target,
@@ -1658,9 +1840,16 @@ mod tests {
         let mut h = HeaderMap::new();
         h.append(
             SEC_WEBSOCKET_PROTOCOL,
-            "apelora.session.v1, ticket.abc123".parse().unwrap(),
+            format!("apelora.session.v1, ticket.{}", "a1".repeat(32))
+                .parse()
+                .unwrap(),
         );
-        assert_eq!(ticket_from(&h).as_deref(), Some("abc123"));
+        assert_eq!(ticket_from(&h), Some("a1".repeat(32)));
+        for not_one in ["abc123".to_owned(), "g".repeat(64), "a".repeat(65)] {
+            let value = format!("apelora.session.v1, ticket.{not_one}");
+            h.insert(SEC_WEBSOCKET_PROTOCOL, value.parse().unwrap());
+            assert_eq!(ticket_from(&h), None, "{not_one}");
+        }
         assert_eq!(ticket_from(&HeaderMap::new()), None);
     }
 
@@ -1730,141 +1919,6 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_stops_counting_the_moment_it_expires() {
-        let store = Sessions::default();
-        let cfg = ConsoleSettings {
-            max_per_user: 1,
-            ..ConsoleSettings::default()
-        };
-        let t0 = Instant::now();
-        let ticket = |expires: Instant| Ticket {
-            id: Uuid::new_v4(),
-            principal: Principal {
-                name: "a".into(),
-                role: None,
-                caller: None,
-                session: None,
-                personal_token: None,
-            },
-            actor: "user:1".into(),
-            resource: Resource::default(),
-            application: "shop".into(),
-            project: "p".into(),
-            instance: "web".into(),
-            module: "web".into(),
-            kind: SessionKind::Terminal,
-            program: Some("/bin/sh"),
-            cols: 80,
-            rows: 24,
-            origin: None,
-            approval: None,
-            expires,
-        };
-        let ttl = Duration::from_secs(60);
-        assert!(store.issue_at([1; 32], ticket(t0 + ttl), &cfg, t0).is_ok());
-        let second = |at: Duration| store.issue_at([2; 32], ticket(t0 + at + ttl), &cfg, t0 + at);
-        assert_eq!(
-            second(ttl - Duration::from_secs(1)),
-            Err(Refusal::Cap),
-            "still valid, still counted"
-        );
-        assert_eq!(
-            second(ttl),
-            Ok(()),
-            "expired at that very moment, so it no longer counts"
-        );
-    }
-
-    #[test]
-    fn ten_tickets_a_minute_and_the_minute_is_exactly_sixty_seconds() {
-        let store = Sessions::default();
-        let cfg = ConsoleSettings {
-            max_per_user: 100,
-            ..ConsoleSettings::default()
-        };
-        let t0 = Instant::now();
-        let make = |n: usize| Ticket {
-            id: Uuid::new_v4(),
-            principal: Principal {
-                name: "a".into(),
-                role: None,
-                caller: None,
-                session: None,
-                personal_token: None,
-            },
-            actor: "user:1".into(),
-            resource: Resource::default(),
-            application: "shop".into(),
-            project: "p".into(),
-            instance: "web".into(),
-            module: "web".into(),
-            kind: SessionKind::Terminal,
-            program: Some("/bin/sh"),
-            cols: 80,
-            rows: 24,
-            origin: None,
-            approval: None,
-            // Long enough that expiry never interferes with the window under test.
-            expires: t0 + Duration::from_secs(10_000 + n as u64),
-        };
-        for n in 0..TICKETS_PER_MINUTE {
-            assert!(
-                store.issue_at([n as u8; 32], make(n), &cfg, t0).is_ok(),
-                "{n}"
-            );
-        }
-        let eleventh = |at: Duration| store.issue_at([200; 32], make(99), &cfg, t0 + at);
-        // Refused as a request rate, with how long until the oldest ticket leaves the minute.
-        assert_eq!(
-            eleventh(Duration::from_secs(59)),
-            Err(Refusal::Rate {
-                retry_after_secs: 2
-            })
-        );
-        assert_eq!(
-            eleventh(Duration::from_secs(60)),
-            Err(Refusal::Rate {
-                retry_after_secs: 1
-            }),
-            "still inside the minute"
-        );
-        assert_eq!(
-            eleventh(Duration::from_secs(61)),
-            Ok(()),
-            "the minute has passed"
-        );
-    }
-
-    #[test]
-    fn a_refused_program_check_counts_as_a_request_and_the_limit_is_checked_before_incus_is_asked()
-    {
-        let store = Sessions::default();
-        let cfg = ConsoleSettings::default();
-        let t0 = Instant::now();
-        assert_eq!(store.admit_at("user:1", &cfg, t0), Ok(()));
-        // Each request whose program check was refused asked Incus several questions: it counts.
-        for _ in 0..TICKETS_PER_MINUTE {
-            store.count_request_at("user:1", t0);
-        }
-        assert_eq!(
-            store.admit_at("user:1", &cfg, t0 + Duration::from_secs(30)),
-            Err(Refusal::Rate {
-                retry_after_secs: 31
-            }),
-            "refused before the instance is looked at"
-        );
-        assert_eq!(
-            store.admit_at("user:2", &cfg, t0),
-            Ok(()),
-            "another person is not held back"
-        );
-        assert_eq!(
-            store.admit_at("user:1", &cfg, t0 + Duration::from_secs(61)),
-            Ok(())
-        );
-    }
-
-    #[test]
     fn a_linux_session_reads_no_start_up_file_and_keeps_no_history_in_its_shared_home() {
         let env = linux_env("/tmp");
         assert_eq!(env.get("HOME").map(String::as_str), Some("/tmp"));
@@ -1899,59 +1953,5 @@ mod tests {
             session_command(&["powershell.exe", "-NoLogo"], None),
             ["powershell.exe", "-NoLogo"]
         );
-    }
-
-    #[test]
-    fn a_ticket_works_once_and_the_limits_hold() {
-        let store = Sessions::default();
-        let cfg = ConsoleSettings {
-            max_per_user: 2,
-            ..ConsoleSettings::default()
-        };
-        let principal = Principal {
-            name: "alice".into(),
-            role: None,
-            caller: None,
-            session: None,
-            personal_token: None,
-        };
-        let make = |actor: &str| Ticket {
-            id: Uuid::new_v4(),
-            principal: principal.clone(),
-            actor: actor.into(),
-            resource: Resource::default(),
-            application: "shop".into(),
-            project: "p".into(),
-            instance: "web".into(),
-            module: "web".into(),
-            kind: SessionKind::Terminal,
-            program: Some("/bin/sh"),
-            cols: 80,
-            rows: 24,
-            origin: None,
-            approval: None,
-            expires: Instant::now() + Duration::from_secs(60),
-        };
-        assert!(store.issue(digest("a"), make("user:1"), &cfg).is_ok());
-        assert!(store.issue(digest("b"), make("user:1"), &cfg).is_ok());
-        assert_eq!(
-            store.issue(digest("c"), make("user:1"), &cfg),
-            Err(Refusal::Cap),
-            "a third open ticket is over the cap"
-        );
-        assert!(store.issue(digest("d"), make("user:2"), &cfg).is_ok());
-        assert!(store.activate(&digest("a"), &cfg).is_some());
-        assert!(store.activate(&digest("a"), &cfg).is_none(), "single use");
-        assert!(store.activate(&digest("zzz"), &cfg).is_none());
-        // A session that is starting still counts against the person's limit.
-        assert_eq!(
-            store.issue(digest("e"), make("user:1"), &cfg),
-            Err(Refusal::Cap),
-            "one running plus one waiting is the limit"
-        );
-        let mut late = make("user:3");
-        late.expires = Instant::now() - Duration::from_secs(1);
-        let _ = store.issue(digest("late"), late, &cfg);
-        assert!(store.activate(&digest("late"), &cfg).is_none(), "expired");
     }
 }

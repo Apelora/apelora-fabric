@@ -172,6 +172,8 @@ test("row actions: check from the edit dialog, edit, turn off, and remove with t
   await expect(dialog).toBeHidden();
 
   await page.getByRole("button", { name: "Turn off Staff directory" }).click();
+  await expect(openDialog(page).getByTestId("confirm-dialog")).toContainText("is signed out at once");
+  await openDialog(page).getByTestId("confirm-action").click();
   const puts = bodyOf(calls, `PUT /api/v1/identity/sign-in/directories/${LAB.id}`) as Array<Record<string, unknown>>;
   await expect.poll(() => puts.length).toBe(2);
   expect(puts[0]).toMatchObject({ name: LAB.name, url: LAB.url, caPem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----", enabled: true });

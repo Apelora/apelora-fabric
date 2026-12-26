@@ -243,6 +243,7 @@ function DirectoryDialog({ open, editing, onAuth, onClose, onSaved }: { open: bo
 export function DirectoriesSection({ directories, onAuth, reload }: { directories: DirectoryView[]; onAuth: (m: string) => void; reload: () => void }) {
   const [dialog, setDialog] = useState<{ editing: DirectoryView | null } | null>(null);
   const [toDelete, setToDelete] = useState<DirectoryView | null>(null);
+  const [toTurnOff, setToTurnOff] = useState<DirectoryView | null>(null);
   const action = useRun(onAuth);
 
   const toggle = (d: DirectoryView) => void action.run(async () => {
@@ -278,7 +279,7 @@ export function DirectoriesSection({ directories, onAuth, reload }: { directorie
                 <td className="text-right">
                   <span className="inline-flex flex-wrap justify-end gap-1 lg:flex-nowrap">
                     <button type="button" className="btn btn-xs btn-ghost" aria-label={`Edit ${d.name}`} onClick={() => setDialog({ editing: d })}>Edit…</button>
-                    <button type="button" className="btn btn-xs btn-ghost" aria-label={`${d.enabled ? "Turn off" : "Turn on"} ${d.name}`} disabled={action.busy} onClick={() => toggle(d)}>{d.enabled ? "Turn off" : "Turn on"}</button>
+                    <button type="button" className="btn btn-xs btn-ghost" aria-label={`${d.enabled ? "Turn off" : "Turn on"} ${d.name}`} disabled={action.busy} onClick={() => (d.enabled ? setToTurnOff(d) : toggle(d))}>{d.enabled ? "Turn off…" : "Turn on"}</button>
                     <button type="button" className="btn btn-xs btn-ghost text-error" aria-label={`Remove ${d.name}`} onClick={() => setToDelete(d)}>Remove…</button>
                   </span>
                 </td>
@@ -289,9 +290,17 @@ export function DirectoriesSection({ directories, onAuth, reload }: { directorie
       )}
       <DirectoryDialog open={!!dialog} editing={dialog?.editing ?? null} onAuth={onAuth} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); reload(); }} />
       <ConfirmDialog
+        open={!!toTurnOff}
+        title={`Turn off ${toTurnOff?.name ?? ""}?`}
+        body={<p>Everyone who signed in with this directory is signed out at once. Their accounts and roles stay; turn it on again to let them sign in.</p>}
+        action="Turn off directory"
+        onCancel={() => setToTurnOff(null)}
+        onConfirm={() => { const d = toTurnOff; setToTurnOff(null); if (d) toggle(d); }}
+      />
+      <ConfirmDialog
         open={!!toDelete}
         title={`Remove ${toDelete?.name ?? ""}?`}
-        body={<p>People can no longer sign in with this directory. Their accounts and roles in Apelora stay.</p>}
+        body={<p>Everyone who signed in with this directory is signed out at once and can no longer sign in with it. Their accounts and roles in Apelora stay.</p>}
         action="Remove directory"
         typeToConfirm={toDelete?.name}
         onCancel={() => setToDelete(null)}

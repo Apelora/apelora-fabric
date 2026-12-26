@@ -81,7 +81,7 @@ impl SessionMethod {
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub(super) fn parse(s: &str) -> Option<Self> {
         match s {
             "password" => Some(SessionMethod::Password),
             "directory" => Some(SessionMethod::Directory),

@@ -4,6 +4,8 @@
 # worker, Fabric Console and Studio, driven by Playwright (tests/lab/). It signs in, sets up a
 # local account, builds applications on the canvas, deploys them, checks their addresses and
 # traffic from inside the cluster, operates them, and removes everything again.
+# Two control plane processes share the database: the second serves the terminals that the first
+# gives tickets for (tests/lab/two-processes.mjs).
 #
 # Isolation: its own database (created and dropped here), its own ports, and only processes it
 # started are stopped. Mutates only the test cluster (Incus project apelora, applications e2e-*).
@@ -27,6 +29,8 @@ only=${2:-}
 export APELORA_API_ADDR=${APELORA_API_ADDR:-127.0.0.1:18383}
 STUDIO_PORT=${LAB_STUDIO_PORT:-5373}
 CONSOLE_PORT=${LAB_CONSOLE_PORT:-5374}
+SECOND_API=${LAB_SECOND_API_ADDR:-127.0.0.1:18384}
+FRONT_PORT=${LAB_FRONT_PORT:-18385}
 DB_CONTAINER=${LAB_DB_CONTAINER:-apelora-dev-db}
 db="apelora_ui_e2e_$(date +%s)"
 export DATABASE_URL="postgres://apelora:apelora-dev-only@127.0.0.1:15432/$db"
@@ -48,10 +52,10 @@ if [ "$mode" = --plan-sessions ] || [ "$mode" = --sessions ]; then
   [ "$(incus_ cluster list --format csv -c s | grep -c ONLINE)" -ge 3 ] || fail "need three online members"
   existing=$(incus_ list --project apelora -c n --format csv)
   [ -z "$existing" ] || fail "another application is using the lab"
-  for a in "$APELORA_API_ADDR" "127.0.0.1:$STUDIO_PORT" "127.0.0.1:$CONSOLE_PORT"; do
+  for a in "$APELORA_API_ADDR" "$SECOND_API" "127.0.0.1:$FRONT_PORT" "127.0.0.1:$STUDIO_PORT" "127.0.0.1:$CONSOLE_PORT"; do
     free "$a" || fail "something already listens on $a"
   done
-  say "Plan: scratch database, take over the lab plane, create a local operator, preview and deploy e2e-sessions (Debian and Valkey), verify uid and PING in Studio, temporarily restrict Debian shell execution to root in the new guest to check denial, restore modes, remove the application resources, volume and database"
+  say "Plan: scratch database, take over the lab plane, create a local operator, preview and deploy e2e-sessions (Debian and Valkey), verify uid and PING in Studio with the ticket and the terminal in different control plane processes, end one through the process that does not serve it, temporarily restrict Debian shell execution to root in the new guest to check denial, restore modes, remove the application resources, volume and database"
   if [ "$mode" = --plan-sessions ]; then exit 0; fi
 fi
 
@@ -94,8 +98,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 say "Apelora end-to-end test through the screens — run directory $run"
-for a in "$APELORA_API_ADDR" "127.0.0.1:$STUDIO_PORT" "127.0.0.1:$CONSOLE_PORT"; do
-  free "$a" || fail "something already listens on $a (set APELORA_API_ADDR, LAB_STUDIO_PORT or LAB_CONSOLE_PORT)"
+for a in "$APELORA_API_ADDR" "$SECOND_API" "127.0.0.1:$FRONT_PORT" "127.0.0.1:$STUDIO_PORT" "127.0.0.1:$CONSOLE_PORT"; do
+  free "$a" || fail "something already listens on $a (set APELORA_API_ADDR, LAB_SECOND_API_ADDR, LAB_FRONT_PORT, LAB_STUDIO_PORT or LAB_CONSOLE_PORT)"
 done
 [ "$(incus_ cluster list --format csv -c s | grep -c ONLINE)" -ge 3 ] || fail "three online members are needed"
 
@@ -119,13 +123,17 @@ export APELORA_NETWORK_UPLINK=${APELORA_NETWORK_UPLINK:-incusbr0} \
   APELORA_VOLUME_POOL=${APELORA_VOLUME_POOL:-local} \
   APELORA_SUPERVISE_SECS=10 RUST_LOG=info
 "$repo/target/debug/apelora-control-plane" > "$run/control-plane.log" 2>&1 & pids+=($!)
+APELORA_API_ADDR=$SECOND_API "$repo/target/debug/apelora-control-plane" > "$run/control-plane-2.log" 2>&1 & pids+=($!)
 "$repo/target/debug/apelora-deployment-worker" > "$run/worker.log" 2>&1 & pids+=($!)
-for _ in $(seq 1 30); do [ "$(curl -s "$API/health" | jq -r .incus.connected 2>/dev/null)" = true ] && break; sleep 1; done
-[ "$(curl -s "$API/health" | jq -r .incus.connected)" = true ] || fail "control plane not connected to Incus"
+for a in "$APELORA_API_ADDR" "$SECOND_API"; do
+  for _ in $(seq 1 30); do [ "$(curl -s "http://$a/api/v1/health" | jq -r .incus.connected 2>/dev/null)" = true ] && break; sleep 1; done
+  [ "$(curl -s "http://$a/api/v1/health" | jq -r .incus.connected)" = true ] || fail "the control plane on $a is not connected to Incus"
+done
+node "$repo/tests/lab/two-processes.mjs" "$FRONT_PORT" "$APELORA_API_ADDR" "$SECOND_API" > "$run/front.log" 2>&1 & pids+=($!)
 say "control plane on $APELORA_API_ADDR against Incus $(api "$API/system" | jq -r .incus.serverVersion), database $db"
 
-# --- Studio and Fabric Console, proxying /api to this control plane --------------------------
-export APELORA_API_URL="http://$APELORA_API_ADDR"
+# --- Studio and Fabric Console, proxying /api to the two control plane processes -------------
+export APELORA_API_URL="http://127.0.0.1:$FRONT_PORT"
 # `exec`, so the recorded PID is Vite's own and stopping it stops the server.
 for app in studio:"$STUDIO_PORT" fabric-console:"$CONSOLE_PORT"; do
   (cd "$repo" && exec node_modules/.bin/vite --config "apps/${app%%:*}/vite.config.ts" "apps/${app%%:*}" \

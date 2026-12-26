@@ -19,6 +19,16 @@ export async function api<T>(path: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** How many terminals the second control plane process was given (two-processes.mjs says each). */
+export const terminalsInSecondProcess = (): number =>
+  readFileSync(`${process.env.LAB_RUN_DIR ?? ""}/front.log`, "utf8").split("\n").filter((l) => l === "terminal to the second process").length;
+
+/** Ends a terminal through the first control plane process; the second one serves it. */
+export async function endSession(id: string): Promise<void> {
+  const r = await fetch(`${apiUrl}/remote-sessions/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${adminToken()}` } });
+  if (!r.ok) throw new Error(`end session: ${r.status} ${await r.text()}`);
+}
+
 export type ModuleStatus = { module: string; instance: string; project: string; status: string; location: string; health?: { health: string } };
 export type AppStatus = { items: ModuleStatus[]; services: { module: string; project: string; address: string }[] };
 

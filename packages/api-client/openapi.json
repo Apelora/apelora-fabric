@@ -14837,7 +14837,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Changes a directory (including turning it off). Needs `platform.security.manage`; audited.",
+        "summary": "Changes a directory. Turning it off, or giving it another address, ends the sign-ins of its\npeople. Needs `platform.security.manage`; audited.",
         "operationId": "update_directory",
         "parameters": [
           {
@@ -14966,7 +14966,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Removes a directory: its people can no longer sign in with it; their accounts and roles in\nApelora stay. Its name must be typed again. Needs `platform.security.manage`; audited.",
+        "summary": "Removes a directory: its people are signed out and can no longer sign in with it; their accounts and roles in\nApelora stay. Its name must be typed again. Needs `platform.security.manage`; audited.",
         "operationId": "delete_directory",
         "parameters": [
           {
@@ -21589,7 +21589,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Ends a session now. Allowed for the person who has it and for whoever may operate its\napplication. Anything else answers 404.",
+        "summary": "Ends a session within about a second, whichever control plane process serves it. Allowed for\nthe person who has it and for whoever may operate its application. Anything else answers 404.",
         "operationId": "end_remote_session",
         "parameters": [
           {

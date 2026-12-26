@@ -115,17 +115,17 @@ pub async fn authenticate_session(
     .await?)
 }
 
-/// Is the session still live: not revoked (sign-out, an administrator, a password reset or
+/// Whether the session counts as multi-factor now, if it is still live: not revoked (sign-out, an administrator, a password reset or
 /// change, the person disabled) and before its absolute expiry? Unlike
 /// [`authenticate_session`] it neither records a use nor applies the idle limit: it answers for
 /// something the session opened, such as a terminal, that is itself in use.
-pub async fn session_is_live(pool: &Pool, id: Uuid) -> Result<bool> {
+pub async fn live_session_mfa(pool: &Pool, id: Uuid) -> Result<Option<bool>> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM user_sessions s JOIN users u ON u.id = s.user_id
-           WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL)",
+        "SELECT s.mfa FROM user_sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL",
     )
     .bind(id)
-    .fetch_one(pool)
+    .fetch_optional(pool)
     .await?)
 }
 
@@ -188,6 +188,18 @@ pub async fn revoke_method(db: impl sqlx::PgExecutor<'_>, method: &str) -> Resul
         "UPDATE user_sessions SET revoked_at = now() WHERE method = $1 AND revoked_at IS NULL",
     )
     .bind(method)
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
+/// Revokes every live session of the people of a directory (`url`: their issuer); returns how many.
+pub async fn revoke_directory(db: impl sqlx::PgExecutor<'_>, url: &str) -> Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE user_sessions s SET revoked_at = now() FROM users u
+         WHERE u.id = s.user_id AND u.issuer = $1 AND s.method = 'directory' AND s.revoked_at IS NULL",
+    )
+    .bind(url)
     .execute(db)
     .await?
     .rows_affected())

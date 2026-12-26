@@ -5746,9 +5746,9 @@ export type Responses = {
   create_directory: DirectoryView;
   /** Connects with TLS, binds as a test person and reads their entry and groups, without saving anything. Reports what it found or the precise reason it failed. Needs `platform.security.manage`. A credential test, so it is audited (`identity.directory.checked`, with the username and the outcome, never the password) before the answer is sent. */
   check_directory: DirectoryCheck;
-  /** Changes a directory (including turning it off). Needs `platform.security.manage`; audited. */
+  /** Changes a directory. Turning it off, or giving it another address, ends the sign-ins of its people. Needs `platform.security.manage`; audited. */
   update_directory: DirectoryView;
-  /** Removes a directory: its people can no longer sign in with it; their accounts and roles in Apelora stay. Its name must be typed again. Needs `platform.security.manage`; audited. */
+  /** Removes a directory: its people are signed out and can no longer sign in with it; their accounts and roles in Apelora stay. Its name must be typed again. Needs `platform.security.manage`; audited. */
   delete_directory: null;
   /** Turns sign-in with local accounts on or off. Turning it off is refused while nothing else would let people sign in, and for someone signed in with a local account. Turning it off also ends every password session. Needs `platform.security.manage`; audited. */
   set_local_accounts: LocalAccountSetting;
@@ -5868,7 +5868,7 @@ export type Responses = {
   readiness: HealthReady;
   /** Open sessions the caller started, and those on applications they may operate. */
   remote_sessions: SessionList;
-  /** Ends a session now. Allowed for the person who has it and for whoever may operate its application. Anything else answers 404. */
+  /** Ends a session within about a second, whichever control plane process serves it. Allowed for the person who has it and for whoever may operate its application. Anything else answers 404. */
   end_remote_session: null;
   /** The sectors this control plane knows and whether each answers. Needs `cluster.view`. */
   sectors: SectorList;

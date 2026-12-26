@@ -137,7 +137,7 @@ Your account is created at your first sign-in, **without any role**. Until an ad
 
 Your name at the top right of the Console opens a menu: **Your tokens**, **Your sign-ins**, **Change password** and **Two-step sign-in** (local accounts only), and **Sign out**.
 
-- **Session length.** A password sign-in (local account or directory) gives you an Apelora session for this tab. It ends after one hour without use, eight hours after sign-in, when you sign out, when an administrator resets your password or disables you, or when local accounts are turned off. An identity provider's sign-in lasts as long as the provider's token, at most one hour.
+- **Session length.** A password sign-in (local account or directory) gives you an Apelora session for this tab. It ends after one hour without use, eight hours after sign-in, when you sign out, when an administrator resets your password or disables you, when local accounts are turned off, or when the directory you came through is turned off, changed to another address or removed. An identity provider's sign-in lasts as long as the provider's token, at most one hour.
 - **Change password** asks for the current password and the new one twice. You stay signed in in that tab and are signed out everywhere else.
 - **Two-step sign-in** adds a code from your phone to your password ([section 6](#two-step-sign-in)).
 - **The password rule.** 12 to 128 characters, and not your username. Length counts, not symbols: a few unrelated words make a good password.

@@ -23,20 +23,14 @@ impl Provider {
         {
             return Err(AdapterError::InvalidConfig("invalid console target".into()));
         }
-        let alternatives: &[&'static str] = match kind {
-            SessionKind::Terminal => &["/usr/bin/sh", "/bin/bash", "/bin/ash", "/bin/dash"],
-            SessionKind::ValkeyCli => &["/usr/bin/valkey-cli"],
-            SessionKind::Psql => &["/usr/local/bin/psql"],
-            SessionKind::Mysql => &["/usr/local/bin/mysql", "/usr/bin/mariadb"],
-            SessionKind::Powershell | SessionKind::Rdp => return Ok(None),
-        };
-        let Some(program) = kind.command().and_then(|cmd| cmd.first()) else {
+        let programs = kind.programs();
+        let Some(program) = programs.first() else {
             return Ok(None);
         };
         let Provider::Incus(client) = self else {
             return Ok((kind == SessionKind::Terminal).then_some(*program));
         };
-        for path in std::iter::once(program).chain(alternatives) {
+        for path in programs {
             if client
                 .executable(&instance.project, &instance.name, path, uid, gid)
                 .await?

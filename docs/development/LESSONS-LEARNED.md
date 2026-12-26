@@ -161,6 +161,8 @@ Read these first. Most entries below come from one of four causes:
 - **An "after" measurement was of the old program** (2026-12-26) → the build before it failed and the script went on. → A measurement script stops on a failed build, and checks that the binary is newer than the change.
 
 - **An audit seal test failed once under load** (2026-12-26) → each try moved the point it waited for, so overlapping transactions of other tests held it back without end. → A test that waits for others' transactions keeps its first point.
+- **A session that was still running could not be ended** (2026-12-26, found in review) → the list hides what no process has reported for 45 seconds, and the same query looked up what to end. → "Not heard of lately" may hide a record and stop counting it; it never decides whether somebody can be cut off (`remote_sessions::opened`).
+- **A test with two control plane processes passed without showing that two were used** (2026-12-26) → neither log says which one served the terminal. → When the claim is "the other process did it", the test counts what reached that process (`tests/lab/two-processes.mjs`).
 
 ## Incus (REAL INCUS TESTED behaviour that the documentation did not make obvious)
 

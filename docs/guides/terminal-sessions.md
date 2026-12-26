@@ -125,7 +125,8 @@ When remote desktop is available, the Studio shows *Open the desktop tunnel from
 
 **For administrators:**
 
-- Sessions are kept in the control plane's memory. A restart ends them all, and with several control plane replicas each lists only its own.
+- A session runs in the control plane process that opened it, and ends when that process stops. The Sessions page lists the sessions of every process and ends any of them within about a second. After a crash, a session can stay on the list for up to 45 seconds.
+- A session ends within 30 seconds when its person loses the permission, when their account is disabled, or when the way they signed in is turned off. Groups from an identity provider or a directory are the exception: they keep the value they had at sign-in, so a person removed from such a group keeps the session until it reaches its maximum time. To cut them off at once, end the session or disable the account.
 - Sessions need sign-in. A control plane in development mode (`DATABASE_URL=`) checks origins and tickets but never opens a shell.
 - The terminal writes `<style>` elements while it runs, so both screens' content security policy sets `$apelora_style_elements` to `'unsafe-inline'` in `infra/serve/apelora.conf`. Scripts stay limited to the site's own files.
 

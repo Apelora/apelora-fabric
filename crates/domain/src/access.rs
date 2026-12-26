@@ -86,6 +86,24 @@ impl SessionKind {
         }
     }
 
+    /// The programs a Linux session of this kind may run, the preferred one first; empty for the
+    /// kinds of a Windows module.
+    pub fn programs(self) -> &'static [&'static str] {
+        match self {
+            SessionKind::Terminal => &[
+                "/bin/sh",
+                "/usr/bin/sh",
+                "/bin/bash",
+                "/bin/ash",
+                "/bin/dash",
+            ],
+            SessionKind::ValkeyCli => &["/usr/local/bin/valkey-cli", "/usr/bin/valkey-cli"],
+            SessionKind::Psql => &["/usr/bin/psql", "/usr/local/bin/psql"],
+            SessionKind::Mysql => &["/usr/bin/mysql", "/usr/local/bin/mysql", "/usr/bin/mariadb"],
+            SessionKind::Powershell | SessionKind::Rdp => &[],
+        }
+    }
+
     /// The kinds a module with this guest operating system offers.
     pub fn offered_for(os: GuestOs) -> &'static [SessionKind] {
         match os {

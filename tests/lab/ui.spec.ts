@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-import { adminToken, api, canConnect, consoleUrl, enabled, inInstance, instanceType, ipv4ByInstance, probe, sh, studioUrl, type AppStatus } from "./lab";
+import { adminToken, api, canConnect, consoleUrl, enabled, endSession, inInstance, instanceType, ipv4ByInstance, probe, sh, studioUrl, terminalsInSecondProcess, type AppStatus } from "./lab";
 
 // REAL INCUS TESTED, through the screens: an administrator signs in to the Console, creates a
 // local account and gives it a role; that person signs in to the Studio with a password, builds
@@ -421,9 +421,20 @@ test("brokered sessions run as the console user and reach the local Valkey clien
     await studio.keyboard.type(command);
     await studio.keyboard.press("Enter");
     await expect(dialog.getByTestId("session-terminal")).toContainText(reply);
-    await dialog.getByTestId("session-end").click();
+    // The first process lists what the second one serves, and ends it.
+    const open = await api<{ items: { id: string; instance: string }[] }>("/remote-sessions");
+    expect(open.items.map((s) => s.instance)).toEqual([`${app}-${id}`]);
+    if (id === linux) {
+      await endSession(open.items[0]!.id);
+      await expect(dialog.getByTestId("session-ended")).toContainText("Ended by an administrator", { timeout: 5_000 });
+    } else {
+      await dialog.getByTestId("session-end").click();
+    }
+    await expect.poll(async () => (await api<{ items: unknown[] }>("/remote-sessions")).items.length).toBe(0);
     await dialog.getByTestId("session-close").click();
   }
+
+  expect(terminalsInSecondProcess()).toBe(2);
 
   // Make both Debian shells unavailable to uid 1000 only in this throwaway guest.
   // A menu that was already open must not be enough to get a ticket.

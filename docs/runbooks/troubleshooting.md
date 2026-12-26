@@ -176,6 +176,17 @@ When a job is queued, PostgreSQL wakes the workers (`NOTIFY apelora_jobs`). Work
 | `WARN job wake-up: the listener's connection dropped and was re-established; checking for work now` | A connection reaper or a database restart cut the connection. | Nothing, unless it repeats. |
 | Jobs are always about 2 s late, with no warning | A connection pooler in transaction mode sits between the worker and PostgreSQL. It does not deliver notifications. | Connect the worker directly, or through the pooler in session mode. |
 
+### A terminal session does not open or end
+
+| What you see | Why | What to do |
+|---|---|---|
+| `WARN sessions: the records of open sessions cannot be kept; a session ended through another control plane process goes on until they can` | The database did not answer the process that serves sessions. | Check the database. `INFO sessions: the records of open sessions are kept again` follows once it is back. |
+| `WARN sessions: the record of an ended session could not be removed` | The session ended, and the database did not answer. | Nothing. It leaves the list after 45 seconds. The audit trail can get a second `session.close` for it, with the reason `process-gone`. |
+| `WARN sessions: an open session had no record and was ended` | The database was restored to an earlier state, or the record was removed. | Open the session again. |
+| `WARN session refused: its record names no program Apelora offers` | Two releases of the control plane that offer different programs run side by side, or the record was changed by hand. | Finish the upgrade. If no upgrade is running, find out who can write to the database. |
+| `WARN sessions: old records could not be removed; trying again in ten minutes` | The database did not answer. | Check the database if it repeats. |
+| A session stays on the Sessions page after a control plane process crashed | Nobody reports it any more. | Nothing. It leaves the list after 45 seconds. After ten minutes the audit trail gets its `session.close`, with the reason `process-gone`. |
+
 ### The supervisor does not restore something
 
 Only one worker supervises: the one holding the `replica-supervisor` leader lease. The others skip their passes (at debug: `another worker holds the leader lease`).

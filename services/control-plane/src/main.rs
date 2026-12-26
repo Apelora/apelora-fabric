@@ -406,6 +406,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         api::auth_config::refuse_api_tokens_until_read(&state);
     }
     tokio::spawn(api::auth_config::keep_current(state.clone()));
+    tokio::spawn(api::sessions::tidy(state.clone()));
     if let Some(every) = image_checks {
         tokio::spawn(api::image_checks::run(state.clone(), every));
     }
