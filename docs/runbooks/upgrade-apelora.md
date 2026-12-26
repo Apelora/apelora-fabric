@@ -110,7 +110,7 @@ apelora-upgrade rollback
 
 You should see `done: <previous tag> runs`. The command puts back the programs, screens and configuration files from before the last upgrade. The database stays as it is, so nothing is lost. The timer does not install the release you left again.
 
-This undoes the last upgrade that the command made. If you installed a release by hand since then, the command refuses, because the release it kept is an older one.
+This undoes the last upgrade that the command made. If you installed a release by hand since then, do not use it: the release it kept is an older one. Releases after `v0.1.0-alpha.27` refuse in that case. `v0.1.0-alpha.27` and earlier put the older release back without asking.
 
 ## Without internet access
 
