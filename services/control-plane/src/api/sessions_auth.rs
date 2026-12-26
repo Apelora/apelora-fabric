@@ -1150,8 +1150,8 @@ pub(super) async fn reset_local_account(
         &target(&login.username),
     )
     .await?;
+    let (mut tx, _one) = super::auth_config::change(&state).await?;
     second_factor::guard_last(&state, Some(id)).await?;
-    let mut tx = begin(pool).await?;
     let (link, revoked) = db::reset_local_account_in(&mut tx, id).await?;
     audit_as(
         &mut tx,
@@ -1225,7 +1225,6 @@ pub(super) async fn set_local_accounts(
     const MANAGE: &str = "platform.security.manage";
     allow_platform(&p, MANAGE)?;
     let Json(req) = body.map_err(|e| super::deploy::bad_request(e.body_text()))?;
-    let pool = store(&state)?;
     if !req.enabled {
         if p.session
             .is_some_and(|s| s.method == SessionMethod::Password)
@@ -1236,11 +1235,19 @@ pub(super) async fn set_local_accounts(
                 "you signed in with a local account: sign in another way first, then turn local accounts off",
             ));
         }
+        super::auth_config::ask_ways_in(&state, true).await?;
+    }
+    let (mut tx, _one) = super::auth_config::change(&state).await?;
+    if !req.enabled {
         super::auth_config::guard_leaving_local_accounts(&state)?;
         second_factor::guard_last(&state, None).await?;
     }
     let approval = guard(&state, &p, &headers, MANAGE, "local-accounts").await?;
-    let mut tx = begin(pool).await?;
+    let revoked = if req.enabled {
+        0
+    } else {
+        user_sessions::revoke_method(&mut *tx, SessionMethod::Password.as_str()).await?
+    };
     apelora_persistence::auth_settings::set_setting(
         &mut *tx,
         LOCAL_ACCOUNTS,
@@ -1257,11 +1264,11 @@ pub(super) async fn set_local_accounts(
             "identity.local_accounts.disabled"
         },
         "local-accounts",
-        &json!({ "approval": approval }),
+        &json!({ "approval": approval, "revokedSessions": revoked }),
     )
     .await?;
     commit(tx).await?;
-    super::auth_config::reload(&state).await?;
+    super::auth_config::read_saved(&state).await?;
     Ok(Json(local_setting(&state).await?))
 }
 

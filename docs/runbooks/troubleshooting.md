@@ -80,7 +80,11 @@ Find what you see in the first column. Log lines are shown as the service writes
 | What you see | Why | What to do |
 |---|---|---|
 | `WARN identity provider not reachable: its tokens are refused until it answers (retried every minute) provider=… issuer=… error=…` | At start, or after a change, the provider did not answer. Its tokens are refused until it does. Apelora retries every minute. | Check that the provider is up and reachable from the control plane. |
+| `WARN identity provider does not answer: its tokens are checked with the keys read before (retried every minute) provider=… error=…` | It answered before and does not now. Tokens it already issued keep working. It no longer counts as a way in when you turn another way off. | Check that the provider is up and reachable from the control plane. |
 | `INFO identity provider accepted for sign-in` | It answers again. | Nothing. |
+| `WARN sign-in settings could not be read; this process keeps the ones it has error=…` | The database did not answer. Apelora tries again every few seconds. | Check the database. `INFO sign-in settings could be read again` follows once it is back. |
+| `WARN saved sign-in settings could not be read: only the environment's identity provider is accepted until they are` | The same, while the control plane started. API tokens are refused meanwhile, because they may have been turned off. | Check the database. |
+| `WARN cannot listen for changed sign-in settings: a change made by another control plane process takes up to a minute to apply here` | The listening connection was refused. With a connection pooler in transaction mode there is no warning, and changes made by another process still take up to a minute. | Connect the control plane directly, or through the pooler in session mode. |
 
 ### Incus is unreachable or refuses Apelora
 

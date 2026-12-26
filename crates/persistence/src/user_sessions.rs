@@ -182,6 +182,17 @@ pub async fn revoke_all_in(
     .rows_affected())
 }
 
+/// Revokes every live session made with `method` (`password` or `directory`); returns how many.
+pub async fn revoke_method(db: impl sqlx::PgExecutor<'_>, method: &str) -> Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE user_sessions SET revoked_at = now() WHERE method = $1 AND revoked_at IS NULL",
+    )
+    .bind(method)
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
 /// A live session as people see it in the Console (never the token).
 #[derive(Debug, Clone, PartialEq, Eq, FromRow)]
 pub struct SessionView {

@@ -34,7 +34,7 @@ use super::authz::{
     audit_alone, audit_scoped, begin, commit, filter_for, now,
 };
 use super::deploy::store;
-use super::{ApiError, AppState, AuditList, ErrorBody, Principal};
+use super::{ApiError, AppState, AuditList, ErrorBody, Principal, auth_config};
 
 type Res<T> = Result<T, ApiError>;
 
@@ -2624,6 +2624,8 @@ pub(super) async fn save_policy(
     allow_platform(&p, "access_policy.manage")?;
     let req = json_body(body)?;
     let name = valid_name(&req.name)?;
+    // Nobody takes the last second factor away while this policy starts to need one.
+    let (mut tx, _one) = auth_config::change(&state).await?;
     match req.kind.as_str() {
         "mfa" => {
             let envs = req
@@ -2701,8 +2703,6 @@ pub(super) async fn save_policy(
         }
         _ => return Err(bad("a policy kind is mfa or approval")),
     }
-    let pool = store(&state)?;
-    let mut tx = begin(pool).await?;
     let row = db::save_policy(
         &mut *tx,
         name,

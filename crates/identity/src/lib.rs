@@ -123,7 +123,8 @@ enum Keys {
     Static(JwkSet),
     Remote {
         url: String,
-        cache: RwLock<Cache>,
+        /// Shared with the verifiers made from this one by [`Verifier::with_config`].
+        cache: Arc<RwLock<Cache>>,
         min_refresh: Duration,
     },
 }
@@ -154,6 +155,26 @@ impl Verifier {
         jwks_url: &str,
         min_refresh: Duration,
     ) -> Result<Arc<Self>, TokenError> {
+        Self::remote(cfg, jwks_url, min_refresh, None)
+    }
+
+    /// [`Verifier::with_remote_keys`] that starts with the key set [`discover`] just read, so the
+    /// first token needs no request to the provider.
+    pub fn with_known_keys(
+        cfg: OidcConfig,
+        jwks_url: &str,
+        min_refresh: Duration,
+        known: JwkSet,
+    ) -> Result<Arc<Self>, TokenError> {
+        Self::remote(cfg, jwks_url, min_refresh, Some(known))
+    }
+
+    fn remote(
+        cfg: OidcConfig,
+        jwks_url: &str,
+        min_refresh: Duration,
+        set: Option<JwkSet>,
+    ) -> Result<Arc<Self>, TokenError> {
         if !secure_url(jwks_url) {
             return Err(TokenError::KeysUnavailable(
                 "the key set URL must use https".into(),
@@ -163,13 +184,40 @@ impl Verifier {
             cfg,
             keys: Keys::Remote {
                 url: jwks_url.to_owned(),
-                cache: RwLock::new(Cache {
-                    set: None,
-                    fetched: None,
-                }),
+                cache: Arc::new(RwLock::new(Cache { set, fetched: None })),
                 min_refresh,
             },
         }))
+    }
+
+    /// The same provider's keys under other settings (its audiences or claims changed).
+    pub fn with_config(&self, cfg: OidcConfig) -> Arc<Self> {
+        let keys = match &self.keys {
+            Keys::Static(set) => Keys::Static(set.clone()),
+            Keys::Remote {
+                url,
+                cache,
+                min_refresh,
+            } => Keys::Remote {
+                url: url.clone(),
+                cache: cache.clone(),
+                min_refresh: *min_refresh,
+            },
+        };
+        Arc::new(Self { cfg, keys })
+    }
+
+    /// Reads the published key set again, so a key the provider withdrew stops counting even when
+    /// no token names a new one. When it cannot be read, the keys read before stay.
+    pub async fn refresh_keys(&self) -> Result<(), TokenError> {
+        let Keys::Remote { url, cache, .. } = &self.keys else {
+            return Ok(());
+        };
+        let set = fetch_key_set(url).await?;
+        let mut c = cache.write().await;
+        c.set = Some(set);
+        c.fetched = Some(Instant::now());
+        Ok(())
     }
 
     pub fn config(&self) -> &OidcConfig {
@@ -199,11 +247,7 @@ impl Verifier {
                     let mut c = cache.write().await;
                     let stale = c.fetched.is_none_or(|t| t.elapsed() >= *min_refresh);
                     if stale {
-                        let fetched = fetch_json::<JwkSet>(url, "key set").await;
-                        apelora_metrics::IDP_KEY_FETCHES
-                            .inc(&["key_set", if fetched.is_ok() { "ok" } else { "error" }]);
-                        let fetched = fetched?;
-                        c.set = Some(fetched);
+                        c.set = Some(fetch_key_set(url).await?);
                         c.fetched = Some(Instant::now());
                     }
                     c.set.as_ref().and_then(find)
@@ -536,6 +580,13 @@ async fn fetch_json<T: serde::de::DeserializeOwned>(
     })
 }
 
+async fn fetch_key_set(url: &str) -> Result<JwkSet, TokenError> {
+    let fetched = fetch_json::<JwkSet>(url, "key set").await;
+    apelora_metrics::IDP_KEY_FETCHES
+        .inc(&["key_set", if fetched.is_ok() { "ok" } else { "error" }]);
+    fetched
+}
+
 /// A response with a success status, or the reason (a redirect is not followed and is refused).
 fn successful(res: reqwest::Response) -> Result<reqwest::Response, String> {
     let status = res.status();
@@ -552,15 +603,15 @@ fn successful(res: reqwest::Response) -> Result<reqwest::Response, String> {
 }
 
 /// Reads a provider's discovery document and checks that it names the same issuer and secure
-/// endpoints; then reads its key set and returns how many signing keys it has.
-pub async fn discover(issuer: &str) -> Result<(Discovery, usize), TokenError> {
+/// endpoints; then reads its key set and returns it too.
+pub async fn discover(issuer: &str) -> Result<(Discovery, JwkSet), TokenError> {
     let result = discover_once(issuer).await;
     apelora_metrics::IDP_KEY_FETCHES
         .inc(&["discovery", if result.is_ok() { "ok" } else { "error" }]);
     result
 }
 
-async fn discover_once(issuer: &str) -> Result<(Discovery, usize), TokenError> {
+async fn discover_once(issuer: &str) -> Result<(Discovery, JwkSet), TokenError> {
     let issuer = issuer.trim_end_matches('/');
     if !secure_url(issuer) {
         return Err(TokenError::KeysUnavailable(
@@ -591,7 +642,7 @@ async fn discover_once(issuer: &str) -> Result<(Discovery, usize), TokenError> {
         ));
     }
     let keys: JwkSet = fetch_json(&doc.jwks_uri, "key set").await?;
-    Ok((doc, keys.keys.len()))
+    Ok((doc, keys))
 }
 
 #[cfg(test)]

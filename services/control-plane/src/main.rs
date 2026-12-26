@@ -402,9 +402,10 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     tokio::task::spawn_blocking(api::load_system_roots);
     // Identity providers saved in the Fabric Console (on top of the environment's).
     if let Err(e) = api::auth_config::reload(&state).await {
-        tracing::warn!(error = %e.cause(), "saved sign-in settings could not be read; using the environment's");
+        tracing::warn!(error = %e.cause(), "saved sign-in settings could not be read: only the environment's identity provider is accepted until they are");
+        api::auth_config::refuse_api_tokens_until_read(&state);
     }
-    tokio::spawn(api::auth_config::retry_unreachable(state.clone()));
+    tokio::spawn(api::auth_config::keep_current(state.clone()));
     if let Some(every) = image_checks {
         tokio::spawn(api::image_checks::run(state.clone(), every));
     }

@@ -454,6 +454,36 @@ async fn discovery_and_key_sets_do_not_follow_redirects() {
     assert!(matches!(r, Err(TokenError::KeysUnavailable(_))), "{r:?}");
 }
 
+#[tokio::test]
+async fn a_key_the_provider_withdrew_stops_counting_once_the_keys_are_read_again() {
+    let (old, new) = (signer("k1"), signer("k2"));
+    let published = serde_json::to_string(&new.jwks).expect("jwks");
+    let base = local_server(|_| vec![("/keys", 200, String::new(), published)]);
+    let v = Verifier::with_known_keys(
+        OidcConfig::new(ISS, AUD),
+        &format!("{base}/keys"),
+        Duration::from_secs(60),
+        old.jwks.clone(),
+    )
+    .expect("verifier");
+    // The same keys under other settings: a token for this audience only counts with the first.
+    let other = v.with_config(OidcConfig::new(ISS, "another-api"));
+    let token = sign(&old, &claims());
+    assert!(v.verify(&token, NOW).await.is_ok(), "no request needed");
+    assert!(matches!(
+        other.verify(&token, NOW).await,
+        Err(TokenError::WrongAudience { .. })
+    ));
+    v.refresh_keys().await.expect("read");
+    for v in [&v, &other] {
+        assert!(matches!(
+            v.verify(&token, NOW).await,
+            Err(TokenError::UnknownKey(_))
+        ));
+    }
+    assert!(v.verify(&sign(&new, &claims()), NOW).await.is_ok());
+}
+
 #[test]
 fn values_from_a_token_are_shown_without_control_characters_and_bounded() {
     assert_eq!(
@@ -465,7 +495,7 @@ fn values_from_a_token_are_shown_without_control_characters_and_bounded() {
 }
 
 /// The reason inside a refusal, for the assertions below.
-fn reason(r: &Result<(Discovery, usize), TokenError>) -> String {
+fn reason(r: &Result<(Discovery, JwkSet), TokenError>) -> String {
     match r {
         Err(TokenError::KeysUnavailable(m)) => m.clone(),
         other => panic!("expected a refusal, got {other:?}"),

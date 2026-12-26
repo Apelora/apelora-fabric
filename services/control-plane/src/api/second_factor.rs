@@ -223,7 +223,7 @@ pub(super) async fn check(
 
 /// Refuses a change that takes the last multi-factor sign-in away while an enabled policy needs
 /// one: nobody could then do what the policy covers, nor change it. `leaving`: one person's
-/// second factor; `None`: local accounts as a whole.
+/// second factor; `None`: local accounts as a whole. Asked inside `auth_config::change`.
 pub(super) async fn guard_last(state: &AppState, leaving: Option<Uuid>) -> Result<(), ApiError> {
     if !state.local_accounts_enabled() || state.provider_brings_second_factor().await? {
         return Ok(());
@@ -647,9 +647,9 @@ pub(super) async fn remove(
             .await?
             .filter(|f| f.confirmed_at.is_some())
             .ok_or_else(not_on)?;
-        guard_last(&state, Some(user)).await?;
         let shown = check(&factor, user, req.password, &req.code).await?;
-        let mut tx = begin(pool).await?;
+        let (mut tx, _one) = super::auth_config::change(&state).await?;
+        guard_last(&state, Some(user)).await?;
         hold(&mut tx, pool, &login).await?;
         let spent = match shown {
             Some(shown) => shown.spend(&mut tx, user).await?,

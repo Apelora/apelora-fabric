@@ -76,6 +76,10 @@ pub struct AppState {
     sign_in: Option<Arc<OidcSignIn>>,
     /// Identity providers and settings saved in the Console (`auth_config`), reloaded on change.
     auth_runtime: Arc<std::sync::RwLock<Arc<auth_config::AuthRuntime>>>,
+    /// Held while `auth_runtime` is read again.
+    auth_reloading: Arc<tokio::sync::Mutex<()>>,
+    /// Held by the one change to how people sign in that this process makes at a time.
+    sign_in_changes: Arc<tokio::sync::Mutex<()>>,
     /// Accept legacy platform-wide `apl_…` API tokens (default). Turn off to require OIDC
     /// sign-in or automation service identities, and to put every caller under approvals.
     legacy_tokens: bool,
@@ -163,6 +167,8 @@ impl AppState {
             oidc: None,
             sign_in: None,
             auth_runtime: Arc::default(),
+            auth_reloading: Arc::default(),
+            sign_in_changes: Arc::default(),
             legacy_tokens: true,
             console: Arc::new(sessions::ConsoleSettings::default()),
             sessions: Arc::new(sessions::Sessions::default()),

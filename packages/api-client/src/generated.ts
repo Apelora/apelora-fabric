@@ -3815,7 +3815,7 @@ export type ProviderView = {
   mfaAmr: string[];
   /** What the sign-in page calls it. */
   name: string;
-  /** Whether its key set could be read at the last reload; the reason when not. */
+  /** Whether its key set could be read when it was last asked: when it was saved, then every ten minutes, and every minute while it does not answer. */
   reachable: boolean;
   /** Scopes the browser sign-in asks for. */
   scopes: string[];

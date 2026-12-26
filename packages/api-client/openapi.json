@@ -34144,7 +34144,7 @@
           },
           "reachable": {
             "type": "boolean",
-            "description": "Whether its key set could be read at the last reload; the reason when not."
+            "description": "Whether its key set could be read when it was last asked: when it was saved, then every ten\nminutes, and every minute while it does not answer."
           },
           "scopes": {
             "type": "array",

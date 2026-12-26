@@ -13,6 +13,7 @@
 
 use super::extract::Query;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::extract::Path;
 use apelora_identity::{OidcConfig, Verifier, discover, secure_url};
@@ -33,12 +34,29 @@ use super::{ApiError, AppState, ErrorBody, OidcSignIn, Principal};
 /// The saved key for "API tokens are accepted".
 pub(super) const API_TOKENS: &str = "auth.api_tokens";
 
-/// A provider saved in the Console, with its verifier (or why it has none).
+/// A provider saved in the Console, with its verifier (none until it answered once).
 #[derive(Clone)]
 pub struct RuntimeProvider {
     pub record: ProviderRecord,
     pub verifier: Option<Arc<Verifier>>,
+    /// Why it did not answer when it was last asked. One that answered before keeps its verifier:
+    /// tokens are checked with the keys read then.
     pub error: Option<String>,
+    /// When it was last asked.
+    pub asked: Option<Instant>,
+}
+
+impl RuntimeProvider {
+    /// Enabled, and it answered when it was last asked.
+    pub(super) fn answers(&self) -> bool {
+        self.record.enabled && self.verifier.is_some() && self.error.is_none()
+    }
+}
+
+/// Whether to ask a provider (again).
+fn due(asked: Option<Instant>, failed: bool) -> bool {
+    let after = if failed { RETRY_AFTER } else { ASK_EVERY };
+    asked.is_none_or(|t| t.elapsed() >= after)
 }
 
 /// What the stored settings say right now; the environment's settings are applied on top.
@@ -49,14 +67,28 @@ pub struct AuthRuntime {
     pub api_tokens: Option<bool>,
     /// Sign-in with local accounts (default off).
     pub local_accounts: bool,
+    /// Why the environment's provider did not answer when it was last asked, and when that was.
+    pub environment_error: Option<String>,
+    pub environment_asked: Option<Instant>,
 }
 
 impl AppState {
-    fn runtime(&self) -> Arc<AuthRuntime> {
+    pub(super) fn runtime(&self) -> Arc<AuthRuntime> {
         self.auth_runtime
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Changes what this process knows; nobody reads something in between.
+    fn change_runtime<T>(&self, change: impl FnOnce(&mut AuthRuntime) -> T) -> T {
+        let mut current = self.auth_runtime.write().unwrap_or_else(|e| e.into_inner());
+        change(Arc::make_mut(&mut current))
+    }
+
+    /// Whether the environment's provider is set and answered when it was last asked.
+    fn environment_answers(&self) -> bool {
+        self.oidc.is_some() && self.runtime().environment_error.is_none()
     }
 
     /// The verifier for a token from `issuer`: the environment's provider, or an enabled saved one.
@@ -104,12 +136,12 @@ impl AppState {
 
     /// Whether an identity provider other than `leaving` is enabled and answers.
     fn providers_answer(&self, leaving: Option<Uuid>) -> bool {
-        self.oidc.is_some()
+        self.environment_answers()
             || self
                 .runtime()
                 .providers
                 .iter()
-                .any(|x| x.record.enabled && x.verifier.is_some() && Some(x.record.id) != leaving)
+                .any(|x| x.answers() && Some(x.record.id) != leaving)
     }
 
     /// Whether a person can sign in here in a way Apelora counts as multi-factor: with an identity
@@ -136,6 +168,7 @@ impl AppState {
         let mut out: Vec<String> = self
             .oidc
             .iter()
+            .filter(|_| self.environment_answers())
             .map(|v| v.config())
             .filter(|c| counts(c))
             .map(|c| c.issuer.clone())
@@ -144,7 +177,7 @@ impl AppState {
             self.runtime()
                 .providers
                 .iter()
-                .filter(|x| x.record.enabled && Some(x.record.id) != leaving)
+                .filter(|x| x.answers() && Some(x.record.id) != leaving)
                 .filter(|x| x.verifier.as_ref().is_some_and(|v| counts(v.config())))
                 .map(|x| x.record.issuer.clone()),
         );
@@ -202,105 +235,273 @@ fn config_of(r: &ProviderRecord) -> OidcConfig {
     cfg
 }
 
-/// Reads the saved settings and builds a verifier for every enabled provider (from its
-/// discovery document). A provider that cannot be reached is kept, with the reason.
-pub async fn reload(state: &AppState) -> Result<(), ApiError> {
+/// How often the settings are read again without a notification, for one that was lost.
+const READ_EVERY: Duration = Duration::from_secs(60);
+/// The same while they cannot be read.
+const READ_AGAIN: Duration = Duration::from_secs(5);
+/// How often a provider that answers is asked again: keys it withdrew stop counting, and one that
+/// went away is no longer taken for a way in.
+const ASK_EVERY: Duration = Duration::from_secs(600);
+/// A provider that did not answer is asked at the next reading, a minute later.
+const RETRY_AFTER: Duration = Duration::from_secs(50);
+
+/// Reads the saved settings and applies them, without asking any provider: what was turned off is
+/// off, a provider that only got other settings keeps its keys, and a new one has none until
+/// [`ask`] did.
+pub(super) async fn read_saved(state: &AppState) -> Result<(), ApiError> {
     let super::Auth::Tokens(pool) = &state.auth else {
         return Ok(());
     };
-    // The retry below reloads every minute while a provider is down: each provider's state is
-    // logged when it changes, not at every reload.
-    let before = state.runtime();
-    let was = |id: uuid::Uuid| before.providers.iter().find(|p| p.record.id == id);
-    let mut changed = false;
-    let mut providers = Vec::new();
-    for record in db::list_providers(pool).await? {
-        let (verifier, error) = if record.enabled {
-            match discover(&record.issuer).await {
-                Ok((doc, _)) => match Verifier::with_remote_keys(
-                    config_of(&record),
-                    &doc.jwks_uri,
-                    std::time::Duration::from_secs(60),
-                ) {
-                    Ok(v) => (Some(v), None),
-                    Err(e) => (None, Some(e.to_string())),
-                },
-                Err(e) => (None, Some(e.to_string())),
-            }
-        } else {
-            (None, None)
-        };
-        let previous = was(record.id);
-        let same = previous.is_some_and(|p| {
-            p.verifier.is_some() == verifier.is_some()
-                && p.error == error
-                && p.record.enabled == record.enabled
-        });
-        changed |= !same;
-        match (&verifier, &error) {
-            (Some(_), _) if !same => {
-                tracing::info!(provider = %record.name, issuer = %record.issuer, "identity provider accepted for sign-in")
-            }
-            (None, Some(e)) if !same => {
-                tracing::warn!(provider = %record.name, issuer = %record.issuer, error = %e, "identity provider not reachable: its tokens are refused until it answers (retried every minute)")
-            }
-            (None, Some(e)) => {
-                tracing::debug!(provider = %record.name, error = %e, "identity provider still not reachable")
-            }
-            (None, None) if !same => {
-                tracing::debug!(provider = %record.name, "identity provider turned off")
-            }
-            _ => {}
+    // One at a time: of two at once, the one that read first could be the last to store. Held for
+    // the reading only, which has a time limit.
+    let _one = state.auth_reloading.lock().await;
+    let (records, [api_tokens, local_accounts]) =
+        db::read(pool, [API_TOKENS, super::sessions_auth::LOCAL_ACCOUNTS]).await?;
+    let api_tokens = api_tokens.and_then(|v| v.as_bool());
+    let local_accounts = local_accounts.and_then(|v| v.as_bool()).unwrap_or(false);
+    state.change_runtime(|now| {
+        let mut changed = records.len() != now.providers.len()
+            || api_tokens != now.api_tokens
+            || local_accounts != now.local_accounts;
+        now.providers = records
+            .into_iter()
+            .map(|record| {
+                let was = now.providers.iter().find(|p| p.record.id == record.id);
+                match was {
+                    Some(p) if p.record == record => return p.clone(),
+                    Some(p)
+                        if p.record.enabled
+                            && record.enabled
+                            && p.record.issuer == record.issuer =>
+                    {
+                        changed = true;
+                        return RuntimeProvider {
+                            verifier: p
+                                .verifier
+                                .as_ref()
+                                .map(|v| v.with_config(config_of(&record))),
+                            record,
+                            ..p.clone()
+                        };
+                    }
+                    _ => changed = true,
+                }
+                RuntimeProvider {
+                    record,
+                    verifier: None,
+                    error: None,
+                    asked: None,
+                }
+            })
+            .collect();
+        now.api_tokens = api_tokens;
+        now.local_accounts = local_accounts;
+        if changed {
+            tracing::info!(
+                providers = now.providers.len(),
+                api_tokens = ?api_tokens,
+                local_accounts,
+                "sign-in settings loaded"
+            );
         }
-        providers.push(RuntimeProvider {
-            record,
-            verifier,
-            error,
-        });
-    }
-    let api_tokens = db::setting(pool, API_TOKENS)
-        .await?
-        .and_then(|v| v.as_bool());
-    let local_accounts = db::setting(pool, super::sessions_auth::LOCAL_ACCOUNTS)
-        .await?
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    changed |= providers.len() != before.providers.len()
-        || api_tokens != before.api_tokens
-        || local_accounts != before.local_accounts;
-    if changed {
-        tracing::info!(
-            providers = providers.len(),
-            api_tokens = ?api_tokens,
-            local_accounts,
-            "sign-in settings loaded"
-        );
-    }
-    *state
-        .auth_runtime
-        .write()
-        .unwrap_or_else(|e| e.into_inner()) = Arc::new(AuthRuntime {
-        providers,
-        api_tokens,
-        local_accounts,
     });
     Ok(())
 }
 
-/// Retries providers that did not answer (for example, down when the control plane started):
-/// every minute while any enabled one has no keys, so its people can sign in once it is back.
-pub async fn retry_unreachable(state: AppState) {
-    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
-    tick.tick().await;
+/// Asks a saved provider for its keys, and keeps the answer unless its settings changed meanwhile.
+async fn ask(state: &AppState, record: ProviderRecord) {
+    let answer = match discover(&record.issuer).await {
+        Ok((doc, keys)) => Verifier::with_known_keys(
+            config_of(&record),
+            &doc.jwks_uri,
+            Duration::from_secs(60),
+            keys,
+        ),
+        Err(e) => Err(e),
+    };
+    state.change_runtime(|now| {
+        let Some(p) = now.providers.iter_mut().find(|p| p.record == record) else {
+            return;
+        };
+        let (answered, failed) = (p.answers(), p.error.is_some());
+        p.asked = Some(Instant::now());
+        // Its state is logged when it changes, not every time it is asked.
+        match answer {
+            Ok(v) => {
+                if !answered {
+                    tracing::info!(provider = %record.name, issuer = %record.issuer, "identity provider accepted for sign-in");
+                }
+                p.verifier = Some(v);
+                p.error = None;
+            }
+            Err(e) => {
+                if !failed && p.verifier.is_some() {
+                    tracing::warn!(provider = %record.name, issuer = %record.issuer, error = %e, "identity provider does not answer: its tokens are checked with the keys read before (retried every minute)");
+                } else if !failed {
+                    tracing::warn!(provider = %record.name, issuer = %record.issuer, error = %e, "identity provider not reachable: its tokens are refused until it answers (retried every minute)");
+                } else {
+                    tracing::debug!(provider = %record.name, error = %e, "identity provider still not reachable");
+                }
+                p.error = Some(e.to_string());
+            }
+        }
+    });
+}
+
+/// Asks the environment's provider for its keys.
+async fn ask_environment(state: &AppState) {
+    let Some(v) = &state.oidc else { return };
+    let error = v.refresh_keys().await.err().map(|e| e.to_string());
+    state.change_runtime(|now| {
+        now.environment_asked = Some(Instant::now());
+        match (&error, &now.environment_error) {
+            (Some(e), None) => tracing::warn!(issuer = %v.config().issuer, error = %e, "the environment's identity provider does not answer (retried every minute)"),
+            (None, Some(_)) => tracing::info!(issuer = %v.config().issuer, "the environment's identity provider answers again"),
+            _ => {}
+        }
+        now.environment_error = error;
+    });
+}
+
+/// The saved providers to ask, and whether to ask the environment's: those that are [`due`], or
+/// every enabled one.
+fn to_ask(state: &AppState, all: bool) -> (Vec<ProviderRecord>, bool) {
+    let now = state.runtime();
+    let saved = now
+        .providers
+        .iter()
+        .filter(|p| p.record.enabled && (all || due(p.asked, p.error.is_some())))
+        .map(|p| p.record.clone())
+        .collect();
+    let environment = state.oidc.is_some()
+        && (all || due(now.environment_asked, now.environment_error.is_some()));
+    (saved, environment)
+}
+
+/// Asks these providers, all at once.
+async fn ask_these(state: &AppState, (saved, environment): (Vec<ProviderRecord>, bool)) {
+    let saved = saved.into_iter().map(|record| ask(state, record));
+    futures_util::future::join(futures_util::future::join_all(saved), async {
+        if environment {
+            ask_environment(state).await;
+        }
+    })
+    .await;
+}
+
+/// Reads the saved settings and asks the providers that are new or did not answer.
+pub async fn reload(state: &AppState) -> Result<(), ApiError> {
+    read_saved(state).await?;
+    ask_these(state, to_ask(state, false)).await;
+    Ok(())
+}
+
+/// Refuses API tokens until the settings are read: they may have been turned off, and this
+/// process cannot tell.
+pub fn refuse_api_tokens_until_read(state: &AppState) {
+    state.change_runtime(|now| now.api_tokens = Some(false));
+}
+
+/// Starts a change to how people sign in, once the one before it is finished in every control
+/// plane process, and reads what that one saved: what a guard finds from here on holds until the
+/// transaction ends. The second value keeps the next change in this process waiting; hold it as
+/// long.
+pub(super) async fn change(
+    state: &AppState,
+) -> Result<(apelora_persistence::Tx, tokio::sync::MutexGuard<'_, ()>), ApiError> {
+    let pool = store(state)?;
+    // Those that wait here do not each hold a connection.
+    let one = state.sign_in_changes.lock().await;
+    let mut tx = super::authz::begin(pool).await?;
+    db::hold(&mut tx).await?;
+    read_saved(state).await?;
+    Ok((tx, one))
+}
+
+/// Before a change that takes a way in away: finds out which providers answer now, not when they
+/// were last asked. With API tokens accepted and `tokens_stay`, nothing depends on it. Not inside
+/// [`change`]: a provider may take 20 s.
+pub(super) async fn ask_ways_in(state: &AppState, tokens_stay: bool) -> Result<(), ApiError> {
+    read_saved(state).await?;
+    if !(tokens_stay && state.api_tokens_accepted()) {
+        ask_these(state, to_ask(state, true)).await;
+    }
+    Ok(())
+}
+
+/// Keeps this process's sign-in settings the same as the saved ones, whichever control plane
+/// process changed them: at once when the database announces a change, and every [`READ_EVERY`].
+/// Providers are asked meanwhile, so one that is slow to answer holds nothing up.
+pub async fn keep_current(state: AppState) {
+    let super::Auth::Tokens(pool) = &state.auth else {
+        return;
+    };
+    let (unread, unheard) = (
+        apelora_telemetry::Episode::new(),
+        apelora_telemetry::Episode::new(),
+    );
+    let mut listener = None;
+    let mut asking = tokio::task::JoinSet::new();
     loop {
-        tick.tick().await;
-        let waiting = state
-            .runtime()
-            .providers
-            .iter()
-            .any(|p| p.record.enabled && p.verifier.is_none());
-        if waiting && let Err(e) = reload(&state).await {
-            tracing::warn!(error = %e.cause(), "sign-in settings could not be reloaded");
+        // Listening comes before reading, so no change falls between the two.
+        if listener.is_none() {
+            match db::listen_for_changes(pool).await {
+                Ok(l) => {
+                    if unheard.ends() {
+                        tracing::info!("listening for changed sign-in settings again");
+                    }
+                    listener = Some(l);
+                }
+                Err(e) if unheard.begins() => {
+                    tracing::warn!(error = %e, "cannot listen for changed sign-in settings: a change made by another control plane process takes up to a minute to apply here");
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "still cannot listen for changed sign-in settings");
+                }
+            }
+        }
+        let wait = match read_saved(&state).await {
+            Ok(()) => {
+                if unread.ends() {
+                    tracing::info!("sign-in settings could be read again");
+                }
+                READ_EVERY
+            }
+            Err(e) => {
+                if unread.begins() {
+                    tracing::warn!(error = %e.cause(), "sign-in settings could not be read; this process keeps the ones it has");
+                }
+                READ_AGAIN
+            }
+        };
+        // One round at a time: a provider that changes during one is asked when it ends.
+        if asking.is_empty() {
+            let these = to_ask(&state, false);
+            if !these.0.is_empty() || these.1 {
+                let state = state.clone();
+                asking.spawn(async move { ask_these(&state, these).await });
+            }
+        }
+        let heard = async {
+            match listener.as_mut() {
+                Some(l) => l.try_recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        let heard = tokio::select! {
+            heard = heard => heard,
+            Some(_) = asking.join_next() => continue,
+            () = tokio::time::sleep(wait) => continue,
+        };
+        match (heard, listener.as_mut()) {
+            // Several changes at once need one reading.
+            (Ok(Some(_)), Some(l)) => while l.next_buffered().is_some() {},
+            // The connection is gone, and what was announced since then with it.
+            (heard, _) => {
+                tracing::debug!(error = ?heard.err(), "the connection that listens for changed sign-in settings was lost");
+                listener = None;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
         }
     }
 }
@@ -348,7 +549,8 @@ pub struct ProviderView {
     pub authorized_parties: Vec<String>,
     /// Whether tokens from it are accepted.
     pub enabled: bool,
-    /// Whether its key set could be read at the last reload; the reason when not.
+    /// Whether its key set could be read when it was last asked: when it was saved, then every ten
+    /// minutes, and every minute while it does not answer.
     pub reachable: bool,
     /// Why the key set could not be read; absent when it could.
     pub error: Option<String>,
@@ -531,7 +733,7 @@ fn view(p: &RuntimeProvider) -> ProviderView {
         mfa_acr: r.mfa_acr.clone(),
         authorized_parties: r.authorized_parties.clone(),
         enabled: r.enabled,
-        reachable: p.verifier.is_some(),
+        reachable: p.answers(),
         error: p.error.clone(),
         updated_by: Some(r.updated_by.clone()),
     }
@@ -563,8 +765,8 @@ async fn settings(state: &AppState) -> Result<SignInSettings, ApiError> {
             mfa_acr: c.mfa_acr.clone(),
             authorized_parties: c.authorized_parties.clone(),
             enabled: true,
-            reachable: true,
-            error: None,
+            reachable: state.environment_answers(),
+            error: state.runtime().environment_error.clone(),
             updated_by: None,
         });
     }
@@ -642,7 +844,7 @@ pub(super) async fn check(
         authorization_endpoint: doc.authorization_endpoint,
         token_endpoint: doc.token_endpoint,
         jwks_uri: doc.jwks_uri,
-        keys,
+        keys: keys.keys.len(),
     }))
 }
 
@@ -655,8 +857,24 @@ async fn save(
 ) -> Result<ProviderView, ApiError> {
     allow_platform(p, MANAGE)?;
     let fields = validate(&input).map_err(bad_request)?;
-    if let Some(id) = id {
-        mfa_guard(state, id, Some(&fields)).await?;
+    // Asked before the change starts: a provider may take its time.
+    if id.is_some() && !fields.enabled {
+        ask_ways_in(state, true).await?;
+    }
+    let (mut tx, _one) = change(state).await?;
+    let before = match id {
+        Some(id) => Some(
+            db::get_provider(&mut *tx, id)
+                .await?
+                .ok_or_else(no_provider)?,
+        ),
+        None => None,
+    };
+    if let Some(before) = &before {
+        if before.enabled && !fields.enabled {
+            lockout_guard(state, Some(before.id)).await?;
+        }
+        mfa_guard(state, before.id, Some(&fields)).await?;
     }
     if state
         .oidc
@@ -669,7 +887,6 @@ async fn save(
             "this issuer is already set up by environment variables",
         ));
     }
-    let pool = store(state)?;
     let approval = guard(
         state,
         p,
@@ -678,10 +895,8 @@ async fn save(
         &format!("identity-provider:{}", fields.issuer),
     )
     .await?;
-    let mut tx = super::authz::begin(pool).await?;
-    if let Some(id) = id
-        && let Some(before) = db::get_provider(&mut *tx, id).await?
-        && !keeps_second_factor(&before, &fields)
+    if let Some(before) = &before
+        && !keeps_second_factor(before, &fields)
     {
         apelora_persistence::identity::forget_second_factors(&mut *tx, &before.issuer).await?;
     }
@@ -703,12 +918,16 @@ async fn save(
         &json!({ "id": id, "name": fields.name, "enabled": fields.enabled, "audiences": fields.audiences, "clientId": fields.client_id, "approval": approval }))
         .await?;
     super::authz::commit(tx).await?;
-    reload(state).await?;
-    let rt = state.runtime();
-    let saved = rt
-        .providers
-        .iter()
-        .find(|x| x.record.id == id)
+    drop(_one);
+    read_saved(state).await?;
+    let find = || {
+        let now = state.runtime();
+        now.providers.iter().find(|x| x.record.id == id).cloned()
+    };
+    if let Some(saved) = find().filter(|x| x.record.enabled) {
+        ask(state, saved.record).await;
+    }
+    let saved = find()
         // Only a concurrent removal (another administrator, another control plane) gets here.
         .ok_or_else(|| {
             tracing::warn!(provider = %fields.name, issuer = %fields.issuer, "sign-in: a saved provider was gone when the settings were reloaded");
@@ -718,7 +937,7 @@ async fn save(
                 "the provider was saved, but another change removed it before it could be shown; reload the sign-in settings and check the list",
             )
         })?;
-    Ok(view(saved))
+    Ok(view(&saved))
 }
 
 /// Adds an identity provider; it is checked and applied at once. Needs
@@ -751,17 +970,6 @@ pub(super) async fn update(
     body: Result<Json<ProviderInput>, JsonRejection>,
 ) -> Result<Json<ProviderView>, ApiError> {
     let Json(input) = body.map_err(|e| bad_request(e.body_text()))?;
-    allow_platform(&p, MANAGE)?;
-    let existing = db::get_provider(store(&state)?, id).await?.ok_or_else(|| {
-        ApiError::new(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "not found: identity provider",
-        )
-    })?;
-    if existing.enabled && !input.enabled {
-        lockout_guard(&state, Some(id)).await?;
-    }
     Ok(Json(save(&state, &p, &headers, Some(id), input).await?))
 }
 
@@ -787,14 +995,11 @@ pub(super) async fn delete(
 ) -> Result<StatusCode, ApiError> {
     allow_platform(&p, MANAGE)?;
     let Query(req) = query?;
-    let pool = store(&state)?;
-    let existing = db::get_provider(pool, id).await?.ok_or_else(|| {
-        ApiError::new(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "not found: identity provider",
-        )
-    })?;
+    ask_ways_in(&state, true).await?;
+    let (mut tx, _one) = change(&state).await?;
+    let existing = db::get_provider(&mut *tx, id)
+        .await?
+        .ok_or_else(no_provider)?;
     if req.confirm != existing.name {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -814,7 +1019,6 @@ pub(super) async fn delete(
         &format!("identity-provider:{}", existing.issuer),
     )
     .await?;
-    let mut tx = super::authz::begin(pool).await?;
     db::delete_provider(&mut *tx, id).await?;
     apelora_persistence::identity::forget_second_factors(&mut *tx, &existing.issuer).await?;
     audit_as(
@@ -826,13 +1030,21 @@ pub(super) async fn delete(
     )
     .await?;
     super::authz::commit(tx).await?;
-    reload(&state).await?;
+    read_saved(&state).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn no_provider() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "not found: identity provider",
+    )
 }
 
 /// Refuses a change that would leave nobody able to sign in: removing or disabling `leaving`
 /// while API tokens are off, no other provider answers and local accounts are no way in (off,
-/// or none set up).
+/// or none set up). Asked inside [`change`], after [`ask_ways_in`]; so are the other guards.
 async fn lockout_guard(state: &AppState, leaving: Option<Uuid>) -> Result<(), ApiError> {
     if state.api_tokens_accepted() || state.providers_answer(leaving) {
         return Ok(());
@@ -941,17 +1153,20 @@ pub(super) async fn set_api_tokens(
                 "you signed in with an API token: sign in with your identity provider first, then turn API tokens off",
             ));
         }
-        if !state.providers_answer(None) && !super::sessions_auth::local_way_in(&state).await? {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "would_lock_out",
-                "nothing was changed: no identity provider that answers is enabled and no local account can sign in, so nobody could sign in",
-            ));
-        }
+        ask_ways_in(&state, false).await?;
     }
-    let pool = store(&state)?;
+    let (mut tx, _one) = change(&state).await?;
+    if !req.enabled
+        && !state.providers_answer(None)
+        && !super::sessions_auth::local_way_in(&state).await?
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "would_lock_out",
+            "nothing was changed: no identity provider that answers is enabled and no local account can sign in, so nobody could sign in",
+        ));
+    }
     let approval = guard(&state, &p, &headers, MANAGE, "api-tokens").await?;
-    let mut tx = super::authz::begin(pool).await?;
     db::set_setting(&mut *tx, API_TOKENS, &json!(req.enabled), &p.actor_ref()).await?;
     audit_as(
         &mut tx,
@@ -966,7 +1181,7 @@ pub(super) async fn set_api_tokens(
     )
     .await?;
     super::authz::commit(tx).await?;
-    reload(&state).await?;
+    read_saved(&state).await?;
     Ok(Json(api_token_setting(&state)))
 }
 
@@ -1029,3 +1244,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "auth_config_tests.rs"]
+mod process_tests;

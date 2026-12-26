@@ -878,6 +878,17 @@ async fn turning_local_accounts_off_ends_password_sessions_and_refuses_sign_in(p
         audit_count(&l.pool, "identity.local_accounts.disabled").await,
         1
     );
+    // Turned on again, the sessions from before stay ended.
+    let (status, r, _) = call(
+        &l.state,
+        "PUT",
+        "/api/v1/identity/sign-in/local-accounts",
+        Some(&admin),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(whoami(&l.state, &s).await.0, StatusCode::UNAUTHORIZED);
 }
 
 /// A lab installation with no identity provider: local accounts can be the only way in, and

@@ -707,6 +707,7 @@ fn identity_providers(state: &AppState) -> HealthIdentityProviders {
             next_step: None,
         };
     }
+    let runtime = state.runtime();
     let mut items = Vec::new();
     if state.oidc.is_some() {
         items.push(HealthIdentityProvider {
@@ -716,20 +717,15 @@ fn identity_providers(state: &AppState) -> HealthIdentityProviders {
                 .map_or_else(|| "Environment".to_owned(), |s| s.label.clone()),
             source: "environment".into(),
             enabled: true,
-            reachable: true,
-            error: None,
+            reachable: runtime.environment_error.is_none(),
+            error: runtime.environment_error.clone(),
         });
     }
-    let runtime = state
-        .auth_runtime
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
     items.extend(runtime.providers.iter().map(|p| HealthIdentityProvider {
         name: p.record.name.clone(),
         source: "console".into(),
         enabled: p.record.enabled,
-        reachable: p.verifier.is_some(),
+        reachable: p.answers(),
         error: p.error.clone(),
     }));
     let unreachable: Vec<&str> = items

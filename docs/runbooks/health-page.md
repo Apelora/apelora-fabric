@@ -39,7 +39,7 @@ Use the Health page when you want to know what is wrong and where to look first.
 | Job queue | Jobs wait and no worker runs; the oldest job waited over 2 minutes; a job's worker lease expired (stalled); or jobs failed in the last hour | Open **Operations** for the jobs and their last error. |
 | Incus | It cannot be reached; or a server is not Online | See [the control plane or the worker is down](api-outage.md) and [a server fails](member-failure.md). Use **Servers → Members** to evacuate and restore. |
 | Networks, Storage pools | Not `Created`, or missing on a server. OVN networks are exempt from the second check: they list only the members present when they were created. | Open the **Networks** or **Storage** page, and read the Incus log on the named server. |
-| Identity providers | An enabled provider did not answer at the last check. It is checked again every minute. | Open **Identity & Access → Sign-in**. |
+| Identity providers | An enabled provider did not answer when it was last asked. A provider that answers is asked every ten minutes, and one that does not is asked every minute. | Open **Identity & Access → Sign-in**. |
 
 ## Servers
 
