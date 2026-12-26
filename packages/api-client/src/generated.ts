@@ -4038,7 +4038,7 @@ export type ReplicaSummary = {
   unhealthy: number;
 };
 
-/** What restoring a volume from one of its backups would do (the dry run of a restore). The restore copies the backup over the volume (an Incus `refresh` copy): everything written since the backup is replaced and the volume's own snapshots are deleted, so a safety backup of the current data is taken first unless the person says otherwise. */
+/** What restoring a volume from one of its backups would do (the dry run of a restore). The restore copies the backup over the volume (an Incus `refresh` copy): everything written since the backup is replaced and the volume's own snapshots are deleted, so a safety backup of the current data is taken first unless the person says otherwise. A volume that is gone, with its server or by itself, is made again from the backup. */
 export type RestorePlan = {
   /** The backup's Incus name. */
   backup: string;
@@ -4050,10 +4050,12 @@ export type RestorePlan = {
   backupTakenAt: string;
   /** Why the restore cannot run now; empty when it can. */
   blocked: string[];
-  /** Member of a member-local pool; empty on a standalone server. */
+  /** Member of a member-local pool; empty on a standalone server. With `recreates`, the member the volume is made again on. */
   member: string;
   /** The pool the volume is in. */
   pool: string;
+  /** The volume is not in Incus any more: the restore makes it again from the backup. */
+  recreates?: boolean;
   /** Of those, the ones running now: they must be stopped first. */
   running: string[];
   /** The pool a safety backup of the current data goes to; `None` when none is taken. */
@@ -5471,9 +5473,9 @@ export type Responses = {
   delete_volume_backup: null;
   /** Exports one of the volume's backups out of the cluster: the worker has Incus write an archive of the backup copy, encrypts it to the organisation's public age recipients and writes it, with a checksum and a manifest, to the export directory. Nothing is changed in the volume or the backup. Queues a `volume.export` job. Needs `volume.export`, and an approval where a policy names it, for the target `volume:<application>/<volume>/<backup>`; audited. */
   export_volume_backup: JobAccepted;
-  /** Dry run of restoring the volume from one of its backups: what is replaced (data written since the backup, the volume's snapshots), which instances must be stopped, where the safety backup goes, and the steps. Changes nothing. Needs `application.operate`. */
+  /** Dry run of restoring the volume from one of its backups: what is replaced (data written since the backup, the volume's snapshots), which instances must be stopped, where the safety backup goes, and the steps. A volume that is gone, by itself or because its server left the cluster, is made again from the backup (`recreates`), on another server if need be. Changes nothing. Needs `application.operate`. */
   preview_volume_restore: RestorePreview;
-  /** Restores the volume from one of its backups, after the dry run passes again and the volume's name is typed: a safety backup of the current data first (unless declined), then the backup is copied over the volume. Every instance using it must be stopped; they stay stopped. Queues a `volume.restore` job. Needs `application.operate` (and an approval where a policy asks); audited with the job. */
+  /** Restores the volume from one of its backups, after the dry run passes again and the volume's name is typed: a safety backup of the current data first (unless declined), then the backup is copied over the volume. Every instance using it must be stopped; they stay stopped. A volume that is gone is made again from the backup instead; deploy the application afterwards, and its module is created where the volume is. Queues a `volume.restore` job. Needs `application.operate` (and an approval where a policy asks); audited with the job. */
   restore_volume_backup: JobAccepted;
   /** The volume's exports, oldest first, and whether exports are configured. Needs `application.view`. */
   volume_exports: VolumeExportList;

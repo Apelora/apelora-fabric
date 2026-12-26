@@ -379,10 +379,51 @@ pub fn staged_name(location: &str) -> Option<String> {
         .then(|| staged.to_owned())
 }
 
+/// The server a volume was recorded on, as the cluster is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Server {
+    /// Incus can read the volume (also on an evacuated member), or it belongs to no member.
+    Reachable,
+    /// In the cluster, but it does not answer; its status.
+    Unreachable(String),
+    /// Not in the cluster any more, and the volumes on its own pools with it.
+    Gone,
+}
+
+/// Looks `member` up. Empty or `none` is a standalone server or a shared pool.
+pub fn server_of(member: &str, members: &[crate::ClusterMember]) -> Server {
+    if member.is_empty() || member == "none" {
+        return Server::Reachable;
+    }
+    match members.iter().find(|m| m.name == member) {
+        None => Server::Gone,
+        Some(m) if m.status == "Online" || m.status == "Evacuated" => Server::Reachable,
+        Some(m) => Server::Unreachable(m.status.clone()),
+    }
+}
+
+/// The online member a copy goes to: the first by name that is not `apart_from`, so that one
+/// failure never takes both, or `apart_from` when it is the only one. `None` on a standalone
+/// server.
+pub fn copy_member(apart_from: &str, members: &[crate::ClusterMember]) -> Option<String> {
+    let mut online: Vec<&str> = members
+        .iter()
+        .filter(|m| m.status == "Online")
+        .map(|m| m.name.as_str())
+        .collect();
+    online.sort_unstable();
+    online
+        .iter()
+        .find(|m| **m != apart_from)
+        .or_else(|| online.first())
+        .map(|m| (*m).to_owned())
+}
+
 /// What restoring a volume from one of its backups would do (the dry run of a restore). The
 /// restore copies the backup over the volume (an Incus `refresh` copy): everything written since
 /// the backup is replaced and the volume's own snapshots are deleted, so a safety backup of the
-/// current data is taken first unless the person says otherwise.
+/// current data is taken first unless the person says otherwise. A volume that is gone, with its
+/// server or by itself, is made again from the backup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -391,8 +432,12 @@ pub struct RestorePlan {
     pub volume: String,
     /// The pool the volume is in.
     pub pool: String,
-    /// Member of a member-local pool; empty on a standalone server.
+    /// Member of a member-local pool; empty on a standalone server. With `recreates`, the member
+    /// the volume is made again on.
     pub member: String,
+    /// The volume is not in Incus any more: the restore makes it again from the backup.
+    #[serde(default)]
+    pub recreates: bool,
     /// The volume's size in MiB.
     pub size_mib: u32,
     /// The backup's Incus name.
@@ -417,6 +462,17 @@ pub struct RestorePlan {
     pub steps: Vec<String>,
 }
 
+/// What is known about the volume a restore writes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolumeNow<'a> {
+    Present,
+    /// Its server does not answer; the server's status. The volume may well be whole.
+    Unreachable(&'a str),
+    /// Gone, by itself or with its server: made again on this member (empty where the pool is
+    /// shared or the server standalone).
+    Lost(&'a str),
+}
+
 /// What [`plan_restore`] looks at.
 #[derive(Debug, Clone)]
 pub struct RestoreSubject<'a> {
@@ -424,8 +480,8 @@ pub struct RestoreSubject<'a> {
     pub pool: &'a str,
     pub member: &'a str,
     pub size_mib: u32,
-    /// The volume exists in Incus.
-    pub volume_present: bool,
+    /// Whether Incus has the volume.
+    pub now: VolumeNow<'a>,
     pub backup: &'a str,
     pub backup_pool: &'a str,
     pub backup_member: &'a str,
@@ -450,10 +506,10 @@ pub fn plan_restore(s: &RestoreSubject<'_>) -> RestorePlan {
         .map(|(n, _)| n.clone())
         .collect();
     let mut blocked = Vec::new();
-    if !s.volume_present {
+    if let VolumeNow::Unreachable(status) = s.now {
         blocked.push(format!(
-            "volume {} is not in Incus (its member may be unreachable); nothing can be restored into it",
-            s.volume
+            "volume {} is on {}, which is {status}: wait for the server, or remove it from the cluster if it is lost for good; the volume is then made again on another server",
+            s.volume, s.member
         ));
     }
     if !s.backup_present {
@@ -465,7 +521,12 @@ pub fn plan_restore(s: &RestoreSubject<'_>) -> RestorePlan {
             running.join(", ")
         ));
     }
-    let safety = if s.safety_backup {
+    let lost = match s.now {
+        VolumeNow::Lost(on) => Some(on),
+        _ => None,
+    };
+    // Of a volume that is gone there is nothing to keep.
+    let safety = if s.safety_backup && lost.is_none() {
         match s.safety_pool {
             Some(p) => Some(p.to_owned()),
             None => {
@@ -479,10 +540,11 @@ pub fn plan_restore(s: &RestoreSubject<'_>) -> RestorePlan {
     } else {
         None
     };
-    let at = if s.member.is_empty() {
+    let member = lost.unwrap_or(s.member);
+    let at = if member.is_empty() {
         String::new()
     } else {
-        format!(" on {}", s.member)
+        format!(" on {member}")
     };
     let mut steps = Vec::new();
     if let Some(p) = &safety {
@@ -490,10 +552,22 @@ pub fn plan_restore(s: &RestoreSubject<'_>) -> RestorePlan {
             "Copy the volume as it is now into pool {p} (a safety backup, listed with the others)"
         ));
     }
-    steps.push(format!(
-        "Copy backup {} over volume {}{at}",
-        s.backup, s.volume
-    ));
+    if lost.is_some() {
+        steps.push(format!(
+            "Make volume {} again{at}, from backup {}",
+            s.volume, s.backup
+        ));
+        if s.users.is_empty() {
+            steps.push(format!(
+                "Then deploy the application again: the module is created{at} with this data"
+            ));
+        }
+    } else {
+        steps.push(format!(
+            "Copy backup {} over volume {}{at}",
+            s.backup, s.volume
+        ));
+    }
     if !s.snapshots.is_empty() {
         steps.push(format!(
             "Incus deletes the volume's {} snapshot{} while copying",
@@ -515,7 +589,8 @@ pub fn plan_restore(s: &RestoreSubject<'_>) -> RestorePlan {
     RestorePlan {
         volume: s.volume.to_owned(),
         pool: s.pool.to_owned(),
-        member: s.member.to_owned(),
+        member: member.to_owned(),
+        recreates: lost.is_some(),
         size_mib: s.size_mib,
         backup: s.backup.to_owned(),
         backup_pool: s.backup_pool.to_owned(),
@@ -540,7 +615,7 @@ mod tests {
             pool: "local",
             member: "m1",
             size_mib: 1024,
-            volume_present: true,
+            now: VolumeNow::Present,
             backup: "shop-db-01-data-bk-20261021120000",
             backup_pool: "backup",
             backup_member: "m2",
@@ -605,9 +680,64 @@ mod tests {
         assert!(p.steps[0].starts_with("Copy backup"));
 
         let mut s = subject(&stopped, &[]);
-        s.volume_present = false;
+        s.now = VolumeNow::Unreachable("Offline");
         s.backup_present = false;
-        assert_eq!(plan_restore(&s).blocked.len(), 2);
+        let p = plan_restore(&s);
+        assert_eq!(p.blocked.len(), 2);
+        assert!(p.blocked[0].contains("on m1, which is Offline"));
+        assert!(!p.recreates, "it may come back with its server");
+    }
+
+    #[test]
+    fn a_lost_volume_is_made_again_from_the_backup_with_nothing_to_keep() {
+        let mut s = subject(&[], &[]);
+        s.now = VolumeNow::Lost("m3");
+        s.safety_pool = None;
+        let p = plan_restore(&s);
+        assert!(p.blocked.is_empty(), "{:?}", p.blocked);
+        assert_eq!((p.recreates, p.member.as_str()), (true, "m3"));
+        assert!(p.safety_backup_pool.is_none(), "nothing to back up");
+        assert_eq!(p.steps.len(), 2, "{:?}", p.steps);
+        assert!(p.steps[0].starts_with("Make volume shop-db-01-data again on m3"));
+        assert!(p.steps[1].starts_with("Then deploy the application again"));
+        s.backup_present = false;
+        assert_eq!(plan_restore(&s).blocked.len(), 1, "no backup, no volume");
+    }
+
+    #[test]
+    fn a_server_is_looked_up_and_a_copy_goes_to_another_one() {
+        let m = |name: &str, status: &str| crate::ClusterMember {
+            name: name.into(),
+            url: String::new(),
+            roles: Vec::new(),
+            status: status.into(),
+            message: String::new(),
+            architecture: "x86_64".into(),
+            failure_domain: "default".into(),
+            database: false,
+            groups: Vec::new(),
+            scheduler: "all".into(),
+        };
+        let all = [m("m3", "Online"), m("m2", "Offline"), m("m1", "Evacuated")];
+        for (member, server) in [
+            ("", Server::Reachable),
+            ("none", Server::Reachable),
+            ("m3", Server::Reachable),
+            ("m1", Server::Reachable),
+            ("m2", Server::Unreachable("Offline".into())),
+            ("m9", Server::Gone),
+        ] {
+            assert_eq!(server_of(member, &all), server, "{member}");
+        }
+        assert_eq!(
+            copy_member("m3", &all).as_deref(),
+            Some("m3"),
+            "the only one"
+        );
+        let all = [m("m3", "Online"), m("m1", "Online")];
+        assert_eq!(copy_member("m1", &all).as_deref(), Some("m3"));
+        assert_eq!(copy_member("m9", &all).as_deref(), Some("m1"));
+        assert_eq!(copy_member("", &[]), None);
     }
 
     fn fs(name: &str, path: &str) -> VolumeMount {

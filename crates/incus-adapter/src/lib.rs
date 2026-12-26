@@ -743,9 +743,24 @@ impl Provider {
         }
     }
 
-    /// Starts creating an instance (validated spec) and returns the Incus operation id.
+    /// Starts creating an instance (validated spec) where Incus places it, and returns the Incus
+    /// operation id.
     pub async fn create_instance(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
         self.mock_fence().await?;
+        self.create_instance_on(spec, None).await
+    }
+
+    /// As [`Self::create_instance`], on `member` when one is named: the server that holds the
+    /// instance's kept volumes. Needs `restricted.cluster.target=allow` on the project.
+    pub async fn create_instance_on(
+        &self,
+        spec: &InstanceSpec,
+        member: Option<&str>,
+    ) -> Result<String, AdapterError> {
+        self.mock_fence().await?;
+        if let Some(m) = member {
+            valid_member(m)?;
+        }
         spec.validate().map_err(AdapterError::InvalidConfig)?;
         // What it is built from, as designed (before any image mirror): the planner compares it.
         let mut built_from = apelora_domain::plan::spec_fingerprint(spec);
@@ -763,8 +778,8 @@ impl Provider {
         spec.config
             .insert(apelora_domain::SPEC_KEY.into(), built_from);
         match self {
-            Provider::Mock(m) => m.create(&spec),
-            Provider::Incus(c) => c.create_instance(&spec).await,
+            Provider::Mock(m) => m.create(&spec, member),
+            Provider::Incus(c) => c.create_instance(&spec, member).await,
         }
     }
 
@@ -3538,7 +3553,7 @@ impl MockIncus {
             .cloned()
     }
 
-    fn create(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
+    fn create(&self, spec: &InstanceSpec, target: Option<&str>) -> Result<String, AdapterError> {
         if self.find(&spec.project, &spec.name).is_some() {
             return Err(AdapterError::Api {
                 status: 409,
@@ -3560,7 +3575,9 @@ impl MockIncus {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let mut fit = members.iter().filter(|m| {
-            m.status == "Online" && image_arch.as_ref().is_none_or(|a| &m.architecture == a)
+            m.status == "Online"
+                && image_arch.as_ref().is_none_or(|a| &m.architecture == a)
+                && target.is_none_or(|t| m.name == t)
         });
         let location = match (fit.next(), &image_arch) {
             (Some(m), _) => m.name.clone(),

@@ -6,6 +6,7 @@
 
 use super::extract::Path;
 use super::extract::Query;
+use apelora_domain::storage::{Server, server_of};
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderMap, StatusCode};
@@ -113,12 +114,19 @@ pub(super) async fn list(
 ) -> Result<Json<ApplicationVolumes>, ApiError> {
     load(&state, &p, &name).await?;
     let records = apelora_persistence::application_volumes(store(&state)?, &name).await?;
+    let members = state.provider.cluster_members().await?;
     let mut items = Vec::with_capacity(records.len());
     for r in records {
-        let live = state
-            .provider
-            .volume(&r.project, &r.storage_pool, member_of(&r), &r.incus_name)
-            .await?;
+        // A server that does not answer hides its volumes; the others are still listed.
+        let live = match server_of(&r.member, &members) {
+            Server::Reachable => {
+                state
+                    .provider
+                    .volume(&r.project, &r.storage_pool, member_of(&r), &r.incus_name)
+                    .await?
+            }
+            _ => None,
+        };
         let used_by = live
             .as_ref()
             .map(|v| instances_using(&v.used_by))

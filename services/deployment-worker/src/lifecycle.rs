@@ -13,6 +13,7 @@ use apelora_incus_adapter::{AdapterError, InstanceState, OperationOutcome, Provi
 use apelora_persistence::{ClaimedJob, Outcome, Pool, StoreError, record_operation};
 use serde::Deserialize;
 
+use crate::kept::{self, Home};
 use crate::secrets::KeySource;
 
 /// How long one attempt waits on an Incus operation (image downloads can be slow). The lease
@@ -417,7 +418,7 @@ async fn remove(provider: &Provider, project: &str, name: &str) -> Result<(), St
     Err("it still exists".into())
 }
 
-enum Failure {
+pub(crate) enum Failure {
     Retry(String),
     Store(StoreError),
 }
@@ -582,10 +583,16 @@ async fn converge(
                         ..spec.as_ref().clone()
                     })
                 };
+                let on = match kept::home(pool, provider, project, name, &spec.volumes).await? {
+                    Home::Anywhere => None,
+                    Home::On(m) => Some(m),
+                    Home::Later(why) => return Err(Failure::Retry(why)),
+                    Home::Never(why) => return Ok(Outcome::Rejected(why)),
+                };
                 match fits {
                     Ok(()) => {
                         created = true;
-                        provider.create_instance(&spec).await?
+                        provider.create_instance_on(&spec, on.as_deref()).await?
                     }
                     Err((false, msg)) => return Ok(Outcome::Rejected(msg)),
                     Err((true, msg)) => return Err(Failure::Retry(msg)),
@@ -600,11 +607,24 @@ async fn converge(
                     let msg = "volumes can only be created for an application's instance";
                     return Ok(refuse(provider, project, name, created, msg.into()).await);
                 };
-                for v in spec
-                    .volumes
-                    .iter()
-                    .filter(|v| !now.volume_devices.contains(&v.device()))
-                {
+                let mut missing = spec.volumes.clone();
+                missing.retain(|v| !now.volume_devices.contains(&v.device()));
+                // An instance that is there already may have moved since it had the volume.
+                match kept::home(pool, provider, project, name, &missing).await? {
+                    Home::On(m) if m != now.location => {
+                        let msg = format!(
+                            "a kept volume of {name} is on {m}, and the instance is on {}: move the instance to {m} first, then deploy again",
+                            now.location
+                        );
+                        return Ok(refuse(provider, project, name, created, msg).await);
+                    }
+                    Home::Anywhere | Home::On(_) => {}
+                    Home::Later(why) => return Err(Failure::Retry(why)),
+                    Home::Never(why) => {
+                        return Ok(refuse(provider, project, name, created, why).await);
+                    }
+                }
+                for v in &missing {
                     // A volume on the shared pool belongs to no member (ADR 0013).
                     let member = if v.class.shared() {
                         ""

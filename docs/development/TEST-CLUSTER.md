@@ -79,6 +79,7 @@ npm run -s runtime-requests -w @apelora/module-catalog > /tmp/requests.json
 export APELORA_SECRET_KEY_FILE=/tmp/apelora-lab-secret.key
 APELORA_TEST_CATALOG_REQUESTS=/tmp/requests.json cargo test -p apelora-deployment-worker --test real_incus -- --ignored catalog_runtimes
 cargo test -p apelora-deployment-worker --test real_incus -- --ignored a_secret_follows
+APELORA_TEST_CATALOG_REQUESTS=/tmp/requests.json cargo test -p apelora-deployment-worker --test real_incus -- --ignored a_busy_database   # needs the backup pool
 ```
 
 The key file is for the modules that need a secret, such as PostgreSQL. `a_secret_follows` checks a secret's file through a rebuild and after the design no longer asks for it. Delete the key file afterwards.
@@ -264,6 +265,21 @@ scripts/test-cluster/nic-layouts.sh down --apply       # stop the VMs (kept); ad
 - **One card means one card.** `up` makes VMs with a single card. `two` stops them, adds card two (`limactl edit`), moves the address back from `br0` to `eth0`, and makes the uplink on card two. To try the one-card layout again afterwards, make new VMs: `down --apply --delete`, then `up --apply`.
 - **The check** creates, in the restricted project `apelora` (own networks, uplink `uplink`, service range `198.18.110.0/28`), an OVN network on the uplink, two Debian 13 containers on different members serving their names with NGINX (installed through the uplink), a client, and a load balancer on `198.18.110.1` with a health check. It reaches the address from the client, and from the uplink network on each member: from the member itself with one card, from a network namespace plugged into `br-uplink` or into Incus's Open vSwitch bridge with two cards. It prints which member holds the router, then deletes everything.
 - OVN runs with one database on `apelora-nic-1` and no TLS (the OVN page's trial shortcut). The layouts do not depend on it.
+
+### Lose a server
+
+`lost-server.sh` loses a server for good with a busy PostgreSQL on it, and restores the database onto the server that is left. It uses the two VMs of the network card layouts above, because a member of the test cluster that has the shared pool does not simply join again. The VMs need the layout `two`.
+
+```sh
+npm run -s runtime-requests -w @apelora/module-catalog > /tmp/requests.json
+export APELORA_TEST_CATALOG_REQUESTS=/tmp/requests.json
+export APELORA_SECRET_KEY_FILE=<a key file made for this run>
+scripts/test-cluster/lost-server.sh run            # the steps, nothing changed
+scripts/test-cluster/lost-server.sh run --apply    # the drill; afterwards the lost member joins again
+scripts/test-cluster/lost-server.sh rejoin --apply # only the last step, when a run was cut short
+```
+
+The test puts the newest PostgreSQL of the catalog on `apelora-nic-2` and backs it up while clients write. The script then switches that VM off and removes the member by force. The test checks that Apelora refuses to create the module without its data, restores the backup on `apelora-nic-1`, deploys and reads every table and index. To join `apelora-nic-2` again, the script deletes everything in its `/var/lib/incus`.
 
 ### A cluster with two architectures
 

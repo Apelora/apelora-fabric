@@ -18,7 +18,9 @@
 
 use std::time::Duration;
 
-use apelora_domain::storage::{AUTO_SNAPSHOT_PREFIX, backup_name, snapshots_to_prune, stamped};
+use apelora_domain::storage::{
+    AUTO_SNAPSHOT_PREFIX, Server, backup_name, copy_member, server_of, snapshots_to_prune, stamped,
+};
 use apelora_incus_adapter::{AdapterError, Provider};
 use apelora_persistence::{
     ClaimedJob, DueVolume, NewBackup, Outcome, Pool, ScheduleKind, StoreError, audit,
@@ -56,19 +58,10 @@ pub(crate) async fn backup_member(
     provider: &Provider,
     source: Option<&str>,
 ) -> Result<Option<String>, AdapterError> {
-    let mut online: Vec<String> = provider
-        .cluster_members()
-        .await?
-        .into_iter()
-        .filter(|m| m.status == "Online")
-        .map(|m| m.name)
-        .collect();
-    online.sort();
-    Ok(online
-        .iter()
-        .find(|m| Some(m.as_str()) != source)
-        .or_else(|| online.first())
-        .cloned())
+    Ok(copy_member(
+        source.unwrap_or_default(),
+        &provider.cluster_members().await?,
+    ))
 }
 
 /// Copies the volume, as it is now, into the backup pool: through a snapshot that is deleted
@@ -344,6 +337,10 @@ pub struct RestoreRequest {
     /// Where the safety backup of the current data goes; `None`: none is taken.
     #[serde(default)]
     pub safety_pool: Option<String>,
+    /// The volume is gone, by itself or with its server: make it again from the backup, on this
+    /// member (empty: a shared pool or a standalone server).
+    #[serde(default)]
+    pub recreate_on: Option<String>,
 }
 
 /// Why a restore step stopped: Incus refused or failed, or the job store did.
@@ -446,6 +443,9 @@ async fn restore(
     job: &ClaimedJob,
     r: &RestoreRequest,
 ) -> Result<Outcome, RestoreError> {
+    if let Some(on) = &r.recreate_on {
+        return recreate(pool, provider, job, r, on).await;
+    }
     if let Some(why) = restore_preconditions(provider, r).await? {
         return Ok(Outcome::Rejected(format!("nothing was changed: {why}")));
     }
@@ -523,6 +523,120 @@ async fn restore(
         &format!("{}/{}", r.project, r.volume),
         &json!({ "application": r.application, "module": r.module, "backup": r.backup,
                  "safetyBackup": safety, "snapshotsDeleted": snapshots, "jobId": job.id,
+                 "requestId": job.request_id }),
+    )
+    .await?;
+    Ok(Outcome::Succeeded)
+}
+
+/// Makes a volume that is gone again, on `on`, from the backup: a new volume with the backup's
+/// data, at the size the lost one had. The record then points at it, and the next deployment
+/// creates the module there. Refused when the volume turns out to be there after all.
+async fn recreate(
+    pool: &Pool,
+    provider: &Provider,
+    job: &ClaimedJob,
+    r: &RestoreRequest,
+    on: &str,
+) -> Result<Outcome, RestoreError> {
+    let no = |why: String| Ok(Outcome::Rejected(format!("nothing was changed: {why}")));
+    let find = |pool: &str, at: &str, name: &str| {
+        let (pool, at, name) = (pool.to_owned(), at.to_owned(), name.to_owned());
+        async move { provider.volume(&r.project, &pool, member(&at), &name).await }
+    };
+    match server_of(&r.member, &provider.cluster_members().await?) {
+        // With its server gone, only a volume an earlier attempt made can be there.
+        Server::Gone => {}
+        Server::Unreachable(status) => {
+            return no(format!(
+                "{} is in the cluster again ({status}), and volume {} may be on it",
+                r.member, r.volume
+            ));
+        }
+        Server::Reachable => {
+            if on != r.member && find(&r.pool, &r.member, &r.volume).await?.is_some() {
+                return no(format!("volume {} is in Incus after all", r.volume));
+            }
+        }
+    }
+    if find(&r.backup_pool, &r.backup_member, &r.backup)
+        .await?
+        .is_none()
+    {
+        return no(format!("backup {} is not in Incus", r.backup));
+    }
+    let there = find(&r.pool, on, &r.volume).await?;
+    if let Some(v) = &there {
+        // The first attempt found none, so what a later one finds is that attempt's.
+        if job.attempts <= 1 {
+            return no(format!("there is a volume {} on {on} already", r.volume));
+        }
+        let running = running_users(provider, &r.project, &v.used_by).await?;
+        if !running.is_empty() {
+            return no(format!("{} runs on the volume", running.join(", ")));
+        }
+    }
+    if let Some(by) = apelora_persistence::jobs::cancel_requested(pool, job.id).await? {
+        return Ok(Outcome::Cancelled(format!(
+            "cancelled by {by} before volume {} was made again",
+            r.volume
+        )));
+    }
+    tracing::info!(application = %r.application, project = %r.project, volume = %r.volume, backup = %r.backup, lost_with = %r.member, member = %on, "restore: making the lost volume again from the backup");
+    if there.is_some() {
+        provider
+            .refresh_volume(
+                &r.project,
+                &r.backup_pool,
+                member(&r.backup_member),
+                &r.backup,
+                &r.pool,
+                member(on),
+                &r.volume,
+                &r.application,
+            )
+            .await?;
+    } else {
+        provider
+            .copy_volume(
+                &r.project,
+                &r.backup_pool,
+                member(&r.backup_member),
+                &r.backup,
+                &r.application,
+                None,
+                &r.pool,
+                member(on),
+                &r.volume,
+                None,
+            )
+            .await?;
+    }
+    // The volume may have grown since the backup was taken.
+    let made = find(&r.pool, on, &r.volume).await?;
+    if made
+        .and_then(|v| v.size_mib)
+        .is_some_and(|size| size < r.size_mib)
+    {
+        provider
+            .grow_volume(
+                &r.project,
+                &r.pool,
+                member(on),
+                &r.volume,
+                &r.application,
+                r.size_mib,
+            )
+            .await?;
+    }
+    apelora_persistence::set_volume_member(pool, &r.project, &r.pool, &r.volume, on).await?;
+    audit(
+        pool,
+        "worker",
+        "application.volume.restored",
+        &format!("{}/{}", r.project, r.volume),
+        &json!({ "application": r.application, "module": r.module, "backup": r.backup,
+                 "lostWith": r.member, "recreatedOn": on, "jobId": job.id,
                  "requestId": job.request_id }),
     )
     .await?;

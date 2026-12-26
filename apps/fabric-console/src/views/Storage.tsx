@@ -140,7 +140,9 @@ function RestoreStep({ target, backup, onBack, onDone }: { target: Target; backu
       const accepted = await client.request("restore_volume_backup", { params, body: { confirm: typed, safetyBackup: safety }, idempotencyKey: idempotencyKey() });
       const final = await follow(accepted.jobId);
       if (final.status === "succeeded") {
-        onDone(`Volume ${target.volume} now holds the data from ${fmtTime(backup.takenAt)}.${target.users.length ? ` Start ${target.users.join(", ")} again once the data is checked.` : ""}`);
+        const next = plan?.recreates ? ` Deploy ${target.application} again to run its module on it.`
+          : target.users.length ? ` Start ${target.users.join(", ")} again once the data is checked.` : "";
+        onDone(`Volume ${target.volume} now holds the data from ${fmtTime(backup.takenAt)}.${next}`);
       }
     } catch (e) {
       setError(messageOf(e));
@@ -151,9 +153,13 @@ function RestoreStep({ target, backup, onBack, onDone }: { target: Target; backu
   const running = !!job && (job.status === "pending" || job.status === "running");
   return (
     <div className="flex flex-col gap-3" data-testid="restore-step">
-      <p className="text-sm">
+      {plan && (plan.recreates ? (
+        <p className="text-sm" data-testid="restore-recreates">
+          Incus no longer has this volume. The restore makes it again{plan.member ? <> on <span className="font-mono">{plan.member}</span></> : null} with the data from {fmtTime(backup.takenAt)}. Data written later is lost.
+        </p>
+      ) : <p className="text-sm">
         Data written since {fmtTime(backup.takenAt)} is replaced. {safety ? "Only the safety backup can bring it back." : "Nothing can bring it back."}
-      </p>
+      </p>)}
       {!plan && !error && <p role="status" className="text-sm text-base-content/70">Checking what the restore replaces…</p>}
       {plan && (
         <>
@@ -171,10 +177,12 @@ function RestoreStep({ target, backup, onBack, onDone }: { target: Target; backu
           )}
         </>
       )}
-      <label className="flex min-h-6 items-start gap-2 text-sm">
-        <input type="checkbox" className="checkbox checkbox-sm mt-1" checked={safety} onChange={(e) => setSafety(e.target.checked)} disabled={busy || running} data-testid="restore-safety" />
-        <span>Take a safety backup of the current data first</span>
-      </label>
+      {!plan?.recreates && (
+        <label className="flex min-h-6 items-start gap-2 text-sm">
+          <input type="checkbox" className="checkbox checkbox-sm mt-1" checked={safety} onChange={(e) => setSafety(e.target.checked)} disabled={busy || running} data-testid="restore-safety" />
+          <span>Take a safety backup of the current data first</span>
+        </label>
+      )}
       <label className="flex flex-col gap-1 text-sm">
         <span>Type <strong className="font-mono">{target.volume}</strong> to confirm</span>
         <input className="input input-sm w-full font-mono" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} disabled={busy || running} data-testid="restore-confirm-input" />

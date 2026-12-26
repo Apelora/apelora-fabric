@@ -151,7 +151,7 @@ A volume is part of the instance's specification (`apelora_domain::storage::Volu
 
 The control plane resolves the class to its pool. A caller can never name a pool. A design with `data-local` volumes is refused when `APELORA_VOLUME_POOL` is unset or Incus has no such pool. A design with `data-replicated` volumes is refused when `APELORA_SHARED_POOL` is unset, when Incus has no such pool, or when its driver is not shared by all servers.
 
-Incus does not follow a member-local volume when it places an instance (see §10). So the worker creates things in this order:
+Incus does not follow a member-local volume when it places an instance (see §10). So the worker creates things in the order below. When the module has volumes from before, the worker first looks up where they are (`deployment-worker/src/kept.rs`) and has Incus create the instance on that server. It creates nothing while that server cannot be reached, or when a recorded volume is gone, because the module would then start with an empty volume.
 
 ```mermaid
 sequenceDiagram
@@ -180,7 +180,7 @@ sequenceDiagram
 - Each volume is named `<instance>-<volume>` in Incus, carries Apelora's ownership labels and is attached as the disk device `vol-<volume>`. For example, `shop-db-data`.
 - A volume that already exists without Apelora's labels, or that belongs to another application, is refused. Apelora never adopts a volume.
 - The worker records each volume as soon as it exists (the `volumes` table, migration 0012). An application with recorded volumes cannot be deleted from the database.
-- Deleting the instance keeps the volume.
+- Deleting the instance keeps the volume, and the next instance of that name is created next to it. The Incus project must allow it (`restricted.cluster.target=allow`).
 
 ## 5. Snapshots, backups and restore
 
@@ -202,6 +202,8 @@ A backup is a copy of the volume, made through a short-lived snapshot, in the ba
 ### 5.3 Restoring from a backup
 
 A restore replaces the volume's data with a backup. It starts with a dry run (`apelora_domain::storage::plan_restore`). The dry run shows the volume, the backup and when it was taken, the volume's snapshots that will be deleted, the instances using the volume and which of them run, where the safety backup goes, what blocks the restore, and the steps.
+
+A volume that is gone, by itself or because its server left the cluster, is made again instead (`recreates` in the plan): on its own server, or on an online one that does not hold the backup. The job copies the backup to a new volume, grows it to the recorded size and records where it is. The restore stays blocked while the server is in the cluster but does not answer, because it may come back with the volume.
 
 To restore, the person types the volume's name. The control plane runs the same check again, then queues a `volume.restore` job and its audit row in one transaction. The job is in `deployment-worker/src/storage.rs`. It re-reads Incus before each change:
 

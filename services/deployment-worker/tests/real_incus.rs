@@ -1114,6 +1114,53 @@ async fn volumes_follow_the_instance_and_outlive_it(pool: Pool) {
     );
 }
 
+/// A module that is removed and deployed again gets its kept volume back, on the server that holds
+/// it, also when Incus would now place it on another one.
+#[ignore = "needs a disposable Incus cluster of two or more members: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_module_deployed_again_returns_to_its_kept_volume(pool: Pool) {
+    let provider = real_incus();
+    let project = project();
+    let app = unique("apl-back");
+    apelora_persistence::ensure_application(&pool, &app)
+        .await
+        .expect("application");
+    let (filler, name) = (format!("{app}-filler"), format!("{app}-db-01"));
+    let of = |n: &str| json!({ "project": project, "name": n });
+    let mut spec = json!({ "project": project, "name": filler, "kind": "container", "start": true,
+        "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": "alpine/3.22" } });
+    // The filler takes the member with the fewest instances, the database another one. Without
+    // the filler, the first member is the better place again.
+    converge(&pool, &provider, "instance.create", &spec).await;
+    spec["name"] = json!(name);
+    spec["owner"] = json!({ "application": app, "module": "db-01", "replica": 1 });
+    spec["volumes"] =
+        json!([{ "name": "data", "sizeMib": 128, "path": "/srv/data", "pool": "local" }]);
+    converge(&pool, &provider, "instance.create", &spec).await;
+    let first = status(&provider, &project, &name).await.expect("created");
+    let write = "echo kept > /srv/data/marker && sync";
+    assert_eq!(exec_when_ready(&provider, &project, &name, write).await, 0);
+    converge(&pool, &provider, "instance.delete", &of(&filler)).await;
+    converge(&pool, &provider, "instance.delete", &of(&name)).await;
+
+    converge(&pool, &provider, "instance.create", &spec).await;
+    let again = status(&provider, &project, &name).await.expect("created");
+    let read = "grep -qx kept /srv/data/marker";
+    let found = exec_when_ready(&provider, &project, &name, read).await;
+    converge(&pool, &provider, "instance.delete", &of(&name)).await;
+    for m in std::collections::BTreeSet::from([&first.location, &again.location]) {
+        provider
+            .delete_volume(&project, "local", Some(m), &format!("{name}-data"), &app)
+            .await
+            .expect("delete the test volume");
+    }
+    assert_eq!(
+        (again.location.as_str(), found),
+        (first.location.as_str(), 0),
+        "it runs where its data is, with its data"
+    );
+}
+
 /// A backup is a copy, through a short-lived snapshot, into the backup pool on another member;
 /// it carries the size and Apelora's labels, and the snapshot is removed again. Needs a second
 /// pool named by `APELORA_TEST_BACKUP_POOL` (default `backup`) on every member.
@@ -1589,6 +1636,308 @@ async fn a_volume_is_restored_from_its_backup_with_a_safety_backup_first(pool: P
     let _ = provider
         .delete_volume(&project, "local", member, &volume, &app)
         .await;
+}
+
+/// A busy database survives the restore a person starts in the Console. For each PostgreSQL of the
+/// catalog: backed up while clients write to it, damaged, stopped with its clients still connected,
+/// restored and started. The data is whole, holds what was committed before the backup and nothing
+/// written after it, and the safety backup brings the later state back.
+#[ignore = "needs a disposable Incus with a backup pool, APELORA_TEST_CATALOG_REQUESTS and a key file in APELORA_SECRET_KEY_FILE"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_busy_database_is_restored_from_its_backup(pool: Pool) {
+    let path = std::env::var("APELORA_TEST_CATALOG_REQUESTS")
+        .expect("APELORA_TEST_CATALOG_REQUESTS: a file written by the runtime-requests script");
+    let entries: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read requests"))
+            .expect("json");
+    let databases: Vec<_> = entries
+        .iter()
+        .filter(|e| e["class"] == "postgresql")
+        .collect();
+    assert!(!databases.is_empty(), "the catalog has no PostgreSQL");
+    for entry in databases {
+        busy_database(&pool, entry).await;
+    }
+}
+
+/// The transfers pgbench makes keep four sums equal, so a half-restored transaction shows; the
+/// checks read every table and index, which a damaged page would fail.
+const DATABASE_IS_WHOLE: &str = r#"
+    q() { psql -v ON_ERROR_STOP=1 -Atc "$1"; }
+    [ "$(q 'select (select sum(abalance) from pgbench_accounts) = (select sum(delta) from pgbench_history)
+        and (select sum(tbalance) from pgbench_tellers) = (select sum(delta) from pgbench_history)
+        and (select sum(bbalance) from pgbench_branches) = (select sum(delta) from pgbench_history)
+        and (select count(*) from pgbench_accounts) = 1000000')" = t ] || exit 3
+    PATH="$PATH:$(ls -d /usr/lib/postgresql/*/bin)"
+    command -v pg_amcheck >/dev/null || exit 4
+    pg_amcheck -d "$PGDATABASE" --install-missing --heapallindexed >/dev/null 2>&1 || exit 5
+    [ "$(stat -c '%a %u' /var/lib/postgresql/data/pgdata)" = '700 999' ] || exit 6
+    [ "$(q 'show data_checksums')" = on ] || exit 7
+    "#;
+
+async fn busy_database(pool: &Pool, entry: &Value) {
+    let provider = real_incus();
+    let project = project();
+    let backup_pool = std::env::var("APELORA_TEST_BACKUP_POOL").unwrap_or_else(|_| "backup".into());
+    let app = unique("apl-pg");
+    let name = format!("{app}-db-01");
+    let volume = format!("{name}-data");
+    let target = json!({ "project": project, "name": name });
+    let mut spec = entry["request"].clone();
+    spec["project"] = json!(project);
+    spec["name"] = json!(name);
+    spec["owner"] = json!({ "application": app, "module": "db-01", "replica": 1 });
+    spec["volumes"][0]["pool"] = json!("local");
+    let size = spec["volumes"][0]["sizeMib"].clone();
+    let database = spec["config"]["environment.POSTGRES_DB"]
+        .as_str()
+        .expect("a database")
+        .to_owned();
+    let version = generated_secret(pool, &app, &spec["secrets"][0]["secret"]).await;
+    spec["secrets"][0]["version"] = json!(version.0);
+    converge(pool, &provider, "instance.create", &spec).await;
+    let member = status(&provider, &project, &name)
+        .await
+        .expect("created")
+        .location;
+    let run = |script: &str| {
+        let (provider, project, name) = (provider.clone(), project.clone(), name.clone());
+        let command = [
+            "sh".to_owned(),
+            "-c".to_owned(),
+            format!("export PGUSER=postgres PGDATABASE={database}; {script}"),
+        ];
+        async move {
+            provider
+                .run_probe(&project, &name, &command, 0, 15)
+                .await
+                .expect("probe")
+                .exit
+        }
+    };
+    // Its own check: the password from the secret works, a wrong one does not.
+    let check = entry["check"].as_str().expect("the catalog's check");
+    let ready = || async {
+        for _ in 0..40 {
+            if run(check).await == Some(0) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        panic!("{name} never passed its check: {check}");
+    };
+    let sql = |statement: &str| {
+        run(&format!(
+            "psql -v ON_ERROR_STOP=1 -Atqc \"{statement}\" | grep -qvx f"
+        ))
+    };
+    ready().await;
+    assert_eq!(run("pgbench -i -q -s 10 >/dev/null 2>&1").await, Some(0));
+    let marks = "create table marks (at text primary key); insert into marks values ('before'); select true";
+    assert_eq!(sql(marks).await, Some(0));
+
+    assert_eq!(run(&clients("")).await, Some(0), "the clients write");
+    let backup_payload = json!({ "application": app, "project": project, "module": "db-01",
+        "volume": volume, "pool": "local", "member": member, "sizeMib": size, "backupPool": backup_pool });
+    converge(pool, &provider, "volume.backup", &backup_payload).await;
+    let backups = || async {
+        apelora_persistence::volume_backups(pool, &app, &volume)
+            .await
+            .expect("backups")
+    };
+    let backup = backups().await.pop().expect("a backup is recorded");
+    assert_ne!(backup.member, member, "the backup is on another member");
+    assert_eq!(
+        sql("insert into marks values ('after'); select true").await,
+        Some(0)
+    );
+
+    // Someone drops a table while the clients are at work, then stops the database under them.
+    assert_eq!(
+        sql("drop table pgbench_tellers; select true").await,
+        Some(0)
+    );
+    assert_eq!(run(&clients("-S")).await, Some(0), "clients stay connected");
+    let stopping = std::time::Instant::now();
+    let stop = finish(pool, &provider, "instance.stop", &target).await;
+    eprintln!(
+        "{} {}: stop {} after {:?} and {} attempt(s): {:?}",
+        entry["class"],
+        entry["config"]["version"],
+        stop.status,
+        stopping.elapsed(),
+        stop.attempts,
+        stop.last_error
+    );
+    assert_eq!((stop.status.as_str(), stop.attempts), ("succeeded", 1));
+
+    let restore = |from: &apelora_persistence::BackupRecord, safety: Option<&str>| {
+        json!({ "application": app, "project": project, "module": "db-01", "volume": volume,
+            "pool": "local", "member": member, "sizeMib": size, "backup": from.name,
+            "backupPool": from.storage_pool, "backupMember": from.member, "safetyPool": safety })
+    };
+    converge(
+        pool,
+        &provider,
+        "volume.restore",
+        &restore(&backup, Some(&backup_pool)),
+    )
+    .await;
+    converge(pool, &provider, "instance.start", &target).await;
+    ready().await;
+    assert_eq!(run(DATABASE_IS_WHOLE).await, Some(0), "whole after restore");
+    assert_eq!(
+        sql("select string_agg(at, ',') = 'before' from marks").await,
+        Some(0),
+        "what was committed before the backup, and nothing after it"
+    );
+    // It takes writes again.
+    assert_eq!(
+        run("pgbench -n -c 8 -j 2 -T 3 >/dev/null 2>&1").await,
+        Some(0)
+    );
+    assert_eq!(run(DATABASE_IS_WHOLE).await, Some(0), "whole after writes");
+
+    // The safety backup holds the state the restore replaced.
+    let safety = backups()
+        .await
+        .into_iter()
+        .find(|b| b.before_restore.is_some())
+        .expect("a safety backup");
+    converge(pool, &provider, "instance.stop", &target).await;
+    converge(pool, &provider, "volume.restore", &restore(&safety, None)).await;
+    converge(pool, &provider, "instance.start", &target).await;
+    ready().await;
+    assert_eq!(
+        sql("select count(*) = 2 and to_regclass('pgbench_tellers') is null from marks").await,
+        Some(0),
+        "the state before the restore is back"
+    );
+
+    converge(pool, &provider, "instance.delete", &target).await;
+    for b in backups().await {
+        provider
+            .delete_volume(&project, &b.storage_pool, Some(&b.member), &b.name, &app)
+            .await
+            .expect("delete a test backup");
+    }
+    provider
+        .delete_volume(&project, "local", Some(&member), &volume, &app)
+        .await
+        .expect("delete the test volume");
+}
+
+/// A server is lost for good with the database on it. Nothing starts empty in its place, and the
+/// backup is made into a volume on a server that is left, where the module then runs with its data.
+/// `APELORA_TEST_DOOMED_MEMBER` is lost by the shell command `APELORA_TEST_LOSE_MEMBER` (switch it
+/// off, then `incus cluster remove --force`): run it on a cluster made for this.
+#[ignore = "loses a cluster member for good: docs/development/TEST-CLUSTER.md, Lose a server"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_database_lost_with_its_server_is_restored_onto_another_one(pool: Pool) {
+    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+    let (doomed, lose) = (
+        env("APELORA_TEST_DOOMED_MEMBER"),
+        env("APELORA_TEST_LOSE_MEMBER"),
+    );
+    let requests = std::fs::read_to_string(env("APELORA_TEST_CATALOG_REQUESTS")).expect("read");
+    let entries: Vec<Value> = serde_json::from_str(&requests).expect("json");
+    let entry = entries
+        .iter()
+        .rfind(|e| e["class"] == "postgresql")
+        .expect("the catalog's newest PostgreSQL");
+    let (provider, project) = (real_incus(), project());
+    let app = unique("apl-lost");
+    let name = format!("{app}-db-01");
+    let volume = format!("{name}-data");
+    let mut spec = entry["request"].clone();
+    spec["project"] = json!(project);
+    spec["name"] = json!(name);
+    spec["owner"] = json!({ "application": app, "module": "db-01", "replica": 1 });
+    spec["volumes"][0]["pool"] = json!("local");
+    spec["volumes"][0]["sizeMib"] = json!(2048);
+    let version = generated_secret(&pool, &app, &spec["secrets"][0]["secret"]).await;
+    spec["secrets"][0]["version"] = json!(version.0);
+    let on = serde_json::from_value(spec.clone()).expect("spec");
+    let op = provider
+        .create_instance_on(&on, Some(&doomed))
+        .await
+        .expect("create");
+    provider
+        .wait_operation(&op, std::time::Duration::from_secs(300))
+        .await
+        .expect("created");
+    converge(&pool, &provider, "instance.create", &spec).await;
+    let database = spec["config"]["environment.POSTGRES_DB"]
+        .as_str()
+        .expect("db");
+    let run = |script: &str| {
+        let script = format!("export PGUSER=postgres PGDATABASE={database}; {script}");
+        let (provider, project, name) = (&provider, &project, &name);
+        async move { exec_when_ready(provider, project, name, &script).await }
+    };
+    // The server that first sets the database up listens on no address.
+    let up = "for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n \"$(psql -Atc 'show listen_addresses')\" ] && exit 0; sleep 1; done; exit 1";
+    assert_eq!(run(up).await, 0);
+    assert_eq!(run("pgbench -i -q -s 10 >/dev/null 2>&1").await, 0);
+    assert_eq!(
+        run("psql -qc \"create table marks as select 'before' as at\"").await,
+        0
+    );
+    assert_eq!(run(&clients("")).await, 0);
+    let mut volume_payload = json!({ "application": app, "project": project, "module": "db-01",
+        "volume": volume, "pool": "local", "member": doomed, "sizeMib": 2048, "backupPool": "backup" });
+    converge(&pool, &provider, "volume.backup", &volume_payload).await;
+    let backup = apelora_persistence::volume_backups(&pool, &app, &volume)
+        .await
+        .expect("backups")
+        .remove(0);
+    assert_ne!(backup.member, doomed);
+
+    let lost = tokio::process::Command::new("sh")
+        .args(["-c", &lose])
+        .status()
+        .await
+        .expect("run APELORA_TEST_LOSE_MEMBER");
+    assert!(lost.success(), "the server is lost");
+    let members = provider.cluster_members().await.expect("members");
+    assert!(members.iter().all(|m| m.name != doomed), "{members:?}");
+    assert_eq!(status(&provider, &project, &name).await, None);
+
+    let refused = finish(&pool, &provider, "instance.create", &spec).await;
+    let why = refused.last_error.unwrap_or_default();
+    assert_eq!(refused.status, "failed");
+    assert!(why.contains("no longer in the cluster"), "{why}");
+    volume_payload["backup"] = json!(backup.name);
+    volume_payload["backupMember"] = json!(backup.member);
+    volume_payload["recreateOn"] = json!(backup.member);
+    let restoring = std::time::Instant::now();
+    converge(&pool, &provider, "volume.restore", &volume_payload).await;
+    converge(&pool, &provider, "instance.create", &spec).await;
+    assert_eq!(run(up).await, 0);
+    eprintln!("restored and running after {:?}", restoring.elapsed());
+    let now = status(&provider, &project, &name).await.expect("created");
+    assert_eq!(now.location, backup.member);
+    assert_eq!(run(DATABASE_IS_WHOLE).await, 0);
+    let marked = "[ \"$(psql -Atc 'select at from marks')\" = before ]";
+    assert_eq!(run(marked).await, 0);
+
+    let target = json!({ "project": project, "name": name });
+    converge(&pool, &provider, "instance.delete", &target).await;
+    for (at, name) in [("local", &volume), ("backup", &backup.name)] {
+        provider
+            .delete_volume(&project, at, Some(&backup.member), name, &app)
+            .await
+            .expect("delete a test volume");
+    }
+}
+
+/// Starts eight clients that work without a pause until the database goes away (`-S`: they only
+/// read), and passes once all of them are connected.
+fn clients(mode: &str) -> String {
+    format!(
+        "nohup pgbench -n {mode} -c 8 -j 2 -T 3600 >/tmp/pgbench.log 2>&1 </dev/null &
+        sleep 3; [ \"$(psql -Atc \"select count(*) = 8 from pg_stat_activity where application_name = 'pgbench'\")\" = t ]"
+    )
 }
 
 /// The instance detail and logs the Console shows, read from a real running container: facts,

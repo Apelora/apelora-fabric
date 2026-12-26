@@ -17,7 +17,7 @@ A volume's state is one of **In use by …**, **Kept, not in use** or **Not foun
 ## What Apelora does on its own
 
 1. **It creates each volume a module asks for** on the server Incus placed the module's instance on. A `data-local` volume lives in that server's pool (`APELORA_VOLUME_POOL`). Apelora attaches the volume before the instance starts, and records it. An instance that did not get all its volumes cannot be started, by Apelora or by a person using Apelora. Deploy the application again to finish it.
-2. **It keeps the volume when the module goes.** Removing the module, or the whole application, deletes the instance but keeps the volume. The volume then shows **Kept, not in use**.
+2. **It keeps the volume when the module goes.** Removing the module, or the whole application, deletes the instance but keeps the volume. The volume then shows **Kept, not in use**. When you deploy the module again, Apelora creates it on the server that holds its volume, so it starts with its data. If that server cannot be reached, or the volume is lost, the deployment stops and says so. It never starts the module with a new, empty volume in its place.
 3. **It never deletes a volume by itself.** It never uses or changes a volume without Apelora's labels.
 
 ## Delete a kept volume
@@ -142,7 +142,22 @@ Use this to put a volume back to the data of an earlier backup. It needs `applic
 
 To undo a restore, restore again from the backup labelled **Safety copy before a restore**.
 
-A volume whose server is lost cannot be restored in place, because the restore needs the volume to exist on its server. Restoring onto another server is not built yet. An Incus administrator can copy the backup by hand with `incus storage volume copy`, and then you deploy again.
+A backup taken while a database runs is like the disk after a power cut: the database repairs itself from its log when it starts. A restored PostgreSQL has everything that was committed before the backup, and nothing after it. If a program cannot recover like that, stop its module before you back it up.
+
+### Restore a volume whose server is lost
+
+Use this when a server is gone for good and had a volume on it. You need a backup of the volume on another server, or an [export](#restore-from-an-export). If the server may come back, wait for it: its volumes come back with it.
+
+1. **Remove the lost server from the cluster.** An Incus administrator does this, as described in [A member that will not return](member-failure.md#a-member-that-will-not-return). Until then, the restore stays blocked, because the volume may still be whole.
+2. **Open the backups.** On the **Storage** page, choose **Backups…** next to the volume. It shows **Not found in Incus**.
+3. **Choose Restore…** on the newest backup. The dialog says that Incus no longer has the volume, and names the server the restore makes it on. There is no safety backup, because there is no data left to save.
+4. **Type the volume's name and choose Restore volume.**
+5. **Deploy the application again** from the Studio. Apelora creates the module on the server that has the volume now.
+6. **Check the data.** What was written after the backup is lost.
+
+Do the same for a volume that was deleted outside Apelora. It is made again on its own server, and step 1 does not apply.
+
+If you do not need the data, delete the volume in Apelora instead of restoring it. The next deployment then starts the module with a new, empty volume.
 
 ### If the restore fails
 
@@ -151,7 +166,10 @@ A volume whose server is lost cannot be restored in place, because the restore n
 | `nothing was changed: stop … first: a volume is never overwritten under a running instance` | An instance that uses the volume is running. | Stop it and restore again. |
 | `nothing was overwritten: stop … first … (the safety backup … is kept)` | The instance was started while the safety backup was taken. | Stop it and restore again. |
 | `backup … is not in Incus` | The backup copy was deleted outside Apelora, or its server is offline. | Check the servers with `incus cluster list`. |
-| `volume … is not in Incus` | The volume is gone, or its server is offline. | See [A volume shows Not found in Incus](#a-volume-shows-not-found-in-incus). |
+| `volume … is on …, which is Offline: wait for the server …` | The volume's server does not answer. | Wait for it, or follow [Restore a volume whose server is lost](#restore-a-volume-whose-server-is-lost). |
+| `volume … is not in Incus` | The volume went away after the dialog was opened. | Close the dialog and choose **Restore…** again. |
+| `volume … is in Incus after all`, or `… is in the cluster again …` | The volume or its server came back while the restore waited. | Nothing was changed. Choose **Restore…** again. |
+| `there is a volume … on … already` | A volume with that name exists on the server the restore chose. Apelora has no record of it. | Look at it with `incus storage volume show`. Rename or delete it once you know nobody needs it, then restore again. |
 | The job failed while copying | The volume may hold part of the backup. | Restore again from the **Backups…** dialog. A failed restore cannot be retried from its job page. Or restore the safety backup, labelled **Safety copy before a restore**. |
 | `cancelled … before volume … was changed` | The job stopped at its safe point after the safety backup. | Nothing to undo: the volume is as it was. |
 
@@ -491,7 +509,10 @@ Apelora does not delete them.
 ## A volume shows Not found in Incus
 
 1. **Check whether its server is offline** with `incus cluster list`. If it is, the volume returns when the server returns.
-2. **Otherwise, it was deleted outside Apelora.** Check the audit history and the Incus logs. If the data is gone, deleting the volume in the Console only removes Apelora's record of it.
+2. **If the server is lost for good,** follow [Restore a volume whose server is lost](#restore-a-volume-whose-server-is-lost).
+3. **Otherwise, it was deleted outside Apelora.** Check the audit history and the Incus logs. Then restore the volume from a backup, which makes it again. If nobody needs the data, delete the volume in the Console, which removes Apelora's record of it.
+
+Until you do one of these, a deployment of its module stops with `Creating … now would start it with an empty volume`.
 
 ## A stateful module on a server under maintenance
 
@@ -540,8 +561,9 @@ In an object store, the objects have the same names. The export is sent in parts
 ## Before you rely on it
 
 - Deploying an application with volumes, keeping a volume when its module was removed, and deleting it from the Console have run on a test cluster. So have growing a volume in use, deleting a snapshot, and the restore job itself.
-- A volume shown **Not found in Incus**, and a server outage with a volume on it, have not been tried yet.
-- Deleting a backup copy, and the restore's dry run and dialog, have been tested with simulated data only. Try a restore on a test volume first.
+- PostgreSQL 15, 16 and 17 have been backed up on a test cluster while eight clients wrote to them, then damaged, stopped with clients connected, and restored. Every table and index was whole, with everything committed before the backup and nothing after it. The databases were small (about 150 MB). Time a restore of your own data before you depend on it.
+- On a test cluster of two servers, the one with a PostgreSQL on it was switched off and removed by force. The backup was restored onto the other server, and the database ran there with its data. This used the restore job itself. The dialog for it, the dry run and deleting a backup copy have been tested with simulated data only.
+- The restore chooses the server for a lost volume itself: another one than the backup's, where there is one. It does not look at free space or at the processor. In a cluster with both x86-64 and ARM64 servers, a database may not start on the other kind.
 - On a test cluster, a backup has been exported to a directory, shown unreadable with another key, decrypted, imported and restored, with the data read back. The API requests and scheduled exports have been tested with simulated data only. Practise a restore from an export before you need one.
 - On a test cluster, a 40 MiB volume backup has been exported to an S3-compatible object store with object lock, run on the test machine, in three parts. The store refused to delete the export, to shorten its retention and to change it; the export was then downloaded, decrypted, imported and restored, with the data read back. The same has been tried over https, with the store's certificate from a throwaway authority given in `APELORA_CA_BUNDLE`; without the authority, and through an address the certificate does not name, the store was refused with the messages in the table above. No rented object store has been tried, and the set-up steps for the bucket, its rules and the account were not run as written.
 - The Fabric Console's exports, in the **Backups…** dialog, have been tried in a browser against a control plane on a simulated cluster writing to that local object store: a backup was exported, and the export downloaded, decrypted, imported and listed as a new backup. Asking for an approval has been tested with simulated answers only, because an approval policy cannot yet name `application.operate`.

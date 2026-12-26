@@ -5403,7 +5403,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Dry run of restoring the volume from one of its backups: what is replaced (data written\nsince the backup, the volume's snapshots), which instances must be stopped, where the safety\nbackup goes, and the steps. Changes nothing. Needs `application.operate`.",
+        "summary": "Dry run of restoring the volume from one of its backups: what is replaced (data written\nsince the backup, the volume's snapshots), which instances must be stopped, where the safety\nbackup goes, and the steps. A volume that is gone, by itself or because its server left the\ncluster, is made again from the backup (`recreates`), on another server if need be. Changes nothing. Needs `application.operate`.",
         "operationId": "preview_volume_restore",
         "parameters": [
           {
@@ -5550,7 +5550,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Restores the volume from one of its backups, after the dry run passes again and the\nvolume's name is typed: a safety backup of the current data first (unless declined), then\nthe backup is copied over the volume. Every instance using it must be stopped; they stay\nstopped. Queues a `volume.restore` job. Needs `application.operate` (and an approval where\na policy asks); audited with the job.",
+        "summary": "Restores the volume from one of its backups, after the dry run passes again and the\nvolume's name is typed: a safety backup of the current data first (unless declined), then\nthe backup is copied over the volume. Every instance using it must be stopped; they stay\nstopped. A volume that is gone is made again from the backup instead; deploy the application\nafterwards, and its module is created where the volume is. Queues a `volume.restore` job. Needs `application.operate` (and an approval where\na policy asks); audited with the job.",
         "operationId": "restore_volume_backup",
         "parameters": [
           {
@@ -34278,7 +34278,7 @@
       },
       "RestorePlan": {
         "type": "object",
-        "description": "What restoring a volume from one of its backups would do (the dry run of a restore). The\nrestore copies the backup over the volume (an Incus `refresh` copy): everything written since\nthe backup is replaced and the volume's own snapshots are deleted, so a safety backup of the\ncurrent data is taken first unless the person says otherwise.",
+        "description": "What restoring a volume from one of its backups would do (the dry run of a restore). The\nrestore copies the backup over the volume (an Incus `refresh` copy): everything written since\nthe backup is replaced and the volume's own snapshots are deleted, so a safety backup of the\ncurrent data is taken first unless the person says otherwise. A volume that is gone, with its\nserver or by itself, is made again from the backup.",
         "required": [
           "volume",
           "pool",
@@ -34321,11 +34321,15 @@
           },
           "member": {
             "type": "string",
-            "description": "Member of a member-local pool; empty on a standalone server."
+            "description": "Member of a member-local pool; empty on a standalone server. With `recreates`, the member\nthe volume is made again on."
           },
           "pool": {
             "type": "string",
             "description": "The pool the volume is in."
+          },
+          "recreates": {
+            "type": "boolean",
+            "description": "The volume is not in Incus any more: the restore makes it again from the backup."
           },
           "running": {
             "type": "array",

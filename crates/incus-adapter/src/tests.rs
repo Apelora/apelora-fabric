@@ -1232,6 +1232,22 @@ async fn load_balancer_health_reads_each_backend_and_tolerates_none() {
 }
 
 #[tokio::test]
+async fn an_instance_is_created_on_the_member_that_is_named_and_the_name_is_checked() {
+    let (base, seen) = recording_server(vec![(
+        "POST /1.0/instances?project=apelora&target=node-2",
+        accepted(),
+    )])
+    .await;
+    let p = Provider::Incus(IncusClient::plain_for_tests(&base));
+    p.create_instance_on(&oci_spec(), Some("node-2"))
+        .await
+        .expect("create");
+    let refused = p.create_instance_on(&oci_spec(), Some("a&b=c")).await;
+    assert!(refused.is_err(), "never part of another query");
+    assert_eq!(seen.lock().expect("log").len(), 1);
+}
+
+#[tokio::test]
 async fn an_attached_instance_gets_its_nic_on_the_application_network_with_its_acl() {
     let (base, seen) =
         recording_server(vec![("POST /1.0/instances?project=apelora", accepted())]).await;
@@ -1240,7 +1256,7 @@ async fn an_attached_instance_gets_its_nic_on_the_application_network_with_its_a
         "shop", "web-01", "incusbr0",
     ));
     IncusClient::plain_for_tests(&base)
-        .create_instance(&spec)
+        .create_instance(&spec, None)
         .await
         .expect("create");
     let (_, body) = seen.lock().expect("log")[0].clone();
@@ -2269,6 +2285,7 @@ fn every_provider_method_is_a_read_or_a_fenced_change() {
         "open_shell",
         "set_server_config",
         "create_instance",
+        "create_instance_on",
         "rebuild_instance",
         "write_secret_files",
         "apply_settings",

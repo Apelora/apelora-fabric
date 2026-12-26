@@ -10,6 +10,7 @@ pub mod check_repair;
 pub mod export;
 pub mod fencing;
 pub mod health;
+mod kept;
 pub mod lease;
 mod leave;
 pub mod lifecycle;

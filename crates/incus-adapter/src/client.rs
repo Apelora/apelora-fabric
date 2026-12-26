@@ -1383,7 +1383,11 @@ impl IncusClient {
     }
 
     /// `POST /1.0/instances`; the spec must already be validated. Adds the ownership marker.
-    pub async fn create_instance(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
+    pub async fn create_instance(
+        &self,
+        spec: &InstanceSpec,
+        member: Option<&str>,
+    ) -> Result<String, AdapterError> {
         let mut config = spec.config.clone();
         config.insert(MANAGED_KEY.into(), "true".into());
         if let Some(o) = &spec.owner {
@@ -1436,9 +1440,11 @@ impl IncusClient {
         } else {
             json!(spec.profiles)
         };
+        // Without a member, Incus places it (and asks the placement scriptlet).
+        let target = member.map_or_else(String::new, |m| format!("&target={m}"));
         self.start_image_operation(
             Method::POST,
-            &format!("/1.0/instances?project={}", spec.project),
+            &format!("/1.0/instances?project={}{target}", spec.project),
             Some(&body),
         )
         .await

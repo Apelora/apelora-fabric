@@ -132,6 +132,28 @@ test("storage shows pool use per server, volumes with their protection, and volu
   expect(await serious(page)).toEqual([]);
 });
 
+test("a volume lost with its server is made again on another one, and there is nothing to back up first", async ({ page }) => {
+  const J = "44444444-4444-4444-8444-444444444444";
+  await stub(page, storageRoutes(ADMIN, {
+    [`GET /api/v1/applications/shop/volumes/shop-db-01-data/backups/${BACKUP}/restoration`]: { json: { source: src, plan: plan({
+      member: "node-3", recreates: true, snapshotsDeleted: [], usedBy: [], safetyBackupPool: null,
+      steps: [`Make volume shop-db-01-data again on node-3, from backup ${BACKUP}`, "Then deploy the application again: the module is created on node-3 with this data"],
+    }) } },
+    [`POST /api/v1/applications/shop/volumes/shop-db-01-data/backups/${BACKUP}/restore`]: { status: 202, json: { jobId: J, created: true } },
+    [`GET /api/v1/jobs/${J}`]: { json: job(J, "volume.restore", "succeeded") },
+  }));
+  await page.goto("/#/storage");
+  await page.getByRole("button", { name: "Backups of shop-db-01-data" }).click();
+  await page.getByTestId("backup-restore").first().click();
+  await expect(page.getByTestId("restore-recreates")).toContainText("makes it again on node-3");
+  await expect(page.getByTestId("restore-steps").locator("li")).toHaveCount(2);
+  await expect(page.getByTestId("restore-safety")).toHaveCount(0);
+  expect(await serious(page)).toEqual([]);
+  await page.getByTestId("restore-confirm-input").fill("shop-db-01-data");
+  await page.getByTestId("restore-start").click();
+  await expect(page.getByTestId("backups-dialog")).toContainText("Deploy shop again to run its module on it.");
+});
+
 test("a restore shows the server's dry run, refuses while blocked, needs the volume's name and follows its job", async ({ page }) => {
   let blocked = true;
   let polls = 0;

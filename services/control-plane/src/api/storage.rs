@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::extract::{Path, Query};
 use apelora_auth::Resource;
 use apelora_domain::capacity::{HealthUsage, pool_is_shared};
-use apelora_domain::storage::{RestorePlan, RestoreSubject, Schedule, plan_restore};
+use apelora_domain::storage::{
+    RestorePlan, RestoreSubject, Schedule, Server, VolumeNow, copy_member, plan_restore, server_of,
+};
 use apelora_persistence::{BackupRecord, Enqueued, JobOrigin, VolumeRecord};
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
@@ -893,15 +895,32 @@ async fn restore_plan(
     let b = apelora_persistence::volume_backup(store(state)?, name, volume, backup)
         .await?
         .ok_or_else(|| not_found(format!("backup {backup} of volume {volume}")))?;
-    let live = state
-        .provider
-        .volume(&r.project, &r.storage_pool, member_of(&r), &r.incus_name)
-        .await?;
-    let backup_present = state
-        .provider
-        .volume(&b.project, &b.storage_pool, member(&b.member), &b.name)
-        .await?
-        .is_some();
+    let members = state.provider.cluster_members().await?;
+    let server = server_of(&r.member, &members);
+    let live = match &server {
+        Server::Reachable => {
+            state
+                .provider
+                .volume(&r.project, &r.storage_pool, member_of(&r), &r.incus_name)
+                .await?
+        }
+        _ => None,
+    };
+    // An instance that is still there needs its volume where it is.
+    let again_on = match (&live, &server) {
+        (None, Server::Reachable) => r.member.clone(),
+        (None, Server::Gone) => match state.provider.instance(&r.project, &r.instance).await? {
+            Some(i) => i.location,
+            None => copy_member(&b.member, &members).unwrap_or_default(),
+        },
+        _ => String::new(),
+    };
+    let backup_present = server_of(&b.member, &members) == Server::Reachable
+        && state
+            .provider
+            .volume(&b.project, &b.storage_pool, member(&b.member), &b.name)
+            .await?
+            .is_some();
     let snapshots: Vec<String> = match &live {
         Some(_) => state
             .provider
@@ -931,7 +950,11 @@ async fn restore_plan(
         pool: &r.storage_pool,
         member: &r.member,
         size_mib: u32::try_from(r.size_mib).unwrap_or(0),
-        volume_present: live.is_some(),
+        now: match (&live, &server) {
+            (Some(_), _) => VolumeNow::Present,
+            (None, Server::Unreachable(status)) => VolumeNow::Unreachable(status),
+            (None, _) => VolumeNow::Lost(&again_on),
+        },
         backup: &b.name,
         backup_pool: &b.storage_pool,
         backup_member: &b.member,
@@ -947,7 +970,8 @@ async fn restore_plan(
 
 /// Dry run of restoring the volume from one of its backups: what is replaced (data written
 /// since the backup, the volume's snapshots), which instances must be stopped, where the safety
-/// backup goes, and the steps. Changes nothing. Needs `application.operate`.
+/// backup goes, and the steps. A volume that is gone, by itself or because its server left the
+/// cluster, is made again from the backup (`recreates`), on another server if need be. Changes nothing. Needs `application.operate`.
 #[utoipa::path(get, path = "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/restoration", tag = "applications", operation_id = "preview_volume_restore",
     params(BackupPath, RestoreQuery),
     responses((status = 200, body = RestorePreview), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody),
@@ -974,7 +998,8 @@ pub(super) async fn preview_restore(
 /// Restores the volume from one of its backups, after the dry run passes again and the
 /// volume's name is typed: a safety backup of the current data first (unless declined), then
 /// the backup is copied over the volume. Every instance using it must be stopped; they stay
-/// stopped. Queues a `volume.restore` job. Needs `application.operate` (and an approval where
+/// stopped. A volume that is gone is made again from the backup instead; deploy the application
+/// afterwards, and its module is created where the volume is. Queues a `volume.restore` job. Needs `application.operate` (and an approval where
 /// a policy asks); audited with the job.
 #[utoipa::path(post, path = "/api/v1/applications/{name}/volumes/{volume}/backups/{backup}/restore", tag = "applications", operation_id = "restore_volume_backup",
     params(BackupPath, ("Idempotency-Key" = Option<String>, Header, description = "Makes the request safe to repeat")),
@@ -1015,10 +1040,12 @@ pub(super) async fn restore(
     let payload = json!({ "application": name, "project": r.project, "module": r.module,
         "volume": r.incus_name, "pool": r.storage_pool, "member": r.member, "sizeMib": r.size_mib,
         "backup": b.name, "backupPool": b.storage_pool, "backupMember": b.member,
-        "safetyPool": plan.safety_backup_pool });
+        "safetyPool": plan.safety_backup_pool,
+        "recreateOn": plan.recreates.then_some(&plan.member) });
     let detail = json!({ "application": name, "module": r.module, "backup": b.name,
         "backupTakenAt": plan.backup_taken_at, "safetyBackupPool": plan.safety_backup_pool,
-        "snapshotsDeleted": plan.snapshots_deleted, "approval": approval });
+        "snapshotsDeleted": plan.snapshots_deleted,
+        "recreatedOn": plan.recreates.then_some(&plan.member), "approval": approval });
     queue(
         &state,
         &p,

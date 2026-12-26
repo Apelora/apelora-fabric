@@ -27,7 +27,7 @@ Use this page when a cluster member goes **Offline**. It says what Apelora does 
 3. **Decide whether the member will be back soon.**
    - If it will, wait for it, then go to step 6.
    - If it will not, go on with step 4.
-4. **Recover single-instance and stateful modules that were on member-local storage.** Restore them on another member from your backups. Apelora never recreates stateful data from nothing.
+4. **Check the backups of the volumes that live on the server.** On the **Storage** page, choose **Backups…** next to each one. You need a backup on another server, or an export. Whatever has neither is lost with the server. You restore them after the member is removed, because until then Apelora has to assume that the volumes still exist.
 5. **If the service addresses must stop sending requests to its replicas, remove the member by force.** Run this on a remaining member. Apelora never forces a removal for you. Set the member's name first:
 
    ```sh
@@ -132,14 +132,16 @@ Apelora does not remove an unreachable member. For a member that is evacuated an
 
 2. **Remove it from the cluster by force.**
 
-   **Warning:** this deletes the records of every instance on the member. Restore stateful modules first (step 4 of [What to do](#what-to-do)).
+   **Warning:** this deletes the records of every instance and volume on the member. Check the backups first (step 4 of [What to do](#what-to-do)).
 
    ```sh
    incus cluster remove --force "$MEMBER"
    ```
 
 3. **Let the supervisor recreate the missing stateless replicas.** You should see them running on other members within a few supervision passes.
-4. **Check the cluster database.** Keep at least three database members, so the cluster keeps working when one is lost. To add a server, see [Add a server to the cluster](member-join.md).
+4. **Do not switch the removed server on as it is.** Its Incus waits for a cluster that no longer knows it, and that can hold up the server's start. To use the machine again, install it from new and [add it to the cluster](member-join.md).
+5. **Restore the volumes that lived on the member.** A module with a `data-local` volume there is gone with its data, and Apelora does not start it empty. Make each volume again from its backup, then deploy the application: see [Restore a volume whose server is lost](volumes.md#restore-a-volume-whose-server-is-lost).
+6. **Check the cluster database.** Keep at least three database members, so the cluster keeps working when one is lost. To add a server, see [Add a server to the cluster](member-join.md).
 
 ## If something goes wrong
 
@@ -291,7 +293,7 @@ APELORA_BMC_SECRET_IPMI_TEST=<the BMC user's password> \
 - The times on this page come from a lab of virtual machines with clustered LVM on a test SAN. Your servers and storage will differ. Measure them once on your own hardware.
 - A virtual machine module has restarted on another server, as a cold start, on nested virtual machines, not on a physical server.
 - Fencing through a BMC has been tried with a lab stand-in for a BMC. The Redfish and IPMI providers have been checked against test servers only, not real BMCs.
-- Removing a member that will not return, including to unblock its service addresses, has not been tried on a cluster yet.
+- A member that will not return has been removed by force on a test cluster of two servers, and a database that lived on it was restored from its backup on the other server. Removing one to unblock its service addresses has not been tried yet.
 - On a test cluster with Incus 7.7, the health check stayed in place through every load balancer change of an evacuation and a restore: the replica that did not move stayed `online` throughout. The repair ran once in that run, after Apelora restarted a replica whose port was closed: its backend stayed `unknown` for 20 seconds, and after the repair the load balancer checked it again. The sync that follows a repair has been tried only against a simulated Incus.
 - The check before a replica joins a service address has been tried on a test cluster. With the path to a returning replica broken on purpose, the replica stayed out and the service lost no request. It joined once the path worked again.
 - In one of four ordinary test runs, a returning replica passed the check, joined, and then failed every request the load balancer sent it for several minutes, while the load balancer still called it healthy. The cause is not known yet. Since then, Apelora keeps checking a replica after it joins, and takes it out when the other servers stop reaching it (see Details, "After it joined"). On the test cluster that check has not yet met this fault. If you see it, note which replica last moved and to which server, and report it.

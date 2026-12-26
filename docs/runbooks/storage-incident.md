@@ -73,7 +73,7 @@ Apelora's own database is backed up separately: see [back up and restore Apelora
 1. **Read [restore a volume from a backup](volumes.md#restore-a-volume-from-a-backup) first.** The restore is a job with a dry run. You type the volume's name, it takes a safety backup first, and it is refused while an instance that uses the volume runs.
 2. **Choose the backup.**
    - If the data is only damaged, restore into the same module.
-   - If the original pool is gone, the backup copy on the other server is what you have. Apelora cannot restore it in place, because the restore needs the volume to exist on its server, and restoring onto another server is not built yet. An Incus administrator copies the backup by hand with `incus storage volume copy`, and then you deploy again.
+   - If the original pool is gone, the backup copy on the other server is what you have. Follow [restore a volume whose server is lost](volumes.md#restore-a-volume-whose-server-is-lost): the restore makes the volume again, and you deploy the application afterwards.
 3. **Start the module and check the application's own data,** not only that it runs.
 
 ## After the incident

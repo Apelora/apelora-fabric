@@ -699,3 +699,74 @@ async fn application_networks_show_the_compiled_rules_next_to_incus_and_flag_dri
     assert_eq!(set["serviceAddressesTotal"], json!(14));
     assert!(set["serviceAddressesUsed"].as_i64().unwrap_or(0) >= 1);
 }
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_volume_lost_with_its_server_is_restored_onto_another_one(pool: Pool) {
+    let (l, mock, s) = deployed_shop(pool).await;
+    let o = &s.owner;
+    let (st, b) = l.req("POST", &format!("{VOLUME}/backups"), o, None).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{b}");
+    settle(&l).await;
+    let (_, backups) = l.req("GET", &format!("{VOLUME}/backups"), o, None).await;
+    let backup = &backups["items"][0];
+    assert_eq!(backup["member"], "mock-member-02");
+    let restore = format!(
+        "{VOLUME}/backups/{}",
+        backup["name"].as_str().expect("name")
+    );
+
+    // The server does not answer: it may come back with the volume, so nothing is made anew.
+    mock.members.lock().expect("members")[0].status = "Offline".into();
+    let (st, list) = l
+        .req("GET", "/api/v1/applications/shop/volumes", o, None)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{list}");
+    assert_eq!(list["items"][0]["state"], "missing");
+    let (st, p) = l
+        .req("GET", &format!("{restore}/restoration"), o, None)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["plan"]["recreates"], json!(false));
+    let why = p["plan"]["blocked"][0].as_str().unwrap_or_default();
+    assert!(why.contains("on mock-member-01, which is Offline"), "{why}");
+
+    // It left the cluster, with its instances and volumes.
+    mock.members.lock().expect("members").remove(0);
+    mock.instances
+        .lock()
+        .expect("instances")
+        .retain(|i| i.instance.location != "mock-member-01");
+    mock.storage()
+        .volumes
+        .retain(|k, _| !k.contains("/mock-member-01/"));
+    let (_, p) = l
+        .req("GET", &format!("{restore}/restoration"), o, None)
+        .await;
+    assert_eq!(p["plan"]["blocked"], json!([]), "{p}");
+    assert_eq!(p["plan"]["recreates"], json!(true));
+    assert_eq!(
+        p["plan"]["member"], "mock-member-03",
+        "not next to its backup"
+    );
+    assert!(p["plan"]["safetyBackupPool"].is_null());
+    let (st, job) = l
+        .req(
+            "POST",
+            &format!("{restore}/restore"),
+            o,
+            Some(json!({ "confirm": "shop-db-01-data" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{job}");
+    settle(&l).await;
+    let (status, error) = job_status(&l, &job["jobId"]).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    let (_, list) = l
+        .req("GET", "/api/v1/applications/shop/volumes", o, None)
+        .await;
+    let v = &list["items"][0];
+    assert_eq!(
+        (v["member"].as_str(), v["state"].as_str()),
+        (Some("mock-member-03"), Some("retained"))
+    );
+}

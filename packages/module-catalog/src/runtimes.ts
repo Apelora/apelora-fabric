@@ -44,7 +44,8 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   },
   // Multi-architecture index digests resolved on 2026-12-25 (tags 15, 16 and 17). The first start
   // makes the database and the password of its user `postgres` from the secret file; later starts
-  // read neither. The files are in a directory of their own on the volume, because a new file
+  // read neither. Page checksums are on (before version 18 PostgreSQL leaves them off), so a damaged
+  // page is an error when it is read, not something copied into backups unseen. The files are in a directory of their own on the volume, because a new file
   // system can hold `lost+found`, and PostgreSQL wants an empty directory. User and group 999 are
   // the image's `postgres`.
   postgresql: {
@@ -59,7 +60,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
       },
     },
     command: ["docker-entrypoint.sh", "postgres", "-c", "max_connections={max-connections}"],
-    environment: { POSTGRES_DB: "{database}", PGDATA: "/var/lib/postgresql/data/pgdata" },
+    environment: { POSTGRES_DB: "{database}", POSTGRES_INITDB_ARGS: "--data-checksums", PGDATA: "/var/lib/postgresql/data/pgdata" },
     secrets: { "password-secret": { file: "postgres-password", uid: 999, gid: 999, environment: "POSTGRES_PASSWORD_FILE" } },
     volumes: [{ name: "data", sizeMiB: 10240, path: "/var/lib/postgresql/data" }],
     readiness: { command: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"] },
