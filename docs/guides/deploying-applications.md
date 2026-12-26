@@ -135,7 +135,7 @@ The recent events are what happened to the application: creation, saves, version
 |---|---|
 | CPU or memory | The instance is resized in place (**Resize**). Disk size is separate: grow a volume in the Fabric Console ([volumes](../runbooks/volumes.md)) |
 | Image or settings of a stateless module | Its replicas are replaced one at a time (**Replace**). See [rolling replacement](#rolling-replacement) |
-| Image or settings of a single-instance or stateful module | It is rebuilt in place after you confirm (**Rebuild**). Its clients lose service while it is rebuilt. In releases after `v0.1.0-alpha.26`, a new image is downloaded before that, while the module still runs |
+| Image or settings of a single-instance or stateful module | It is rebuilt in place after you confirm (**Rebuild**). Its clients lose service while it is rebuilt. From `v0.1.0-alpha.27`, a new image is downloaded before that, while the module still runs |
 | A module's volumes | Not applied to a running instance. The plan keeps the instance and says so. To apply the change, move the data to a new module |
 | More replicas | The extra replicas are created |
 | Fewer replicas | Replicas no longer in the design are removed only if you tick the box |
@@ -223,7 +223,7 @@ A module can run a container image that you or somebody else made. You name the 
 
 **Before you start**
 
-- A release after `v0.1.0-alpha.26`. In earlier ones, the module designer has no **Image** tab, and custom modules are design only.
+- `v0.1.0-alpha.27` or later. In earlier releases, the module designer has no **Image** tab, and custom modules are design only.
 - An image that needs a sign-in needs an account of your organisation at its registry. See [use an image that needs a sign-in](#use-an-image-that-needs-a-sign-in).
 - The registry must be one that Apelora may ask. Docker Hub, `ghcr.io` and `quay.io` are, unless your administrator changed the list (`APELORA_IMAGE_REGISTRIES`).
 - The image must be built for the processors of your servers: x86-64, ARM64 or both.

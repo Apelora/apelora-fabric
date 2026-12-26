@@ -10,7 +10,7 @@ A standby is not a backup: a mistake reaches it within milliseconds. Keep [your 
 
 ## Before you start
 
-- [ ] **A working installation**, made with [install Apelora](installing-apelora.md), on a release newer than `v0.1.0-alpha.26`.
+- [ ] **A working installation**, made with [install Apelora](installing-apelora.md), on `v0.1.0-alpha.27` or later.
 - [ ] **Two servers for PostgreSQL**, on different hardware, outside the Incus cluster, with Debian 13 and the same major version of PostgreSQL. They can be the two hosts that [run your control planes](several-control-planes.md). The first is the one that has Apelora's database now.
 - [ ] **A DNS name for each**, or a line for each in `/etc/hosts` on every machine named here. The examples use `db-a.example.internal` and `db-b.example.internal`.
 - [ ] **A server certificate for each name**, from one certificate authority, and that authority's certificate. The install guide says [what the certificate must look like](installing-apelora.md#on-another-server-over-tls).

@@ -8,7 +8,7 @@ One control plane is enough for the load of 3 to 10 servers. A second one is for
 
 ## Before you start
 
-- [ ] **A working installation** on a first host, made with [install Apelora](installing-apelora.md). It runs a release newer than `v0.1.0-alpha.26`.
+- [ ] **A working installation** on a first host, made with [install Apelora](installing-apelora.md). It runs `v0.1.0-alpha.27` or later.
 - [ ] **PostgreSQL on a server of its own**, reached [over TLS](installing-apelora.md#on-another-server-over-tls). With PostgreSQL on the first host only, the second host would be lost with the first. With [a standby](database-standby.md), the two hosts themselves can run PostgreSQL.
 - [ ] **A second host** like the first: Debian 13, outside the Incus cluster, on the same network, on other hardware.
 - [ ] **A free address** on that network, which will move between the two hosts. You do not need one if your organisation has a load balancer.
