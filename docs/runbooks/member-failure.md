@@ -28,7 +28,7 @@ Use this page when a cluster member goes **Offline**. It says what Apelora does 
    - If it will, wait for it, then go to step 6.
    - If it will not, go on with step 4.
 4. **Check the backups of the volumes that live on the server.** On the **Storage** page, choose **Backups…** next to each one. You need a backup on another server, or an export. Whatever has neither is lost with the server. You restore them after the member is removed, because until then Apelora has to assume that the volumes still exist.
-5. **If the service addresses must stop sending requests to its replicas, remove the member by force.** Run this on a remaining member. Apelora never forces a removal for you. Set the member's name first:
+5. **Remove the member by force** if you have to restore volumes that lived on it, or if the service addresses must stop sending requests to its replicas. Run this on a remaining member. Apelora never forces a removal for you. Set the member's name first:
 
    ```sh
    MEMBER=node-2
