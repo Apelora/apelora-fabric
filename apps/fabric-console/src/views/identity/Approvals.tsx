@@ -4,7 +4,7 @@ import type { ApprovalDto, PermissionDto, PolicyDto, WhoAmI } from "@apelora/api
 
 import { Badge, ErrorPanel, FormDialog, LearnMore, MissingNote, Notice, Section, SectionHeader, TableFrame, useMissing, type Tone } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
-import { actorLabel, actorRef, fmtTime, holds, holdsPlatform, useDirectory, useRun } from "../../lib/identity";
+import { actorLabel, actorRef, fmtTime, targetInWords, holds, holdsPlatform, useDirectory, useRun } from "../../lib/identity";
 
 const STATE: Record<string, { tone: Tone; label: string }> = {
   pending: { tone: "warn", label: "Pending" },
@@ -29,7 +29,7 @@ function HeaderHint({ id }: { id: string }) {
   );
 }
 
-function RequestForm({ actions, onAuth, onClose, onRequested }: { actions: string[]; onAuth: (m: string) => void; onClose: () => void; onRequested: (a: ApprovalDto) => void }) {
+function RequestForm({ actions, onAuth, onClose, onRequested }: { actions: { id: string; what: string }[]; onAuth: (m: string) => void; onClose: () => void; onRequested: (a: ApprovalDto) => void }) {
   const [action, setAction] = useState("");
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
@@ -61,7 +61,7 @@ function RequestForm({ actions, onAuth, onClose, onRequested }: { actions: strin
         <label htmlFor={actionId}>Action</label>
         <select ref={actionRef} id={actionId} className="select select-sm w-full" value={action} onChange={(e) => setAction(e.target.value)} data-testid="approval-action">
           <option value="">Choose an action…</option>
-          {actions.map((a) => <option key={a} value={a}>{a}</option>)}
+          {actions.map((a) => <option key={a.id} value={a.id}>{a.what}</option>)}
         </select>
         {actions.length === 0 && <span className="text-xs text-base-content/60">No action currently needs approval.</span>}
       </div>
@@ -93,7 +93,7 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
   const canRequest = holdsPlatform(me, "approval.request");
   const seesAll = holdsPlatform(me, "approval.grant");
   // Only a signed-in person decides; an API token that holds approval.grant still sees the list.
-  // Someone who may approve for some applications only (an organisation's owner, a project's
+  // Someone who may approve for some applications only (an organization's owner, a project's
   // administrator) is sent the open requests on those, and decides them here; the server judges
   // each decision on the request's application.
   const canDecide = holds(me, "approval.grant") && me?.kind === "user";
@@ -102,6 +102,8 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
     ...catalogue.filter((p) => p.needsApproval).map((p) => p.id),
     ...policies.filter((p) => p.kind === "approval" && p.enabled).flatMap((p) => stringsOf(p.parameters.actions)),
   ])].sort();
+
+  const what = (id: string) => catalogue.find((p) => p.id === id)?.description ?? id;
 
   const act = (a: ApprovalDto, op: "approve_approval" | "reject_approval" | "cancel_approval", done: string) => {
     setNotice(null);
@@ -137,8 +139,9 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
                   return (
                     <tr key={a.id} data-testid="approval-row" data-state={a.state}>
                       <td className="align-top">
-                        <span className="font-mono text-xs">{a.action}</span> on <span className="font-mono text-xs">{a.target}</span>
-                        {a.reason && <span className="block text-xs text-base-content/60">{a.reason}</span>}
+                        <span className="font-medium">{what(a.action)}</span>, on {targetInWords(a.target)}
+                        {a.reason && <span className="block text-sm text-base-content/80">Reason: {a.reason}</span>}
+                        <span className="block font-mono text-xs text-base-content/60">{a.action} on {a.target}</span>
                         {isMine && a.state === "approved" && (
                           <div className="mt-2 flex flex-col gap-1 text-xs text-base-content/70">
                             Send this header with the request that needs the approval:
@@ -167,7 +170,7 @@ export function ApprovalsPanel({ me, catalogue, policies, onAuth }: { me: WhoAmI
             </TableFrame>
           )}
           <FormDialog open={requesting} title="Request approval" onClose={() => setRequesting(false)} testId="approval-dialog">
-            {requesting && <RequestForm actions={actions} onAuth={onAuth} onClose={() => setRequesting(false)} onRequested={(a) => { setRequesting(false); setNotice(`Requested ${a.action} on ${a.target}. Someone else with approval rights has to approve it.`); reload(); }} />}
+            {requesting && <RequestForm actions={actions.map((id) => ({ id, what: what(id) === id ? id : `${what(id)} (${id})` }))} onAuth={onAuth} onClose={() => setRequesting(false)} onRequested={(a) => { setRequesting(false); setNotice(`Requested ${a.action} on ${a.target}. Someone else with approval rights has to approve it.`); reload(); }} />}
           </FormDialog>
         </>
       )}

@@ -430,7 +430,7 @@ pub(crate) mod fixtures {
             ..Engine::default()
         }
     }
-    /// Two organisations, each with one project and one application.
+    /// Two organizations, each with one project and one application.
     pub struct World {
         pub acme: Uuid,
         pub acme_prod: Uuid,
@@ -499,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn an_organisation_role_reaches_its_own_projects_and_never_another_organisation() {
+    fn an_organization_role_reaches_its_own_projects_and_never_another_organization() {
         let w = world();
         let e = engine(vec![assign(
             1,
@@ -524,7 +524,7 @@ mod tests {
         assert!(
             !e.check(&user(1), "application.view", &w.other_res(), NOW)
                 .allowed,
-            "cross-organisation denied"
+            "cross-organization denied"
         );
         assert!(
             !e.check(
@@ -600,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn an_organisation_owner_never_reaches_infrastructure_even_with_a_custom_infrastructure_role() {
+    fn an_organization_owner_never_reaches_infrastructure_even_with_a_custom_infrastructure_role() {
         let w = world();
         for p in PERMISSIONS.iter().filter(|p| p.class != Class::Tenant) {
             let e = engine(vec![assign(
@@ -1009,7 +1009,7 @@ mod tests {
         assert!(e.holds_anywhere(&user(1), "application.deploy", NOW));
         assert!(
             !e.holds_anywhere(&user(1), "cluster.manage", NOW),
-            "organisation scope never confers infrastructure"
+            "organization scope never confers infrastructure"
         );
         assert!(!e.holds_anywhere(&user(2), "application.deploy", NOW));
         assert!(!e.holds_anywhere(&user(1), "no.such", NOW));
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_and_desktop_sessions_need_instance_access_or_a_project_or_organisation_admin() {
+    fn terminal_and_desktop_sessions_need_instance_access_or_a_project_or_organization_admin() {
         let w = world();
         let mine = w.portal_res();
         for (b, may) in [
@@ -1050,7 +1050,7 @@ mod tests {
                 );
                 assert!(
                     !e.check(&user(1), perm, &w.other_res(), NOW).allowed,
-                    "{b:?} {perm}: another organisation's application"
+                    "{b:?} {perm}: another organization's application"
                 );
             }
         }

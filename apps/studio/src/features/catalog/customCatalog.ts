@@ -6,7 +6,7 @@ import { emptyImage, imageDraftOf, runtimeErrors, runtimeFromDraft, type DraftIm
 
 const KEY = "apelora.studio.catalog.v1";
 
-export interface DraftPort { key: string; /** The network interface every module has; cannot be removed or retyped. */ locked?: boolean; name: string; direction: Port["direction"]; type: Port["type"]; optional: boolean; multiplicity: Port["multiplicity"]; description: string; /** The number the program listens on, as typed; empty means the usual one of the type. */ number: string }
+export interface DraftPort { /** Of a port the module had already: cables and start scripts name it, so a new name does not change it. */ id?: string; key: string; /** The network interface every module has; cannot be removed or retyped. */ locked?: boolean; name: string; direction: Port["direction"]; type: Port["type"]; optional: boolean; multiplicity: Port["multiplicity"]; description: string; /** The number the program listens on, as typed; empty means the usual one of the type. */ number: string }
 export interface DraftProp { key: string; /** Stable id kept when editing, so saved configuration values keep matching. */ id?: string; label: string; type: Property["type"]; default: string; required: boolean; group: string; description: string; options: string; min: string; max: string; supply?: Property["supply"] }
 
 export interface Draft {
@@ -106,7 +106,7 @@ const NIC_DESCRIPTION = "Network interface (NIC). Plug into a network or a netwo
 export const nicDraft = (): DraftPort => ({ key: newPortKey(), locked: true, name: "net", direction: "input", type: "network", optional: true, multiplicity: "one", description: NIC_DESCRIPTION, number: "" });
 
 const toDraftPorts = (list: readonly Port[]): DraftPort[] => list.map((p) => ({
-  key: newPortKey(), ...(p.id === "net" && p.direction === "input" ? { locked: true } : {}), name: p.name, direction: p.direction, type: p.type,
+  key: newPortKey(), id: p.id, ...(p.id === "net" && p.direction === "input" ? { locked: true } : {}), name: p.name, direction: p.direction, type: p.type,
   optional: p.optional, multiplicity: p.multiplicity, description: p.description ?? "", number: p.number === undefined ? "" : String(p.number),
 }));
 
@@ -178,21 +178,21 @@ export function withBuild(cls: ModuleClass, { image, architectures }: PinnedImag
   return { ...next, version: versionAfter({ was: cls }, next) };
 }
 
-/** Builds and validates a class from a draft. Port ids are derived from names and kept unique. */
+/** Builds and validates a class from a draft. A new port's id comes from its name; one the module had keeps its own. */
 export function classFromDraft(d: Draft): { ok: true; cls: ModuleClass } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   const name = d.name.trim();
   if (!name) errors.push("Give the module a name.");
   const names = new Set<string>();
-  const ids = new Set<string>();
+  const ids = new Set(d.ports.flatMap((p) => p.id ?? []));
   const ports: Port[] = d.ports.map((p) => {
     const n = p.name.trim();
     if (!n) errors.push("Every port needs a name.");
     if (names.has(`${p.direction}:${n.toLowerCase()}`)) errors.push(`Two ${p.direction} ports are both called "${n}".`);
     names.add(`${p.direction}:${n.toLowerCase()}`);
-    let id = slug(n || "port");
+    let id = p.id ?? slug(n || "port");
     let i = 2;
-    while (ids.has(id)) id = `${slug(n || "port")}-${i++}`;
+    while (!p.id && ids.has(id)) id = `${slug(n || "port")}-${i++}`;
     ids.add(id);
     const typed = p.number.trim();
     const number = typed === "" ? undefined : Number(typed);

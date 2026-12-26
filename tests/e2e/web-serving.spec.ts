@@ -158,7 +158,7 @@ test.describe("built applications under the serving policy", () => {
     const instance = "shop-web-01";
     // A person with instance.console who may also read the instance list.
     await stub(page, {
-      ...base(whoami(["cluster.view", "application.view", "instance.console"], { platform: [] })),
+      ...base(whoami(["cluster.view", "application.view", "instance.console"], { platform: ["cluster.view"] })),
       "GET /api/v1/instances": { json: { source: { provider: "mock", observedAt: T }, items: [{ name: instance, project: "apelora", kind: "container", status: "Running", location: "node-1", architecture: "x86_64", description: "", managed: true, owner: { application: "shop", module: "web-01" } }] } },
       "GET /api/v1/applications/shop/access": { json: { observed: true, provider: "mock", idleSecs: 900, maxSecs: 3600, items: [{ instance, module: "web-01", guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: true, approvalRequired: false }] }] } },
       [`POST /api/v1/applications/shop/instances/${instance}/remote-sessions`]: { status: 201, json: { id: "11111111-2222-4333-8444-555555555555", ticket: "t".repeat(64), expiresAt: T, connectPath: "/api/v1/remote-sessions/connect", protocol: "apelora.session.v1", kind: "terminal", instance, idleSecs: 900, maxSecs: 3600, provider: "mock" } },

@@ -1942,6 +1942,16 @@ async fn the_mock_changes_and_removes_limits_and_refuses_foreign_instances() {
 
 #[tokio::test]
 async fn ensure_treats_already_exists_as_ours_when_the_object_carries_our_marker() {
+    // Incus words it differently for a network that another request finished creating.
+    for (status, refusal) in [
+        (400, "The network address set already exists"),
+        (500, "The network is already created"),
+    ] {
+        ensured_by_another_request(status, refusal).await;
+    }
+}
+
+async fn ensured_by_another_request(status: u16, refusal: &'static str) {
     // GET 404, POST "already exists", GET ours: two workers, or a GET that lagged a POST
     // on another member. The fixture answers in that order.
     let gets = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -1963,9 +1973,7 @@ async fn ensure_treats_already_exists_as_ours_when_the_object_carries_our_marker
                         sync(owned)
                     }
                 }
-                ("POST", "/1.0/network-address-sets?project=apelora") => {
-                    error(400, "The network address set already exists")
-                }
+                ("POST", "/1.0/network-address-sets?project=apelora") => error(status, refusal),
                 _ => error(404, "not found"),
             };
             (

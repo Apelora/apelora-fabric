@@ -11,6 +11,8 @@ export const DOCS = {
   tryIt: `${DOCS_URL}/start/try-it-on-your-workstation/#part-2-everything-on-a-simulated-cluster`,
   /** Local and shared storage pools, and which one lets a module restart elsewhere. */
   sharedPools: `${DOCS_URL}/concepts/storage/#11-local-pools-and-shared-pools-the-part-that-decides-ha`,
+  /** Making the address of a published module reachable from the network outside. */
+  publicAddress: `${DOCS_URL}/start/deploy-and-update/#open-it-to-your-network`,
   /** How a module finds the modules it is cabled to. */
   namesInside: `${DOCS_URL}/install/certificates-and-names/#names-inside-an-application`,
   /** Making a module that runs an image of your own. */

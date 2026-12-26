@@ -65,6 +65,7 @@ export function ApplicationsPage() {
   const [list, reload] = useAppList(archived);
   const bump = useLifecycle((s) => s.bump);
   const backend = useBackend((s) => s.backend);
+  const signedOut = useBackend((s) => s.signedOut);
   // Until the control plane answers (or is found missing), where an application would be kept is not known yet.
   const detecting = useBackend((s) => s.status === "detecting");
   const waitReason = detecting ? "Still looking for the control plane. Applications can be created once it is known where they are kept." : undefined;
@@ -108,7 +109,9 @@ export function ApplicationsPage() {
         <div role="status" className="rounded-box border border-warning/50 bg-warning/10 px-3 py-2 text-xs" data-testid="stale-banner">
           {backend.kind === "api"
             ? "The control plane could not observe the cluster, so runtime status is shown as Unknown and nothing can be started or stopped until it can."
-            : "Applications are kept in this browser. Their runtime status is unknown here; connect to a control plane to deploy, start and stop them."}
+            : signedOut
+              ? "You are not signed in, so these are drafts kept in this browser. Sign in, at the top right, to see your organization's applications and to deploy."
+              : "Applications are kept in this browser. Their runtime status is unknown here; connect to a control plane to deploy, start and stop them."}
         </div>
       )}
 

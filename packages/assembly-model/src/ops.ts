@@ -239,13 +239,15 @@ export function disconnect(a: ApplicationAssembly, ids: readonly string[]): Appl
 export function findFreeSpot(a: ApplicationAssembly, pos: { x: number; y: number }, size: { width: number; height: number }, gap = 16): { x: number; y: number } {
   const hits = (x: number, y: number) =>
     a.editor.nodes.some((n) => x < n.x + n.width + gap && x + size.width + gap > n.x && y < n.y + n.height + gap && y + size.height + gap > n.y);
-  let { x, y } = pos;
-  for (let i = 0; i < 60 && hits(x, y); i++) {
-    x += 28;
-    y += 28;
-    if (i % 8 === 7) { x -= 8 * 28; y += 12; }
-  }
-  return { x, y };
+  // Beside what is there, in rows and columns, nearest first: tiles added one after another stay
+  // next to each other and in view, with room for a cable between them.
+  const [dx, dy] = [size.width + 72, size.height + 40];
+  const spots: { x: number; y: number }[] = [];
+  for (let r = -8; r <= 8; r++) for (let c = -8; c <= 8; c++) spots.push({ x: pos.x + c * dx, y: pos.y + r * dy });
+  const far = (s: { x: number; y: number }) => Math.hypot(s.x - pos.x, s.y - pos.y);
+  // Of two as near, the one to the right or below: designs are read that way.
+  spots.sort((p, q) => far(p) - far(q) || q.x - p.x || q.y - p.y);
+  return spots.find((s) => !hits(s.x, s.y)) ?? pos;
 }
 
 /** Moves one end (or both) of an existing connection to different ports, keeping its id. */

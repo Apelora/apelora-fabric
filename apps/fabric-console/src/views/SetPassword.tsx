@@ -12,6 +12,12 @@ export const setupTokenFromHash = (hash: string): string | null => {
   return new URLSearchParams(m[1] ?? "").get("token") ?? "";
 };
 
+/** The username the link was made for, only shown: the token alone decides whose password it is. */
+const usernameFromHash = (hash: string): string | null => {
+  const name = new URLSearchParams(hash.split("?")[1] ?? "").get("user") ?? "";
+  return /^[a-z0-9._-]{2,64}$/.test(name) ? name : null;
+};
+
 const length = (s: string) => Array.from(s).length;
 
 /**
@@ -26,6 +32,7 @@ export function SetPasswordPage({ token, health, onDone }: { token: string; heal
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [username] = useState(() => usernameFromHash(window.location.hash));
   const first = useRef<HTMLInputElement>(null);
   const second = useRef<HTMLInputElement>(null);
 
@@ -53,7 +60,7 @@ export function SetPasswordPage({ token, health, onDone }: { token: string; heal
     <SignInFrame health={health} testId="set-password-page">
       {done ? (
         <>
-          <CardTitle title="Your password is set">Sign in with your username and the password you just chose.</CardTitle>
+          <CardTitle title="Your password is set">Sign in with {username ? <>the username <strong className="font-medium">{username}</strong></> : "your username"} and the password you just chose, here or in the Studio.</CardTitle>
           <div role="status" className="sr-only">Your password is set.</div>
           <button type="button" className="btn btn-primary btn-sm h-9 w-full" onClick={onDone} data-testid="set-password-sign-in">Go to sign-in</button>
         </>
@@ -65,8 +72,10 @@ export function SetPasswordPage({ token, health, onDone }: { token: string; heal
         </>
       ) : (
         <>
-          <CardTitle title="Choose your password">You sign in to Apelora with it and your username.</CardTitle>
+          <CardTitle title="Choose your password">You sign in to Apelora with it and {username ? <>your username, <strong className="font-medium">{username}</strong></> : "your username"}.</CardTitle>
           <form className="flex flex-col gap-4" noValidate onSubmit={(e) => void submit(e)} data-testid="set-password-form">
+            {/* So a password manager saves the password under the right name. */}
+            {username && <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />}
             <div className="flex flex-col gap-1">
               <label className="text-sm font-medium" htmlFor="new-password">New password</label>
               <input

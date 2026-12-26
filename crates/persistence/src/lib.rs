@@ -564,14 +564,22 @@ pub async fn service_addresses(
     .await?)
 }
 
-/// An application's service addresses in every project, as `(project, module, address)`.
-pub async fn application_services(
-    pool: &PgPool,
-    application: &str,
-) -> Result<Vec<(String, String, String)>> {
-    Ok(sqlx::query_as::<_, (String, String, String)>(
-        "SELECT s.project, s.module, s.address
+/// A service address of an application.
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct ServiceAddress {
+    pub project: String,
+    pub module: String,
+    pub address: String,
+    /// What the deployment in that project publishes, for every module of it.
+    pub published: Option<Value>,
+}
+
+/// An application's service addresses in every project.
+pub async fn application_services(pool: &PgPool, application: &str) -> Result<Vec<ServiceAddress>> {
+    Ok(sqlx::query_as::<_, ServiceAddress>(
+        "SELECT s.project, s.module, s.address, d.published
          FROM service_addresses s JOIN applications a ON a.id = s.application_id
+         LEFT JOIN application_deployments d ON d.application_id = a.id AND d.project = s.project
          WHERE a.name = $1 ORDER BY s.project, s.module",
     )
     .bind(application)

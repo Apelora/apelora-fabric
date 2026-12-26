@@ -207,7 +207,7 @@ function PasswordForm({ primary, accounts, onToken }: { primary: boolean; accoun
 }
 
 /**
- * The sign-in page: the organisation's identity providers first, then a username and password
+ * The sign-in page: the organization's identity providers first, then a username and password
  * for a local account or a directory, and an API token as the alternative (or the only way when
  * nothing else is set up). Nothing is stored beyond this tab.
  */

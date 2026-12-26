@@ -231,7 +231,7 @@ Local accounts are marked *Local account* in the Users list; their issuer is `ap
 
 1. **Your first password.** Open the setup link an administrator sent you. Type your new password twice and choose **Set password**, then **Go to sign-in**. The link works once and for 24 hours; if it says *This setup link does not work*, ask for a new one. The secret in the link stays in the part of the address after `#`, which the browser never sends to a server.
 2. **Sign in** with **Username** and **Password** (section 4).
-3. **Wrong password.** The page always says *The username or password is incorrect.*, whether the username exists or not. After five wrong passwords in a row the account is locked for 15 minutes (the message stays the same). One address may try 10 times at once, and then once every six seconds (*Too many attempts from this address*).
+3. **Wrong password.** The page always says *The username or password is incorrect.*, whether the username exists or not. After five wrong passwords in a row the account is locked for 15 minutes (the message stays the same). One address may get it wrong 10 times at once, and then once every six seconds (*Too many attempts from this address*). Correct sign-ins do not count.
 4. **Forgot your password?** Ask an administrator for a new setup link (**Reset password…**).
 
 ### Two-step sign-in

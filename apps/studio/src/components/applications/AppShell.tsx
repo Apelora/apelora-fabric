@@ -14,7 +14,7 @@ function Toasts() {
   return (
     <div className="toast toast-bottom toast-center z-50" role="status" aria-live="polite" data-testid="toasts">
       {toasts.map((t) => (
-        <div key={t.id} className={`alert alert-soft ${tone[t.kind]} max-w-md py-2 text-xs`} data-testid="toast">
+        <div key={t.id} className={`alert alert-soft ${tone[t.kind]} max-w-md py-2 text-xs text-base-content`} data-testid="toast">
           <span>{t.text}</span>
           <button className="btn btn-ghost btn-xs btn-square" aria-label="Dismiss" onClick={() => dismiss(t.id)}><IconX size={12} /></button>
         </div>
@@ -26,7 +26,7 @@ function Toasts() {
 /** The frame around the Applications pages: product header, where the data lives, theme. */
 export function AppShell({ route, children, bare = false }: { route: Route; children: React.ReactNode; bare?: boolean }) {
   const [theme, setTheme] = useTheme();
-  const { backend, status, reason, who, provider, detect } = useBackend();
+  const { backend, status, reason, who, signedOut, provider, detect } = useBackend();
   const [connect, setConnect] = useState(false);
   useEffect(() => { if (status === "detecting") void detect(); }, [status, detect]);
   const link = (href: string, label: string, active: boolean) => (
@@ -46,9 +46,9 @@ export function AppShell({ route, children, bare = false }: { route: Route; chil
           {link(paths.library(), "Assembly library", false)}
         </nav>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" className="badge badge-ghost badge-sm min-h-6 gap-2" onClick={() => setConnect(true)} title={reason ?? (who ? `Signed in as ${who}` : "")} data-testid="source-chip" data-source={backend.kind} data-status={status}>
-            <span className={`status ${status === "detecting" ? "status-neutral" : backend.kind === "api" ? "status-success" : "status-warning"}`} aria-hidden="true" />
-            {status === "detecting" ? "Looking for the control plane…" : backend.kind === "api" ? `Control plane · ${who ?? ""}` : "This browser · not connected"}
+          <button type="button" className={signedOut && status === "ready" ? "btn btn-sm btn-primary" : "badge badge-ghost badge-sm min-h-6 gap-2"} onClick={() => setConnect(true)} title={reason ?? (who ? `Signed in as ${who}` : "")} data-testid="source-chip" data-source={backend.kind} data-status={status}>
+            {!(signedOut && status === "ready") && <span className={`status ${status === "detecting" ? "status-neutral" : backend.kind === "api" ? "status-success" : "status-warning"}`} aria-hidden="true" />}
+            {status === "detecting" ? "Looking for the control plane…" : backend.kind === "api" ? `Control plane · ${who ?? ""}` : signedOut ? "Sign in" : "This browser · no control plane"}
           </button>
           {backend.kind === "api" && provider === "mock" && <span className="badge badge-ghost badge-sm" title="The control plane shows mock data: nothing here runs on a real cluster." data-testid="mock-badge">Mock · not a real cluster</span>}
           <select className="select select-sm w-24" aria-label="Theme" value={theme} onChange={(e) => setTheme(e.target.value)}>{THEMES.map((t) => <option key={t} value={t}>{t}</option>)}</select>

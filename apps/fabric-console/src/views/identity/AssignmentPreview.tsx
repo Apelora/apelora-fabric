@@ -28,9 +28,9 @@ function PermissionTable({ rows, added, names, label }: { rows: EffectivePermiss
           {rows.map((p) => (
             <tr key={p.permission} data-testid="effective-permission" data-permission={p.permission}>
               <td className="align-top">
-                <span className="font-mono text-xs">{p.permission}</span>
+                {p.description}
                 {added?.has(p.permission) && <> <Badge tone="info">New</Badge></>}
-                <span className="block text-xs text-base-content/60">{CLASS_LABEL[p.class]} · {p.description}</span>
+                <span className="block text-xs text-base-content/60">{CLASS_LABEL[p.class]} · <span className="font-mono">{p.permission}</span></span>
               </td>
               <td className="align-top"><ul className="flex flex-col gap-1">{p.grants.map((g, i) => <Origin key={`${g.assignment}-${i}`} grant={g} names={names} />)}</ul></td>
             </tr>
@@ -57,8 +57,8 @@ export function PreviewPanel({ preview, names, who, scopeLabel, stale }: { previ
 
       {preview.added.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="preview-added">
-          <h4 className="text-sm font-medium">Permissions this adds</h4>
-          <ul className="flex flex-wrap gap-1">{preview.added.map((a) => <li key={a} className="badge badge-sm badge-outline font-mono">{a}</li>)}</ul>
+          <h4 className="text-sm font-medium">What this adds</h4>
+          <ul className="list-disc pl-5 text-sm">{preview.added.map((a) => <li key={a} data-permission={a}>{preview.after.find((p) => p.permission === a)?.description ?? a}</li>)}</ul>
         </div>
       )}
       {preview.inert.length > 0 && (
@@ -69,7 +69,7 @@ export function PreviewPanel({ preview, names, who, scopeLabel, stale }: { previ
         </div>
       )}
 
-      <details open className="flex flex-col gap-2" data-testid="preview-after">
+      <details className="flex flex-col gap-2" data-testid="preview-after">
         <summary className="min-h-6 cursor-pointer py-1 text-sm font-medium">What they could do afterwards ({preview.after.length})</summary>
         <div className="mt-2"><PermissionTable rows={preview.after} added={added} names={names} label="Permissions afterwards" /></div>
       </details>

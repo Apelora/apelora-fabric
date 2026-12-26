@@ -265,14 +265,16 @@ function TokensSection({ onAuth }: { onAuth: (m: string) => void }) {
 }
 
 export function AdministrationView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: string) => void }) {
+  // Until `whoami` has answered, the sections ask for themselves.
+  const cluster = !me || me.permissions.includes("read-inventory");
   return (
     <div className="flex flex-col gap-8">
       {me?.permissions.includes("manage-tokens") && <TokensSection onAuth={onAuth} />}
-      <SystemSection onAuth={onAuth} />
+      {cluster && <SystemSection onAuth={onAuth} />}
       {holdsPlatform(me, "cluster.view") && <DatabaseBackupsSection onAuth={onAuth} />}
-      <ProjectsSection onAuth={onAuth} />
-      <ImageMirrorsSection onAuth={onAuth} />
-      <MonitoringSection onAuth={onAuth} />
+      {cluster && <ProjectsSection onAuth={onAuth} />}
+      {cluster && <ImageMirrorsSection onAuth={onAuth} />}
+      {cluster && <MonitoringSection onAuth={onAuth} />}
       {holdsPlatform(me, "cluster.view") && <EffectiveSettingsSection onAuth={onAuth} />}
       {holdsPlatform(me, "support.bundle") && <SupportBundleSection onAuth={onAuth} />}
       <LicenceNoticesSection onAuth={onAuth} />

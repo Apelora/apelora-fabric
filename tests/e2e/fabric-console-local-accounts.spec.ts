@@ -240,7 +240,7 @@ test.describe("users", () => {
     await dialog.getByTestId("local-account-create").click();
 
     const secret = page.getByTestId("secret-dialog");
-    await expect(secret.getByTestId("secret-value")).toHaveValue(`${new URL(page.url()).origin}/#/set-password?token=${SETUP}`);
+    await expect(secret.getByTestId("secret-value")).toHaveValue(`${new URL(page.url()).origin}/#/set-password?token=${SETUP}&user=nora`);
     await expect(secret).toContainText("Send it to Nora New");
     expect(bodyOf(calls, "POST /api/v1/identity/local-accounts")).toEqual([{ username: "nora", displayName: "Nora New", email: null }]);
     await secret.getByTestId("secret-close").click();
@@ -262,7 +262,7 @@ test.describe("users", () => {
     await expect(confirm.getByTestId("confirm-action")).toBeDisabled();
     await confirm.getByTestId("confirm-input").fill("rita");
     await confirm.getByTestId("confirm-action").click();
-    await expect(page.getByTestId("secret-value")).toHaveValue(new RegExp(`#/set-password\\?token=${SETUP}$`));
+    await expect(page.getByTestId("secret-value")).toHaveValue(new RegExp(`#/set-password\\?token=${SETUP}&user=rita$`));
     expect(countOf(calls, `POST /api/v1/identity/local-accounts/${LOCAL.id}/reset`)).toBe(1);
     await page.getByTestId("secret-close").click();
     await expect(page.getByTestId("users-notice")).toContainText("signed out everywhere");

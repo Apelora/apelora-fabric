@@ -3,6 +3,7 @@ import { onLinkClick, paths } from "../../../features/router";
 import { DesignBadge, RuntimeBadge, ScrollTable, timeAgo } from "../common";
 import { IconAlert } from "../../icons";
 import { DOCS, DocsLink } from "../../chrome/DocsLink";
+import { PublicAddress } from "../../deploy/PublicAddress";
 import { OperationList } from "./Deployments";
 
 function Card({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }) {
@@ -25,7 +26,29 @@ function ImageBuild({ i }: { i: ImageStatus }) {
   );
 }
 
-export function Overview({ detail, onPublish }: { detail: AppDetailView; onPublish: () => void }) {
+/** Where people outside the application reach it: the ports its gateways publish. */
+function Addresses({ detail }: { detail: AppDetailView }) {
+  // A control plane older than this Studio does not say.
+  const open = ((detail.services as AppDetailView["services"] | undefined) ?? []).filter((s) => s.publishedPorts.length > 0);
+  if (!open.length) return null;
+  const first = open[0]!.address;
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="overview-addresses-title" data-testid="overview-addresses">
+      <h2 id="overview-addresses-title" className="text-sm font-semibold">Addresses</h2>
+      <ul className="divide-y divide-base-300 rounded-box border border-base-300">
+        {open.flatMap((s) => s.publishedPorts.map((p) => (
+          <li key={`${s.module}/${p.transport}/${p.port}`} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm" data-testid="public-address">
+            <PublicAddress address={s.address} port={p} />
+            <span className="text-xs text-base-content/70">{s.module}</span>
+          </li>
+        )))}
+      </ul>
+      <p className="text-xs text-base-content/70">Does an address not open? Your network has to route {first} to the cluster. <DocsLink href={DOCS.publicAddress}>Open an application to your network</DocsLink></p>
+    </section>
+  );
+}
+
+export function Overview({ detail, onPublish, publishReason }: { detail: AppDetailView; onPublish: () => void; publishReason: string | null }) {
   const a = detail.application;
   const d = a.deployment;
   return (
@@ -46,7 +69,7 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
           </dl>
           <div className="mt-auto flex gap-2">
             <a href={paths.application(a.name, "designer")} onClick={onLinkClick} className="btn btn-xs btn-primary" data-testid="overview-open-designer">Open designer</a>
-            <button type="button" className="btn btn-xs" onClick={onPublish} data-testid="overview-publish" disabled={a.design.draftVersion == null}>Publish…</button>
+            <button type="button" className="btn btn-xs" onClick={onPublish} data-testid="overview-publish" disabled={a.design.draftVersion == null || !!publishReason} title={publishReason ?? undefined}>Publish…</button>
           </div>
         </Card>
         <Card title="Where it runs" testId="card-where">
@@ -58,6 +81,7 @@ export function Overview({ detail, onPublish }: { detail: AppDetailView; onPubli
           </dl>
         </Card>
       </div>
+      <Addresses detail={detail} />
       <section className="flex flex-col gap-2" aria-label="Modules">
         <h2 className="text-sm font-semibold">Modules</h2>
         {detail.modules.length === 0 ? (

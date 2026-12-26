@@ -12,11 +12,13 @@ async function dropFirst(page: Page, cls: string, fx = 0.3, fy = 0.4) {
 }
 
 test.describe("templates and imports", () => {
-  test("template gallery: nine valid starters; choosing one replaces the diagram and undo restores it", { tag: "@smoke" }, async ({ page }) => {
+  test("template gallery: the starters, and which of them run; choosing one replaces the diagram and undo restores it", { tag: "@smoke" }, async ({ page }) => {
     await open(page);
     await page.getByTestId("new-menu").click();
     await page.getByTestId("new-template").click();
-    await expect(page.getByTestId("template-card")).toHaveCount(9);
+    await expect(page.getByTestId("template-card")).toHaveCount(12);
+    await expect(page.getByTestId("template-runs").filter({ hasText: "Ready to deploy" })).toHaveCount(3);
+    await expect(page.locator("[data-template-id=ha-web-stack]").getByTestId("template-runs")).toContainText("of its 9 modules");
     await page.locator("[data-testid=template-card][data-template-id=ha-web-stack]").click();
     await expect(page.getByTestId("templates-dialog")).toHaveCount(0);
     expect((await assemblyState(page)).spec.modules).toHaveLength(9);

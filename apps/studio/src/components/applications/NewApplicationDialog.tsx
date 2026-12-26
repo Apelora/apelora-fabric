@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TEMPLATES } from "@apelora/module-catalog";
 import { applicationName, plural, randomUid, serializeAssembly, type ApplicationAssembly } from "@apelora/assembly-model";
 
+import { templatesByWhatRuns } from "../../features/catalog/runs";
 import { useBackend } from "../../features/applications/backend";
 import { AppError, keepEnvironment, type EnvChoice } from "../../features/applications/model";
 import { useAppToasts } from "../../features/applications/toast";
@@ -43,6 +44,9 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
   const library = useMemo(() => loadAssembly().assembly, []);
   // Nothing is created while the Studio is still finding out where applications live, or with an environment the list does not show.
   const ready = !!name && !nameError && !detecting && !!envs?.some((e) => e.id === env) && !busy;
+
+  const templates = templatesByWhatRuns();
+  const chosen = templates.find((t) => t.template.id === template);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,9 +106,11 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
             <input type="radio" className="radio radio-xs" name="from" checked={from === "template"} onChange={() => setFrom("template")} data-testid="from-template" />
             A template
             <select className="select select-xs" value={template} onChange={(e) => { setTemplate(e.target.value); setFrom("template"); }} aria-label="Template" data-testid="new-app-template">
-              {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+              <optgroup label="Ready to deploy">{templates.filter((t) => !t.drawn).map(({ template: t }) => <option key={t.id} value={t.id}>{t.title}</option>)}</optgroup>
+              <optgroup label="Designs to draw from">{templates.filter((t) => t.drawn).map(({ template: t }) => <option key={t.id} value={t.id}>{t.title}</option>)}</optgroup>
             </select>
           </label>
+          {from === "template" && chosen && <p className="ml-6 text-xs text-base-content/70" data-testid="new-app-template-note">{chosen.template.summary} {chosen.drawn ? <strong className="font-medium">{chosen.drawn} of its {chosen.modules} modules are only drawn: nothing runs for them yet.</strong> : "Every module runs when you deploy it."}</p>}
           <label className={`flex min-h-6 items-center gap-2 ${library ? "" : "opacity-50"}`}><input type="radio" className="radio radio-xs" name="from" disabled={!library} checked={from === "library"} onChange={() => setFrom("library")} data-testid="from-library" />A copy of the diagram in the Assembly Library{library ? ` (${plural(library.spec.modules.length, "module")})` : " (none saved)"}</label>
         </fieldset>
         {error && <p role="alert" className="text-sm text-error" data-testid="new-app-error">{error}</p>}

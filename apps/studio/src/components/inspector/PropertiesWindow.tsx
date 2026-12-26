@@ -18,6 +18,7 @@ import { NumberField, PortSection, nicStatus } from "./PropertiesInspector";
 import { ShapeProperties, Swatches } from "./ShapeProperties";
 import { moveChoice, tabStop } from "../chrome/roving";
 import { DOCS, DocsLink } from "../chrome/DocsLink";
+import { PublicAddress } from "../deploy/PublicAddress";
 
 const W = 420;
 
@@ -90,6 +91,26 @@ function RunningSection({ moduleId }: { moduleId: string }) {
         })}
       </ul>
       {service && <p className="mt-2 flex items-baseline justify-between gap-3 text-xs" data-testid="running-service"><span className="text-base-content/60">Service address</span><span className="select-all font-mono">{service}</span></p>}
+    </Section>
+  );
+}
+
+/** Where people outside reach what a gateway is cabled to, once that is deployed. */
+function PublicAddresses({ gateway }: { gateway: string }) {
+  const watching = useLive((s) => s.application !== null);
+  const services = useLive((s) => s.services);
+  const published = useLive((s) => s.published);
+  const assembly = useStudio((s) => s.assembly);
+  if (!watching) return null;
+  const behind = new Set(assembly.spec.connections.filter((c) => c.source.moduleId === gateway).map((c) => c.target.moduleId));
+  const open = [...behind].flatMap((m) => (services[m] ? (published[m] ?? []).map((port) => ({ module: m, address: services[m]!, port })) : []));
+  return (
+    <Section title="Addresses">
+      {open.length === 0 ? <p className="text-xs text-base-content/70" data-testid="gateway-no-address">None yet. Cable this gateway to a module's port and deploy: the address appears here.</p> : (
+        <ul className="flex flex-col gap-2 text-xs" data-testid="gateway-addresses">
+          {open.map((o) => <li key={`${o.module}/${o.port.transport}/${o.port.port}`} className="flex flex-wrap items-baseline justify-between gap-x-3"><PublicAddress address={o.address} port={o.port} /><span className="text-base-content/70">{assembly.spec.modules.find((m) => m.id === o.module)?.name ?? o.module}</span></li>)}
+        </ul>
+      )}
     </Section>
   );
 }
@@ -283,7 +304,8 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
       )}
       {whatRuns(cls) === "design"
         ? <p className="text-xs" data-testid="design-only"><strong className="font-medium">Design only.</strong> {cls?.composition ? "A component is not deployed yet: use its modules one by one to run them." : "Nothing runs for this module when the application is deployed: no image is set for it yet."}</p>
-        : whatRuns(cls) === "runs" && <RunningSection moduleId={app.id} />}
+        : whatRuns(cls) === "runs" ? <RunningSection moduleId={app.id} />
+        : cls?.id === "gateway" && <PublicAddresses gateway={app.id} />}
       <Section title="Resources (request)">
         <div className="flex gap-2">
           <NumberField label="vCPU" value={app.resources.cpu} min={1} step={1} testId="res-cpu" onCommit={(n) => api.getState().setRes(app.id, { cpu: n })} />

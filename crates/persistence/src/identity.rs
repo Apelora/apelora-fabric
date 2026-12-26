@@ -26,7 +26,7 @@ pub const DEFAULT_ORGANIZATION: Uuid = Uuid::from_u128(1);
 pub const DEFAULT_PROJECT: Uuid = Uuid::from_u128(2);
 pub const DEFAULT_ENVIRONMENT: Uuid = Uuid::from_u128(3);
 
-/// `(organisations, projects, applications)` ids as SQL arrays.
+/// `(organizations, projects, applications)` ids as SQL arrays.
 pub(crate) fn arrays(f: &AccessFilter) -> (Vec<Uuid>, Vec<Uuid>, Vec<Uuid>) {
     match f {
         AccessFilter::All => (vec![], vec![], vec![]),
@@ -61,7 +61,7 @@ fn db_conflict(e: sqlx::Error, what: &str) -> StoreError {
     }
 }
 
-// ---- organisations, projects, environments --------------------------------------------------
+// ---- organizations, projects, environments --------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, FromRow)]
 pub struct OrganizationRow {
@@ -85,7 +85,7 @@ pub async fn create_organization(
         .bind(name)
         .fetch_one(db)
         .await
-        .map_err(|e| db_conflict(e, "an organisation with that identifier"))
+        .map_err(|e| db_conflict(e, "an organization with that identifier"))
 }
 
 pub async fn organization(pool: &PgPool, id: Uuid) -> Result<Option<OrganizationRow>> {
@@ -266,6 +266,7 @@ pub struct AppContext {
     pub environment_id: Option<Uuid>,
     pub environment_kind: Option<EnvKind>,
     pub incus_project: Option<String>,
+    pub archived: bool,
 }
 
 impl AppContext {
@@ -281,7 +282,8 @@ impl AppContext {
 
 pub async fn application_context(pool: &PgPool, name: &str) -> Result<Option<AppContext>> {
     let row = sqlx::query(
-        "SELECT a.id, a.name, p.organization_id, a.project_id, a.environment_id, e.kind, e.incus_project
+        "SELECT a.id, a.name, p.organization_id, a.project_id, a.environment_id, e.kind, e.incus_project,
+                a.archived_at IS NOT NULL AS archived
          FROM applications a JOIN projects p ON p.id = a.project_id LEFT JOIN environments e ON e.id = a.environment_id WHERE a.name = $1",
     )
     .bind(name)
@@ -297,6 +299,7 @@ pub async fn application_context(pool: &PgPool, name: &str) -> Result<Option<App
             .get::<Option<String>, _>("kind")
             .and_then(|k| EnvKind::parse(&k)),
         incus_project: r.get("incus_project"),
+        archived: r.get("archived"),
     }))
 }
 
@@ -807,8 +810,8 @@ pub async fn group(pool: &PgPool, id: Uuid) -> Result<Option<GroupRow>> {
     )
 }
 
-/// Platform groups are visible only to a platform-wide grant; organisation groups to the
-/// organisation's scope.
+/// Platform groups are visible only to a platform-wide grant; organization groups to the
+/// organization's scope.
 pub async fn list_groups(pool: &PgPool, f: &AccessFilter) -> Result<Vec<GroupRow>> {
     let (orgs, projects, _) = arrays(f);
     Ok(sqlx::query_as(&format!(
@@ -1664,7 +1667,7 @@ pub async fn consume_approval_in(
 
 // ---- audit ----------------------------------------------------------------------------------
 
-/// One audit record. `scope` names the organisation, project and application involved so the
+/// One audit record. `scope` names the organization, project and application involved so the
 /// trail can be filtered by what a reader is allowed to see.
 pub struct AuditEntry<'a> {
     pub actor: &'a str,
@@ -1764,7 +1767,7 @@ fn like_prefix(p: &str) -> String {
 }
 
 /// Newest first, at most `limit` (1–1,000). Platform-wide readers see everything (including
-/// events with no scope); others see only events that name an organisation, project or
+/// events with no scope); others see only events that name an organization, project or
 /// application they may read. Every filter is served by an index (migration 0022).
 pub async fn audit_history(
     pool: &PgPool,

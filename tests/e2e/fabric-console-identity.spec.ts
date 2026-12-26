@@ -33,7 +33,9 @@ test.describe("navigation", () => {
     await page.goto("/");
     await expect(page.getByTestId("whoami")).toContainText("alex");
     await expect(page.getByTestId("nav-identity")).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Instances" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Applications" })).toBeVisible();
+    // The list of every instance is the platform's: a link to a refusal helps nobody.
+    await expect(page.getByRole("link", { name: "Instances" })).toHaveCount(0);
   });
 
   test("a legacy token keeps its existing views and gets the identity pages its capabilities allow", async ({ page }) => {
@@ -174,9 +176,10 @@ test.describe("assignment dialog", () => {
     const preview = dialog.getByTestId("assignment-preview");
     await expect(preview.getByTestId("preview-allowed")).toHaveText("You can save this assignment.");
     await expect(preview.getByTestId("preview-summary")).toContainText("Sam Support can do 1 thing at Organization Acme Corp now and would be able to do 2 afterwards; this adds 1.");
-    await expect(preview.getByTestId("preview-added")).toContainText("application.deploy");
+    await expect(preview.getByTestId("preview-added")).toHaveText(/What this adds.*Deploy/);
     await expect(preview.getByTestId("preview-inert")).toContainText("approval.request");
     await expect(preview.getByTestId("preview-warning")).toContainText("have no effect at this scope");
+    await preview.getByTestId("preview-after").locator("summary").click();
     const deploy = preview.locator('[data-testid=effective-permission][data-permission="application.deploy"]');
     await expect(deploy).toContainText("Application Operator at Organization Acme Corp");
     await expect(deploy).toContainText("This new assignment");
@@ -530,9 +533,16 @@ test.describe("organizations", () => {
 
     await page.getByTestId("env-open").click();
     const ed = page.getByRole("dialog", { name: "Create an environment in Site" });
+    // The name fills in the identifier and the kind; a name that says no kind leaves it to be chosen.
+    await ed.getByTestId("env-dialog-name").fill("Blue");
+    await expect(ed.getByTestId("env-dialog-slug")).toHaveValue("blue");
+    await ed.getByTestId("env-dialog-submit").click();
+    await expect(ed.getByTestId("env-dialog-missing")).toHaveText("Choose the kind of environment.");
+    await ed.getByTestId("env-dialog-name").fill("Production");
+    await expect(ed.getByTestId("env-kind")).toHaveValue("production");
     await ed.getByTestId("env-dialog-name").fill("Staging");
-    await ed.getByTestId("env-dialog-slug").fill("staging");
-    await ed.getByTestId("env-kind").selectOption("staging");
+    await expect(ed.getByTestId("env-dialog-slug")).toHaveValue("staging");
+    await expect(ed.getByTestId("env-kind")).toHaveValue("staging");
     await ed.getByTestId("env-dialog-submit").click();
     await expect(page.getByTestId("env-notice")).toContainText("Environment Staging created, with the restricted Incus project initech-site-staging.");
     expect(bodyOf(calls, "POST /api/v1/identity/organizations")).toEqual([{ name: "Initech", slug: "initech" }]);
@@ -1147,7 +1157,7 @@ test.describe("access policies and approvals", () => {
   });
 
   test("a reader of policies sees no way to change them; empty and error states", async ({ page }) => {
-    await stub(page, { ...base(whoami(["audit.read"], { platform: [] })), "GET /api/v1/identity/policies": items([mfa]) });
+    await stub(page, { ...base(whoami(["audit.read"])), "GET /api/v1/identity/policies": items([mfa]) });
     await page.goto("/#/identity/policies");
     await expect(page.getByTestId("policy-row")).toHaveCount(1);
     await expect(page.getByTestId("policy-open")).toHaveCount(0);
@@ -1205,7 +1215,7 @@ test.describe("access policies and approvals", () => {
     await expect(rows.nth(3).getByRole("button")).toHaveCount(0);
   });
 
-  test("someone who may approve for an organisation's applications decides the requests on them", async ({ page }) => {
+  test("someone who may approve for an organization's applications decides the requests on them", async ({ page }) => {
     const ask = { id: uid(95), action: "volume.export", target: "volume:shop/shop-db-01-data/shop-db-01-data-bk-20261212120000", requester: `user:${SAM.id}`, approver: null, state: "pending", reason: "Restore drill", createdAt: NOW, expiresAt: "2026-10-20T09:30:00Z" };
     const owner = whoami(["organization.view", "application.view", "approval.request", "approval.grant", "volume.export"], { platform: [] });
     const calls = await stub(page, {
@@ -1239,7 +1249,7 @@ test.describe("access policies and approvals", () => {
     await page.getByTestId("approval-open").click();
     const dialog = page.getByRole("dialog", { name: "Request approval" });
     // Always-protected actions, plus the extra ones from enabled approval policies (this one is disabled).
-    await expect(dialog.getByTestId("approval-action").locator("option")).toHaveText(["Choose an action…", "cluster.evacuate_unsafe", "hardware.power"]);
+    await expect(dialog.getByTestId("approval-action").locator("option")).toHaveText([/^Choose an action…$/, / \(cluster\.evacuate_unsafe\)$/, / \(hardware\.power\)$/]);
     await dialog.getByTestId("approval-action").selectOption("hardware.power");
     await dialog.getByTestId("approval-target").fill("machine rack 7");
     await dialog.getByTestId("approval-submit").click();

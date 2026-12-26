@@ -15,7 +15,7 @@ import { jobHref } from "../lib/routes";
 export type ExportTarget = { application: string; volume: string };
 
 const RESTORE_DOC = `${DOCS.volumes}#restore-from-an-export`;
-const SETUP_DOC = `${DOCS.volumes}#export-backups-to-your-organisations-storage`;
+const SETUP_DOC = `${DOCS.volumes}#export-backups-to-your-organizations-storage`;
 
 /** The name a person types to import an export: the last part of its file. */
 export const exportFileName = (e: VolumeExportItem): string => e.file.split("/").pop() ?? e.file;

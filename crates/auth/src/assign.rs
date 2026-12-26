@@ -4,7 +4,7 @@
 //! A person may grant a role only if they could use every permission in it themselves at the
 //! target scope, so nobody can create a more powerful account than their own. Roles that
 //! carry infrastructure or security permissions can be granted only at the platform (or pool)
-//! level, and only by someone who holds them there; an organisation owner can therefore never
+//! level, and only by someone who holds them there; an organization owner can therefore never
 //! hand out, or obtain, physical-server administration.
 
 use crate::evaluate::{Denial, Engine, PrincipalRef, Subject, confers, withheld_from_services};
@@ -15,7 +15,7 @@ use crate::scope::{Resource, Scope};
 pub struct AssignRequest<'a> {
     pub role: &'a ResolvedRole,
     pub scope: &'a Scope,
-    /// The resource the scope stands for, built from the database (an organisation scope is
+    /// The resource the scope stands for, built from the database (an organization scope is
     /// `Resource::organization(id)`, and so on).
     pub resource: &'a Resource,
     pub principal: PrincipalRef,
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn an_organisation_owner_can_grant_tenant_roles_inside_the_organisation() {
+    fn an_organization_owner_can_grant_tenant_roles_inside_the_organization() {
         let w = world();
         let e = engine(vec![assign(
             1,
@@ -277,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn an_organisation_owner_cannot_grant_across_organisations_or_infrastructure_roles() {
+    fn an_organization_owner_cannot_grant_across_organizations_or_infrastructure_roles() {
         let w = world();
         let e = engine(vec![assign(
             1,
@@ -314,7 +314,7 @@ mod tests {
             assert_eq!(
                 check_assignment(&e, &user(1), &req(&role, &org, &org_res), NOW),
                 Err(AssignError::RoleNotAssignableAtScope),
-                "{b:?} at organisation"
+                "{b:?} at organization"
             );
         }
     }
@@ -429,7 +429,7 @@ mod tests {
             ),
             other => panic!("expected escalation refusal, got {other:?}"),
         }
-        // Roles whose permissions are inert at the scope (organisation-level views) are not counted.
+        // Roles whose permissions are inert at the scope (organization-level views) are not counted.
         let viewer = ResolvedRole::builtin(Builtin::Viewer);
         assert!(
             matches!(check_assignment(&e, &user(1), &req(&viewer, &scope, &res), NOW), Err(AssignError::WouldEscalate(m)) if !m.contains(&"organization.view".to_string()))
@@ -478,7 +478,7 @@ mod tests {
                 NOW
             ),
             Err(AssignError::NotPermitted),
-            "cannot climb to the organisation"
+            "cannot climb to the organization"
         );
     }
 

@@ -20,6 +20,7 @@ import { UserMenu } from "./views/Account";
 import { SecondFactorNeeded } from "./views/SecondFactor";
 import { SetPasswordPage, setupTokenFromHash } from "./views/SetPassword";
 import { SignInPage, type SignInReason } from "./views/SignIn";
+import { ApprovalsWaiting, FirstSteps, YourAccess, setsUp, useApprovalsWaiting } from "./views/Overview";
 import { StorageView } from "./views/Storage";
 import { IdentityPage } from "./views/identity";
 import { IDENTITY_PAGES, isIdentityPage, type IdentityPageId } from "./views/identity/pages";
@@ -38,7 +39,8 @@ const VIEWS = [
   { id: "health", label: "Health", needs: "read-inventory" as Permission },
   { id: "servers", label: "Servers", needs: "read-inventory" as Permission },
   { id: "applications", label: "Applications", group: "Workloads" },
-  { id: "instances", label: "Instances", group: "Workloads" },
+  // Every instance of the cluster. One instance's page is open to the people of its application (see `current`).
+  { id: "instances", label: "Instances", group: "Workloads", needs: "read-inventory" as Permission },
   { id: "operations", label: "Operations", group: "Workloads" },
   // Networks and Storage check each section themselves: an application's viewers see its own.
   { id: "networks", label: "Networks" },
@@ -52,7 +54,9 @@ type CoreViewId = (typeof VIEWS)[number]["id"];
 type ViewId = CoreViewId | IdentityPageId | AccountPageId;
 /** Views with one section use that section's header as their page title; Identity & Access pages carry their own. */
 const SINGLE_SECTION = new Set<ViewId>(["applications", "instances", "operations", "alerts", "audit", ...IDENTITY_PAGES.map((p) => p.id), ...ACCOUNT_PAGES.map((p) => p.id)]);
-const labelOf = (id: ViewId) => VIEWS.find((v) => v.id === id)?.label ?? IDENTITY_PAGES.find((p) => p.id === id)?.label ?? ACCOUNT_PAGES.find((p) => p.id === id)?.label;
+/** Whoever may not see the cluster finds only the licence notices under Administration. */
+const seesPlatform = (me: WhoAmI | null) => !me || me.permissions.includes("read-inventory") || me.permissions.includes("manage-tokens");
+const labelOf = (id: ViewId, me: WhoAmI | null) => id === "administration" && !seesPlatform(me) ? "Licence notices" : VIEWS.find((v) => v.id === id)?.label ?? IDENTITY_PAGES.find((p) => p.id === id)?.label ?? ACCOUNT_PAGES.find((p) => p.id === id)?.label;
 
 /** Addresses from before the navigation was regrouped, and where they live now. */
 const MOVED: Record<string, string> = {
@@ -310,10 +314,11 @@ export function App() {
   const mock = up?.provider === "mock";
   const badge = incusConnected ? "Connected" : mock ? MOCK_LABEL : "Not connected";
   const ready = !!up && !authNeeded;
-  const views = VIEWS.filter((v) => !("needs" in v) || !me || me.permissions.includes(v.needs));
+  const views = VIEWS.filter((v) => !("needs" in v) || !me || me.permissions.includes(v.needs)).map((v) => ({ ...v, label: labelOf(v.id, me) ?? v.label }));
+  const waiting = useApprovalsWaiting(me, route.hash);
   // Identity & Access pages are offered only once we know what the caller holds.
   const identityViews = me ? IDENTITY_PAGES.filter((p) => holds(me, ...p.any)) : [];
-  const current: ViewId = views.some((v) => v.id === view) || identityViews.some((p) => p.id === view) || (!!me && isAccountPage(view)) ? view : "overview";
+  const current: ViewId = views.some((v) => v.id === view) || (view === "instances" && instanceRoute(route.hash)) || identityViews.some((p) => p.id === view) || (!!me && isAccountPage(view)) ? view : "overview";
 
   if (setupToken !== null) {
     return (
@@ -360,7 +365,7 @@ export function App() {
           <div className="drawer-content flex min-h-0 flex-col" inert={drawer}>
             <main ref={mainRef} tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none" data-view={current}>
               <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
-                {(!ready || !SINGLE_SECTION.has(current)) && <h1 className="text-lg font-semibold">{labelOf(current)}</h1>}
+                {(!ready || !SINGLE_SECTION.has(current)) && <h1 className="text-lg font-semibold">{labelOf(current, me)}</h1>}
 
                 {ready && <SecondFactorNeeded needed={me?.mfaNeeded ?? null} onAuth={onAuth} onChanged={refreshMe} />}
 
@@ -402,8 +407,10 @@ export function App() {
 
                 {ready && (
                   <div key={`${current}-${attempt}`} className="flex flex-col gap-6">
+                    {current === "overview" && <ApprovalsWaiting count={waiting} />}
+                    {current === "overview" && me && setsUp(me) && <FirstSteps onAuth={onAuth} />}
                     {current === "overview" && me?.permissions.includes("read-inventory") && <AlertsAtAGlance onAuth={onAuth} />}
-                    {current === "overview" && <Members onAuth={onAuth} onLoad={setClusterLoad} />}
+                    {current === "overview" && (!me || me.permissions.includes("read-inventory") ? <Members onAuth={onAuth} onLoad={setClusterLoad} /> : <YourAccess me={me} onAuth={onAuth} />)}
                     {current === "health" && <HealthView onAuth={onAuth} />}
                     {current === "applications" && <ApplicationsView me={me} onAuth={onAuth} />}
                     {current === "instances" && (() => {
@@ -448,7 +455,7 @@ export function App() {
                           <a
                             href={`#/${v.id}`} aria-current={current === v.id ? "page" : undefined} className={`px-2 ${current === v.id ? "menu-active" : ""}`}
                             onClick={() => { if (drawer) closeNav("main"); }}
-                          >{v.label}</a>
+                          >{v.label}{v.id === "identity/policies" && waiting > 0 && <span className="badge badge-sm badge-warning" data-testid="nav-approvals">{waiting}<span className="sr-only"> {waiting === 1 ? "request waits" : "requests wait"} for your approval</span></span>}</a>
                         </li>
                       ))}
                     </ul>

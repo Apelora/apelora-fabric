@@ -1,6 +1,7 @@
 import { trimHyphens } from "./ops";
 import { effectiveValue, validateProperty } from "./config";
 import { SECRET_NAME } from "./schema";
+import { DEFAULT_PORTS, compileNetwork, serviceEnvName } from "./network";
 import type { ModuleClass, ModuleInstance, ApplicationAssembly, Property, Availability, GuestOs, InternetAccess, OciImage, Resources, Readiness, Runtime, SystemImage, Volume, VolumeClass } from "./schema";
 
 /**
@@ -41,6 +42,12 @@ export function resourceLimits(kind: InstanceRequest["kind"], r: Resources): Rec
 
 /** `{setting}` or `{setting:yes|no}` in a command word or an environment value. */
 const PLACEHOLDER = /\{([a-z][a-z0-9_-]*)(?::([A-Za-z0-9_.-]*)\|([A-Za-z0-9_.-]*))?\}/g;
+/** `{links.upstream}`: what the port `upstream` is cabled to. `{listen.http}`: the numbers of the `http` input ports. */
+const WIRING = /\{(links|listen)\.([a-z][a-z0-9_-]*)\}/g;
+/** What a module is cabled to and listens on, by the text in the braces, e.g. `links.upstream`. */
+export type Wiring = Readonly<Record<string, string>>;
+/** The variable that carries a runtime's `script` to the shell that runs it. */
+const SCRIPT_VARIABLE = "MODULE_START";
 /** What a choice may be to appear in a command: it can never become a second word. */
 const SAFE_CHOICE = /^[A-Za-z0-9_.-]+$/;
 /** Environment names Apelora sets itself. */
@@ -66,12 +73,17 @@ function settingProblems(cls: ModuleClass): string[] {
   }
   for (const [name, value] of Object.entries(rt.environment ?? {})) {
     if (RESERVED_ENVIRONMENT.some((r) => name.startsWith(r))) out.push(`${cls.id}: environment ${name} is reserved for Apelora`);
+    if (rt.script && name === SCRIPT_VARIABLE) out.push(`${cls.id}: environment ${name} is reserved for the start script`);
+    for (const w of value.matchAll(WIRING)) {
+      if (w[1] === "links" && !cls.ports.some((x) => x.id === w[2] && x.direction === "output")) out.push(`${cls.id}: environment ${name} uses ${w[0]}, but there is no output port ${w[2]}`);
+    }
     for (const ph of placeholders(value)) {
       const p = prop(ph.id);
       if (!p) out.push(`${cls.id}: environment ${name} uses {${ph.id}}, which is not a setting`);
       else if (p.type === "secret") out.push(`${cls.id}: environment ${name} cannot carry the secret reference {${ph.id}}`);
     }
   }
+  if (rt.script && rt.command) out.push(`${cls.id}: a runtime has a command or a script, not both`);
   const files = new Set<string>();
   for (const [id, s] of Object.entries(rt.secrets ?? {})) {
     if (prop(id)?.type !== "secret") out.push(`${cls.id}: secret file ${s.file} needs a secret setting named ${id}`);
@@ -115,7 +127,7 @@ function fill(cls: ModuleClass, text: string, config: ModuleInstance["config"]):
 }
 
 /** Incus config for an OCI runtime's command (`oci.entrypoint`) and environment, from the module's settings. */
-function settingsConfig(cls: ModuleClass, config: ModuleInstance["config"]): { ok: true; config: Record<string, string> } | { ok: false; error: string } {
+function settingsConfig(cls: ModuleClass, config: ModuleInstance["config"], wiring: Wiring): { ok: true; config: Record<string, string> } | { ok: false; error: string } {
   const rt = cls.runtime;
   if (rt?.kind !== "incus-oci-container") return { ok: true, config: {} };
   const out: Record<string, string> = {};
@@ -128,8 +140,13 @@ function settingsConfig(cls: ModuleClass, config: ModuleInstance["config"]): { o
     }
     out["oci.entrypoint"] = words.join(" ");
   }
+  if (rt.script) {
+    // The script travels as a value, so nothing in it is split or read before the shell has it.
+    out["oci.entrypoint"] = `sh -c 'eval "$${SCRIPT_VARIABLE}"'`;
+    out[`environment.${SCRIPT_VARIABLE}`] = rt.script;
+  }
   for (const [name, value] of Object.entries(rt.environment ?? {})) {
-    const f = fill(cls, value, config);
+    const f = fill(cls, value.replace(WIRING, (_m, kind: string, id: string) => wiring[`${kind}.${id}`] ?? ""), config);
     if (!f.ok) return f;
     if (f.text !== "") out[`environment.${name}`] = f.text;
   }
@@ -189,7 +206,7 @@ const isOci = (rt: Runtime, _image: SystemImage | OciImage): _image is OciImage 
 export function instanceRequestFor(
   cls: ModuleClass,
   module: Pick<ModuleInstance, "config"> & { resources?: Resources; volumes?: Volume[]; liveMigration?: boolean },
-  target: { project: string; name: string; start?: boolean },
+  target: { project: string; name: string; start?: boolean; wiring?: Wiring },
 ): { ok: true; request: InstanceRequest } | { ok: false; error: string } {
   const rt = cls.runtime;
   if (!rt) return { ok: false, error: `${cls.displayName} is design-only: its class has no runtime` };
@@ -211,7 +228,7 @@ export function instanceRequestFor(
   if (module.liveMigration && volumes.length) {
     return { ok: false, error: `${cls.displayName} keeps volumes on its server's own pool, which cannot follow it while it runs: turn live migration off or remove the volumes` };
   }
-  const settings = settingsConfig(cls, module.config);
+  const settings = settingsConfig(cls, module.config, target.wiring ?? {});
   if (!settings.ok) return settings;
   const secrets = secretsOf(cls, module.config);
   if (!secrets.ok) return secrets;
@@ -351,6 +368,22 @@ export interface DesignOnlyModule {
   reason: string;
 }
 
+/** What each module of a design is cabled to and listens on. A provider that nothing runs for is left out: nobody answers there. */
+function wiringOf(assembly: ApplicationAssembly, lookup: (name: string, version: string) => ModuleClass | undefined): (m: ModuleInstance) => Wiring {
+  const runs = new Set(assembly.spec.modules.filter((m) => { const c = lookup(m.classRef.name, m.classRef.version); return c?.runtime && !c.composition; }).map((m) => m.id));
+  const intents = compileNetwork(assembly, "application", lookup).intents.filter((i) => runs.has(i.to) && i.number !== null && i.transport === "tcp");
+  return (m) => {
+    const words = new Map<string, Set<string>>();
+    const add = (key: string, word: string) => words.set(key, (words.get(key) ?? new Set<string>()).add(word));
+    for (const i of intents) if (i.from === m.id) add(`links.${i.fromPort}`, `${serviceEnvName(i.to)}:${i.number}`);
+    for (const p of m.ports) {
+      const number = p.direction === "input" ? (p.number ?? DEFAULT_PORTS[p.type]?.port) : undefined;
+      if (number) add(`listen.${p.type}`, String(number));
+    }
+    return Object.fromEntries([...words].map(([k, v]) => [k, [...v].join(" ")]));
+  };
+}
+
 /**
  * Splits a design into the modules a deployment runs and those it cannot (no runtime yet,
  * unknown class, components). The control plane names, labels and plans the instances.
@@ -362,12 +395,13 @@ export function deploymentModules(
 ): { deployable: DeployableModule[]; designOnly: DesignOnlyModule[] } {
   const deployable: DeployableModule[] = [];
   const designOnly: DesignOnlyModule[] = [];
+  const wiring = wiringOf(assembly, lookup);
   for (const a of assembly.spec.modules) {
     const cls = lookup(a.classRef.name, a.classRef.version);
     const skip = (reason: string) => designOnly.push({ module: a.id, name: a.name, reason });
     if (!cls) { skip(`unknown module class ${a.classRef.name} ${a.classRef.version}`); continue; }
     if (cls.composition) { skip("components are deployed as their parts in a later version"); continue; }
-    const r = instanceRequestFor(cls, a, { project, name: a.id });
+    const r = instanceRequestFor(cls, a, { project, name: a.id, wiring: wiring(a) });
     if (r.ok) deployable.push({ module: a.id, name: a.name, spec: r.request, replicas: replicasOf(cls, a), availability: availabilityOf(cls), internet: a.internet ?? "none", guestOs: guestOsOf(cls), ...(readinessOf(cls, a) ? { readiness: readinessOf(cls, a) } : {}), resources: a.resources, volumes: volumesOf(cls, a), liveMigration: a.liveMigration ?? false, dnsResolver: cls.id === "resolver" });
     else skip(r.error);
   }

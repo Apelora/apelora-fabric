@@ -75,7 +75,7 @@ function view(a: LocalApp): AppView {
       lastActivityAt: a.updatedAt,
       operation: null,
     },
-    actions: { start: unavailable, stop: unavailable, shutdown: unavailable, restart: unavailable, migrate: unavailable },
+    actions: { design: { allowed: true, reason: null }, deploy: unavailable, start: unavailable, stop: unavailable, shutdown: unavailable, restart: unavailable, migrate: unavailable },
   };
 }
 
@@ -115,7 +115,7 @@ export function createLocalBackend(): AppBackend {
     async get(name): Promise<AppDetailView> {
       const a = find(load(), name);
       const versions: VersionInfo[] = [...a.versions].reverse().map((v) => ({ revision: v.revision, published: true, label: v.label, draftVersion: v.draftVersion, createdBy: "you", createdAt: v.createdAt }));
-      return { application: view(a), modules: [], versions, operations: [] };
+      return { application: view(a), modules: [], services: [], versions, operations: [] };
     },
     async environments(): Promise<EnvChoice[]> {
       return [{ id: "local", label: "This browser", project: "This browser", organization: "local", kind: "other" }];

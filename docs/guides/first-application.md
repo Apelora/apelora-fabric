@@ -68,7 +68,7 @@ You see *Published version 1.* The draft is now frozen as version 1. Later edits
 1. Choose **Applications** in the breadcrumb.
 2. On the `hello-web` card, choose **Deploy…**. Keep **Version 1** and choose **Review deployment**.
 
-   You see the dialog *Deploy version 1 of hello-web*. It lists `nginx-01` with *× 2 replicas*, and `gateway-01` as *Design only*. Under **Setup** it asks for `gateway-01 · Public DNS name` and `nginx-01 · Server name`. Leave them as they are.
+   You see the dialog *Deploy version 1 of hello-web*. It lists `nginx-01` with *× 2 replicas*, and says that `gateway-01` opens the ports it is cabled to. Under **Setup** it asks for `nginx-01 · Server name`. Leave it as it is.
 3. Choose **Preview changes**.
 
    You see two rows, `hello-web-nginx-01` and `hello-web-nginx-01-r2`. Each says **Create** and *not deployed yet*. Nothing has changed yet.

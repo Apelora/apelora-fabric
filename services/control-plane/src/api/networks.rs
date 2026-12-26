@@ -557,8 +557,8 @@ pub(super) async fn applications(
             apelora_persistence::application_services(pool, &d.application)
                 .await?
                 .into_iter()
-                .filter(|(project, _, _)| project == &d.project)
-                .map(|(_, module, address)| (module, address))
+                .filter(|s| s.project == d.project)
+                .map(|s| (s.module, s.address))
                 .collect();
         let mut drift = Vec::new();
         let enforced = d.uplink.is_some();

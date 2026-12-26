@@ -1892,7 +1892,7 @@ async fn connected_stateless_modules_get_a_service_address_until_removed(pool: P
     let mut web = module("web-01");
     web["replicas"] = json!(2);
     web["availability"] = json!("stateless");
-    let deploy = |modules: Value, connections: Value, key: &'static str| {
+    let deploy = |modules: Value, connections: Value, published: Value, key: &'static str| {
         let state = state.clone();
         let operator = operator.clone();
         async move {
@@ -1903,7 +1903,8 @@ async fn connected_stateless_modules_get_a_service_address_until_removed(pool: P
                 &operator,
                 Some(
                     json!({ "project": "apelora", "document": {}, "modules": modules,
-                             "connections": connections, "removeMissing": true }),
+                             "connections": connections, "removeMissing": true,
+                             "published": published }),
                 ),
                 Some(key),
             )
@@ -1915,6 +1916,7 @@ async fn connected_stateless_modules_get_a_service_address_until_removed(pool: P
         json!([module("client-01"), web.clone(), module("db-01")]),
         json!([{ "from": "client-01", "to": "web-01", "transport": "tcp", "port": 80 },
                { "from": "web-01", "to": "db-01", "transport": "tcp", "port": 5432 }]),
+        json!([{ "module": "web-01", "transport": "tcp", "port": 80 }]),
         "svc-1",
     )
     .await;
@@ -1957,13 +1959,25 @@ async fn connected_stateless_modules_get_a_service_address_until_removed(pool: P
     .await;
     assert_eq!(
         status["services"],
-        json!([{ "module": "web-01", "project": "apelora", "address": "198.18.100.1" }])
+        json!([{ "module": "web-01", "project": "apelora", "address": "198.18.100.1",
+                 "publishedPorts": [{ "transport": "tcp", "port": 80 }] }])
     );
+    let (_, detail) = send(
+        state.clone(),
+        "GET",
+        "/api/v1/applications/shop",
+        &operator,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(detail["services"], status["services"], "{detail}");
 
     // web-01 leaves the design: its load balancer goes and its address is free again.
     deploy(
         json!([module("client-01"), module("db-01")]),
         json!([{ "from": "client-01", "to": "db-01", "transport": "tcp", "port": 5432 }]),
+        json!([]),
         "svc-2",
     )
     .await;

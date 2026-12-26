@@ -9,7 +9,13 @@ import { RegistryAccounts } from "./RegistryAccounts";
 
 // ---- creating things --------------------------------------------------------------------------
 
-type NamedForm = { title: string; noun: string; testId: string; extra?: ReactNode; busyText: string };
+type NamedForm = { title: string; noun: string; testId: string; extra?: ReactNode; busyText: string; /** What the extra fields still need, in words. */ needs?: string | false };
+
+/** The identifier a name suggests: `Harbor Foods` → `harbor-foods`. */
+const slugOf = (name: string) => name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 40).replace(/-$/, "");
+/** The kind an environment's name says it is, if it says one. */
+const kindOf = (name: string): EnvKind | "" =>
+  /\b(prod|production|live)\b/i.test(name) ? "production" : /\b(stag(e|ing)|test|testing|qa|uat|acceptance|preprod)\b/i.test(name) ? "staging" : /\b(dev|development|sandbox)\b/i.test(name) ? "development" : "";
 
 /** A name and an identifier, plus whatever `extra` adds; used for organizations, projects and environments. */
 function NameSlugDialog({ open, form, onClose, submit, error, busy, name, setName, slug, setSlug }: {
@@ -22,19 +28,19 @@ function NameSlugDialog({ open, form, onClose, submit, error, busy, name, setNam
   const slugBad = !!slug && !validSlug(slug);
   const nameRef = useRef<HTMLInputElement>(null);
   const slugRef = useRef<HTMLInputElement>(null);
-  const missing = useMissing([!name.trim() && "Type a name.", !slug ? "Type an identifier." : slugBad && "Correct the identifier: the hint under it says what it may contain."]);
+  const missing = useMissing([!name.trim() && "Type a name.", !slug ? "Type an identifier." : slugBad && "Correct the identifier: the hint under it says what it may contain.", form.needs]);
   const close = () => { missing.reset(); onClose(); };
   return (
     <FormDialog open={open} title={form.title} onClose={close} testId={form.testId}>
       <form className="flex flex-col gap-3" onSubmit={(e) => {
         e.preventDefault();
-        if (!missing.check()) { (name.trim() ? slugRef : nameRef).current?.focus(); return; }
+        if (!missing.check()) { (!name.trim() ? nameRef : !slug || slugBad ? slugRef : null)?.current?.focus(); return; }
         missing.reset();
         submit();
       }}>
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={nameId}>Name</label>
-          <input ref={nameRef} id={nameId} className="input input-sm w-full" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="off" data-testid={`${form.testId}-name`} />
+          <input ref={nameRef} id={nameId} className="input input-sm w-full" value={name} onChange={(e) => { if (slug === slugOf(name)) setSlug(slugOf(e.target.value)); setName(e.target.value); }} maxLength={80} autoComplete="off" data-testid={`${form.testId}-name`} />
         </div>
         <div className="flex flex-col gap-1 text-sm">
           <label htmlFor={slugId}>Identifier</label>
@@ -78,7 +84,7 @@ function CreateProject({ org, open, onAuth, onClose, onCreated }: { org: Organiz
 function CreateEnvironment({ project, me, open, onAuth, onClose, onCreated }: { project: ProjectDto; me: WhoAmI | null; open: boolean; onAuth: (m: string) => void; onClose: () => void; onCreated: (e: EnvironmentDto) => void }) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [kind, setKind] = useState<EnvKind>("development");
+  const [kind, setKind] = useState<EnvKind | "">("");
   const [existing, setExisting] = useState("");
   const { busy, error, setError, run } = useRun(onAuth);
   const kindId = useId();
@@ -88,7 +94,8 @@ function CreateEnvironment({ project, me, open, onAuth, onClose, onCreated }: { 
     <>
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={kindId}>Kind</label>
-        <select id={kindId} className="select select-sm w-full" value={kind} onChange={(e) => setKind(e.target.value as EnvKind)} data-testid="env-kind">
+        <select id={kindId} className="select select-sm w-full" value={kind} onChange={(e) => setKind(e.target.value as EnvKind | "")} data-testid="env-kind">
+          <option value="">Choose a kind…</option>
           {ENV_KINDS.map((k) => <option key={k} value={k}>{ENV_LABEL[k]}</option>)}
         </select>
         <span className="text-xs text-base-content/60">Policies such as “production needs multi-factor sign-in” refer to the kind.</span>
@@ -104,11 +111,12 @@ function CreateEnvironment({ project, me, open, onAuth, onClose, onCreated }: { 
     </>
   );
   return (
-    <NameSlugDialog open={open} form={{ title: `Create an environment in ${project.name}`, noun: "environment", testId: "env-dialog", busyText: "Creating…", extra }} onClose={() => { setError(null); onClose(); }} busy={busy} error={error}
-      name={name} setName={setName} slug={slug} setSlug={setSlug}
+    <NameSlugDialog open={open} form={{ title: `Create an environment in ${project.name}`, noun: "environment", testId: "env-dialog", busyText: "Creating…", extra, needs: !kind && "Choose the kind of environment." }} onClose={() => { setError(null); onClose(); }} busy={busy} error={error}
+      name={name} setName={(v) => { if (kind === kindOf(name)) setKind(kindOf(v)); setName(v); }} slug={slug} setSlug={setSlug}
       submit={() => void run(async () => {
+        if (!kind) return;
         const e = await client.request("create_environment", { params: { projectId: project.id }, body: { name: name.trim(), slug, kind, incusProject: platform && existing.trim() ? existing.trim() : null } });
-        setName(""); setSlug(""); setExisting("");
+        setName(""); setSlug(""); setKind(""); setExisting("");
         onCreated(e);
       })} />
   );
@@ -152,7 +160,7 @@ function Environments({ project, me, onAuth }: { project: ProjectDto; me: WhoAmI
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Environments <span className="font-normal text-base-content/60">({list.length})</span></h3>
-              {holds(me, "environment.manage") && <button type="button" className="btn btn-xs btn-outline" onClick={() => setCreating(true)} data-testid="env-open">Create environment…</button>}
+              {holds(me, "environment.manage") && <button type="button" className="btn btn-xs btn-outline" onClick={() => { setNotice(null); setCreating(true); }} data-testid="env-open">Create environment…</button>}
             </div>
             {notice && <Notice tone="ok" testId="env-notice">{notice}</Notice>}
             {list.length === 0 ? <p className="text-sm text-base-content/70" data-testid="envs-empty">No environments yet.</p> : <ul className="divide-y divide-base-300">{list.map((e) => <Environment key={e.id} env={e} />)}</ul>}
@@ -178,7 +186,7 @@ function Disclosure({ title, meta, level, open, onToggle, controls, children }: 
   );
 }
 
-function Projects({ org, me, onAuth }: { org: OrganizationDto; me: WhoAmI | null; onAuth: (m: string) => void }) {
+function Projects({ org, me, onAuth, onChanged }: { org: OrganizationDto; me: WhoAmI | null; onAuth: (m: string) => void; /** Something else was made: what the page said before is old. */ onChanged: () => void }) {
   const [projects, reload] = useLoad<ProjectDto[]>(() => client.request("projects", { query: { organization: org.id } }).then((r) => r.items), onAuth);
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -190,13 +198,13 @@ function Projects({ org, me, onAuth }: { org: OrganizationDto; me: WhoAmI | null
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">Projects <span className="font-normal text-base-content/60">({list.length})</span></h2>
-              {holds(me, "project.create") && <button type="button" className="btn btn-xs btn-outline" onClick={() => setCreating(true)} data-testid="project-open">Create project…</button>}
+              {holds(me, "project.create") && <button type="button" className="btn btn-xs btn-outline" onClick={() => { setNotice(null); setCreating(true); }} data-testid="project-open">Create project…</button>}
             </div>
             {notice && <Notice tone="ok" testId="project-notice">{notice}</Notice>}
             {list.length === 0 ? <p className="text-sm text-base-content/70" data-testid="projects-empty">No projects in this organization yet.</p> : (
               <ul className="divide-y divide-base-300 rounded-box border border-base-300">
                 {list.map((p) => (
-                  <Disclosure key={p.id} level="project" title={p.name} meta={<><Slug name={p.name} slug={p.slug} /><span className="text-xs text-base-content/60">created {fmtDate(p.createdAt)}</span></>} open={open === p.id} onToggle={() => setOpen(open === p.id ? null : p.id)} controls={`env-${p.id}`}>
+                  <Disclosure key={p.id} level="project" title={p.name} meta={<><Slug name={p.name} slug={p.slug} /><span className="text-xs text-base-content/60">created {fmtDate(p.createdAt)}</span></>} open={open === p.id} onToggle={() => { setNotice(null); setOpen(open === p.id ? null : p.id); }} controls={`env-${p.id}`}>
                     <Environments project={p} me={me} onAuth={onAuth} />
                   </Disclosure>
                 ))}
@@ -205,7 +213,7 @@ function Projects({ org, me, onAuth }: { org: OrganizationDto; me: WhoAmI | null
           </>
         )}
       </Section>
-      <CreateProject org={org} open={creating} onAuth={onAuth} onClose={() => setCreating(false)} onCreated={(p) => { setCreating(false); setNotice(`Project ${p.name} created.`); setOpen(p.id); reload(); }} />
+      <CreateProject org={org} open={creating} onAuth={onAuth} onClose={() => setCreating(false)} onCreated={(p) => { onChanged(); setCreating(false); setNotice(`Project ${p.name} created.`); setOpen(p.id); reload(); }} />
     </div>
   );
 }
@@ -221,15 +229,15 @@ export function OrganizationsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (
         {(list) => (
           <>
             <SectionHeader title="Organizations" level={1} count={list.length}>
-              {holdsPlatform(me, "organization.create") && <button type="button" className="btn btn-sm btn-primary" onClick={() => setCreating(true)} data-testid="org-open">Create organization</button>}
+              {holdsPlatform(me, "organization.create") && <button type="button" className="btn btn-sm btn-primary" onClick={() => { setNotice(null); setCreating(true); }} data-testid="org-open">Create organization</button>}
             </SectionHeader>
             <p className="text-sm text-base-content/70">Organizations hold projects, and projects hold environments. Each environment deploys into its own restricted Incus project.</p>
             {notice && <Notice tone="ok" testId="org-notice">{notice}</Notice>}
             {list.length === 0 ? <p className="text-sm text-base-content/70" data-testid="orgs-empty">No organizations yet.</p> : (
               <ul className="divide-y divide-base-300 rounded-box border border-base-300">
                 {list.map((o) => (
-                  <Disclosure key={o.id} level="organization" title={o.name} meta={<><Slug name={o.name} slug={o.slug} />{o.disabled && <Badge tone="error">Disabled</Badge>}<span className="text-xs text-base-content/60">created {fmtDate(o.createdAt)}</span></>} open={open === o.id} onToggle={() => setOpen(open === o.id ? null : o.id)} controls={`projects-${o.id}`}>
-                    <Projects org={o} me={me} onAuth={onAuth} />
+                  <Disclosure key={o.id} level="organization" title={o.name} meta={<><Slug name={o.name} slug={o.slug} />{o.disabled && <Badge tone="error">Disabled</Badge>}<span className="text-xs text-base-content/60">created {fmtDate(o.createdAt)}</span></>} open={open === o.id} onToggle={() => { setNotice(null); setOpen(open === o.id ? null : o.id); }} controls={`projects-${o.id}`}>
+                    <Projects org={o} me={me} onAuth={onAuth} onChanged={() => setNotice(null)} />
                     {holds(me, "registry.manage") && <RegistryAccounts org={o} onAuth={onAuth} />}
                   </Disclosure>
                 ))}

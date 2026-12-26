@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { ModuleStatus, ProviderMode } from "@apelora/api-client";
+import type { ModuleStatus, NetPort, ProviderMode } from "@apelora/api-client";
 
 import { client, messageOf } from "./api";
 
@@ -17,6 +17,8 @@ type LiveState = {
   byModule: Record<string, ModuleStatus[]>;
   /** Service address per module (stateless modules others connect to). */
   services: Record<string, string>;
+  /** The ports of those addresses that clients outside the application reach. */
+  published: Record<string, NetPort[]>;
   /** Why traffic cannot move to replacement replicas right now (a cluster member is unreachable). */
   trafficBlocked: string | null;
   error: string | null;
@@ -58,6 +60,7 @@ export const useLive = create<LiveState>((set, get) => {
           .filter((i) => i.project === project)
           .reduce<Record<string, ModuleStatus[]>>((m, i) => ({ ...m, [i.module]: [...(m[i.module] ?? []), i] }), {}),
         services: Object.fromEntries(s.services.filter((x) => x.project === project).map((x) => [x.module, x.address])),
+        published: Object.fromEntries(s.services.filter((x) => x.project === project).map((x) => [x.module, (x.publishedPorts as NetPort[] | undefined) ?? []])),
         trafficBlocked: s.trafficBlocked ?? null,
         error: null,
       });
@@ -72,11 +75,12 @@ export const useLive = create<LiveState>((set, get) => {
     observedAt: null,
     byModule: {},
     services: {},
+    published: {},
     trafficBlocked: null,
     error: null,
     watch: (application, project) => {
       if (timer) clearInterval(timer);
-      set({ application, project, byModule: {}, services: {}, trafficBlocked: null, error: null });
+      set({ application, project, byModule: {}, services: {}, published: {}, trafficBlocked: null, error: null });
       void poll();
       timer = setInterval(() => void poll(), POLL_MS);
     },
@@ -84,7 +88,7 @@ export const useLive = create<LiveState>((set, get) => {
     stop: () => {
       if (timer) clearInterval(timer);
       timer = null;
-      set({ application: null, project: null, provider: null, observedAt: null, byModule: {}, services: {}, trafficBlocked: null, error: null });
+      set({ application: null, project: null, provider: null, observedAt: null, byModule: {}, services: {}, published: {}, trafficBlocked: null, error: null });
     },
   };
 });

@@ -92,6 +92,12 @@ describe("a copy of a catalog module", () => {
     expect(built(draftFromClass(copy, true)).runtime).toEqual(nginx.runtime);
   });
 
+  it("keeps its ports' ids when they are renamed, so cables and what it runs still find them", () => {
+    const d = draftFromClass(builtin("nginx"), false);
+    const copy = built({ ...d, ports: [...d.ports.map((p) => (p.id === "upstream" ? { ...p, name: "shop" } : p)), { ...d.ports[0]!, key: "new", id: undefined, name: "upstream", direction: "input" as const }] });
+    expect(copy.ports.map((p) => [p.id, p.name])).toEqual([["http", "in"], ["upstream", "shop"], ["net", "net"], ["upstream-2", "upstream"]]);
+  });
+
   it("takes the volumes of the module it was saved from", () => {
     const db = builtin("postgresql");
     const volumes = [{ name: "data", sizeMiB: 2048, path: "/var/lib/postgresql/data" }];

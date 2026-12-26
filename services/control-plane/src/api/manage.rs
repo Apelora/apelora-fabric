@@ -183,9 +183,13 @@ pub struct ActionState {
     pub reason: Option<String>,
 }
 
-/// The lifecycle actions the caller may take on the application now, each with the reason when not.
+/// What the caller may do with the application now, each with the reason when not.
 #[derive(Serialize, ToSchema)]
 pub struct Actions {
+    /// Change the draft and publish versions of it.
+    pub design: ActionState,
+    /// Deploy a published version.
+    pub deploy: ActionState,
     /// Start every instance, providers first.
     pub start: ActionState,
     /// Immediate power-off: nothing waits for the guests to shut down.
@@ -198,9 +202,18 @@ pub struct Actions {
     pub migrate: ActionState,
 }
 
-impl Actions {
+/// The part of [`Actions`] that depends on what runs.
+struct Lifecycle {
+    start: ActionState,
+    stop: ActionState,
+    shutdown: ActionState,
+    restart: ActionState,
+    migrate: ActionState,
+}
+
+impl Lifecycle {
     fn all(state: impl Fn() -> ActionState) -> Self {
-        Actions {
+        Lifecycle {
             start: state(),
             stop: state(),
             shutdown: state(),
@@ -349,37 +362,45 @@ fn design_of(r: &db::ApplicationRow) -> DesignInfo {
     }
 }
 
+pub(super) const ARCHIVED: &str = "the application is archived; restore it first";
+
+fn ok() -> ActionState {
+    ActionState {
+        allowed: true,
+        reason: None,
+    }
+}
+
+fn deny(why: &str) -> ActionState {
+    ActionState {
+        allowed: false,
+        reason: Some(why.to_owned()),
+    }
+}
+
 fn action_states(
     status: DeploymentStatus,
     running: u32,
     may_operate: bool,
     deployed: bool,
-) -> Actions {
-    let deny = |why: &str| ActionState {
-        allowed: false,
-        reason: Some(why.to_owned()),
-    };
-    let ok = || ActionState {
-        allowed: true,
-        reason: None,
-    };
+) -> Lifecycle {
     if !may_operate {
         let why = "you may not operate this application";
-        return Actions::all(|| deny(why));
+        return Lifecycle::all(|| deny(why));
     }
     if !deployed || status == DeploymentStatus::NotDeployed {
-        return Actions::all(|| deny("deploy a published version first"));
+        return Lifecycle::all(|| deny("deploy a published version first"));
     }
     match status {
         DeploymentStatus::Starting
         | DeploymentStatus::Stopping
         | DeploymentStatus::Migrating
-        | DeploymentStatus::Updating => Actions::all(|| deny("an operation is in progress")),
+        | DeploymentStatus::Updating => Lifecycle::all(|| deny("an operation is in progress")),
         DeploymentStatus::Unknown => {
-            Actions::all(|| deny("the control plane cannot observe this application right now"))
+            Lifecycle::all(|| deny("the control plane cannot observe this application right now"))
         }
         // Everything up and healthy: stop it, or move it.
-        DeploymentStatus::Running => Actions {
+        DeploymentStatus::Running => Lifecycle {
             start: deny("already running"),
             stop: ok(),
             shutdown: ok(),
@@ -389,7 +410,7 @@ fn action_states(
             migrate: ok(),
         },
         // Some running, something wrong: Restart to recover, or stop; not Start.
-        DeploymentStatus::Degraded | DeploymentStatus::Failed if running > 0 => Actions {
+        DeploymentStatus::Degraded | DeploymentStatus::Failed if running > 0 => Lifecycle {
             start: deny("some instances are already running; restart to recover"),
             stop: ok(),
             shutdown: ok(),
@@ -398,7 +419,7 @@ fn action_states(
         },
         // Nothing running: Start, or move the stopped instances.
         DeploymentStatus::Stopped | DeploymentStatus::Degraded | DeploymentStatus::Failed => {
-            Actions {
+            Lifecycle {
                 start: ok(),
                 stop: deny("nothing is running"),
                 shutdown: deny("nothing is running"),
@@ -406,7 +427,9 @@ fn action_states(
                 migrate: ok(),
             }
         }
-        DeploymentStatus::NotDeployed => Actions::all(|| deny("deploy a published version first")),
+        DeploymentStatus::NotDeployed => {
+            Lifecycle::all(|| deny("deploy a published version first"))
+        }
     }
 }
 
@@ -462,7 +485,31 @@ fn build_info(
             .count() as u32
     });
     let may_operate = allow(p, "application.operate", &resource_of(&row)).is_ok();
-    let actions = action_states(status, running, may_operate, dep.is_some());
+    let lifecycle = if row.archived && may_operate {
+        Lifecycle::all(|| deny(ARCHIVED))
+    } else {
+        action_states(status, running, may_operate, dep.is_some())
+    };
+    let may = |permission: &'static str| allow(p, permission, &resource_of(&row)).is_ok();
+    let actions = Actions {
+        design: if may("application.design") {
+            ok()
+        } else {
+            deny("your roles do not let you change this application's design")
+        },
+        deploy: if !may("application.deploy") {
+            deny("your roles do not let you deploy this application")
+        } else if row.archived {
+            deny(ARCHIVED)
+        } else {
+            ok()
+        },
+        start: lifecycle.start,
+        stop: lifecycle.stop,
+        shutdown: lifecycle.shutdown,
+        restart: lifecycle.restart,
+        migrate: lifecycle.migrate,
+    };
     let design = design_of(&row);
     let images = images_of(known.images.get(&row.id), &desired);
     let modules = if desired.is_empty() {
@@ -696,6 +743,8 @@ pub struct VersionInfo {
     pub draft_version: Option<i32>,
     /// Who created it (`user:…`, `service:…` or `token:…`).
     pub created_by: String,
+    /// The name of that person or service identity; absent for a token and for one that is gone.
+    pub created_by_name: Option<String>,
     /// When it was created (RFC 3339).
     pub created_at: String,
 }
@@ -707,6 +756,9 @@ pub struct ApplicationDetail {
     pub application: ApplicationInfo,
     /// The modules of the deployed version and their instances; empty before the first deployment.
     pub modules: Vec<ModuleDetail>,
+    /// The addresses its modules are reached at, with the ports that are open to clients outside
+    /// the application.
+    pub services: Vec<super::applications::ServiceStatus>,
     /// Every stored revision, newest first.
     pub versions: Vec<VersionInfo>,
     /// The five most recent operations, newest first.
@@ -720,6 +772,7 @@ fn version_info(v: db::VersionRow) -> VersionInfo {
         label: v.label,
         draft_version: v.draft_version,
         created_by: v.created_by,
+        created_by_name: v.created_by_name,
         created_at: rfc3339(v.created_at),
     }
 }
@@ -789,6 +842,11 @@ pub(super) async fn detail(
     Ok(Json(ApplicationDetail {
         application: info,
         modules,
+        services: super::applications::services_of(pool, &row.name)
+            .await?
+            .into_iter()
+            .filter(|s| dep.as_ref().is_some_and(|d| d.project == s.project))
+            .collect(),
         versions: db::list_versions(pool, row.id)
             .await?
             .into_iter()
@@ -1396,6 +1454,8 @@ pub struct OperationDto {
     pub state: OperationState,
     /// Who asked for it (`user:…`, `service:…` or `token:…`).
     pub requested_by: String,
+    /// The name of that person or service identity; absent for a token and for one that is gone.
+    pub requested_by_name: Option<String>,
     /// When it was requested (RFC 3339).
     pub created_at: String,
     /// When the worker started it (RFC 3339); absent while it waits.
@@ -1454,6 +1514,7 @@ fn operation_dto(o: db::OperationRow) -> OperationDto {
         kind: OperationKind::parse(&o.kind).unwrap_or(OperationKind::Start),
         state: OperationState::parse(&o.state).unwrap_or(OperationState::Failed),
         requested_by: o.requested_by,
+        requested_by_name: o.requested_by_name,
         created_at: rfc3339(o.created_at),
         started_at: o.started_at.map(rfc3339),
         finished_at: o.finished_at.map(rfc3339),

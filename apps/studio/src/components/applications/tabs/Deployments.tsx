@@ -1,5 +1,5 @@
 import type { AppDetailView, OperationDto } from "../../../features/applications/model";
-import { timeAgo } from "../common";
+import { actorName, timeAgo } from "../common";
 
 const STATE_TONE: Record<string, string> = { succeeded: "badge-success", failed: "badge-error", running: "badge-info", pending: "badge-ghost", cancelled: "badge-neutral" };
 
@@ -20,7 +20,7 @@ export function OperationList({ operations, deployedVersion = null }: { operatio
             <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm">
               <span className="font-medium capitalize">{o.kind}</span>
               <span className={`badge badge-soft badge-sm ${STATE_TONE[o.state] ?? "badge-ghost"}`}>{o.state}</span>
-              <span className="text-xs text-base-content/60">{o.stepsDone}/{o.stepsTotal} steps · {timeAgo(o.createdAt)} · by {o.requestedBy}</span>
+              <span className="text-xs text-base-content/60">{o.stepsDone}/{o.stepsTotal} steps · {timeAgo(o.createdAt)} · by <span title={o.requestedBy}>{actorName(o.requestedBy, o.requestedByName)}</span></span>
             </summary>
             {o.error && <p role="alert" className="mt-2 rounded-box border border-error/40 bg-error/5 px-3 py-2 text-xs text-error" data-testid="operation-error">{o.error}</p>}
             <ol className="mt-2 flex flex-col gap-2 text-xs">

@@ -2032,7 +2032,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `confirmation_required`, `conflict`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `secret_not_set`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `archived`, `confirmation_required`, `conflict`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `secret_not_set`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10868,7 +10868,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Creates a group: an organisation's (needs `group.manage` there) or a platform group (platform\n`group.manage`). Mapping a group to a group of an identity provider or directory is\nplatform-only and needs the source (`externalSource`): only that source's credentials map\nonto it, and a directory group is named by its full DN.",
+        "summary": "Creates a group: an organization's (needs `group.manage` there) or a platform group (platform\n`group.manage`). Mapping a group to a group of an identity provider or directory is\nplatform-only and needs the source (`externalSource`): only that source's credentials map\nonto it, and a directory group is named by its full DN.",
         "operationId": "create_group",
         "requestBody": {
           "content": {
@@ -11118,7 +11118,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Members of a group. Needs `user.view` or `group.manage` on the group's organisation.",
+        "summary": "Members of a group. Needs `user.view` or `group.manage` on the group's organization.",
         "operationId": "group_members",
         "parameters": [
           {
@@ -11695,7 +11695,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Organisations the caller may see. Needs `organization.view` (or a grant below that reaches them).",
+        "summary": "Organizations the caller may see. Needs `organization.view` (or a grant below that reaches them).",
         "operationId": "organizations",
         "responses": {
           "200": {
@@ -11772,7 +11772,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Creates an organisation. Needs `organization.create` (platform).",
+        "summary": "Creates an organization. Needs `organization.create` (platform).",
         "operationId": "create_organization",
         "requestBody": {
           "content": {
@@ -11881,13 +11881,13 @@
         "tags": [
           "identity"
         ],
-        "summary": "Creates a project in an organisation. Needs `project.create` on the organisation.",
+        "summary": "Creates a project in an organization. Needs `project.create` on the organization.",
         "operationId": "create_project",
         "parameters": [
           {
             "name": "org",
             "in": "path",
-            "description": "Organisation id",
+            "description": "Organization id",
             "required": true,
             "schema": {
               "type": "string",
@@ -12959,13 +12959,13 @@
         "tags": [
           "identity"
         ],
-        "summary": "Projects the caller may see, optionally of one organisation. Needs `project.view`.",
+        "summary": "Projects the caller may see, optionally of one organization. Needs `project.view`.",
         "operationId": "projects",
         "parameters": [
           {
             "name": "organization",
             "in": "query",
-            "description": "Only the projects of this organisation (its id).",
+            "description": "Only the projects of this organization (its id).",
             "required": false,
             "schema": {
               "type": [
@@ -16329,7 +16329,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Looks a container image up in its registry: the digest its name has now, and the processors,\nports, directories, user and command it was built with. Deploy the answered `alias`, which names\none build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this\ninstallation's image mirrors. Signs in with the account that an organisation of the caller has\nat the registry, when there is one (`registry_accounts`); without one, an image that needs a\nsign-in is not found. Changes nothing. Needs `application.design` on any application.",
+        "summary": "Looks a container image up in its registry: the digest its name has now, and the processors,\nports, directories, user and command it was built with. Deploy the answered `alias`, which names\none build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this\ninstallation's image mirrors. Signs in with the account that an organization of the caller has\nat the registry, when there is one (`registry_accounts`); without one, an image that needs a\nsign-in is not found. Changes nothing. Needs `application.design` on any application.",
         "operationId": "lookup_image",
         "parameters": [
           {
@@ -22240,7 +22240,7 @@
         "tags": [
           "system"
         ],
-        "summary": "Public. Signs a person in with a username and password and returns an Apelora session.\nEvery refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except\nafter the right password of an account with a second factor: `second_factor_required` without a\ncode, `invalid_code` with a wrong or used one, which counts towards the lock.\nLimited per client address: 10 attempts at once, then one every six seconds.",
+        "summary": "Public. Signs a person in with a username and password and returns an Apelora session.\nEvery refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except\nafter the right password of an account with a second factor: `second_factor_required` without a\ncode, `invalid_code` with a wrong or used one, which counts towards the lock.\nLimited per client address: 10 refused attempts at once, then one every six seconds.",
         "operationId": "sign_in_with_password",
         "requestBody": {
           "content": {
@@ -23600,8 +23600,10 @@
       },
       "Actions": {
         "type": "object",
-        "description": "The lifecycle actions the caller may take on the application now, each with the reason when not.",
+        "description": "What the caller may do with the application now, each with the reason when not.",
         "required": [
+          "design",
+          "deploy",
           "start",
           "stop",
           "shutdown",
@@ -23609,6 +23611,14 @@
           "migrate"
         ],
         "properties": {
+          "deploy": {
+            "$ref": "#/components/schemas/ActionState",
+            "description": "Deploy a published version."
+          },
+          "design": {
+            "$ref": "#/components/schemas/ActionState",
+            "description": "Change the draft and publish versions of it."
+          },
           "migrate": {
             "$ref": "#/components/schemas/ActionState",
             "description": "Move every instance to another server."
@@ -24597,6 +24607,7 @@
         "required": [
           "application",
           "modules",
+          "services",
           "versions",
           "operations"
         ],
@@ -24618,6 +24629,13 @@
               "$ref": "#/components/schemas/OperationDto"
             },
             "description": "The five most recent operations, newest first."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceStatus"
+            },
+            "description": "The addresses its modules are reached at, with the ports that are open to clients outside\nthe application."
           },
           "versions": {
             "type": "array",
@@ -24959,7 +24977,7 @@
           },
           "scope": {
             "$ref": "#/components/schemas/Scope",
-            "description": "Where it applies: the platform, an organisation, a project, an application or a machine\npool. A grant reaches everything below its scope."
+            "description": "Where it applies: the platform, an organization, a project, an application or a machine\npool. A grant reaches everything below its scope."
           }
         }
       },
@@ -25728,7 +25746,7 @@
       },
       "Class": {
         "type": "string",
-        "description": "What kind of power a permission is. Only `Tenant` permissions can be granted below the\nplatform level, so an organisation or project role can never reach physical servers,\nthe Incus cluster or the platform's own security settings.",
+        "description": "What kind of power a permission is. Only `Tenant` permissions can be granted below the\nplatform level, so an organization or project role can never reach physical servers,\nthe Incus cluster or the platform's own security settings.",
         "enum": [
           "tenant",
           "infrastructure",
@@ -32475,7 +32493,7 @@
       },
       "NewEnvironment": {
         "type": "object",
-        "description": "A new environment. Its Incus project name is derived from the organisation, project and\nenvironment unless `incusProject` names one.",
+        "description": "A new environment. Its Incus project name is derived from the organization, project and\nenvironment unless `incusProject` names one.",
         "required": [
           "slug",
           "name",
@@ -32538,13 +32556,13 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The organisation the group belongs to; omit for a platform group, which needs `group.manage`\non the platform."
+            "description": "The organization the group belongs to; omit for a platform group, which needs `group.manage`\non the platform."
           }
         }
       },
       "NewOrganization": {
         "type": "object",
-        "description": "A new organisation.",
+        "description": "A new organization.",
         "required": [
           "slug",
           "name"
@@ -32562,7 +32580,7 @@
       },
       "NewProject": {
         "type": "object",
-        "description": "A new project in an organisation.",
+        "description": "A new project in an organization.",
         "required": [
           "slug",
           "name"
@@ -32820,6 +32838,13 @@
             "type": "string",
             "description": "Who asked for it (`user:…`, `service:…` or `token:…`)."
           },
+          "requestedByName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of that person or service identity; absent for a token and for one that is gone."
+          },
           "startedAt": {
             "type": [
               "string",
@@ -32924,7 +32949,7 @@
       },
       "OrganizationDto": {
         "type": "object",
-        "description": "An organisation: the top of the tenancy tree. It owns projects.",
+        "description": "An organization: the top of the tenancy tree. It owns projects.",
         "required": [
           "id",
           "slug",
@@ -32940,26 +32965,26 @@
           },
           "disabled": {
             "type": "boolean",
-            "description": "True when the organisation has been disabled."
+            "description": "True when the organization has been disabled."
           },
           "id": {
             "type": "string",
             "format": "uuid",
-            "description": "The organisation's id."
+            "description": "The organization's id."
           },
           "name": {
             "type": "string",
-            "description": "The organisation's display name."
+            "description": "The organization's display name."
           },
           "slug": {
             "type": "string",
-            "description": "The organisation's short name, unique on the platform."
+            "description": "The organization's short name, unique on the platform."
           }
         }
       },
       "OrganizationList": {
         "type": "object",
-        "description": "Organisations the caller may see.",
+        "description": "Organizations the caller may see.",
         "required": [
           "items"
         ],
@@ -32969,7 +32994,7 @@
             "items": {
               "$ref": "#/components/schemas/OrganizationDto"
             },
-            "description": "One entry per organisation."
+            "description": "One entry per organization."
           }
         }
       },
@@ -33243,7 +33268,7 @@
           },
           "class": {
             "$ref": "#/components/schemas/Class",
-            "description": "`tenant` (applications, projects, organisations), `infrastructure` (cluster, networks,\nstorage, hardware) or `security` (identity, credentials, policy)."
+            "description": "`tenant` (applications, projects, organizations), `infrastructure` (cluster, networks,\nstorage, hardware) or `security` (identity, credentials, policy)."
           },
           "description": {
             "type": "string",
@@ -33863,15 +33888,15 @@
           "organizationId": {
             "type": "string",
             "format": "uuid",
-            "description": "The id of the organisation that owns it."
+            "description": "The id of the organization that owns it."
           },
           "organizationSlug": {
             "type": "string",
-            "description": "The short name of that organisation."
+            "description": "The short name of that organization."
           },
           "slug": {
             "type": "string",
-            "description": "The project's short name, unique in its organisation."
+            "description": "The project's short name, unique in its organization."
           }
         }
       },
@@ -35458,7 +35483,7 @@
           },
           {
             "type": "object",
-            "description": "One organisation and everything in it.",
+            "description": "One organization and everything in it.",
             "required": [
               "id",
               "type"
@@ -35467,7 +35492,7 @@
               "id": {
                 "type": "string",
                 "format": "uuid",
-                "description": "The organisation's id."
+                "description": "The organization's id."
               },
               "type": {
                 "type": "string",
@@ -35540,7 +35565,7 @@
             }
           }
         ],
-        "description": "Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below\nit: the platform covers every organisation, an organisation its projects, a project its\napplications."
+        "description": "Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below\nit: the platform covers every organization, an organization its projects, a project its\napplications."
       },
       "SecondFactorProof": {
         "type": "object",
@@ -36138,7 +36163,8 @@
         "required": [
           "module",
           "project",
-          "address"
+          "address",
+          "publishedPorts"
         ],
         "properties": {
           "address": {
@@ -36152,6 +36178,13 @@
           "project": {
             "type": "string",
             "description": "The Incus project the module runs in."
+          },
+          "publishedPorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetPort"
+            },
+            "description": "The ports clients outside the application reach at this address (in the Studio: connected\nfrom a gateway); empty for an address that only the application's own modules use."
           }
         }
       },
@@ -37768,6 +37801,13 @@
           "createdBy": {
             "type": "string",
             "description": "Who created it (`user:…`, `service:…` or `token:…`)."
+          },
+          "createdByName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of that person or service identity; absent for a token and for one that is gone."
           },
           "draftVersion": {
             "type": [

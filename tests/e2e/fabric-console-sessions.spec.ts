@@ -15,7 +15,7 @@ import { ME, auditItem, base, error, items, stub, uid, whoami, type Call, type H
 const expect = baseExpect.configure({ timeout: 15_000 });
 
 const T = "2026-10-21T10:00:00Z";
-const SESSIONS = whoami(["application.view", "instance.console", "approval.request", "project.view"], { platform: [] });
+const SESSIONS = whoami(["application.view", "instance.console", "approval.request", "project.view"], { platform: ["cluster.view"] });
 const OPERATOR = whoami(["application.view", "application.operate", "audit.read", "project.view", "user.view"], { platform: [] });
 
 const inst = (name: string, extra: Record<string, unknown> = {}) => ({ name, project: "apelora", kind: "container", status: "Running", location: "node-1", architecture: "x86_64", description: "", managed: true, owner: { application: "shop", module: "web-01" }, ...extra });
@@ -68,7 +68,7 @@ const count = (calls: Call[], line: string) => calls.filter((c) => `${c.method} 
 
 test.describe("terminal from the Console", () => {
   test("the Instances list offers a terminal on Apelora's instances of an application, to people who may open one", async ({ page }) => {
-    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }));
+    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }));
     await page.goto("/#/instances");
     const rows = page.getByTestId("instance-row");
     await expect(rows).toHaveCount(2);
@@ -79,14 +79,14 @@ test.describe("terminal from the Console", () => {
   });
 
   test("without instance.console there is no terminal button", async ({ page }) => {
-    await rig(page, whoami(["cluster.view", "application.view"], { platform: [] }));
+    await rig(page, whoami(["cluster.view", "application.view"], { platform: ["cluster.view"] }));
     await page.goto("/#/instances");
     await expect(page.getByTestId("instance-row")).toHaveCount(2);
     await expect(page.getByTestId("terminal-open")).toHaveCount(0);
   });
 
   test("opening a session: the facts first, then a live terminal; typing reaches it; ending it says so", { tag: "@smoke" }, async ({ page }) => {
-    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }));
+    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }));
     await page.goto("/#/instances");
     await page.getByTestId("terminal-open").click();
     const dialog = page.getByTestId("session-dialog");
@@ -118,7 +118,7 @@ test.describe("terminal from the Console", () => {
   });
 
   test("the keyboard leaves a live terminal with Ctrl+Shift+X, which the dialog names; Tab stays with the shell", async ({ page }) => {
-    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }));
+    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }));
     await page.goto("/#/instances");
     const opener = page.getByTestId("terminal-open");
     await opener.click();
@@ -145,7 +145,7 @@ test.describe("terminal from the Console", () => {
   });
 
   test("the control plane's reason is shown when a session is not available, and nothing can be opened", async ({ page }) => {
-    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }), {
+    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }), {
       "GET /api/v1/applications/shop/access": { json: access({ allowed: false, reason: "the instance is stopped; start the application first" }) },
     });
     await page.goto("/#/instances");
@@ -157,7 +157,7 @@ test.describe("terminal from the Console", () => {
   });
 
   test("when Incus cannot be read, the dialog says the state is unknown", async ({ page }) => {
-    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }), {
+    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }), {
       "GET /api/v1/applications/shop/access": { json: access({ allowed: true }, false) },
     });
     await page.goto("/#/instances");
@@ -167,7 +167,7 @@ test.describe("terminal from the Console", () => {
   });
 
   test("a refused ticket shows the server's reason and stays on the first step", async ({ page }) => {
-    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }), {
+    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }), {
       "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions": error(409, "too_many_sessions", "you already have the most sessions allowed; close one first"),
     });
     await page.goto("/#/instances");
@@ -219,7 +219,7 @@ test.describe("terminal from the Console", () => {
   });
 
   test("production: an approval already granted is picked up when the dialog opens", async ({ page }) => {
-    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view", "approval.request"], { platform: [] }), {
+    const r = await rig(page, whoami(["cluster.view", "instance.console", "application.view", "approval.request"], { platform: ["cluster.view"] }), {
       "GET /api/v1/applications/shop/access": { json: access({ allowed: true, approvalRequired: true }) },
       "GET /api/v1/approvals": items([{ id: uid(802), action: "instance.console", target: "instance:shop/shop-web-01", requester: `user:${ME}`, approver: `user:${uid(2)}`, state: "approved", reason: "x", createdAt: T, expiresAt: "2099-01-01T00:00:00Z" }]),
     });
@@ -235,7 +235,7 @@ test.describe("terminal from the Console", () => {
   test("the Console offers installed clients when there is no shell", async ({ page }) => {
     const linux = access({ allowed: false, reason: "No supported shell" });
     for (const kind of ["mysql", "psql"]) linux.items[0]!.kinds.push({ kind, allowed: true, approvalRequired: false, reason: undefined });
-    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }), {
+    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }), {
       "GET /api/v1/applications/shop/access": { json: linux },
       "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions": { status: 201, json: { ...TICKET, kind: "mysql" } },
     });
@@ -258,7 +258,7 @@ test.describe("terminal from the Console", () => {
         { kind: "rdp", allowed: true, approvalRequired: false },
       ] }],
     };
-    const r = await rig(page, whoami(["cluster.view", "instance.desktop", "application.view"], { platform: [] }), {
+    const r = await rig(page, whoami(["cluster.view", "instance.desktop", "application.view"], { platform: ["cluster.view"] }), {
       "GET /api/v1/applications/shop/access": { json: windows },
       "POST /api/v1/applications/shop/instances/shop-web-01/remote-sessions": () => ({ status: 201, json: { ...TICKET, kind: "rdp", ticket: "a1".repeat(32), expiresAt: new Date(Date.now() + 5_000).toISOString() } }),
     });
@@ -416,7 +416,7 @@ test.describe("sessions page", () => {
   test("the terminal dialog fits a phone", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const page = await ctx.newPage();
-    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: [] }));
+    await rig(page, whoami(["cluster.view", "instance.console", "application.view"], { platform: ["cluster.view"] }));
     await page.goto("/#/instances");
     await page.getByTestId("terminal-open").click();
     await page.getByTestId("session-open").click();

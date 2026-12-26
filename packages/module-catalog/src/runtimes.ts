@@ -1,4 +1,5 @@
 import type { Runtime } from "@apelora/assembly-model";
+import { NGINX_START } from "./nginxStart";
 
 /**
  * How catalog classes run on Incus. Only images that have run on the disposable test cluster
@@ -8,10 +9,23 @@ import type { Runtime } from "@apelora/assembly-model";
  */
 export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Official nginx images, multi-architecture index digests resolved on 2026-10-30 (stable 1.30.6 is still the newest stable).
-  // Serves files and proxies requests; keeps no data, so replicas are interchangeable.
+  // Serves files and proxies requests; keeps no data, so replicas are interchangeable. Requests go
+  // to the modules cabled to `upstream`, and without such a cable to the image's own page.
   nginx: {
     kind: "incus-oci-container",
     availability: "stateless",
+    script: NGINX_START,
+    environment: {
+      NGINX_UPSTREAMS: "{links.upstream}",
+      NGINX_LISTEN: "{listen.http}",
+      NGINX_SERVER_NAME: "{server-name}",
+      NGINX_WORKERS: "{workers}",
+      NGINX_CONNECTIONS: "{worker-connections}",
+      NGINX_GZIP: "{gzip:on|off}",
+      NGINX_MAX_BODY: "{max-body-mib}",
+      NGINX_RATE_LIMIT: "{rate-limit}",
+      NGINX_BALANCING: "{lb-method}",
+    },
     imageBy: {
       property: "channel",
       images: {

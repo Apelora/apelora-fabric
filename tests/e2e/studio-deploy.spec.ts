@@ -78,7 +78,8 @@ test.describe("deploying from the Studio", () => {
     const dialog = page.getByTestId("deploy-dialog");
     await expect(dialog.getByTestId("deploy-app")).toHaveValue("commerce-stack");
     await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(3);
-    await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(4);
+    await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(3);
+    await expect(dialog.getByTestId("deploy-network-module"), "a gateway does its work without an instance").toContainText("Opens the ports it is cabled to");
     await expect(dialog.getByTestId("deploy-design-only").first()).toContainText("Design only");
     // The row already names the module: the reason does not repeat it.
     for (const row of await dialog.getByTestId("deploy-design-only").all()) await expect(row).not.toContainText("is design-only");
@@ -104,7 +105,7 @@ test.describe("deploying from the Studio", () => {
       .toEqual([["nginx-01", 2, "stateless", "web"], ["nginx-02", 1, "stateless", "none"], ["postgresql-01", 1, "stateful", "none"]]);
     expect((planBody as { connections: unknown[] }).connections, "only cables between deployed modules").toEqual([]);
     expect((planBody as { modules: { spec: { config: Record<string, string> } }[] }).modules[0]!.spec.config, "resources as Incus limits")
-      .toEqual({ "limits.cpu": "1", "limits.memory": "512MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" });
+      .toMatchObject({ "limits.cpu": "1", "limits.memory": "512MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" });
     const database = (planBody as { modules: { spec: { secrets?: unknown; config: Record<string, string> } }[] }).modules[2]!.spec;
     expect(database.secrets).toEqual([{ secret: "db-password", file: "postgres-password", uid: 999, gid: 999 }]);
     expect(database.config["environment.POSTGRES_PASSWORD_FILE"]).toBe("/etc/apelora/secrets/postgres-password");

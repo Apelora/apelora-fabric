@@ -90,7 +90,7 @@ impl Builtin {
                 "Commissions, installs and powers physical machines in assigned hardware pools. No Incus or application access."
             }
             Builtin::OrganizationOwner => {
-                "Runs one organisation: its projects, people and applications, within the limits the platform allocates. No infrastructure access."
+                "Runs one organization: its projects, people and applications, within the limits the platform allocates. No infrastructure access."
             }
             Builtin::ProjectAdministrator => {
                 "Runs one project: its members, environments and applications."

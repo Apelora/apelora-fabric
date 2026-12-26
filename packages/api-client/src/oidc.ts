@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Browser sign-in with the organisation's identity provider: OpenID Connect authorization code
+ * Browser sign-in with the organization's identity provider: OpenID Connect authorization code
  * with PKCE for a public client (no client secret in the browser). The control plane says which
  * provider and client to use (`GET /api/v1/sign-in`) and verifies the access token on every
  * request. The token is kept only for the browser tab (sessionStorage), like an API token.

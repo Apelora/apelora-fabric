@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  addModule, addShape, assemblyTotals, attachNew, compatibleTargets, connect, createEmptyAssembly, diffAssemblies, formatMemory, migrateLegacyKeys, parseAssembly, platformOf, serializeAssembly, setPlatform,
+  addModule, addShape, assemblyTotals, attachNew, compatibleTargets, connect, deploymentModules, createEmptyAssembly, diffAssemblies, formatMemory, migrateLegacyKeys, parseAssembly, platformOf, serializeAssembly, setPlatform,
   shapeContents, suggestAttachments, tidyLayout, validateAssembly, zoneTotals, PLATFORM_INFO, effectiveSize, type ApplicationAssembly,
 } from "@apelora/assembly-model";
-import { allClasses, importCompose, lookupClass, sampleCommerceStack, TEMPLATES } from "./index";
+import { RUNTIMES, allClasses, importCompose, lookupClass, sampleCommerceStack, TEMPLATES } from "./index";
 
 const errors = (a: ApplicationAssembly) => validateAssembly(a, lookupClass).filter((d) => d.severity === "error");
 
@@ -13,11 +13,26 @@ describe("templates", () => {
     for (const t of TEMPLATES) {
       const a = t.build();
       expect(errors(a), t.id).toEqual([]);
-      expect(a.spec.modules.length, t.id).toBeGreaterThanOrEqual(4);
+      expect(a.spec.modules.length, t.id).toBeGreaterThanOrEqual(3);
       expect(parseAssembly(serializeAssembly(a)).ok, t.id).toBe(true);
       const boxes = a.editor.nodes.map((n) => { const app = a.spec.modules.find((x) => x.id === n.id)!; return { ...n, ...effectiveSize(n, app.ports, a.editor.density) }; });
       for (const p of boxes) for (const q of boxes) if (p.id < q.id) expect(p.x + p.width <= q.x || q.x + q.width <= p.x || p.y + p.height <= q.y || q.y + q.height <= p.y, `${t.id}: ${p.id} overlaps ${q.id}`).toBe(true);
     }
+  });
+});
+
+describe("templates that deploy", () => {
+  it("run every module they draw, apart from the gateway, and the balancer reaches what it is cabled to", () => {
+    for (const id of ["website", "status-page", "linux-app"]) {
+      const a = TEMPLATES.find((t) => t.id === id)!.build();
+      expect(a.spec.modules.map((m) => m.classRef.name).filter((c) => c !== "gateway" && !RUNTIMES[c]), id).toEqual([]);
+      const { deployable, designOnly } = deploymentModules(a, lookupClass, "apelora");
+      expect(designOnly.map((d) => d.module), id).toEqual(a.spec.modules.filter((m) => m.classRef.name === "gateway").map((m) => m.id));
+      const proxy = deployable.find((d) => d.spec.config?.["environment.NGINX_UPSTREAMS"]);
+      expect(proxy, id).toBeDefined();
+    }
+    const app = deploymentModules(TEMPLATES.find((t) => t.id === "linux-app")!.build(), lookupClass, "apelora").deployable;
+    expect(app.find((d) => d.spec.config?.["environment.NGINX_UPSTREAMS"])!.spec.config!["environment.NGINX_UPSTREAMS"]).toMatch(/:8080$/);
   });
 });
 

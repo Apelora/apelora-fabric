@@ -7,13 +7,13 @@ use serde::{Deserialize, Serialize};
 use crate::scope::Level;
 
 /// What kind of power a permission is. Only `Tenant` permissions can be granted below the
-/// platform level, so an organisation or project role can never reach physical servers,
+/// platform level, so an organization or project role can never reach physical servers,
 /// the Incus cluster or the platform's own security settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Class {
-    /// Applications, projects, organisations and their members.
+    /// Applications, projects, organizations and their members.
     Tenant,
     /// The cluster, networks, storage and physical hardware.
     Infrastructure,
@@ -75,25 +75,25 @@ const fn s_approved(id: &'static str, description: &'static str) -> PermissionDe
 use Level::{Application as App, Organization as Org, Platform as Plat, Pool, Project as Proj};
 
 pub const PERMISSIONS: &[PermissionDef] = &[
-    // --- organisations and projects
+    // --- organizations and projects
     t(
         "organization.view",
         Org,
-        "See an organisation and its projects",
+        "See an organization and its projects",
     ),
     t(
         "organization.update",
         Org,
-        "Rename an organisation and change its settings",
+        "Rename an organization and change its settings",
     ),
-    // Of the organisation: an account opens images to everybody who designs in it (ADR 0035).
+    // Of the organization: an account opens images to everybody who designs in it (ADR 0035).
     t(
         "registry.manage",
         Org,
-        "Set and remove an organisation's accounts at container registries, without seeing their passwords",
+        "Set and remove an organization's accounts at container registries, without seeing their passwords",
     ),
     t("project.view", Proj, "See a project and its environments"),
-    t("project.create", Org, "Create projects in an organisation"),
+    t("project.create", Org, "Create projects in an organization"),
     t("project.update", Proj, "Change a project"),
     t("project.delete", Proj, "Delete an empty project"),
     t(
@@ -136,7 +136,7 @@ pub const PERMISSIONS: &[PermissionDef] = &[
     t(
         "volume.export",
         App,
-        "Send a copy of a volume backup out of the cluster, encrypted to the organisation's key",
+        "Send a copy of a volume backup out of the cluster, encrypted to the organization's key",
     ),
     t(
         "volume.import",
@@ -297,10 +297,10 @@ pub const PERMISSIONS: &[PermissionDef] = &[
         "quota.manage",
         Plat,
         false,
-        "Set resource quotas on organisations, projects and environments (mirrored to Incus project limits)",
+        "Set resource quotas on organizations, projects and environments (mirrored to Incus project limits)",
     ),
     // --- platform security (platform scope only)
-    s("organization.create", "Create organisations"),
+    s("organization.create", "Create organizations"),
     s("role.manage", "Define custom roles"),
     s(
         "service_identity.manage",

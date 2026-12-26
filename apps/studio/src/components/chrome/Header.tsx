@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { DEFAULT_PLATFORM, PLATFORM_INFO, createEmptyAssembly, ensureNics, parseAssembly, platformOf, type Density } from "@apelora/assembly-model";
 import { lookupClass, sampleCommerceStack, sampleNetworkedStack } from "@apelora/module-catalog";
 import { useCustomCatalog } from "../../features/catalog/customCatalog";
+import { useBackend } from "../../features/applications/backend";
 import { useLive } from "../../features/deploy/live";
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import type { DesignerBinding, DraftSync } from "../../features/applications/draftSync";
@@ -31,6 +32,8 @@ export function Header({ theme, onTheme, saved, designer, appControls }: { theme
   const liveApp = useLive((s) => s.application);
   const liveProvider = useLive((s) => s.provider);
   const running = useLive((s) => Object.values(s.byModule).flat().filter((a) => a.status === "Running").length);
+  // With a real cluster behind it, a design that is not deployed is no mock: it just does not run yet.
+  const realCluster = useBackend((s) => s.backend.kind === "api" && s.provider === "incus");
   const trafficBlocked = useLive((s) => s.trafficBlocked);
   const live = liveApp ? { application: liveApp, provider: liveProvider, count: running } : null;
 
@@ -79,7 +82,7 @@ export function Header({ theme, onTheme, saved, designer, appControls }: { theme
             {live.provider === "incus" ? `Live · ${live.count} running` : live.provider === "mock" ? "Mock · not a real cluster" : "Connecting…"}
           </span>
         ) : (
-          <span className="badge badge-ghost badge-sm" title="Nothing here is deployed to a real host." data-testid="mock-badge">Mock · Design only</span>
+          <span className="badge badge-ghost badge-sm" title={designer ? "This application is not deployed. Publish a version, then deploy it." : "A design only: nothing here runs."} data-testid="mock-badge">{!realCluster ? "Mock · Design only" : designer ? "Not deployed" : "Design only"}</span>
         )}
         {live && trafficBlocked && (
           <span role="status" className="badge badge-warning badge-soft badge-sm" title={trafficBlocked} data-testid="traffic-blocked">Traffic stuck: a server is unreachable</span>
@@ -131,7 +134,7 @@ export function Header({ theme, onTheme, saved, designer, appControls }: { theme
         <button className="btn btn-sm" data-testid="import" onClick={() => file.current?.click()}><IconUpload />Import</button>
         <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = ""; }} />
         {appControls}
-        {designer && <button className="btn btn-sm btn-primary" data-testid="publish-open" onClick={() => afterSave(designer.binding.onPublish)} title="Freeze the saved draft as an immutable version">Publish version…</button>}
+        {designer && <button className="btn btn-sm btn-primary" data-testid="publish-open" disabled={!!designer.binding.readOnlyReason} onClick={() => afterSave(designer.binding.onPublish)} title={designer.binding.readOnlyReason ?? "Freeze the saved draft as an immutable version"}>Publish version…</button>}
         <div className="join">
           <button className={`btn btn-sm join-item ${designer ? "" : "btn-primary"}`} data-testid="export" onClick={doExport}><IconDownload />Export JSON</button>
           <div className="dropdown dropdown-end">

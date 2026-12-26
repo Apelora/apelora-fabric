@@ -14,6 +14,8 @@ interface BackendState {
   /** Why this browser's own storage is used instead of a control plane (shown to the person). */
   reason: string | null;
   who: string | null;
+  /** A control plane answers, but nobody is signed in to it here: signing in is what is missing. */
+  signedOut: boolean;
   /** Where the control plane's inventory comes from (`mock` or `incus`), once signed in; null when unknown. */
   provider: string | null;
   detect: () => Promise<void>;
@@ -41,6 +43,7 @@ export const useBackend = create<BackendState>((set, get) => ({
   backend: local,
   reason: null,
   who: null,
+  signedOut: false,
   provider: null,
   detect: async () => {
     if (new URL(window.location.href).searchParams.has("state")) {
@@ -52,14 +55,14 @@ export const useBackend = create<BackendState>((set, get) => ({
       } catch (e) {
         window.history.replaceState(null, "", window.location.pathname);
         log("error", "sign-in from the identity provider failed", { message: messageOf(e) });
-        set({ status: "ready", backend: local, who: null, reason: messageOf(e) });
+        set({ status: "ready", backend: local, who: null, signedOut: true, reason: messageOf(e) });
         return;
       }
     }
     if (!readToken()) {
       let reachable = true;
       try { await client.get("health"); } catch { reachable = false; }
-      set({ status: "ready", backend: local, who: null, reason: reachable ? "Not signed in to the control plane." : "No control plane is reachable." });
+      set({ status: "ready", backend: local, who: null, signedOut: reachable, reason: reachable ? "Not signed in. Sign in to see your organization's applications and to deploy." : "No control plane is reachable." });
       return;
     }
     const token = readToken();
@@ -67,13 +70,13 @@ export const useBackend = create<BackendState>((set, get) => ({
       const me = await client.get("whoami");
       // The pages say "Mock · …" while the control plane shows mock data; an older one that does not answer leaves it unknown.
       const provider = await client.get("health").then((h) => h.provider, () => null);
-      set({ status: "ready", backend: api, who: me.name, reason: null, provider });
+      set({ status: "ready", backend: api, who: me.name, signedOut: false, reason: null, provider });
     } catch (e) {
       const unauth = e instanceof Error && "status" in e && (e as { status: number }).status === 401;
       if (unauth) writeToken(null);
       else log("error", "control plane unreachable", { message: messageOf(e) });
       set({
-        status: "ready", backend: local, who: null,
+        status: "ready", backend: local, who: null, signedOut: unauth,
         reason: unauth
           ? token !== null && token === providerToken ? `You signed in, but Apelora did not accept the identity provider's token: ${messageOf(e)}` : "The saved sign-in was not accepted."
           : "The control plane could not be reached.",
@@ -93,6 +96,6 @@ export const useBackend = create<BackendState>((set, get) => ({
     // here); other credentials are untouched there. The tab forgets the token either way.
     void client.request("sign_out", {}).catch(() => undefined);
     writeToken(null);
-    set({ backend: local, who: null, reason: "Signed out of the control plane.", status: "ready" });
+    set({ backend: local, who: null, signedOut: true, reason: "Signed out.", status: "ready" });
   },
 }));

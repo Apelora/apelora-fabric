@@ -69,6 +69,23 @@ pub(super) async fn shared(
     )
 }
 
+/// Gives back what [`shared`] took. When that fails the use stays counted, which is safe.
+pub(super) async fn give_back(
+    pool: &apelora_persistence::Pool,
+    limit: &'static str,
+    rate: Rate,
+    key: &str,
+) {
+    if rate.off() {
+        return;
+    }
+    if let Err(e) =
+        apelora_persistence::rate_limits::give_back(pool, limit, key, rate.per_minute).await
+    {
+        tracing::warn!(limit, error = %e, "rate limit: a use could not be given back");
+    }
+}
+
 /// One limit: tokens per minute and the most that can be saved up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rate {

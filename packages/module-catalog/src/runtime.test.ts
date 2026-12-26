@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstanceSpec } from "@apelora/api-client";
-import { ModuleClassSchema, ModuleInstanceSchema, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, volumesOf, type ModuleClass, type Runtime } from "@apelora/assembly-model";
+import { ModuleClassSchema, ModuleInstanceSchema, addModule, addPort, connect, createEmptyAssembly, serviceEnvName, updatePort, type ApplicationAssembly, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, volumesOf, type ModuleClass, type Runtime } from "@apelora/assembly-model";
 import { MODULE_CLASSES, RUNTIMES, lookupClass, sampleCommerceStack } from "./index";
 
 const get = (id: string): ModuleClass => {
@@ -36,7 +36,7 @@ describe("runtimes", () => {
   it("picks the image from the module's settings, pinned by digest for OCI", () => {
     const nginx = get("nginx");
     const stable = instanceRequestFor(nginx, {}, target);
-    expect(stable).toEqual({
+    expect(stable).toMatchObject({
       ok: true,
       request: {
         ...target, kind: "container", start: true, architectures: ["x86_64", "aarch64"],
@@ -67,6 +67,39 @@ describe("runtimes", () => {
     expect(env.ok && env.request.config).toMatchObject({ "environment.MODE": "evict-allkeys-lru", "environment.PERSIST": "false" });
   });
 
+  it("NGINX sends requests to what its upstream port is cabled to, and listens on every HTTP input", () => {
+    const place = (a: ApplicationAssembly, cls: string) => { const r = addModule(a, get(cls), { x: 0, y: 0 }); return { a: r.assembly, id: r.id }; };
+    const cable = (a: ApplicationAssembly, from: string, fp: string, to: string, tp: string) => { const r = connect(a, { moduleId: from, portId: fp }, { moduleId: to, portId: tp }); if ("error" in r) throw new Error(r.error.message); return r.assembly; };
+    const front = place(createEmptyAssembly("proxy"), "nginx");
+    const one = place(front.a, "nginx");
+    const status = place(one.a, "uptime-kuma");
+    const drawn = place(status.a, "nodejs");
+    let a = drawn.a;
+    for (const id of [one.id, drawn.id]) a = cable(a, front.id, "upstream", id, "http");
+    a = cable(a, front.id, "upstream", status.id, "ui");
+    const second = addPort(a, front.id, "input", "http");
+    a = updatePort(second.assembly, front.id, second.portId, { number: 8080 });
+    const config = (id: string) => deploymentModules(a, lookupClass, "apelora").deployable.find((d) => d.module === id)?.spec.config;
+    // The module nothing runs for is left out; the others are named by the variable that holds their address.
+    const kuma = lookupClass("uptime-kuma", "1.0.0")!.ports.find((p) => p.id === "ui")!.number ?? 80;
+    expect(config(front.id)).toMatchObject({ "environment.NGINX_UPSTREAMS": `${serviceEnvName(one.id)}:80 ${serviceEnvName(status.id)}:${kuma}`, "environment.NGINX_LISTEN": "80 8080" });
+    expect(config(one.id)).toMatchObject({ "environment.NGINX_LISTEN": "80" });
+    expect(config(one.id)).not.toHaveProperty("environment.NGINX_UPSTREAMS");
+    // The script is a value of its own: the entry point stays the same few words whatever it holds.
+    expect(config(front.id)?.["oci.entrypoint"]).toBe(`sh -c 'eval "$MODULE_START"'`);
+    expect(config(front.id)?.["environment.MODULE_START"]).toBe((get("nginx").runtime as { script: string }).script);
+  });
+
+  it("a start script is one line, instead of a command, and names only ports the module has", () => {
+    const nginx = get("nginx");
+    const oci = (extra: object): ModuleClass => ({ ...nginx, runtime: { ...nginx.runtime!, ...extra } as ModuleClass["runtime"] });
+    expect(ModuleClassSchema.safeParse(oci({ script: "one\ntwo" })).success).toBe(false);
+    expect(ModuleClassSchema.safeParse(oci({ script: "x".repeat(4001) })).success).toBe(false);
+    expect(runtimeProblems(oci({ command: ["nginx"] }))).toEqual([expect.stringContaining("not both")]);
+    expect(runtimeProblems(oci({ environment: { UP: "{links.nope}" } }))).toEqual([expect.stringContaining("no output port nope")]);
+    expect(runtimeProblems(oci({ environment: { MODULE_START: "x" } }))).toEqual([expect.stringContaining("reserved")]);
+  });
+
   it("a runtime cannot put free text, unknown settings or secrets where they could change the command", () => {
     const valkey = get("valkey");
     const oci = (extra: object): ModuleClass => ({ ...valkey, runtime: { ...valkey.runtime!, ...extra } as ModuleClass["runtime"] });
@@ -83,8 +116,8 @@ describe("runtimes", () => {
   });
 
   it("says which settings change what runs; the others stay in the design", () => {
-    // Its server name and certificate reach it as SETUP_/SECRET_ variables, which its image does not read.
-    expect([...appliedSettings(get("nginx"))]).toEqual(["channel"]);
+    // Its start script writes them into its configuration. The certificate, HTTP/2 and the cache stay in the design.
+    expect([...appliedSettings(get("nginx"))].sort()).toEqual(["channel", "gzip", "lb-method", "max-body-mib", "rate-limit", "server-name", "worker-connections", "workers"]);
     expect([...appliedSettings(get("valkey"))].sort()).toEqual(["append-only", "eviction", "maxmemory"]);
     expect([...appliedSettings(get("memcached"))].sort()).toEqual(["max-conn", "memory-mb"]);
     // Scrape targets, the scrape interval, alert routing and the payload limit live in configuration files Apelora does not write yet.
@@ -106,9 +139,9 @@ describe("runtimes", () => {
   it("a module's own resources become Incus limits; a container's fraction of a CPU becomes a quota", () => {
     const nginx = get("nginx");
     const half = instanceRequestFor(nginx, { resources: { cpu: 0.5, memoryMiB: 256 } }, target);
-    expect(half.ok && half.request.config).toEqual({ "limits.cpu": "1", "limits.cpu.allowance": "50ms/100ms", "limits.memory": "256MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" });
+    expect(half.ok && half.request.config).toMatchObject({ "limits.cpu": "1", "limits.cpu.allowance": "50ms/100ms", "limits.memory": "256MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" });
     const two = instanceRequestFor(nginx, { resources: { cpu: 2.5, memoryMiB: 1024 } }, target);
-    expect(two.ok && two.request.config).toEqual({ "limits.cpu": "3", "limits.cpu.allowance": "250ms/100ms", "limits.memory": "1024MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" });
+    expect(two.ok && two.request.config).toMatchObject({ "limits.cpu": "3", "limits.cpu.allowance": "250ms/100ms", "limits.memory": "1024MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" });
     expect(resourceLimits("virtual-machine", { cpu: 1.5, memoryMiB: 2048 })).toEqual({ "limits.cpu": "2", "limits.memory": "2048MiB" });
   });
 

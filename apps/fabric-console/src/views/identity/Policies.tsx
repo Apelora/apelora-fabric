@@ -81,10 +81,10 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 export function PoliciesView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: string) => void }) {
-  const showPolicies = holds(me, "access_policy.manage", "audit.read");
+  const showPolicies = holdsPlatform(me, "access_policy.manage", "audit.read");
   const showApprovals = holds(me, "approval.request", "approval.grant");
   const tabs = TABS.filter((t) => (t.id === "policies" ? showPolicies : showApprovals));
-  const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? "policies");
+  const [tab, setTab] = useState<Tab>(showApprovals && window.location.hash.endsWith("?approvals") ? "approvals" : tabs[0]?.id ?? "policies");
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   // Policies feed both tabs: the list itself and the extra actions that may be requested.
   const [policies, reloadPolicies] = useLoad<PolicyDto[]>(() => (showPolicies ? client.get("policies").then((r) => r.items) : Promise.resolve([])), onAuth);

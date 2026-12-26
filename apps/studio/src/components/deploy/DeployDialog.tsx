@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiRequestError, followJob, followOperation, newIdempotencyKey, type Job, type OperationDto, type Plan, type PlanAction, type QuotaCheck, type SectorChoices } from "@apelora/api-client";
 import { lookupClass } from "@apelora/module-catalog";
+import { whatRuns } from "../../features/catalog/runs";
 import { followed, useNewestBuild } from "../../features/catalog/newerBuild";
 import { appliedSettings, budgetIssues, compileNetwork, effectiveValue, type ApplicationAssembly, type ModuleClass, deploymentModules, publishedPorts, serviceEnvName, usedCustomClasses, validateProperty, withSetup, type NetworkPlan, type PublishedPort } from "@apelora/assembly-model";
 
@@ -38,6 +39,8 @@ export interface DeployTarget {
   /** The Incus project of the application's environment. */
   project: string;
   assembly: ApplicationAssembly;
+  /** Whether this person may change the design: only then can they ask a registry for a newer image. */
+  mayDesign: boolean;
 }
 
 export function DeployDialog({ open, onClose, target, onDone }: { open: boolean; onClose: () => void; target: DeployTarget; onDone?: () => void }) {
@@ -295,11 +298,16 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
                   <span className="font-medium">{d.name}{d.replicas > 1 && <span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-replicas">× {d.replicas} replicas</span>}<span className="ml-2 text-xs font-normal text-base-content/60" data-testid="deploy-resources">{d.resources.cpu} CPU · {d.resources.memoryMiB} MiB{d.replicas > 1 ? " each" : ""}</span>{d.liveMigration && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-live-migration">Keeps running when moved</span>}{d.readiness && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-readiness">Ready when <code>{d.readiness.command.join(" ")}</code> exits 0</span>}{d.volumes.length > 0 && <span className="block text-xs font-normal text-base-content/60" data-testid="deploy-volumes">Keeps {d.volumes.map((v) => `${v.name} (${v.class === "data-replicated" ? "shared, " : ""}${v.sizeMiB >= 1024 && v.sizeMiB % 1024 === 0 ? `${v.sizeMiB / 1024} GiB` : `${v.sizeMiB} MiB`}) at ${v.path}`).join(", ")}{d.volumes.every((v) => v.class === "data-replicated") ? ". Restarts on another server after its server fails and is fenced." : ""}</span>}</span>
                   <span className="flex min-w-0 flex-col items-end">
                     <span className="max-w-full truncate font-mono text-xs text-base-content/60">{d.spec.source.alias}</span>
-                    <NewerBuild cls={classOf(d.module)} />
+                    {target.mayDesign && <NewerBuild cls={classOf(d.module)} />}
                   </span>
                 </li>
               ))}
-              {split.designOnly.map((d) => (
+              {split.designOnly.map((d) => whatRuns(classOf(d.module)) === "network" ? (
+                <li key={d.module} className="flex items-center justify-between gap-3 px-3 py-2" data-testid="deploy-network-module">
+                  <span className="font-medium">{d.name}</span>
+                  <span className="text-xs text-base-content/70">{classOf(d.module)?.id === "gateway" ? "Opens the ports it is cabled to; runs nothing itself" : "Part of the application's network; runs nothing itself"}</span>
+                </li>
+              ) : (
                 <li key={d.module} className="flex items-center justify-between gap-3 px-3 py-2 text-base-content/60" data-testid="deploy-design-only">
                   <span>{d.name}</span>
                   <span className="text-xs">Design only: {d.reason.replace(/^.+? is design-only: /, "")}</span>

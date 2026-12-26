@@ -725,7 +725,7 @@ test("an application says which of its images have a newer build", async ({ page
     { image: "ghcr.io/acme/shop:1.4", modules: ["web", "jobs"], state: "newer", newerSince: at(50), checkedAt: at(2) },
     { image: "quay.io/acme/mail:2", modules: ["mail"], state: "newest", checkedAt: at(5) },
     { image: "docker.io/acme/old:1", modules: ["old"], state: "newest", checkedAt: at(72), problem: "The registry does not answer as it should right now." },
-    { image: "registry.example.org/private/reports-and-invoices:2026.12", modules: ["reports"], state: "not-checked", problem: "The registry refuses your organisation's account." },
+    { image: "registry.example.org/private/reports-and-invoices:2026.12", modules: ["reports"], state: "not-checked", problem: "The registry refuses your organization's account." },
   ];
   await installApi(page, { apps: { "web-shop": { status: "running", versions: 1, images }, "plain-shop": { status: "running", versions: 1, images: images.slice(1, 2) } }, ops: {}, posted: [] });
   await page.goto("/studio/applications");
@@ -743,7 +743,7 @@ test("an application says which of its images have a newer build", async ({ page
   await expect(row.nth(1)).toContainText("Newest, checked 5 hours ago");
   await expect(row.nth(2)).toContainText("Newest, checked 3 days ago");
   await expect(row.nth(2)).toContainText("Not checked since. The registry does not answer");
-  await expect(row.nth(3)).toContainText("Not checked. The registry refuses your organisation's account.");
+  await expect(row.nth(3)).toContainText("Not checked. The registry refuses your organization's account.");
   await expect(page.getByRole("link", { name: /Take a newer image/ })).toHaveAttribute("href", /\/start\/deploy-and-update\/#take-a-newer-image$/);
   const { violations } = await new AxeBuilder({ page }).include("div[data-testid=tab-overview]").analyze();
   expect(violations).toEqual([]);

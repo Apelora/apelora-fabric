@@ -244,6 +244,34 @@ pub async fn put_draft_in(
     Ok(Ok(row))
 }
 
+/// The name of whoever the reference in `$column` (`user:<id>`, `service:<id>`) stands for, as a
+/// column; NULL for a token, whose reference is its name, and for an identity that is gone.
+macro_rules! name_of {
+    ($column:literal) => {
+        concat!(
+            "CASE WHEN ",
+            $column,
+            " ~ '^user:[0-9a-f-]{36}$' THEN (SELECT COALESCE(NULLIF(u.display_name, ''), u.username, u.email)",
+            " FROM users u WHERE u.id = substr(",
+            $column,
+            ", 6)::uuid)",
+            " WHEN ",
+            $column,
+            " ~ '^service:[0-9a-f-]{36}$' THEN (SELECT s.name",
+            " FROM service_identities s WHERE s.id = substr(",
+            $column,
+            ", 9)::uuid) END AS ",
+            $column,
+            "_name"
+        )
+    };
+}
+
+const VERSION_COLS: &str = concat!(
+    "revision, published, label, draft_version, created_by, created_at, ",
+    name_of!("created_by")
+);
+
 #[derive(Debug, Clone, FromRow, Serialize)]
 pub struct VersionRow {
     pub revision: i32,
@@ -251,12 +279,13 @@ pub struct VersionRow {
     pub label: Option<String>,
     pub draft_version: Option<i32>,
     pub created_by: String,
+    pub created_by_name: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
 
 pub async fn list_versions(pool: &PgPool, application_id: Uuid) -> Result<Vec<VersionRow>> {
-    Ok(sqlx::query_as("SELECT revision, published, label, draft_version, created_by, created_at FROM application_revisions WHERE application_id = $1 ORDER BY revision DESC").bind(application_id).fetch_all(pool).await?)
+    Ok(sqlx::query_as(&format!("SELECT {VERSION_COLS} FROM application_revisions WHERE application_id = $1 ORDER BY revision DESC")).bind(application_id).fetch_all(pool).await?)
 }
 
 pub async fn version_document(
@@ -308,10 +337,10 @@ pub async fn publish_draft_in(
         return Ok(Err(PublishRefusal::AlreadyPublished(r)));
     }
     let next: i32 = sqlx::query_scalar("SELECT COALESCE(max(revision), 0) + 1 FROM application_revisions WHERE application_id = $1").bind(application_id).fetch_one(&mut *tx).await?;
-    let row = sqlx::query_as::<_, VersionRow>(
+    let row = sqlx::query_as::<_, VersionRow>(&format!(
         "INSERT INTO application_revisions (id, application_id, revision, document, created_by, published, label, draft_version) VALUES ($1,$2,$3,$4,$5,true,$6,$7)
-         RETURNING revision, published, label, draft_version, created_by, created_at",
-    )
+         RETURNING {VERSION_COLS}"
+    ))
     .bind(Uuid::new_v4())
     .bind(application_id)
     .bind(next)
@@ -342,6 +371,7 @@ pub struct OperationRow {
     pub kind: String,
     pub state: String,
     pub requested_by: String,
+    pub requested_by_name: Option<String>,
     pub confirmed_disruption: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -353,7 +383,10 @@ pub struct OperationRow {
     pub error: Option<String>,
 }
 
-const OP_COLS: &str = "id, application_id, project, kind, state, requested_by, confirmed_disruption, created_at, started_at, finished_at, phases, error";
+const OP_COLS: &str = concat!(
+    "id, application_id, project, kind, state, requested_by, confirmed_disruption, created_at, started_at, finished_at, phases, error, ",
+    name_of!("requested_by")
+);
 
 /// A requested operation: what to do to which application, in which phases, and by whom.
 #[derive(Debug, Clone, Copy)]

@@ -819,6 +819,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                 "409",
                 &[
                     "already_exists",
+                    "archived",
                     "confirmation_required",
                     "conflict",
                     "incus_project_exists",

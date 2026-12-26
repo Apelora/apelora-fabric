@@ -8,7 +8,7 @@
 //! What an environment's Incus project contains (restrictions, limits, its default profile)
 //! is decided in `apelora_domain::tenancy` (ADR 0012); only its name is derived here.
 
-/// Name of the Incus project that holds one environment: `<organisation>-<project>-<environment>`
+/// Name of the Incus project that holds one environment: `<organization>-<project>-<environment>`
 /// in lowercase, restricted to what Incus accepts in a project name (letters, digits, `-`), at
 /// most 63 characters. Returns `None` when a part has no usable characters.
 pub fn incus_project_name(org: &str, project: &str, environment: &str) -> Option<String> {

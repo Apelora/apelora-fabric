@@ -265,10 +265,10 @@ test.describe("configuration forms", () => {
   test("a deployable module says which settings change what runs; a design-only one does not", async ({ page }) => {
     await open(page);
     await openProps(page, "nginx-01", "config");
-    await expect(page.getByTestId("cfg-applied-summary")).toHaveText("1 of 12 settings change the running module; the others are kept in the design.");
+    await expect(page.getByTestId("cfg-applied-summary")).toHaveText("8 of 12 settings change the running module; the others are kept in the design.");
     await expect(field(page, "channel").getByTestId("cfg-not-applied")).toHaveCount(0);
-    await expect(field(page, "workers").getByTestId("cfg-not-applied")).toHaveText("Kept in the design: not applied to the running module yet.");
-    await expect(field(page, "server-name").getByTestId("cfg-not-applied")).toHaveText("Reaches the module as SETUP_SERVER_NAME; its image does not read it yet.");
+    await expect(field(page, "http2").getByTestId("cfg-not-applied")).toHaveText("Kept in the design: not applied to the running module yet.");
+    for (const id of ["workers", "server-name", "lb-method"]) await expect(field(page, id).getByTestId("cfg-not-applied"), id).toHaveCount(0);
     await page.getByTestId("props-close").click();
     await openProps(page, "postgresql-01", "config");
     await expect(page.getByTestId("cfg-applied-summary")).toHaveText("All 4 settings change the running module.");

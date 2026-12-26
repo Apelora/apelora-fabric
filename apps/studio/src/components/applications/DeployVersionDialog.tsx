@@ -7,6 +7,7 @@ import { useBackend } from "../../features/applications/backend";
 import { assemblyFromDocument } from "../../features/applications/document";
 import type { AppView, VersionInfo } from "../../features/applications/model";
 import type { ApplicationAssembly } from "@apelora/assembly-model";
+import { designReason } from "./DeployAction";
 import { DeployDialog } from "../deploy/DeployDialog";
 import { useModal, useReturnFocus } from "../chrome/useModal";
 
@@ -33,7 +34,7 @@ function DeployLoaded({ app, version, onClose, onDone }: { app: AppView; version
   const project = app.environment?.incusProject ?? app.project.slug;
   return (
     <StudioContext.Provider value={store}>
-      <DeployDialog open onClose={onClose} onDone={onDone} target={{ application: app.name, version, project, assembly: state.assembly }} />
+      <DeployDialog open onClose={onClose} onDone={onDone} target={{ application: app.name, version, project, assembly: state.assembly, mayDesign: designReason(app) === null }} />
     </StudioContext.Provider>
   );
 }

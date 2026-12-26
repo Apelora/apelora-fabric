@@ -108,6 +108,16 @@ export function customRoleLevels(selected: string[], catalogue: PermissionDto[])
   return tree.filter((l) => LEVEL_ORDER.indexOf(l) <= narrowest);
 }
 
+// ---- approvals --------------------------------------------------------------------------------
+
+/** An approval's target in words: `instance:…/shop/web-1`, `machine:rack1-07` and the like keep their name only. */
+const TARGET_NOUN: Record<string, string> = { instance: "the module", application: "the application", machine: "the server", evacuate: "the server", member: "the server", token: "a token for", volume: "the volume", user: "the person" };
+export function targetInWords(target: string): string {
+  const i = target.indexOf(":");
+  const noun = i > 0 ? TARGET_NOUN[target.slice(0, i)] : undefined;
+  return noun ? `${noun} ${target.slice(i + 1)}` : target;
+}
+
 // ---- references -------------------------------------------------------------------------------
 
 export const NIL_ID = "00000000-0000-0000-0000-000000000000";
@@ -158,11 +168,10 @@ export type Names = {
 };
 
 export function makeNames(d: { orgs: OrganizationDto[]; projects: ProjectDto[]; groups: GroupDto[]; users: UserDto[]; services: ServiceIdentityDto[]; apps?: ApplicationInfo[] }): Names {
-  const org = (id: string) => d.orgs.find((o) => o.id === id)?.name ?? `Organization ${short(id)}`;
-  const project = (id: string) => {
-    const p = d.projects.find((x) => x.id === id);
-    return p ? `${p.organizationSlug} / ${p.name}` : `Project ${short(id)}`;
-  };
+  const orgName = (id: string) => d.orgs.find((o) => o.id === id)?.name;
+  const org = (id: string) => orgName(id) ?? `Organization ${short(id)}`;
+  const projectName = (id: string) => { const p = d.projects.find((x) => x.id === id); return p && `${p.organizationSlug} / ${p.name}`; };
+  const project = (id: string) => projectName(id) ?? `Project ${short(id)}`;
   const group = (id: string) => d.groups.find((g) => g.id === id)?.name ?? `Group ${short(id)}`;
   const user = (id: string) => { const u = d.users.find((x) => x.id === id); return u ? personName(u) : `Person ${short(id)}`; };
   const service = (id: string) => d.services.find((s) => s.id === id)?.name ?? `Automation ${short(id)}`;
@@ -171,7 +180,7 @@ export function makeNames(d: { orgs: OrganizationDto[]; projects: ProjectDto[]; 
   const app = (id: string) => appName(id) ?? `Application ${short(id)}`;
   return {
     org, project, group, user, service, app,
-    scope: (s) => (s.type === "platform" ? "Platform" : s.type === "organization" ? `Organization ${org(s.id)}` : s.type === "project" ? `Project ${project(s.id)}` : s.type === "application" ? `Application ${appName(s.id) ?? short(s.id)}` : `Hardware pool ${s.name}`),
+    scope: (s) => (s.type === "platform" ? "Platform" : s.type === "organization" ? `Organization ${orgName(s.id) ?? short(s.id)}` : s.type === "project" ? `Project ${projectName(s.id) ?? short(s.id)}` : s.type === "application" ? `Application ${appName(s.id) ?? short(s.id)}` : `Hardware pool ${s.name}`),
     principal: (p) => (p.type === "user" ? user(p.id) : p.type === "group" ? group(p.id) : service(p.id)),
   };
 }
@@ -199,7 +208,7 @@ export type Directory = {
 };
 
 /**
- * The organisations, projects, groups, people and automation identities this caller may list, for
+ * The organizations, projects, groups, people and automation identities this caller may list, for
  * pickers and for turning ids into names. What the caller may not list is "off", never guessed.
  */
 export function useDirectory(me: WhoAmI | null, onAuth: (m: string) => void, want: Wanted): Directory {

@@ -120,7 +120,7 @@ export function whoami(capabilities: string[], opts: { platform?: string[]; kind
   const platform = opts.platform ?? capabilities;
   const kind = opts.kind ?? "user";
   const credential = opts.credential ?? (kind === "legacy-token" ? "api-token" : kind === "service" ? "service-token" : "identity-provider");
-  return { name: opts.name ?? "alex", id: kind === "legacy-token" ? null : ME, kind, role: kind === "legacy-token" ? "fabric-admin" : null, permissions: kind === "legacy-token" ? ["read-inventory", "read-audit", "manage-tokens", "manage-infrastructure", "design-applications", "deploy"] : [], deployProjects: [], capabilities, platformPermissions: platform, roles: [], credential };
+  return { name: opts.name ?? "alex", id: kind === "legacy-token" ? null : ME, kind, role: kind === "legacy-token" ? "fabric-admin" : null, permissions: kind === "legacy-token" ? ["read-inventory", "read-audit", "manage-tokens", "manage-infrastructure", "design-applications", "deploy"] : platform.includes("cluster.view") ? ["read-inventory"] : [], deployProjects: [], capabilities, platformPermissions: platform, roles: [], credential };
 }
 export const SUPER = whoami(ALL_PERMISSION_IDS);
 

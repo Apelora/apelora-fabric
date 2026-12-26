@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Looks an image up in its container registry (ADR 0034): which digest a name has now, and what
 //! the image says about itself, so a module of one's own is pinned to one build and its ports,
-//! volumes and user need not be typed. Read-only; anonymous, or with the account an organisation
+//! volumes and user need not be typed. Read-only; anonymous, or with the account an organization
 //! has at the registry (ADR 0035, `registry_accounts.rs`).
 //!
 //! The caller names the registry, so only listed ones are asked (`APELORA_IMAGE_REGISTRIES` and
@@ -41,7 +41,7 @@ const DEADLINE: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 8;
 /// Of these, for one caller, so that one never keeps the others waiting. More are refused.
 const PER_CALLER: usize = 2;
-/// How many accounts one lookup tries: a person can belong to several organisations.
+/// How many accounts one lookup tries: a person can belong to several organizations.
 pub(super) const ACCOUNTS: usize = 3;
 /// How often a lookup is sent on to another address.
 const REDIRECTS: usize = 4;
@@ -375,7 +375,7 @@ impl Registries {
         .map_err(|_| unreachable("no answer in time"))?
     }
 
-    /// `accounts` are those the caller's organisations have at the registry: the first with which
+    /// `accounts` are those the caller's organizations have at the registry: the first with which
     /// the image is found is used. A mirror is asked without one.
     async fn lookup(
         &self,
@@ -413,7 +413,7 @@ impl Registries {
                 && accounts.len() > ACCOUNTS
             {
                 e.message.push_str(&format!(
-                    " More of your organisations have an account at this registry than Apelora tries: it tried {ACCOUNTS}. You can type the image with its digest (name@sha256:…) instead."
+                    " More of your organizations have an account at this registry than Apelora tries: it tried {ACCOUNTS}. You can type the image with its digest (name@sha256:…) instead."
                 ));
             }
             found
@@ -448,7 +448,7 @@ fn not_found() -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         "image_not_found",
-        "The registry has no image with this name and tag that Apelora may read. Check the spelling. If the image needs a sign-in, an owner of your organisation adds an account for the registry in the Fabric Console.",
+        "The registry has no image with this name and tag that Apelora may read. Check the spelling. If the image needs a sign-in, an owner of your organization adds an account for the registry in the Fabric Console.",
     )
 }
 
@@ -460,7 +460,7 @@ pub(super) fn account_refused() -> ApiError {
     ApiError::new(
         StatusCode::BAD_GATEWAY,
         REFUSED,
-        "The registry refuses your organisation's account. Check the user name, the password, and what the account may read there.",
+        "The registry refuses your organization's account. Check the user name, the password, and what the account may read there.",
     )
 }
 
@@ -942,7 +942,7 @@ impl Challenge {
 /// Looks a container image up in its registry: the digest its name has now, and the processors,
 /// ports, directories, user and command it was built with. Deploy the answered `alias`, which names
 /// one build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this
-/// installation's image mirrors. Signs in with the account that an organisation of the caller has
+/// installation's image mirrors. Signs in with the account that an organization of the caller has
 /// at the registry, when there is one (`registry_accounts`); without one, an image that needs a
 /// sign-in is not found. Changes nothing. Needs `application.design` on any application.
 #[utoipa::path(get, path = "/api/v1/images/lookup", tag = "applications", operation_id = "lookup_image",

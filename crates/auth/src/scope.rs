@@ -2,7 +2,7 @@
 //! Where a role applies, and what a request is about.
 //!
 //! ```text
-//! platform ─┬─ organisation ── project ── application      (tenant tree)
+//! platform ─┬─ organization ── project ── application      (tenant tree)
 //!           └─ hardware pool                                (infrastructure only)
 //! ```
 
@@ -22,7 +22,7 @@ pub enum Level {
 }
 
 /// Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below
-/// it: the platform covers every organisation, an organisation its projects, a project its
+/// it: the platform covers every organization, an organization its projects, a project its
 /// applications.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -30,9 +30,9 @@ pub enum Level {
 pub enum Scope {
     /// The whole installation.
     Platform,
-    /// One organisation and everything in it.
+    /// One organization and everything in it.
     Organization {
-        /// The organisation's id.
+        /// The organization's id.
         id: Uuid,
     },
     /// One Apelora project and its applications.
@@ -97,7 +97,7 @@ impl EnvKind {
 }
 
 /// What a request is about, with every ancestor filled in. Build it from the database
-/// (an application knows its project and organisation); never from client-supplied ids.
+/// (an application knows its project and organization); never from client-supplied ids.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Resource {
     pub organization: Option<Uuid>,
@@ -177,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn siblings_and_other_organisations_are_not_covered() {
+    fn siblings_and_other_organizations_are_not_covered() {
         let (o, p, a) = ids();
         let other = Uuid::from_u128(99);
         let app = Resource::application(o, p, a, None);

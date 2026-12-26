@@ -69,6 +69,20 @@ pub async fn take(
     })
 }
 
+/// Gives back the one that [`take`] took, for a use that the limit is not meant to count.
+pub async fn give_back(pool: &PgPool, kind: &str, key: &str, per_minute: u32) -> Result<()> {
+    sqlx::query(
+        "UPDATE rate_limits SET full_at = full_at - make_interval(secs => $3)
+         WHERE kind = $1 AND key = $2",
+    )
+    .bind(kind)
+    .bind(key)
+    .bind(60.0 / f64::from(per_minute))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Forgets the buckets that are full again: they are the same as none.
 pub async fn forget_full(db: impl PgExecutor<'_>) -> Result<u64> {
     Ok(sqlx::query("DELETE FROM rate_limits WHERE full_at < now()")
@@ -134,5 +148,23 @@ mod tests {
         wait(ask("a").await);
         later(&pool, 61).await;
         assert_eq!(forget_full(&pool).await.expect("forgot"), 1);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn one_given_back_can_be_taken_again_and_no_more_is_saved_up(pool: PgPool) {
+        let ask = async || take(&pool, "sign-in", "a", 1, 2).await.expect("asked");
+        ask().await;
+        ask().await;
+        wait(ask().await);
+        give_back(&pool, "sign-in", "a", 1).await.expect("back");
+        assert!(matches!(ask().await, Taken::Left(_)));
+        wait(ask().await);
+        // Given back more often than taken: still only what may be saved up.
+        for _ in 0..9 {
+            give_back(&pool, "sign-in", "a", 1).await.expect("back");
+        }
+        ask().await;
+        ask().await;
+        wait(ask().await);
     }
 }

@@ -166,6 +166,7 @@ pub struct InstanceHealth {
 
 /// A stateless module's service address: a load balancer over its healthy replicas.
 #[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct ServiceStatus {
     /// The module the address serves.
     pub module: String,
@@ -173,6 +174,39 @@ pub struct ServiceStatus {
     pub project: String,
     /// The service address clients use (IPv4 or IPv6).
     pub address: String,
+    /// The ports clients outside the application reach at this address (in the Studio: connected
+    /// from a gateway); empty for an address that only the application's own modules use.
+    pub published_ports: Vec<super::networks::NetPort>,
+}
+
+/// The application's service addresses, in every project.
+pub(super) async fn services_of(
+    pool: &apelora_persistence::Pool,
+    application: &str,
+) -> Result<Vec<ServiceStatus>, ApiError> {
+    let rows = apelora_persistence::application_services(pool, application).await?;
+    Ok(rows
+        .into_iter()
+        .map(|s| {
+            let published: Vec<Published> = s
+                .published
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            ServiceStatus {
+                published_ports: published
+                    .into_iter()
+                    .filter(|p| p.module == s.module)
+                    .map(|p| super::networks::NetPort {
+                        transport: p.transport,
+                        port: p.port,
+                    })
+                    .collect(),
+                module: s.module,
+                project: s.project,
+                address: s.address,
+            }
+        })
+        .collect())
 }
 
 /// The application's instances and service addresses, as Incus reports them now.
@@ -867,6 +901,13 @@ pub(super) async fn deploy(
     } else {
         require(&p, Permission::Deploy)?;
     }
+    if target.existing.as_ref().is_some_and(|c| c.archived) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "archived",
+            super::manage::ARCHIVED,
+        ));
+    }
     ensure_project_allowed(&state, &req.project).await?;
     check_connections(&req.modules, req.connections.as_deref())?;
     check_published(&req.modules, &req.published)?;
@@ -1388,15 +1429,10 @@ pub(super) async fn status(
         })
         .collect();
     let services = match &state.auth {
-        Auth::Tokens(pool) => apelora_persistence::application_services(pool, &name)
+        Auth::Tokens(pool) => services_of(pool, &name)
             .await?
             .into_iter()
-            .filter(|(project, _, _)| q.project.as_ref().is_none_or(|p| p == project))
-            .map(|(project, module, address)| ServiceStatus {
-                module,
-                project,
-                address,
-            })
+            .filter(|s| q.project.as_ref().is_none_or(|p| p == &s.project))
             .collect(),
         Auth::DisabledForDevelopment => Vec::new(),
     };

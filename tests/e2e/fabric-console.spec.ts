@@ -380,10 +380,14 @@ test.describe("fabric console views", () => {
     await dialog.getByTestId("deploy-submit").click();
     await expect(page.getByTestId("pending-deploy")).toContainText("apelora/web-02");
     await expect(page.getByTestId("pending-deploy")).toContainText("attempt 2");
-    expect(body).toEqual({
+    expect(body).toMatchObject({
       project: "apelora", name: "web-02", kind: "container", start: true, architectures: ["x86_64", "aarch64"],
       // NGINX's deploy-time fields with their defaults: a server name, and the certificate by reference only.
-      config: { "limits.cpu": "1", "limits.memory": "512MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls" },
+      // Its settings reach the start script, which the image runs instead of its own command.
+      config: {
+        "limits.cpu": "1", "limits.memory": "512MiB", "environment.SETUP_SERVER_NAME": "_", "environment.SECRET_CERT_SECRET": "nginx-tls",
+        "environment.NGINX_WORKERS": "2", "environment.NGINX_GZIP": "on", "environment.MODULE_START": expect.stringContaining("nginx"), "oci.entrypoint": "sh -c 'eval \"$MODULE_START\"'",
+      },
       source: { protocol: "oci", server: "https://docker.io", alias: "library/nginx@sha256:c4d1df1ca40ef8cf932f19853f00eb0f81ffe5becda1256365bbf0a057060ffb" },
     });
   });

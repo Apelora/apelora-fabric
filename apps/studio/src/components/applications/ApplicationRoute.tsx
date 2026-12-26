@@ -12,6 +12,7 @@ import type { AppDetailView, AppBackend } from "../../features/applications/mode
 import { APP_TABS, APP_TAB_LABEL, onLinkClick, paths, type AppTab } from "../../features/router";
 import { EditorApp } from "../../EditorApp";
 import { AppShell } from "./AppShell";
+import { deployReason, designReason } from "./DeployAction";
 import { DeployVersionDialog } from "./DeployVersionDialog";
 import { DesignerAppMenu } from "./DesignerAppMenu";
 import { ApplicationActions } from "./ApplicationActions";
@@ -64,7 +65,7 @@ function DesignerTab({ detail, onChanged }: { detail: AppDetailView; onChanged: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, name, attempt]);
   const binding = useMemo<DesignerBinding | undefined>(
-    () => (load.kind === "ready" ? { name, backend, baseVersion: load.version, projectLabel: detail.application.project.name, onPublish: () => setPublishing(true) } : undefined),
+    () => (load.kind === "ready" ? { name, backend, baseVersion: load.version, projectLabel: detail.application.project.name, onPublish: () => setPublishing(true), readOnlyReason: designReason(detail.application) } : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [load, name, backend],
   );
@@ -104,8 +105,9 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
   }
   const d = detail.data;
   const a = d.application;
-  const canDeploy = backend.kind === "api";
-  const deployReason = canDeploy ? null : "Deploying needs a control plane. Connect to one from the header.";
+  // Nothing published is said where the versions are listed, so it is not repeated as a reason here.
+  const cannotDeploy = deployReason({ ...a, latestRevision: a.latestRevision ?? 0 }, backend.kind);
+  const cannotPublish = designReason(a);
 
   if (tab === "designer") return <div className="h-screen" data-testid="designer-tab"><DesignerTab detail={d} onChanged={reload} /></div>;
 
@@ -129,10 +131,10 @@ function Workspace({ app: name, tab }: { app: string; tab: AppTab }) {
           <a key={t} href={paths.application(a.name, t)} onClick={onLinkClick} className={`tab ${t === tab ? "tab-active text-base-content" : "text-base-content/80"}`} aria-current={t === tab ? "page" : undefined} data-testid={`tab-${t}`}>{APP_TAB_LABEL[t]}</a>
         ))}
       </nav>
-      {tab === "overview" && <Overview detail={d} onPublish={() => setPublishing(true)} />}
-      {tab === "deployments" && <Deployments detail={d} onDeploy={(version) => setDeploy({ version })} canDeploy={canDeploy} deployReason={deployReason} />}
+      {tab === "overview" && <Overview detail={d} onPublish={() => setPublishing(true)} publishReason={cannotPublish} />}
+      {tab === "deployments" && <Deployments detail={d} onDeploy={(version) => setDeploy({ version })} canDeploy={!cannotDeploy} deployReason={cannotDeploy} />}
       {tab === "monitoring" && <Monitoring detail={d} />}
-      {tab === "versions" && <Versions detail={d} onPublish={() => setPublishing(true)} onDeploy={(version) => setDeploy({ version })} canDeploy={canDeploy} deployReason={deployReason} />}
+      {tab === "versions" && <Versions detail={d} onPublish={() => setPublishing(true)} onDeploy={(version) => setDeploy({ version })} canDeploy={!cannotDeploy} deployReason={cannotDeploy} publishReason={cannotPublish} />}
       {tab === "settings" && <Settings app={a} onChanged={reload} />}
       {publishing && <PublishDialog name={a.name} onClose={() => setPublishing(false)} onDone={reload} />}
       {deploy && <DeployVersionDialog app={a} versions={d.versions} initial={deploy.version} onClose={() => setDeploy(null)} onDone={reload} />}

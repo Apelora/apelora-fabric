@@ -10,9 +10,10 @@ export function Toasts() {
   const importErrors = useStudio((s) => s.importErrors);
   return (
     <>
-      <div className="toast toast-bottom toast-center z-50" role="status" aria-live="polite" data-testid="toasts">
+      {/* Above the canvas's own bottom row (module count, zoom), which stays readable and usable. */}
+      <div className="toast toast-bottom toast-center bottom-18 z-50" role="status" aria-live="polite" data-testid="toasts">
         {toasts.map((t) => (
-          <div key={t.id} className={`alert alert-soft ${kindClass[t.kind]} max-w-md py-2 text-xs`} data-testid="toast">
+          <div key={t.id} className={`alert alert-soft ${kindClass[t.kind]} max-w-md py-2 text-xs text-base-content`} data-testid="toast">
             <span>{t.text}</span>
             <button className="btn btn-ghost btn-xs btn-square" aria-label="Dismiss" onClick={() => api.getState().dismissToast(t.id)}><IconX size={12} /></button>
           </div>

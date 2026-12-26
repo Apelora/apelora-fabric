@@ -29,7 +29,8 @@ use super::authz::{CallerKind, audit_alone, audit_as, audit_failed, begin, commi
 use super::deploy::store;
 use super::sessions::ClientAddress;
 use super::sessions_auth::{
-    address, argon2, internal, limit, no_store, rfc3339, target, unreadable, verify_password,
+    address, argon2, internal, limit, no_store, rfc3339, settle, target, unreadable,
+    verify_password,
 };
 use super::{ApiError, AppState, ErrorBody, Principal};
 
@@ -555,7 +556,8 @@ pub(super) async fn start(
             Json(SecondFactorSecret { secret, uri }).into_response(),
         ))
     };
-    run.await.unwrap_or_else(IntoResponse::into_response)
+    let res = run.await.unwrap_or_else(IntoResponse::into_response);
+    settle(&state, ip, res.status().is_success(), res).await
 }
 
 /// Finishes setting up the second factor with a code from the app. From now on sign-in asks for
@@ -617,7 +619,8 @@ pub(super) async fn confirm(
             .into_response(),
         ))
     };
-    run.await.unwrap_or_else(IntoResponse::into_response)
+    let res = run.await.unwrap_or_else(IntoResponse::into_response);
+    settle(&state, ip, res.status().is_success(), res).await
 }
 
 /// Removes the caller's second factor, with the password and a code from the app or a recovery
@@ -675,7 +678,8 @@ pub(super) async fn remove(
         commit(tx).await?;
         Ok(StatusCode::NO_CONTENT.into_response())
     };
-    run.await.unwrap_or_else(|e: ApiError| e.into_response())
+    let res = run.await.unwrap_or_else(|e: ApiError| e.into_response());
+    settle(&state, ip, res.status().is_success(), res).await
 }
 
 #[cfg(test)]

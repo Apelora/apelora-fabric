@@ -12,6 +12,8 @@ export interface DesignerBinding {
   baseVersion: number;
   projectLabel: string;
   onPublish: () => void;
+  /** Why this person cannot change or publish the design; null when they can. */
+  readOnlyReason: string | null;
 }
 
 export type SyncKind = "saved" | "dirty" | "saving" | "conflict" | "error";

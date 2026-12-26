@@ -26,7 +26,7 @@ export function UsersView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: strin
     setNotice(null);
     void run(async () => {
       const r = await client.request("reset_local_account", { params: { id: u.id } });
-      setSecret(setupSecret(personName(u), r.setupToken, r.setupExpiresAt));
+      setSecret(setupSecret(personName(u), r.setupToken, r.setupExpiresAt, u.username));
       setNotice(`${personName(u)}'s password was removed and they were signed out everywhere. They choose a new one with the setup link.`);
     });
   };

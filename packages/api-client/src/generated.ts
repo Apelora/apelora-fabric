@@ -77,8 +77,12 @@ export type ActionState = {
   reason?: string | null;
 };
 
-/** The lifecycle actions the caller may take on the application now, each with the reason when not. */
+/** What the caller may do with the application now, each with the reason when not. */
 export type Actions = {
+  /** Deploy a published version. */
+  deploy: ActionState;
+  /** Change the draft and publish versions of it. */
+  design: ActionState;
   /** Move every instance to another server. */
   migrate: ActionState;
   /** Stop and start again in dependency order; offered when something is wrong. */
@@ -448,6 +452,8 @@ export type ApplicationDetail = {
   modules: ModuleDetail[];
   /** The five most recent operations, newest first. */
   operations: OperationDto[];
+  /** The addresses its modules are reached at, with the ports that are open to clients outside the application. */
+  services: ServiceStatus[];
   /** Every stored revision, newest first. */
   versions: VersionInfo[];
 };
@@ -567,7 +573,7 @@ export type AssignmentDto = {
   role: RoleRef;
   /** The role's display name. */
   roleName: string;
-  /** Where it applies: the platform, an organisation, a project, an application or a machine pool. A grant reaches everything below its scope. */
+  /** Where it applies: the platform, an organization, a project, an application or a machine pool. A grant reaches everything below its scope. */
   scope: Scope;
 };
 
@@ -833,7 +839,7 @@ export type CheckedEntry = {
   username: string;
 };
 
-/** What kind of power a permission is. Only `Tenant` permissions can be granted below the platform level, so an organisation or project role can never reach physical servers, the Incus cluster or the platform's own security settings. */
+/** What kind of power a permission is. Only `Tenant` permissions can be granted below the platform level, so an organization or project role can never reach physical servers, the Incus cluster or the platform's own security settings. */
 export type Class = "tenant" | "infrastructure" | "security";
 
 /** An image a class uses, by setting. */
@@ -3210,7 +3216,7 @@ export type NewAssignment = {
   scope: Scope;
 };
 
-/** A new environment. Its Incus project name is derived from the organisation, project and environment unless `incusProject` names one. */
+/** A new environment. Its Incus project name is derived from the organization, project and environment unless `incusProject` names one. */
 export type NewEnvironment = {
   /** Platform administrators only: map an existing Incus project instead of the derived name. Only a project named here can be adopted; one that carries another environment's marker never is. */
   incusProject?: string | null;
@@ -3232,11 +3238,11 @@ export type NewGroup = {
   externalSource?: string | null;
   /** Display name: 1 to 80 characters. */
   name: string;
-  /** The organisation the group belongs to; omit for a platform group, which needs `group.manage` on the platform. */
+  /** The organization the group belongs to; omit for a platform group, which needs `group.manage` on the platform. */
   organizationId?: string | null;
 };
 
-/** A new organisation. */
+/** A new organization. */
 export type NewOrganization = {
   /** Display name: 1 to 80 characters. */
   name: string;
@@ -3244,7 +3250,7 @@ export type NewOrganization = {
   slug: string;
 };
 
-/** A new project in an organisation. */
+/** A new project in an organization. */
 export type NewProject = {
   /** Display name: 1 to 80 characters. */
   name: string;
@@ -3344,6 +3350,8 @@ export type OperationDto = {
   phases: PhaseDto[];
   /** Who asked for it (`user:…`, `service:…` or `token:…`). */
   requestedBy: string;
+  /** The name of that person or service identity; absent for a token and for one that is gone. */
+  requestedByName?: string | null;
   /** When the worker started it (RFC 3339); absent while it waits. */
   startedAt?: string | null;
   /** `pending` and `running` while it is under way; `succeeded`, `failed` or `cancelled` when it is over. */
@@ -3380,23 +3388,23 @@ export type OperationSummary = {
   state: OperationState;
 };
 
-/** An organisation: the top of the tenancy tree. It owns projects. */
+/** An organization: the top of the tenancy tree. It owns projects. */
 export type OrganizationDto = {
   /** When it was created (RFC 3339). */
   createdAt: string;
-  /** True when the organisation has been disabled. */
+  /** True when the organization has been disabled. */
   disabled: boolean;
-  /** The organisation's id. */
+  /** The organization's id. */
   id: string;
-  /** The organisation's display name. */
+  /** The organization's display name. */
   name: string;
-  /** The organisation's short name, unique on the platform. */
+  /** The organization's short name, unique on the platform. */
   slug: string;
 };
 
-/** Organisations the caller may see. */
+/** Organizations the caller may see. */
 export type OrganizationList = {
-  /** One entry per organisation. */
+  /** One entry per organization. */
   items: OrganizationDto[];
 };
 
@@ -3499,7 +3507,7 @@ export type Permission = "read-inventory" | "read-audit" | "manage-tokens" | "ma
 export type PermissionDto = {
   /** True when an approval policy may name it: every route that carries it out asks for an approval when a policy does (or it always needs one). A policy on any other permission is refused with `400 approval_not_enforceable`. */
   approvalPolicy: boolean;
-  /** `tenant` (applications, projects, organisations), `infrastructure` (cluster, networks, storage, hardware) or `security` (identity, credentials, policy). */
+  /** `tenant` (applications, projects, organizations), `infrastructure` (cluster, networks, storage, hardware) or `security` (identity, credentials, policy). */
   class: Class;
   /** What it allows, in a sentence. */
   description: string;
@@ -3717,11 +3725,11 @@ export type ProjectDto = {
   id: string;
   /** The project's display name. */
   name: string;
-  /** The id of the organisation that owns it. */
+  /** The id of the organization that owns it. */
   organizationId: string;
-  /** The short name of that organisation. */
+  /** The short name of that organization. */
   organizationSlug: string;
-  /** The project's short name, unique in its organisation. */
+  /** The project's short name, unique in its organization. */
   slug: string;
 };
 
@@ -4273,11 +4281,11 @@ export type ScheduleState = {
   lastRunAt?: string | null;
 };
 
-/** Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below it: the platform covers every organisation, an organisation its projects, a project its applications. */
+/** Where a role assignment applies, chosen by `type`. A grant at a scope reaches everything below it: the platform covers every organization, an organization its projects, a project its applications. */
 export type Scope = {
   type: "platform";
 } | {
-  /** The organisation's id. */
+  /** The organization's id. */
   id: string;
   type: "organization";
 } | {
@@ -4518,6 +4526,8 @@ export type ServiceStatus = {
   module: string;
   /** The Incus project the module runs in. */
   project: string;
+  /** The ports clients outside the application reach at this address (in the Studio: connected from a gateway); empty for an address that only the application's own modules use. */
+  publishedPorts: NetPort[];
 };
 
 /** An open session. */
@@ -5080,6 +5090,8 @@ export type VersionInfo = {
   createdAt: string;
   /** Who created it (`user:…`, `service:…` or `token:…`). */
   createdBy: string;
+  /** The name of that person or service identity; absent for a token and for one that is gone. */
+  createdByName?: string | null;
   /** The draft version it was published from; absent for a revision a deployment saved. */
   draftVersion?: number | null;
   /** A short name given when it was published; absent when none was given. */
@@ -5672,11 +5684,11 @@ export type Responses = {
   prepare_incus_project: IncusProjectPrepared;
   /** Groups the caller may see. Needs `user.view`. */
   groups: GroupList;
-  /** Creates a group: an organisation's (needs `group.manage` there) or a platform group (platform `group.manage`). Mapping a group to a group of an identity provider or directory is platform-only and needs the source (`externalSource`): only that source's credentials map onto it, and a directory group is named by its full DN. */
+  /** Creates a group: an organization's (needs `group.manage` there) or a platform group (platform `group.manage`). Mapping a group to a group of an identity provider or directory is platform-only and needs the source (`externalSource`): only that source's credentials map onto it, and a directory group is named by its full DN. */
   create_group: GroupDto;
   /** Maps a platform group onto a group of an identity provider or directory, or sets the source of a mapping made before sources were recorded (`needsSource`). Needs platform `group.manage`, and, since the source's members then receive the group's roles, the right to grant each of them (the escalation guard; `membership_refused`). A directory group is named by its full DN. */
   set_group_external: GroupDto;
-  /** Members of a group. Needs `user.view` or `group.manage` on the group's organisation. */
+  /** Members of a group. Needs `user.view` or `group.manage` on the group's organization. */
   group_members: UserList;
   /** Adds a person to a group. Needs `group.manage`, and, since a member receives the group's roles, the right to grant each of them to that person (the same escalation guard as a direct assignment; refused with `membership_refused`). */
   add_group_member: null;
@@ -5686,11 +5698,11 @@ export type Responses = {
   create_local_account: LocalAccountCreated;
   /** Takes a local account's password and second factor away, revokes every session of theirs and returns a new one-time setup link (24 hours). Not for your own account (use Change password). Needs `user.manage`. */
   reset_local_account: LocalAccountSetupLink;
-  /** Organisations the caller may see. Needs `organization.view` (or a grant below that reaches them). */
+  /** Organizations the caller may see. Needs `organization.view` (or a grant below that reaches them). */
   organizations: OrganizationList;
-  /** Creates an organisation. Needs `organization.create` (platform). */
+  /** Creates an organization. Needs `organization.create` (platform). */
   create_organization: OrganizationDto;
-  /** Creates a project in an organisation. Needs `project.create` on the organisation. */
+  /** Creates a project in an organization. Needs `project.create` on the organization. */
   create_project: ProjectDto;
   /** The organisation's accounts at container registries: the registry, the user name, and who set each. Never a password. Needs `registry.manage` on the organisation. */
   registry_accounts: RegistryAccountList;
@@ -5710,7 +5722,7 @@ export type Responses = {
   save_policy: PolicyDto;
   /** Deletes a policy. Needs `access_policy.manage`. */
   delete_policy: null;
-  /** Projects the caller may see, optionally of one organisation. Needs `project.view`. */
+  /** Projects the caller may see, optionally of one organization. Needs `project.view`. */
   projects: IdentityProjectList;
   /** Environments of a project. Needs `project.view` on it. */
   environments: EnvironmentList;
@@ -5774,7 +5786,7 @@ export type Responses = {
   enable_user: null;
   /** Image mirrors: the configuration this control plane runs with (upstream → mirror pairs and whether only mirrors may be used; URLs, not secrets), whether each mirror answers (probed at most once a minute), and the image servers each deployable catalog class needs with whether it is covered. Read-only: configuration stays in the environment. Needs `read-inventory`. */
   image_mirrors: ImageMirrorsReport;
-  /** Looks a container image up in its registry: the digest its name has now, and the processors, ports, directories, user and command it was built with. Deploy the answered `alias`, which names one build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this installation's image mirrors. Signs in with the account that an organisation of the caller has at the registry, when there is one (`registry_accounts`); without one, an image that needs a sign-in is not found. Changes nothing. Needs `application.design` on any application. */
+  /** Looks a container image up in its registry: the digest its name has now, and the processors, ports, directories, user and command it was built with. Deploy the answered `alias`, which names one build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this installation's image mirrors. Signs in with the account that an organization of the caller has at the registry, when there is one (`registry_accounts`); without one, an image that needs a sign-in is not found. Changes nothing. Needs `application.design` on any application. */
   lookup_image: ImageLookup;
   /** Instances in all projects. Needs `read-inventory`. */
   instances: InstanceList;
@@ -5882,7 +5894,7 @@ export type Responses = {
   effective_settings: EffectiveSettings;
   /** Public. How people can sign in to this control plane. */
   sign_in_options: SignInOptions;
-  /** Public. Signs a person in with a username and password and returns an Apelora session. Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except after the right password of an account with a second factor: `second_factor_required` without a code, `invalid_code` with a wrong or used one, which counts towards the lock. Limited per client address: 10 attempts at once, then one every six seconds. */
+  /** Public. Signs a person in with a username and password and returns an Apelora session. Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except after the right password of an account with a second factor: `second_factor_required` without a code, `invalid_code` with a wrong or used one, which counts towards the lock. Limited per client address: 10 refused attempts at once, then one every six seconds. */
   sign_in_with_password: PasswordSignInResult;
   /** Public. Sets a local account's password with its one-time setup link (24 hours, single use). `setup_invalid` when the link was used, expired or is unknown; `weak_password` with the rule when the password does not follow it. */
   complete_password_setup: null;

@@ -61,7 +61,7 @@ The dialog shows:
 - the **Sector**, only when there is a choice: the Incus cluster the application runs in. It lists this installation's own cluster and each other one, registered under Servers → Sectors in the Fabric Console, that admits the project ([another Incus cluster as a sector](sectors.md)). The first deployment fixes it; later deployments show it greyed out with *Stays where it was first deployed.* In another sector, volumes, quotas, moving replicas between servers, automatic replica recovery and enforced connections are not available yet.
 - **Setup**: the fields asked at deploy time, one row per module and field. They are names, public addresses and the names of secrets. A field appears only when its module deploys and uses it.
 - **Secrets**: the passwords and keys the modules need, only when a module needs one. Each is **Set** or **Not set**.
-- every module. Those that deploy show their CPU, memory, replicas, volumes and image. The others are marked *Design only:* with the reason.
+- every module. Those that deploy show their CPU, memory, replicas, volumes and image. A gateway or a network says what it does instead, because it runs nothing itself. The others are marked *Design only:* with the reason.
 
 <p align="center">
   <img src="../screenshots/39-studio-deploy-dialog-1440x900.png" alt="The deploy dialog for version 1 of commerce-stack: application name, project apelora, a Setup section with nginx-01 · Server name, nginx-02 · Server name and postgresql-01 · Password secret reference, a Secrets section where db-password for postgresql-01 is Not set with the buttons Generate and Enter a value…, then a list: nginx-01, nginx-02 and postgresql-01 with their CPU, memory and image, and gateway-01 and other modules marked Design only because their class has no runtime." width="720">
@@ -124,6 +124,29 @@ The recent events are what happened to the application: creation, saves, version
 </p>
 
 *Green circle: running. Dashed border: design only, so nothing runs for it. The live view never changes the design. Sample data.*
+
+### Open it to your network
+
+A gateway cabled to a module gives that module a public address: a *service address* that stays the same when replicas are replaced. The application's **Overview** tab lists it under **Addresses**, and so does the gateway's **Properties** window. For a web port it is a link.
+
+The address works from another computer once your network knows the way to it. The service addresses come from a range the administrator set aside, `APELORA_SERVICE_ADDRESSES` ([installing Apelora](installing-apelora.md)):
+
+1. Ask the person who runs the network to route that range to the uplink network of the Incus servers.
+2. Point a DNS name at the address, if people should use a name.
+3. Open the address. If nothing answers, check the route first: the module's own status is on the **Monitoring** tab.
+
+When an installation has no range of service addresses, the plan says *not published*, and the application is reachable from inside only.
+
+### Send requests through NGINX
+
+NGINX passes requests to the modules cabled to its output `up`:
+
+- One module or several: requests are shared between them, and between the replicas of each. **Upstream balancing** on the **Configuration** tab chooses how.
+- No cable: NGINX answers with its own page.
+- It listens on the number of every HTTP input it has. To serve another port, add an HTTP input on the **Ports** tab and give it a number.
+- **Server name**, **Worker processes**, **Connections per worker**, **Gzip responses**, **Max request body** and **Requests per second per client** take effect at the next deployment. HTTPS, HTTP/2 and the response cache are kept in the design only, so NGINX serves plain HTTP.
+
+A program on a Linux module gets no such help: it reads the address of each module it is cabled to from its environment ([cables and what they become](studio.md#cables-and-what-they-become)).
 
 ## Update a running application
 
@@ -334,7 +357,7 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | *Set the secret … first: …* | A module needs a secret that has no value | Under **Secrets** in the dialog, choose **Generate** or **Enter a value…** |
 | *Apelora does not look images up in this registry…* | The registry is not on this installation's list | Enter the image with its digest (`name@sha256:…`), or ask an administrator to add the registry to `APELORA_IMAGE_REGISTRIES` |
 | *The registry has no image with this name and tag that Apelora may read…* | The name or the tag is misspelt, or the image needs a sign-in | Check the spelling. For an image that needs a sign-in, add an [account for the registry](#use-an-image-that-needs-a-sign-in) |
-| *The registry refuses your organisation's account…* | The password is wrong or has ended, or the account may not read this image | Check the account at the registry. Then choose **Replace…** beside it in the Fabric Console |
+| *The registry refuses your organization's account…* | The password is wrong or has ended, or the account may not read this image | Check the account at the registry. Then choose **Replace…** beside it in the Fabric Console |
 | *the registry wants a sign-in, or refuses the account it was given…* in a job | The same, found when Incus asked for the image | The same. Then deploy again |
 | *This image is not built for x86-64 or ARM64 Linux…* | No server can run it | Use a build for one of them |
 | *The update of … stopped: the new image of … cannot be had, and the instance keeps running as it is…* | Incus could not download the image: the registry does not answer, or the image is gone from it | The module runs as before. Check the image with **Look up**, then deploy again |

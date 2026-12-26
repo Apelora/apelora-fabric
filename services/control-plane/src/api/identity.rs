@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Identity and access management API: organisations, projects, environments, people, groups,
+//! Identity and access management API: organizations, projects, environments, people, groups,
 //! roles, role assignments, service identities, access policies, approvals and the audit trail.
 //!
 //! Every handler authorises on the server against the exact scope it touches; the route gate in
@@ -151,7 +151,7 @@ pub(super) async fn resource_of(pool: &apelora_persistence::Pool, scope: &Scope)
         Scope::Organization { id } => {
             db::organization(pool, *id)
                 .await?
-                .ok_or_else(|| not_found("organisation"))?;
+                .ok_or_else(|| not_found("organization"))?;
             Resource::organization(*id)
         }
         Scope::Project { id } => {
@@ -169,28 +169,28 @@ pub(super) async fn resource_of(pool: &apelora_persistence::Pool, scope: &Scope)
 
 // ---- DTOs -------------------------------------------------------------------------------------
 
-/// An organisation: the top of the tenancy tree. It owns projects.
+/// An organization: the top of the tenancy tree. It owns projects.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OrganizationDto {
-    /// The organisation's id.
+    /// The organization's id.
     pub id: Uuid,
-    /// The organisation's short name, unique on the platform.
+    /// The organization's short name, unique on the platform.
     pub slug: String,
-    /// The organisation's display name.
+    /// The organization's display name.
     pub name: String,
     /// When it was created (RFC 3339).
     pub created_at: String,
-    /// True when the organisation has been disabled.
+    /// True when the organization has been disabled.
     pub disabled: bool,
 }
-/// Organisations the caller may see.
+/// Organizations the caller may see.
 #[derive(Serialize, ToSchema)]
 pub struct OrganizationList {
-    /// One entry per organisation.
+    /// One entry per organization.
     pub items: Vec<OrganizationDto>,
 }
-/// A new organisation.
+/// A new organization.
 #[derive(Deserialize, ToSchema)]
 pub struct NewOrganization {
     /// Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a
@@ -206,11 +206,11 @@ pub struct NewOrganization {
 pub struct ProjectDto {
     /// The project's id.
     pub id: Uuid,
-    /// The id of the organisation that owns it.
+    /// The id of the organization that owns it.
     pub organization_id: Uuid,
-    /// The short name of that organisation.
+    /// The short name of that organization.
     pub organization_slug: String,
-    /// The project's short name, unique in its organisation.
+    /// The project's short name, unique in its organization.
     pub slug: String,
     /// The project's display name.
     pub name: String,
@@ -225,7 +225,7 @@ pub struct ProjectList {
     /// One entry per project.
     pub items: Vec<ProjectDto>,
 }
-/// A new project in an organisation.
+/// A new project in an organization.
 #[derive(Deserialize, ToSchema)]
 pub struct NewProject {
     /// Short name used in addresses: 2 to 40 lowercase letters, digits and hyphens, starting with a
@@ -269,7 +269,7 @@ pub struct EnvironmentList {
     /// One entry per environment.
     pub items: Vec<EnvironmentDto>,
 }
-/// A new environment. Its Incus project name is derived from the organisation, project and
+/// A new environment. Its Incus project name is derived from the organization, project and
 /// environment unless `incusProject` names one.
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -384,7 +384,7 @@ pub struct GroupList {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewGroup {
-    /// The organisation the group belongs to; omit for a platform group, which needs `group.manage`
+    /// The organization the group belongs to; omit for a platform group, which needs `group.manage`
     /// on the platform.
     pub organization_id: Option<Uuid>,
     /// Display name: 1 to 80 characters.
@@ -454,7 +454,7 @@ pub struct NewRole {
 pub struct PermissionDto {
     /// The permission's id, for example `application.deploy`.
     pub id: String,
-    /// `tenant` (applications, projects, organisations), `infrastructure` (cluster, networks,
+    /// `tenant` (applications, projects, organizations), `infrastructure` (cluster, networks,
     /// storage, hardware) or `security` (identity, credentials, policy).
     pub class: Class,
     /// The narrowest scope level at which a grant takes effect.
@@ -487,7 +487,7 @@ pub struct AssignmentDto {
     pub role: RoleRef,
     /// The role's display name.
     pub role_name: String,
-    /// Where it applies: the platform, an organisation, a project, an application or a machine
+    /// Where it applies: the platform, an organization, a project, an application or a machine
     /// pool. A grant reaches everything below its scope.
     pub scope: Scope,
     /// Extra conditions that must hold for the grant to count.
@@ -810,9 +810,9 @@ pub struct NewApproval {
     pub reason: String,
 }
 
-// ---- organisations, projects, environments ----------------------------------------------------
+// ---- organizations, projects, environments ----------------------------------------------------
 
-/// Organisations the caller may see. Needs `organization.view` (or a grant below that reaches them).
+/// Organizations the caller may see. Needs `organization.view` (or a grant below that reaches them).
 #[utoipa::path(get, path = "/api/v1/identity/organizations", tag = "identity", operation_id = "organizations",
     responses((status = 200, body = OrganizationList), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 503, body = ErrorBody)))]
 pub(super) async fn organizations(
@@ -835,7 +835,7 @@ pub(super) async fn organizations(
     Ok(Json(OrganizationList { items }))
 }
 
-/// Creates an organisation. Needs `organization.create` (platform).
+/// Creates an organization. Needs `organization.create` (platform).
 #[utoipa::path(post, path = "/api/v1/identity/organizations", tag = "identity", operation_id = "create_organization", request_body = NewOrganization,
     responses((status = 201, body = OrganizationDto), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub(super) async fn create_organization(
@@ -847,7 +847,7 @@ pub(super) async fn create_organization(
     let req = json_body(body)?;
     if !valid_slug(&req.slug) {
         return Err(bad(
-            "an organisation identifier is 2–40 lowercase letters, digits and hyphens, starting with a letter",
+            "an organization identifier is 2–40 lowercase letters, digits and hyphens, starting with a letter",
         ));
     }
     let pool = store(&state)?;
@@ -884,7 +884,7 @@ fn map_conflict(e: apelora_persistence::StoreError) -> ApiError {
 
 #[derive(Deserialize, IntoParams)]
 pub struct ProjectQuery {
-    /// Only the projects of this organisation (its id).
+    /// Only the projects of this organization (its id).
     pub organization: Option<Uuid>,
 }
 
@@ -899,7 +899,7 @@ fn project_dto(p: db::ProjectRow) -> ProjectDto {
     }
 }
 
-/// Projects the caller may see, optionally of one organisation. Needs `project.view`.
+/// Projects the caller may see, optionally of one organization. Needs `project.view`.
 #[utoipa::path(get, path = "/api/v1/identity/projects", tag = "identity", operation_id = "projects", params(ProjectQuery),
     responses((status = 200, body = ProjectList), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 503, body = ErrorBody)))]
 pub(super) async fn projects(
@@ -918,9 +918,9 @@ pub(super) async fn projects(
     Ok(Json(ProjectList { items }))
 }
 
-/// Creates a project in an organisation. Needs `project.create` on the organisation.
+/// Creates a project in an organization. Needs `project.create` on the organization.
 #[utoipa::path(post, path = "/api/v1/identity/organizations/{org}/projects", tag = "identity", operation_id = "create_project", request_body = NewProject,
-    params(("org" = Uuid, Path, description = "Organisation id")),
+    params(("org" = Uuid, Path, description = "Organization id")),
     responses((status = 201, body = ProjectDto), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub(super) async fn create_project(
     State(state): State<AppState>,
@@ -1427,7 +1427,7 @@ pub(super) async fn groups(
     }))
 }
 
-/// Creates a group: an organisation's (needs `group.manage` there) or a platform group (platform
+/// Creates a group: an organization's (needs `group.manage` there) or a platform group (platform
 /// `group.manage`). Mapping a group to a group of an identity provider or directory is
 /// platform-only and needs the source (`externalSource`): only that source's credentials map
 /// onto it, and a directory group is named by its full DN.
@@ -1498,7 +1498,7 @@ async fn load_group(pool: &apelora_persistence::Pool, id: Uuid, perm: &str) -> R
         .ok_or_else(|| forbidden_view(perm))
 }
 
-/// Members of a group. Needs `user.view` or `group.manage` on the group's organisation.
+/// Members of a group. Needs `user.view` or `group.manage` on the group's organization.
 #[utoipa::path(get, path = "/api/v1/identity/groups/{group}/members", tag = "identity", operation_id = "group_members",
     params(("group" = Uuid, Path, description = "Group id")),
     responses((status = 200, body = UserList), (status = 403, body = ErrorBody)))]
@@ -1993,7 +1993,7 @@ async fn resolve_role(pool: &apelora_persistence::Pool, r: &RoleRef) -> Res<Reso
     }
 }
 
-/// Checks that the principal exists and that a group of one organisation is not used in another's tree.
+/// Checks that the principal exists and that a group of one organization is not used in another's tree.
 async fn check_principal(
     pool: &apelora_persistence::Pool,
     principal: &PrincipalRef,
@@ -2016,7 +2016,7 @@ async fn check_principal(
                 && scope_res.organization != Some(org)
             {
                 return Err(bad(
-                    "an organisation's group can only be given roles inside that organisation",
+                    "an organization's group can only be given roles inside that organization",
                 ));
             }
         }

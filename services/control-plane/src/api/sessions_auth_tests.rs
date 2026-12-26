@@ -659,6 +659,31 @@ async fn ten_attempts_per_address_over_all_processes_then_429_with_retry_after(p
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn correct_sign_ins_of_a_whole_office_do_not_use_the_allowance(pool: Pool) {
+    let (mut l, admin) = setup_lab(pool).await;
+    let (_, link) = create(&l.state, &admin, "alex").await;
+    l.state.sign_in_attempts = slow_to_refill();
+    let (status, e) = set_up(&l.state, &link, PASSWORD).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{e}");
+    // More people than the ten attempts, all behind one address.
+    for n in 0..15 {
+        let (status, e) = sign_in(&l.state, "alex", PASSWORD).await;
+        assert_eq!(status, StatusCode::OK, "sign-in {n}: {e}");
+    }
+    // Wrong ones still count, also between correct ones.
+    for _ in 0..10 {
+        assert_eq!(
+            sign_in(&l.state, "nobody", "whatever it is").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        sign_in(&l.state, "alex", PASSWORD).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
 /// A password sign-in from `peer`, optionally through a proxy that forwarded it for `forwarded`.
 async fn sign_in_from(state: &AppState, peer: &str, forwarded: Option<&str>) -> StatusCode {
     let mut req = Request::builder()

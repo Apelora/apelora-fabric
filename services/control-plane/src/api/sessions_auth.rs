@@ -6,7 +6,7 @@
 //! too). Passwords are hashed with Argon2id (19 MiB, 2 passes, 1 lane) off the request thread;
 //! a sign-in for an unknown, disabled or locked account verifies against a dummy hash so it
 //! takes about as long and answers the same. Five failures in a row lock an account for 15
-//! minutes, and every client address may try 10 times at once and then once every six seconds,
+//! minutes, and every client address may be refused 10 times at once and then once every six seconds,
 //! whichever control plane process it asks.
 //!
 //! Administrators never learn a password: creating or resetting an account returns a one-time
@@ -317,13 +317,30 @@ pub(super) async fn limit(state: &AppState, ip: IpAddr) -> Option<Response> {
     let mut res = ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,
         "rate_limited",
-        format!("Too many attempts from this address. Try again in {wait} seconds."),
+        format!(
+            "Too many attempts from this address. Try again in {}.",
+            match wait {
+                1 => "1 second".to_owned(),
+                n => format!("{n} seconds"),
+            }
+        ),
     )
     .into_response();
     if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
         res.headers_mut().insert(header::RETRY_AFTER, v);
     }
     Some(res)
+}
+
+/// The answer to an attempt that [`limit`] counted. One with the right password, setup link or
+/// code is not guessing, so it is given back: people who share an address (an office behind one
+/// router) do not use up each other's attempts by signing in. Wrong ones stay counted.
+pub(super) async fn settle(state: &AppState, ip: IpAddr, right: bool, res: Response) -> Response {
+    if right && let super::Auth::Tokens(pool) = &state.auth {
+        let key = super::rate_limit::bucket_key(ip).to_string();
+        super::rate_limit::give_back(pool, "sign-in", state.sign_in_attempts, &key).await;
+    }
+    res
 }
 
 // ---- helpers --------------------------------------------------------------------------------------
@@ -510,7 +527,7 @@ pub struct PasswordSignInResult {
 /// Every refusal answers `invalid_credentials` (unknown, wrong, locked or disabled alike), except
 /// after the right password of an account with a second factor: `second_factor_required` without a
 /// code, `invalid_code` with a wrong or used one, which counts towards the lock.
-/// Limited per client address: 10 attempts at once, then one every six seconds.
+/// Limited per client address: 10 refused attempts at once, then one every six seconds.
 #[utoipa::path(post, path = "/api/v1/sign-in/password", tag = "system", security(()), operation_id = "sign_in_with_password",
     request_body = PasswordSignInRequest,
     responses((status = 200, body = PasswordSignInResult), (status = 400, body = ErrorBody),
@@ -524,10 +541,12 @@ pub(super) async fn sign_in_password(
     if let Some(r) = limit(&state, ip).await {
         return r;
     }
-    match password_sign_in(&state, ip, body).await {
-        Ok(v) => no_store(Json(v).into_response()),
-        Err(e) => e.into_response(),
-    }
+    let (right, res) = match password_sign_in(&state, ip, body).await {
+        Ok(v) => (true, no_store(Json(v).into_response())),
+        // Asked for only after the right password.
+        Err(e) => (e.code() == SECOND_FACTOR_REQUIRED, e.into_response()),
+    };
+    settle(&state, ip, right, res).await
 }
 
 async fn password_sign_in(
@@ -660,10 +679,12 @@ async fn password_sign_in(
     })
 }
 
+const SECOND_FACTOR_REQUIRED: &str = "second_factor_required";
+
 fn second_factor_required() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
-        "second_factor_required",
+        SECOND_FACTOR_REQUIRED,
         "Enter the code from your authenticator app.",
     )
 }
@@ -740,10 +761,12 @@ pub(super) async fn complete_setup(
     if let Some(r) = limit(&state, ip).await {
         return r;
     }
-    match setup(&state, ip, body).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => e.into_response(),
-    }
+    let done = setup(&state, ip, body).await;
+    let right = done.is_ok();
+    let res = done.map_or_else(IntoResponse::into_response, |()| {
+        StatusCode::NO_CONTENT.into_response()
+    });
+    settle(&state, ip, right, res).await
 }
 
 async fn setup(
@@ -832,10 +855,12 @@ pub(super) async fn change_password(
     if let Some(r) = limit(&state, ip).await {
         return r;
     }
-    match change(&state, &p, ip, body).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => e.into_response(),
-    }
+    let done = change(&state, &p, ip, body).await;
+    let right = done.is_ok();
+    let res = done.map_or_else(IntoResponse::into_response, |()| {
+        StatusCode::NO_CONTENT.into_response()
+    });
+    settle(&state, ip, right, res).await
 }
 
 async fn change(

@@ -23,6 +23,8 @@ export interface DraftImage {
   pinned: PinnedImage | null;
   /** Words separated by spaces; empty means the image's own command. */
   command: string;
+  /** The start script of a copied catalog module, kept as it is. A command typed here replaces it. */
+  script?: string;
   environment: DraftVariable[];
   /** By configuration field (its key in the draft): the file it arrives as and the variable with the file's path. */
   secrets: Record<string, DraftSecret>;
@@ -49,6 +51,7 @@ export function imageDraftOf(cls: ModuleClass, propKey: (id: string) => string |
     image: formatImageName({ registry: rt.image.registry, repository, ...(rt.image.tag ? { tag: rt.image.tag } : { digest }) }),
     pinned: { image: rt.image, architectures: cls.architectures },
     command: (rt.command ?? []).join(" "),
+    ...(rt.script ? { script: rt.script } : {}),
     environment: Object.entries(rt.environment ?? {}).map(([name, value]) => ({ key: newRowKey(), name, value })),
     secrets: Object.fromEntries(Object.entries(rt.secrets ?? {}).flatMap(([id, s]) => { const key = propKey(id); return key ? [[key, { file: s.file, variable: s.environment ?? "" }]] : []; })),
     volumes: (rt.volumes ?? []).map((v) => ({ key: newRowKey(), name: v.name, path: v.path, sizeGiB: String(v.sizeMiB / 1024), ...(v.class ? { class: v.class } : {}) })),
@@ -100,7 +103,7 @@ export function runtimeFromDraft(d: DraftImage, fields: readonly { key: string; 
       kind: "incus-oci-container",
       image: d.pinned.image,
       availability: volumes.length ? "stateful" : d.several ? "stateless" : "singleton",
-      ...(words.length ? { command: words } : {}),
+      ...(words.length ? { command: words } : d.script ? { script: d.script } : {}),
       ...(Object.keys(environment).length ? { environment } : {}),
       ...(Object.keys(secrets).length ? { secrets } : {}),
       ...(volumes.length ? { volumes } : {}),

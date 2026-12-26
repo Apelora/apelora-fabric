@@ -23,7 +23,7 @@ test("an account is added, replaced and removed, and its password is never kept 
     [`PUT ${PATH}`]: (c) => {
       if (refuse) {
         refuse = false;
-        return { status: 502, json: { error: { code: "registry_account_refused", message: "The registry refuses your organisation's account. Check the user name, the password, and what the account may read there." } } };
+        return { status: 502, json: { error: { code: "registry_account_refused", message: "The registry refuses your organization's account. Check the user name, the password, and what the account may read there." } } };
       }
       accounts = [{ ...GHCR, username: (c.body as { username: string }).username }];
       return { json: { account: accounts[0], checked } };
@@ -43,7 +43,7 @@ test("an account is added, replaced and removed, and its password is never kept 
   await dialog.getByTestId("registry-password").fill(PASSWORD);
   await dialog.getByTestId("registry-save").click();
   // Refused: what was typed stays, to be corrected.
-  await expect(dialog.getByTestId("registry-error")).toContainText("refuses your organisation's account");
+  await expect(dialog.getByTestId("registry-error")).toContainText("refuses your organization's account");
   await expect(dialog.getByTestId("registry-username")).toHaveValue(" acme-puller ");
   await dialog.getByTestId("registry-password").press("Enter");
   await expect(page.getByTestId("registry-notice")).toHaveText("Signed in to ghcr.io as acme-puller. The account is saved.");

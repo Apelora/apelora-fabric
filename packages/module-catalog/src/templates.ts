@@ -1,4 +1,4 @@
-import { addModule, connect, createEmptyAssembly, renameModule, tagPort, tidyLayout, type ApplicationAssembly } from "@apelora/assembly-model";
+import { addModule, addPort, connect, createEmptyAssembly, renameModule, setInternet, setReplicas, tagPort, updatePort, tidyLayout, type ApplicationAssembly } from "@apelora/assembly-model";
 import { lookupClass } from "./classes";
 
 export interface Template {
@@ -42,7 +42,68 @@ function blueprint(name: string, nodes: readonly Node[], cables: readonly Cable[
 
 const nicsOnto = (net: string, keys: readonly string[], tag: string): Tag[] => [[net, "net", tag], ...keys.map((k) => [k, "net", tag] as const)];
 
+/** Applies edits to modules of a built template by their names. */
+const byName = (a: ApplicationAssembly, name: string): string => {
+  const m = a.spec.modules.find((x) => x.name === name);
+  if (!m) throw new Error(`template: no module named ${name}`);
+  return m.id;
+};
+
+/**
+ * The first ones run as they are: every module is one Apelora has an image for (a test holds them
+ * to that). The others are designs to start from, with modules that nothing runs for yet.
+ */
 export const TEMPLATES: readonly Template[] = [
+  {
+    id: "website",
+    title: "Website behind a load balancer",
+    summary: "An NGINX balancer with a public address shares requests between two web servers, on different servers when it can.",
+    tags: ["Web", "Load balancing", "Public address"],
+    build: () => {
+      const a = blueprint("website",
+        [["gw", "gateway", "edge"], ["lb", "nginx", "balancer"], ["web", "nginx", "web"]],
+        [["gw", "lan", "lb", "http"], ["lb", "upstream", "web", "http"]]);
+      return setReplicas(a, byName(a, "web"), 2);
+    },
+  },
+  {
+    id: "status-page",
+    title: "Status page and uptime checks",
+    summary: "Uptime Kuma behind an NGINX proxy with a public address. It checks a website in the same application, and sites on the internet.",
+    tags: ["Monitoring", "Status page", "Public address"],
+    build: () => {
+      const a = blueprint("status-page",
+        [["gw", "gateway", "edge"], ["px", "nginx", "proxy"], ["up", "uptime-kuma", "status"], ["web", "nginx", "website"]],
+        [["gw", "lan", "px", "http"], ["px", "upstream", "up", "ui"], ["up", "probe", "web", "http"]]);
+      return setInternet(a, byName(a, "status"), "web");
+    },
+  },
+  {
+    id: "linux-app",
+    title: "Your own app on Linux, with a database",
+    summary: "A Debian server for your program on port 8080, behind NGINX with a public address, with PostgreSQL and Valkey cabled to it.",
+    tags: ["Linux", "PostgreSQL", "Cache"],
+    build: () => {
+      let a = blueprint("linux-app",
+        [["gw", "gateway", "edge"], ["px", "nginx", "proxy"], ["app", "debian", "app"], ["db", "postgresql", "database"], ["cache", "valkey", "cache"]],
+        [["gw", "lan", "px", "http"]]);
+      const id = (name: string) => byName(a, name);
+      const port = (direction: "input" | "output", patch: Parameters<typeof updatePort>[3] & { type: "http" | "postgres" | "redis" }): string => {
+        const r = addPort(a, id("app"), direction, patch.type);
+        a = updatePort(r.assembly, id("app"), r.portId, patch);
+        return r.portId;
+      };
+      const cable = (from: string, fromPort: string, to: string, toPort: string) => {
+        const r = connect(a, { moduleId: id(from), portId: fromPort }, { moduleId: id(to), portId: toPort });
+        if ("error" in r) throw new Error(`template linux-app: ${r.error.message}`);
+        a = r.assembly;
+      };
+      cable("proxy", "upstream", "app", port("input", { type: "http", name: "http", number: 8080 }));
+      cable("app", port("output", { type: "postgres", name: "db" }), "database", "postgres");
+      cable("app", port("output", { type: "redis", name: "cache" }), "cache", "in");
+      return tidyLayout(setInternet(a, id("app"), "web"));
+    },
+  },
   {
     id: "ha-web-stack",
     title: "Highly available web stack",

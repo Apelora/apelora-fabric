@@ -7,10 +7,21 @@ import { useAppToasts } from "../../features/applications/toast";
 import { IconSpinner, IconUpload } from "../icons";
 import { DeployVersionDialog } from "./DeployVersionDialog";
 
+/** Why its design cannot be changed or published by this person, or null when it can. */
+export function designReason(app: AppView): string | null {
+  const may = app.actions.design as AppView["actions"]["design"] | undefined;
+  return may && !may.allowed ? sentence(may.reason) ?? "You cannot change this application's design." : null;
+}
+
+const sentence = (s: string | null | undefined): string | null => (s ? `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? "" : "."}` : null);
+
 /** Why this application cannot be deployed right now, or null when it can. */
 export function deployReason(app: AppView, kind: "api" | "local"): string | null {
   if (kind !== "api") return "Deploying needs a control plane. Connect to one from the header.";
+  // A control plane older than this Studio does not say.
+  const may = app.actions.deploy as AppView["actions"]["deploy"] | undefined;
   if (app.archived) return "This application is archived. Restore it in Settings first.";
+  if (may && !may.allowed) return sentence(may.reason) ?? "You cannot deploy this application.";
   if (app.latestRevision == null) return "Nothing is published yet. Open the designer and publish a version first.";
   return null;
 }

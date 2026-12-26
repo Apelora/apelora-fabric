@@ -688,6 +688,11 @@ async fn a_running_application_offers_stop_only_and_a_stopped_one_offers_start_o
         (created, b["operation"]["state"].as_str()),
         (json!(true), Some("pending"))
     );
+    let (_, d) = l
+        .req("GET", "/api/v1/applications/shop", &s.owner, None)
+        .await;
+    assert_eq!(d["operations"][0]["requestedByName"], "alice", "{d}");
+    assert_eq!(d["versions"][0]["createdByName"], "alice", "{d}");
     let traced: bool = sqlx::query_scalar(
         "SELECT request_id IS NOT NULL FROM jobs
          WHERE kind = 'application.operation' AND payload->>'operation' = $1",
@@ -1025,6 +1030,18 @@ async fn operators_operate_only_their_scope_and_designers_and_strangers_cannot(p
         l.token("sub-str", "stranger"),
     );
 
+    let designs_and_deploys = |i: &Value| {
+        ["design", "deploy"].map(|a| i["actions"][a]["allowed"].as_bool().expect("an answer"))
+    };
+    for (who, t, expected) in [
+        ("owner", &s.owner, [true, true]),
+        ("operator", &top, [false, true]),
+        ("designer", &td, [true, false]),
+        ("viewer", &tv, [false, false]),
+    ] {
+        assert_eq!(designs_and_deploys(&info(&l, t).await), expected, "{who}");
+    }
+
     // The buttons reflect the permissions the server will enforce.
     assert_eq!(actions(&info(&l, &top).await), (false, true, false));
     for (who, t) in [("designer", &td), ("viewer", &tv)] {
@@ -1206,6 +1223,19 @@ async fn archiving_needs_a_stopped_application_and_hides_it_from_the_default_lis
             all["items"][0]["name"].as_str()
         ),
         (Some(true), Some("shop"))
+    );
+    // It neither starts nor deploys until it is restored: nothing would show that it runs.
+    let (st, b) = operate(&l, &s.owner, "start", false).await;
+    assert_eq!(
+        (st, code(&b)),
+        (StatusCode::CONFLICT, Some("action_not_available")),
+        "{b}"
+    );
+    let (st, b) = deploy_version(&l, &s.owner, Some(1)).await;
+    assert_eq!(
+        (st, code(&b)),
+        (StatusCode::CONFLICT, Some("archived")),
+        "{b}"
     );
     assert_eq!(
         l.req("POST", "/api/v1/applications/shop/restore", &s.owner, None)

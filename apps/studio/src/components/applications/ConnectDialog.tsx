@@ -9,12 +9,12 @@ import { useModal } from "../chrome/useModal";
 type Provider = SignInOptions["providers"][number];
 
 /**
- * Connects the Studio to a control plane: with the organisation's identity provider when the
+ * Connects the Studio to a control plane: with the organization's identity provider when the
  * control plane offers one, with a username and password for a local account or a directory, or
  * with an access token. The token is kept only for this browser tab.
  */
 export function ConnectDialog({ onClose }: { onClose: () => void }) {
-  const { connect, backend, who, disconnect } = useBackend();
+  const { connect, backend, who, signedOut, disconnect } = useBackend();
   const [options, setOptions] = useState<SignInOptions | null>(null);
   const [showToken, setShowToken] = useState(false);
   const [token, setToken] = useState("");
@@ -89,10 +89,10 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
   return (
     <dialog {...modal} className="modal modal-open" aria-labelledby="connect-title" data-testid="connect-dialog">
       <div className="modal-box flex max-w-md flex-col gap-3">
-        <h3 id="connect-title" className="text-base font-semibold">{backend.kind === "api" ? "Control plane" : "Connect to a control plane"}</h3>
+        <h3 id="connect-title" className="text-base font-semibold">{backend.kind === "api" ? "Your account" : signedOut ? "Sign in to Apelora" : "Connect to a control plane"}</h3>
         {backend.kind === "api" ? (
           <>
-            <p className="text-sm text-base-content/80">Signed in as <strong>{who}</strong>. Applications, drafts and status come from the control plane.</p>
+            <p className="text-sm text-base-content/80">Signed in as <strong>{who}</strong>. Applications, drafts and status come from this Apelora installation.</p>
             <div className="modal-action mt-0">
               <button type="button" className="btn btn-sm" onClick={() => { disconnect(); onClose(); }} data-testid="disconnect">Sign out</button>
               <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>Close</button>
@@ -100,7 +100,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <>
-            <p className="text-sm text-base-content/80">Without a control plane, applications are kept in this browser and cannot be started or stopped.</p>
+            <p className="text-sm text-base-content/80">{signedOut ? "Until you sign in, applications are kept in this browser only and cannot be deployed." : "Without a control plane, applications are kept in this browser and cannot be started or stopped."}</p>
             {!options && <div className="skeleton h-8 w-48" data-testid="connect-loading" />}
             {providers.length > 0 && (
               <div className="flex flex-wrap gap-2" role="group" aria-label="Sign in with your organization">

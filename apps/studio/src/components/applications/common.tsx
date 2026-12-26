@@ -131,3 +131,13 @@ export function Skeleton({ rows = 3 }: { rows?: number }) {
 export function NewerImage() {
   return <span className="font-medium text-base-content" data-testid="app-newer-image"> · Newer image</span>;
 }
+
+/** Who did something: their name, else what the reference says (a token by its name; a person who is gone by no more than that). */
+export function actorName(reference: string, name?: string | null): string {
+  if (name) return name;
+  const [kind, rest] = [reference.split(":")[0], reference.slice(reference.indexOf(":") + 1)];
+  if (kind === "token") return `token ${rest}`;
+  if (kind === "user") return "a former member";
+  if (kind === "service") return "a former service identity";
+  return reference;
+}

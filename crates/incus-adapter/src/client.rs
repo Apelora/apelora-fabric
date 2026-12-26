@@ -293,7 +293,12 @@ fn owned_by(o: &wire::Owned, application: &str) -> bool {
 }
 
 fn already_exists(e: &AdapterError) -> bool {
-    matches!(e, AdapterError::Api { message, .. } if message.to_ascii_lowercase().contains("already exists"))
+    let AdapterError::Api { message, .. } = e else {
+        return false;
+    };
+    let message = message.to_ascii_lowercase();
+    // The second wording is a network's, when another request finished creating it meanwhile.
+    message.contains("already exists") || message.contains("is already created")
 }
 
 fn volume_path(project: &str, pool: &str, member: Option<&str>, name: &str) -> String {

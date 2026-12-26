@@ -4,7 +4,7 @@ import type { AppView } from "../../features/applications/model";
 import { deployReason } from "./DeployAction";
 
 const denied = { allowed: false };
-const actions = { migrate: denied, restart: denied, shutdown: denied, start: denied, stop: denied };
+const actions = { design: denied, deploy: { allowed: true, reason: null }, migrate: denied, restart: denied, shutdown: denied, start: denied, stop: denied };
 const project = { id: "p", name: "Shop", organizationId: "o", organizationSlug: "o", slug: "shop" };
 
 function app(patch: Partial<AppView> = {}): AppView {

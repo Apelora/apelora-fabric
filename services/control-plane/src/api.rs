@@ -968,6 +968,10 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    fn code(&self) -> &'static str {
+        self.code
+    }
+
     /// The readable message (for logs).
     pub fn message(&self) -> &str {
         &self.message
