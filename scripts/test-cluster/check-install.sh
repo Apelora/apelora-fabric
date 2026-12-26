@@ -4,7 +4,7 @@
 # Run as root to compare the live executables. No application token is needed.
 set -euo pipefail
 
-tag=${1:?expected a release tag, for example v0.1.0-alpha.25}
+tag=${1:?expected a release tag, for example v0.1.0-alpha.26}
 fail() { echo "FAIL: $*" >&2; exit 1; }
 for unit in apelora-control-plane apelora-deployment-worker nginx; do
   systemctl is-active --quiet "$unit" || fail "$unit is not active"
