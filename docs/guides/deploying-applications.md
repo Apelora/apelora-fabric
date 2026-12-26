@@ -64,7 +64,7 @@ The dialog shows:
 - every module. Those that deploy show their CPU, memory, replicas, volumes and image. A gateway or a network says what it does instead, because it runs nothing itself. The others are marked *Design only:* with the reason.
 
 <p align="center">
-  <img src="../screenshots/39-studio-deploy-dialog-1440x900.png" alt="The deploy dialog for version 1 of commerce-stack: application name, project apelora, a Setup section with nginx-01 · Server name, nginx-02 · Server name and postgresql-01 · Password secret reference, a Secrets section where db-password for postgresql-01 is Not set with the buttons Generate and Enter a value…, then a list: nginx-01, nginx-02 and postgresql-01 with their CPU, memory and image, and gateway-01 and other modules marked Design only because their class has no runtime." width="720">
+  <img src="../screenshots/39-studio-deploy-dialog-1440x900.png" alt="The deploy dialog for version 1 of commerce-stack: application name, project apelora, a Setup section with nginx-01 · Server name, nginx-02 · Server name and postgresql-01 · Password secret reference, a Secrets section where db-password for postgresql-01 is Not set with the buttons Generate and Enter a value…, then a list: nginx-01, nginx-02 and postgresql-01 with their CPU, memory and image, gateway-01 with the note that it opens the ports it is cabled to and runs nothing itself, and haproxy-01 and nodejs-01 marked Design only because their class has no runtime." width="720">
 </p>
 
 *What will deploy, what is asked now, and what is design only. Sample data.*
@@ -145,6 +145,23 @@ NGINX passes requests to the modules cabled to its output `up`:
 - No cable: NGINX answers with its own page.
 - It listens on the number of every HTTP input it has. To serve another port, add an HTTP input on the **Ports** tab and give it a number.
 - **Server name**, **Worker processes**, **Connections per worker**, **Gzip responses**, **Max request body** and **Requests per second per client** take effect at the next deployment. HTTPS, HTTP/2 and the response cache are kept in the design only, so NGINX serves plain HTTP.
+
+### Watch modules with Prometheus and Alertmanager
+
+Prometheus and Alertmanager set themselves up from their cables, at each deployment:
+
+| Cable | What happens |
+|---|---|
+| A module's `mon` output to Prometheus's `scrape` input | Prometheus reads that module's metrics. The job has the module's name |
+| Prometheus's `alerts` output to Alertmanager's `api` input | Prometheus sends its alerts there |
+| Alertmanager's `notify` output to a module | Alertmanager posts each alert to that module, on the number of the port the cable ends at |
+
+- Prometheus has one alert rule, `MetricsNotAnswering`. It fires when a cabled module has served no metrics for a minute: the module is down, or its metrics are off.
+- To change the rules or add targets, use [an image of your own](#run-an-image-of-your-own) that holds your configuration.
+- Alertmanager sends alerts to its `notify` cables only. Without one, it shows them on its own page.
+- Both keep their data in a volume.
+
+To open the page of one of these modules from your network, cable a gateway to it ([open it to your network](#open-it-to-your-network)). Each listens on its own number: Prometheus on 9090, Alertmanager on 9093 and Uptime Kuma on 3001. The address in the browser needs the number, for example `http://198.51.100.10:3001`. Prometheus and Alertmanager ask for no password, so open them only to a network you trust. The first person who opens Uptime Kuma makes its account, so open it yourself right after you deploy it.
 
 A program on a Linux module gets no such help: it reads the address of each module it is cabled to from its environment ([cables and what they become](studio.md#cables-and-what-they-become)).
 
@@ -431,6 +448,7 @@ Roles and scopes are explained in [access, roles and security](../architecture/A
 - This has been run only against a simulated cluster: a rolling update that stops on a failing replica.
 - An image of your own has been run on a real test cluster: looked up, deployed with storage as an ordinary user, reached on its own port, and replaced by a newer image with its data kept. One image from one public registry was used. Try yours on a test application first.
 - Resizing a virtual machine has not been tried.
+- NGINX, Valkey, Memcached, NATS, PostgreSQL, Prometheus, Alertmanager, Blackbox exporter, Uptime Kuma, the name resolver and every Linux system have been used in one application on a real test cluster, over their cables and through their public addresses.
 - Extra packages have been installed in simulated instances only. The commands for Debian, Ubuntu, Alpine, Rocky Linux and openSUSE were run in containers of those systems. Fedora and AlmaLinux were not tried. Try yours on a test application first.
 - The Migrate dialog and its dry run have been tried only against a simulated cluster. The migrations themselves were run on a real one. Try a migration on a test application before you rely on it, especially for virtual machines.
 - The capacity check is advice. Incus reserves nothing for limits, and root disks are not counted.

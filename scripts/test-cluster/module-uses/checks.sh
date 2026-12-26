@@ -65,7 +65,7 @@ class H(BaseHTTPRequestHandler):
     def log_message(s,*a): pass
 HTTPServer(("",9000),H).serve_forever()'
 desk "curl -s -m 2 http://127.0.0.1:9000/ || { setsid nohup python3 -c '$hook' >/dev/null 2>&1 & }" >/dev/null
-up=$(in_ prometheus-01 'wget -qO- "http://localhost:9090/api/v1/query?query=up"')
+up=$(in_ prometheus-01 'wget -qO- "http://localhost:9090/api/v1/query?query=up"')  # Prometheus's own path; api-check: ignore
 has "prometheus reads alertmanager" "$up" '"job":"alertmanager-01"'
 has "prometheus reads the blackbox exporter" "$up" '"job":"blackbox-exporter-01"'
 check "both answer, and valkey, which has no exporter, does not" "$(echo "$up" | jq -rc '[.data.result[] | select(.metric.job != "self") | .metric.job + "=" + .value[1]] | sort | join(" ")')" "alertmanager-01=1 blackbox-exporter-01=1 valkey-01=0"
