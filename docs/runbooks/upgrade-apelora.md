@@ -161,8 +161,8 @@ The bundle must be `v0.1.0-alpha.24` or later, and signed. You need no network f
 
 ## Before you rely on it
 
-- On a test cluster, the command upgraded a published release to the next one, both by hand and by the nightly service. The API was away for two to four seconds each time.
-- There it also installed a signed test bundle that changed the tables, went back by itself when an upgrade was made to fail, and rolled back on request. An application behind a service address answered every request throughout.
+- On a test cluster, the command upgraded a published release to the next one, both by hand and by the nightly service. It also upgraded over two releases at once. The API was away for one to five seconds each time.
+- There it also installed a signed test bundle that changed the tables, went back by itself when an upgrade was made to fail, and rolled back on request, also from a published release that had changed the tables. An application behind a service address answered every request throughout.
 - The signed route has used a test key, because no release key is published yet.
 - The merge of changed configuration files and `--accept-restore` have been tested with stand-in releases only.
 - It has not run on a production server or on x86-64.

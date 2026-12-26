@@ -12,7 +12,7 @@
 #   upgrade-drill.sh plan   # default: read the lab, print every step, change nothing
 #   upgrade-drill.sh run    # do it
 #
-#   DRILL_PHASES="apelora"          # default. Or "incus", or "apelora incus"
+#   DRILL_PHASES="apelora"          # default. Or "command", or "incus", or two: "command incus"
 #   DRILL_FROM=v0.1.0-alpha.26      # the release the apelora phase starts from
 #   DRILL_TO=v0.1.0-alpha.27        # the release it upgrades to
 #   DRILL_KEEP=1                    # leave the applications and the traffic running afterwards
@@ -21,6 +21,9 @@
 # Phase "apelora" (T9): a new database, the release DRILL_FROM, three applications, a backup,
 # the upgrade to DRILL_TO by the guide's route by hand, a change made with the new release,
 # going back without a restore, going back with a restore, and the upgrade again.
+# Phase "command": the same installation and traffic, upgraded with the one command of
+# docs/runbooks/upgrade-apelora.md (trust by attestation), rolled back with it and upgraded again.
+# Not together with "apelora": each starts from a new installation of DRILL_FROM.
 # Phase "incus" (T8): upgrade-incus.sh (stand-by, voters, the database leader last) under the
 # same traffic. Incus upgrades its database one way: this phase runs once per Incus release.
 #
@@ -49,9 +52,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 case "$mode" in plan|run) ;; *) echo "usage: upgrade-drill.sh [plan|run]" >&2; exit 2 ;; esac
 for p in $PHASES; do
-  case "$p" in apelora|incus) ;; *) echo "DRILL_PHASES holds apelora, incus or both" >&2; exit 2 ;; esac
+  case "$p" in apelora|command|incus) ;; *) echo "DRILL_PHASES holds apelora or command, and incus" >&2; exit 2 ;; esac
 done
 has() { [[ " $PHASES " == *" $1 "* ]]; }
+if has apelora && has command; then echo "run the phases apelora and command one after the other, not together" >&2; exit 2; fi
 for c in limactl gh jq sha256sum; do command -v "$c" >/dev/null || { echo "missing: $c" >&2; exit 1; }; done
 
 # A script on standard input, run as root on the lab member. Commands in it that read their own
@@ -67,7 +71,7 @@ members=$(members_json)
   { echo "every member must be Online:" >&2; jq -r '.[] | "\(.server_name) \(.status)"' <<<"$members" >&2; exit 1; }
 incus_now=$(echo "incus version </dev/null | awk '/Server version/ {print \$3}'" | on)
 installed=$(echo 'curl -sS -m 5 http://127.0.0.1:8080/api/v1/health 2>/dev/null || true' | on | jq -r '.version // "none"' 2>/dev/null || echo none)
-first=$FROM; has apelora || first=$TO
+first=$TO; if has apelora || has command; then first=$FROM; fi
 
 echo "Upgrade drill plan (phases: $PHASES)"
 echo "  lab: $(jq length <<<"$members") members Online, Incus $incus_now, database roles: $(roles)"
@@ -89,6 +93,15 @@ if has apelora; then cat <<PLAN
   8  go back with a restore: stop both, pg_restore the backup of step 4, start $FROM; check;
      the third replica, which the backup does not know, must still be there after a minute
   9  upgrade to $TO again; remove the third replica on purpose (removeMissing)
+PLAN
+fi
+if has command; then cat <<PLAN
+  4  install the command apelora-upgrade from $TO's install files, with trust by attestation
+  5  apelora-upgrade apply $TO; check the version and every application
+  6  with $TO: scale $APP's NGINX to three replicas
+  7  apelora-upgrade rollback (back to $FROM, the tables stay as $TO left them); check;
+     with $FROM: scale back to two replicas
+  8  apelora-upgrade apply $TO again; check
 PLAN
 fi
 if has incus; then
@@ -170,6 +183,12 @@ deploy() {  # <application> <body> <key>: queue the deployment and wait for its 
 traffic() {
   echo "incus exec $APP-client-01 --project apelora -- awk -v a=$1 -v b=$2 '\$1 >= a && \$1 <= b { n[\$2]++; if (\$2 == \"FAIL\") s[\$1] = 1 } END { c = 0; for (k in s) c++; printf \"%d %d %d\\n\", n[\"OK\"], n[\"FAIL\"], c }' /root/traffic.log </dev/null" | on
 }
+# When each failed request was made, to read next to the services' journals. Kept in the log: the
+# client that holds the list is removed at the end.
+failures() {
+  echo "incus exec $APP-client-01 --project apelora -- awk '\$2 == \"FAIL\" { print \$1 }' /root/traffic.log </dev/null" | on |
+    while read -r at; do [ -z "$at" ] || say "      a request failed at $(date -r "$at" +%T 2>/dev/null || date -d "@$at" +%T)"; done
+}
 results=()
 record() { results+=("$1"); say "      $1"; }
 
@@ -241,6 +260,7 @@ cleanup() {
   say "cleanup"
   [ -z "$poller" ] || kill "$poller" 2>/dev/null
   if [ "$finished" != 1 ] && [ "${#results[@]}" -gt 0 ]; then
+    failures
     say "Results up to the failure"
     for r in "${results[@]}"; do say "  $r"; done
   fi
@@ -268,7 +288,7 @@ say "Upgrade drill, phases: $PHASES; run directory $run"
 left=$(echo "incus list --project apelora -c n -f csv </dev/null | grep '^$APP' | tr '\n' ' ' || true" | on)
 [ -z "$left" ] || fail "an earlier run left $left: remove them first (incus delete --force … --project apelora)"
 fetch_release "$TO"
-has apelora && fetch_release "$FROM"
+[ "$first" = "$TO" ] || fetch_release "$FROM"
 pass "release archives match their checksums and build attestations"
 
 # --- Steps 1 to 3: a new installation, three applications, traffic -----------------------------
@@ -385,6 +405,48 @@ if has apelora; then
   record "third replica removed on purpose: $((SECONDS - t)) s"
 fi
 
+if has command; then
+  # --- Step 4: the command, as the runbook's "Set it up once" says --------------------------------
+  limactl copy "$DIR/release-$TO/apelora-install-files-$TO.tar.gz" "$VM:/tmp/apelora-install-files-$TO.tar.gz" >/dev/null 2>&1
+  on <<EOF || fail "the upgrade command could not be set up"
+set -euo pipefail
+tar -xzf /tmp/apelora-install-files-$TO.tar.gz -C $W
+src=$W/apelora-install-files-$TO
+for f in ops/apelora-upgrade.sh release/verify.sh; do install -D -m 0755 "\$src/scripts/\$f" "/usr/local/lib/apelora/scripts/\$f"; done
+ln -sf /usr/local/lib/apelora/scripts/ops/apelora-upgrade.sh /usr/local/sbin/apelora-upgrade
+rm -f /tmp/apelora-install-files-$TO.tar.gz
+gh attestation verify --help >/dev/null 2>&1 || { echo "GitHub CLI 2.49 or later is needed on $VM (docs/runbooks/upgrade-apelora.md, step 2)" >&2; exit 1; }
+grep -qs '^APELORA_UPGRADE_TRUST=attestation' /etc/apelora/upgrade.env || echo APELORA_UPGRADE_TRUST=attestation >> /etc/apelora/upgrade.env
+[ -d /srv/apelora-backups ] || install -d -o apelora -g apelora -m 0700 /srv/apelora-backups
+EOF
+  # One command, timed, with the requests answered while it ran and the version it left.
+  command_step() {  # <label> <version it leaves> <web replicas> <arguments>...
+    local label=$1 want=$2 n=$3 a b got done=0
+    shift 3
+    a=$(now); t=$SECONDS
+    echo "apelora-upgrade $* </dev/null 2>&1" | on >> "$log" || done=$?
+    b=$(now)
+    record "$label: exit $done after $((SECONDS - t)) s; the API was away $(echo 'jq -r .secondsAway /var/lib/apelora-upgrade/last.json' | on) s"
+    read -r ok bad secs <<<"$(traffic "$a" "$b")"
+    record "$label: $ok requests answered, $bad failed ($secs s with a failure)"
+    [ "$done" = 0 ] || fail "$label did not end well (see $log)"
+    got=$(echo 'curl -sS -m 5 http://127.0.0.1:8080/api/v1/health' | on | jq -r .version)
+    [ "$got" = "${want#v}" ] && units_active || fail "$label: the control plane reports $got, not ${want#v}, or a unit is not active"
+    check_apps "$n" && pass "$label: $want runs, and every application's instances" || fail "$label: an application is not running"
+  }
+  command_step "apelora-upgrade apply $TO" "$TO" 2 apply "$TO"
+  t=$SECONDS
+  deploy "$APP" "$(design 3)" "updrill-c2-$$" && wait_running "$APP" "$(wanted 3)" 300 || fail "scaling to three replicas with $TO"
+  record "with $TO, NGINX scaled to three replicas: $((SECONDS - t)) s"
+  command_step "apelora-upgrade rollback" "$FROM" 3 rollback
+  t=$SECONDS
+  deploy "$APP" "$(design 2 | jq '.removeMissing = true')" "updrill-c3-$$" || fail "a deployment with $FROM on the tables $TO left"
+  for _ in $(seq 1 24); do [ "$(in_cluster)" = 2 ] && break; sleep 5; done
+  [ "$(in_cluster)" = 2 ] || fail "scaling back left $(in_cluster) NGINX instances"
+  record "after the rollback, $FROM scaled NGINX back to two replicas: $((SECONDS - t)) s"
+  command_step "apelora-upgrade apply $TO again" "$TO" 2 apply "$TO"
+fi
+
 if has incus; then
   # --- Step 10: the rolling Incus upgrade under traffic -----------------------------------------
   before_roles=$(roles)
@@ -428,6 +490,7 @@ fi
 
 read -r ok bad secs <<<"$(traffic "$t0" "$(now)")"
 record "the whole run: $ok requests answered, $bad failed ($secs s with a failure)"
+failures
 say "Results"
 for r in "${results[@]}"; do say "  $r"; done
 finished=1

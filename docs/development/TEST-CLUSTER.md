@@ -221,12 +221,14 @@ Upgrade drill: a rehearsal on the lab of tests T8 and T9 of the [production-like
 ```sh
 bash scripts/test-cluster/upgrade-drill.sh        # plan (default): read the lab, print every step, change nothing
 bash scripts/test-cluster/upgrade-drill.sh run    # the Apelora phase
+DRILL_PHASES=command bash scripts/test-cluster/upgrade-drill.sh run   # the same with the one command
 DRILL_PHASES="apelora incus" bash scripts/test-cluster/upgrade-drill.sh run   # then the rolling Incus upgrade
 ```
 
 - It works on the installation that `install-units.sh` makes on the first lab member: published release archives, systemd units, PostgreSQL on that member. **`run` drops that member's database `apelora` and makes it again.**
 - A client in the cluster sends five requests a second to a service address for the whole run, so each step is counted in failed requests.
 - The Apelora phase (T9) installs `DRILL_FROM` (default `v0.1.0-alpha.26`), deploys three applications, takes a backup, upgrades to `DRILL_TO` (default `v0.1.0-alpha.27`) by the guide's route by hand, scales a module with the new release, goes back without a restore, goes back with a restore, and upgrades again.
+- The command phase starts from a new installation of `DRILL_FROM` too. It upgrades with `apelora-upgrade apply`, scales a module, goes back with `apelora-upgrade rollback`, scales again and upgrades once more ([runbook](../runbooks/upgrade-apelora.md)). The first lab member needs GitHub CLI 2.49 or later.
 - The Incus phase (T8) runs `upgrade-incus.sh` under the same traffic and reads `GET /api/v1/cluster/members` every 20 s. It measures an upgrade only when the `stable` channel holds a release newer than the lab's, so it can be run once per Incus release.
 - It removes its applications and its token at the end, and leaves the installation on the last release it installed. Results and dates are in [current state](../architecture/current-state.md).
 
