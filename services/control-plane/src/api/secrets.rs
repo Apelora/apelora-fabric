@@ -100,7 +100,7 @@ pub(super) struct ConfirmSecret {
     confirm: String,
 }
 
-fn keys(state: &AppState) -> Res<&Keys> {
+pub(super) fn keys(state: &AppState) -> Res<&Keys> {
     state.secret_keys.as_deref().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,

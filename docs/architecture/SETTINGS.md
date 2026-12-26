@@ -294,7 +294,7 @@ Whether instances may use image servers that are not mirrors.
 
 ### `APELORA_IMAGE_REGISTRIES`
 
-The container registries in which the Studio can look up an image of your own ([ADR 0034](../adr/0034-your-own-images-are-looked-up-and-pinned.md)). The control plane asks only these and your image mirrors, and follows them to the token services and file stores they name. The list does not limit what may be deployed: `APELORA_IMAGE_SERVERS` does.
+The container registries in which the Studio can look up an image of your own ([ADR 0034](../adr/0034-your-own-images-are-looked-up-and-pinned.md)). The control plane asks only these and your image mirrors, and follows them to the token services and file stores they name. An organisation can keep an account for images that need a sign-in only at one of these ([ADR 0035](../adr/0035-registry-accounts-belong-to-an-organisation.md)). The list does not limit what may be deployed: `APELORA_IMAGE_SERVERS` does.
 
 - **Read by:** control plane
 - **Required:** No
@@ -722,10 +722,10 @@ The storage pool that volume backups are copied to. The control plane uses it fo
 
 ### `APELORA_SECRET_KEY_FILE`
 
-The key file that applications' secrets are encrypted with before they go into the database ([ADR 0033](../adr/0033-application-secrets-are-sealed-and-arrive-as-files.md)). The control plane encrypts with the first key. The worker opens a secret to write it into an instance. Without the file every stored secret is lost, so back it up apart from the database. The Console never shows its value.
+The key file that applications' secrets and the accounts of organisations at registries ([ADR 0035](../adr/0035-registry-accounts-belong-to-an-organisation.md)) are encrypted with before they go into the database ([ADR 0033](../adr/0033-application-secrets-are-sealed-and-arrive-as-files.md)). The control plane encrypts with the first key. The worker opens a secret to write it into an instance. Both open an account to ask its registry for an image. Without the file every stored secret is lost, so back it up apart from the database. The Console never shows its value.
 
 - **Read by:** control plane and worker
-- **Required:** For secrets of applications, on the control plane and every worker
+- **Required:** For secrets of applications and accounts at registries, on the control plane and every worker
 - **Default:** None: no secret can be set, and a design that needs one is refused
 - **Allowed values:** An absolute path to a file with one key of 32 bytes in base64 on each line, the newest first; `#` comments and blank lines are ignored. Users outside the file's owner and group must have no access to it. Use the same file for both services.
 - **Example:** `/etc/apelora/secret.key`

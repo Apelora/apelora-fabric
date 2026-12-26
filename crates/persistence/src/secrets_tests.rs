@@ -19,7 +19,7 @@ fn keys(fills: &[u8]) -> Keys {
 
 fn place() -> Place {
     Place {
-        application: Uuid::new_v4(),
+        owner: Owner::Application(Uuid::new_v4()),
         secret: Uuid::new_v4(),
         version: 3,
     }
@@ -30,6 +30,9 @@ const VALUE: &[u8] = b"correct horse battery staple";
 #[test]
 fn a_sealed_secret_opens_only_in_its_own_place() {
     let (keys, at) = (keys(&[1]), place());
+    let Owner::Application(application) = at.owner else {
+        unreachable!("an application's")
+    };
     let value = Value(VALUE.to_vec());
     let a = keys.seal(&at, &value).expect("seal");
     let b = keys.seal(&at, &value).expect("seal");
@@ -40,7 +43,12 @@ fn a_sealed_secret_opens_only_in_its_own_place() {
     assert_eq!(keys.open(&at, &a).expect("open").0, VALUE);
     for wrong in [
         Place {
-            application: Uuid::new_v4(),
+            owner: Owner::Application(Uuid::new_v4()),
+            ..at
+        },
+        // The same id in the other table.
+        Place {
+            owner: Owner::Organization(application),
             ..at
         },
         Place {

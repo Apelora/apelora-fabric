@@ -336,6 +336,16 @@ pub fn set_image_mirrors(m: apelora_domain::images::ImageMirrors) {
     *IMAGE_MIRRORS.write().unwrap_or_else(|e| e.into_inner()) = Some(m);
 }
 
+/// Whether images of `server` come from the registry itself, not from one of this installation's
+/// mirrors: only then is an account sent (ADR 0035).
+pub fn takes_an_account(server: &str) -> bool {
+    use apelora_domain::images::Coverage;
+    let guard = IMAGE_MIRRORS.read().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .is_none_or(|m| m.coverage(server) == Coverage::Upstream)
+}
+
 /// The spec with its image server replaced by this installation's mirror, or refused.
 fn mirrored(spec: &InstanceSpec) -> Result<std::borrow::Cow<'_, InstanceSpec>, AdapterError> {
     let guard = IMAGE_MIRRORS.read().unwrap_or_else(|e| e.into_inner());
@@ -349,6 +359,53 @@ fn mirrored(spec: &InstanceSpec) -> Result<std::borrow::Cow<'_, InstanceSpec>, A
     let mut out = spec.clone();
     out.source = source;
     Ok(std::borrow::Cow::Owned(out))
+}
+
+/// An account at an image's registry (ADR 0035). Prints without its password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RegistryLogin {
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for RegistryLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegistryLogin")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The address Incus is given for the image of `spec`, which went through [`mirrored`] from
+/// `designed`: with the account in it, the only way Incus takes one for OCI registries. Incus keeps
+/// the address in its own database for as long as it keeps the image, and can write it to its log
+/// (ADR 0035, *Consequences*); from 7.8 its API leaves the account out. An account is for its
+/// registry, so a mirror never gets it.
+fn image_server(
+    designed: &InstanceSpec,
+    spec: &InstanceSpec,
+    login: Option<&RegistryLogin>,
+) -> Result<String, AdapterError> {
+    let server = &spec.source.server;
+    let Some(l) = login.filter(|_| {
+        spec.source.protocol == apelora_domain::ImageProtocol::Oci
+            && *server == designed.source.server
+    }) else {
+        return Ok(server.clone());
+    };
+    // Neither the address nor the account is part of the error.
+    let bad = || AdapterError::InvalidConfig("the registry's address cannot be read".into());
+    let mut url = reqwest::Url::parse(server).map_err(|_| bad())?;
+    if url.scheme() != "https" {
+        return Err(bad());
+    }
+    // The library encodes every character that needs it except `%`, which it takes for an encoding
+    // made before: `50%41` would arrive as `50A`.
+    let whole = |text: &str| text.replace('%', "%25");
+    url.set_username(&whole(&l.username)).map_err(|()| bad())?;
+    url.set_password(Some(&whole(&l.password)))
+        .map_err(|()| bad())?;
+    Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 /// Where inventory comes from: a real Incus server or labelled mock data.
@@ -747,15 +804,17 @@ impl Provider {
     /// operation id.
     pub async fn create_instance(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
         self.mock_fence().await?;
-        self.create_instance_on(spec, None).await
+        self.create_instance_on(spec, None, None).await
     }
 
     /// As [`Self::create_instance`], on `member` when one is named: the server that holds the
-    /// instance's kept volumes. Needs `restricted.cluster.target=allow` on the project.
+    /// instance's kept volumes. Needs `restricted.cluster.target=allow` on the project. `login`
+    /// is the account at the image's registry, when it has one.
     pub async fn create_instance_on(
         &self,
         spec: &InstanceSpec,
         member: Option<&str>,
+        login: Option<&RegistryLogin>,
     ) -> Result<String, AdapterError> {
         self.mock_fence().await?;
         if let Some(m) = member {
@@ -764,7 +823,9 @@ impl Provider {
         spec.validate().map_err(AdapterError::InvalidConfig)?;
         // What it is built from, as designed (before any image mirror): the planner compares it.
         let mut built_from = apelora_domain::plan::spec_fingerprint(spec);
-        let mut spec = mirrored(spec)?.into_owned();
+        let designed = spec;
+        let mut spec = mirrored(designed)?.into_owned();
+        let server = image_server(designed, &spec, login)?;
         // Its volumes are attached once Incus has placed it, before its first start.
         if !spec.volumes.is_empty() {
             built_from = apelora_domain::plan::with_volumes_pending(&built_from);
@@ -778,8 +839,11 @@ impl Provider {
         spec.config
             .insert(apelora_domain::SPEC_KEY.into(), built_from);
         match self {
-            Provider::Mock(m) => m.create(&spec, member),
-            Provider::Incus(c) => c.create_instance(&spec, member).await,
+            Provider::Mock(m) => {
+                m.sign_in(&spec, &server);
+                m.create(&spec, member)
+            }
+            Provider::Incus(c) => c.create_instance(&spec, member, &server).await,
         }
     }
 
@@ -787,12 +851,18 @@ impl Provider {
     /// this installation's mirror, as a creation would) and returns the operation. Incus keeps
     /// the instance's name, member, config and devices, so its volumes stay attached with their
     /// data (REAL INCUS TESTED, system and OCI images); what was on the root disk is gone.
-    pub async fn rebuild_instance(&self, spec: &InstanceSpec) -> Result<String, AdapterError> {
+    pub async fn rebuild_instance(
+        &self,
+        designed: &InstanceSpec,
+        login: Option<&RegistryLogin>,
+    ) -> Result<String, AdapterError> {
         self.mock_fence().await?;
-        spec.validate().map_err(AdapterError::InvalidConfig)?;
-        let spec = mirrored(spec)?.into_owned();
+        designed.validate().map_err(AdapterError::InvalidConfig)?;
+        let spec = mirrored(designed)?.into_owned();
+        let server = image_server(designed, &spec, login)?;
         match self {
             Provider::Mock(m) => {
+                m.sign_in(&spec, &server);
                 let mut all = m.lock();
                 let i = all
                     .iter_mut()
@@ -823,7 +893,7 @@ impl Provider {
                 drop(net);
                 Ok(m.op())
             }
-            Provider::Incus(c) => c.rebuild_instance(&spec).await,
+            Provider::Incus(c) => c.rebuild_instance(&spec, &server).await,
         }
     }
 
@@ -3223,6 +3293,8 @@ pub struct MockNetwork {
     pub create_refusals: Vec<String>,
     /// Instances created, in order, with their image and member (tests).
     pub creations: Vec<(String, String, String)>,
+    /// Images fetched with an account, in order: the instance and the user name (tests).
+    pub logins: Vec<(String, String)>,
     /// `project/instance` → the secret files written into it, as last written.
     pub secret_files: std::collections::BTreeMap<String, Vec<SecretFileContent>>,
     /// `project/network` → the service-name records (`user.apelora.dns`).
@@ -3555,6 +3627,17 @@ impl MockIncus {
             .unwrap_or_else(|e| e.into_inner())
             .get(fp)
             .cloned()
+    }
+
+    fn sign_in(&self, spec: &InstanceSpec, server: &str) {
+        if let Some(url) = reqwest::Url::parse(server)
+            .ok()
+            .filter(|u| !u.username().is_empty())
+        {
+            self.net()
+                .logins
+                .push((spec.name.clone(), url.username().to_owned()));
+        }
     }
 
     fn create(&self, spec: &InstanceSpec, target: Option<&str>) -> Result<String, AdapterError> {

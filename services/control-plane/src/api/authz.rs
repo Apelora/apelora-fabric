@@ -163,7 +163,7 @@ fn legacy_requirement(permission: &str) -> Option<Permission> {
         | "platform.emergency_access"
         | "user.manage" => ManageTokens,
         // Newer than these tokens, whose reach is not widened: legacy administrators only.
-        "application.secret.manage" => ManageTokens,
+        "application.secret.manage" | "registry.manage" => ManageTokens,
         _ => return None,
     })
 }
@@ -1078,6 +1078,21 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
         "POST",
         "/api/v1/identity/organizations/{org}/projects",
         &["project.create"],
+    ),
+    (
+        "GET",
+        "/api/v1/identity/organizations/{org}/registry-accounts",
+        &["registry.manage"],
+    ),
+    (
+        "PUT",
+        "/api/v1/identity/organizations/{org}/registry-accounts",
+        &["registry.manage"],
+    ),
+    (
+        "DELETE",
+        "/api/v1/identity/organizations/{org}/registry-accounts/{account}",
+        &["registry.manage"],
     ),
     (
         "GET",

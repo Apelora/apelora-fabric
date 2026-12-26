@@ -4032,6 +4032,38 @@ export type RegisterMachine = {
   systemId?: string | null;
 };
 
+/** What may be shown about an account. Its password is never shown. */
+export type RegistryAccount = {
+  id: string;
+  /** The registry, for example `https://ghcr.io`. */
+  server: string;
+  /** When this password was set (RFC 3339). */
+  updatedAt: string;
+  /** Who set it: a stable id. */
+  updatedBy: string;
+  /** The name they had then. */
+  updatedByName: string;
+  /** The user name at the registry. */
+  username: string;
+};
+
+/** An organisation's accounts at registries. */
+export type RegistryAccountList = {
+  /** The control plane has a key file (`APELORA_SECRET_KEY_FILE`); without one no account can be set. */
+  configured: boolean;
+  /** By registry. */
+  items: RegistryAccount[];
+  /** The registries an account can be set for: those of `APELORA_IMAGE_REGISTRIES` that no mirror stands in for. */
+  registries: string[];
+};
+
+/** The account as it was set. */
+export type RegistryAccountSet = {
+  account: RegistryAccount;
+  /** The registry accepted the user name and the password. `false`: it asked for none, so Apelora does not know whether they are right. */
+  checked: boolean;
+};
+
 /** Dry run of removing a member for good: what is still on it and whether the cluster keeps running without it. */
 export type RemovalPlan = {
   /** Why removing it now is refused; empty when it may proceed. */
@@ -4523,6 +4555,16 @@ export type SessionTicket = {
   provider: ProviderMode;
   /** Shown once. Present it as the `ticket.<value>` sub-protocol when opening the websocket; never put it in a URL. */
   ticket: string;
+};
+
+/** An account at a registry. */
+export type SetRegistryAccount = {
+  /** The password, or better an access token that may only read images: 1 to 8192 bytes. */
+  password: string;
+  /** The registry, one of `registries` in the list. */
+  server: string;
+  /** The user name: 1 to 255 characters. */
+  username: string;
 };
 
 /** A secret's new value. */
@@ -5314,6 +5356,9 @@ export const operations = {
   organizations: { method: "GET", path: "/api/v1/identity/organizations", params: [], public: false },
   create_organization: { method: "POST", path: "/api/v1/identity/organizations", params: [], public: false },
   create_project: { method: "POST", path: "/api/v1/identity/organizations/{org}/projects", params: ["org"], public: false },
+  registry_accounts: { method: "GET", path: "/api/v1/identity/organizations/{org}/registry-accounts", params: ["org"], public: false },
+  set_registry_account: { method: "PUT", path: "/api/v1/identity/organizations/{org}/registry-accounts", params: ["org"], public: false },
+  remove_registry_account: { method: "DELETE", path: "/api/v1/identity/organizations/{org}/registry-accounts/{account}", params: ["org","account"], public: false },
   permissions: { method: "GET", path: "/api/v1/identity/permissions", params: [], public: false },
   personal_tokens: { method: "GET", path: "/api/v1/identity/personal-tokens", params: [], public: false },
   revoke_personal_token: { method: "DELETE", path: "/api/v1/identity/personal-tokens/{id}", params: ["id"], public: false },
@@ -5627,6 +5672,12 @@ export type Responses = {
   create_organization: OrganizationDto;
   /** Creates a project in an organisation. Needs `project.create` on the organisation. */
   create_project: ProjectDto;
+  /** The organisation's accounts at container registries: the registry, the user name, and who set each. Never a password. Needs `registry.manage` on the organisation. */
+  registry_accounts: RegistryAccountList;
+  /** Sets the organisation's account at a registry, or replaces it. Apelora signs in with it first and stores nothing when the registry refuses. Everybody who designs or deploys an application of the organisation can then use every image the account may read. The answer never holds the password, and nothing returns it later. Needs `registry.manage` on the organisation; audited without the password. */
+  set_registry_account: RegistryAccountSet;
+  /** Removes an account from Apelora. Incus keeps the address it fetched an image from, with the password in it, for as long as it keeps the image: withdraw the password at the registry too. What runs goes on. Until it is set again, images that need it can no longer be looked up or deployed, and a replica that is lost is not made again. The registry's address is typed again to confirm. Needs `registry.manage` on the organisation; audited. */
+  remove_registry_account: null;
   /** Every permission, its class and the narrowest scope at which a grant takes effect. */
   permissions: PermissionList;
   /** Everyone's personal tokens (or one person's), live ones and those that ended in the last 30 days. Needs `token.manage` on the platform. */
@@ -5703,7 +5754,7 @@ export type Responses = {
   enable_user: null;
   /** Image mirrors: the configuration this control plane runs with (upstream → mirror pairs and whether only mirrors may be used; URLs, not secrets), whether each mirror answers (probed at most once a minute), and the image servers each deployable catalog class needs with whether it is covered. Read-only: configuration stays in the environment. Needs `read-inventory`. */
   image_mirrors: ImageMirrorsReport;
-  /** Looks a container image up in its registry: the digest its name has now, and the processors, ports, directories, user and command it was built with. Deploy the answered `alias`, which names one build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this installation's image mirrors, without signing in, so images that need a sign-in are not found. Changes nothing. Needs `application.design` on any application. */
+  /** Looks a container image up in its registry: the digest its name has now, and the processors, ports, directories, user and command it was built with. Deploy the answered `alias`, which names one build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this installation's image mirrors. Signs in with the account that an organisation of the caller has at the registry, when there is one (`registry_accounts`); without one, an image that needs a sign-in is not found. Changes nothing. Needs `application.design` on any application. */
   lookup_image: ImageLookup;
   /** Instances in all projects. Needs `read-inventory`. */
   instances: InstanceList;
@@ -5943,6 +5994,9 @@ export type Bodies = {
   organizations: never;
   create_organization: NewOrganization;
   create_project: NewProject;
+  registry_accounts: never;
+  set_registry_account: SetRegistryAccount;
+  remove_registry_account: never;
   permissions: never;
   personal_tokens: never;
   revoke_personal_token: never;

@@ -24,6 +24,7 @@ pub mod outbox;
 pub mod plane;
 pub mod reach;
 pub mod recovery;
+mod registry;
 pub mod retention;
 pub mod rollout;
 pub mod secrets;

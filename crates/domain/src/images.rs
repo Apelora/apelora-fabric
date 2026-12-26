@@ -16,7 +16,8 @@ pub struct ImageMirrors {
     mirrors_only: bool,
 }
 
-fn normalise(url: &str) -> String {
+/// An image server's address as it is compared: lower case, without a slash at its end.
+pub fn normalise(url: &str) -> String {
     url.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 

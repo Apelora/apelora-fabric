@@ -262,10 +262,10 @@ systemd reads the environment files as root. The services read the certificates 
 
 ### 2.4 The key for the secrets of applications
 
-Apelora encrypts the secrets of applications with the key in the file that `APELORA_SECRET_KEY_FILE` names. An installation older than `v0.1.0-alpha.26` has none, and there no secret can be set.
+Apelora encrypts the secrets of applications, and the accounts of organisations at container registries, with the key in the file that `APELORA_SECRET_KEY_FILE` names. An installation older than `v0.1.0-alpha.26` has none, and there no secret can be set.
 
 - **Make the key** as in [install Apelora, step 4](installing-apelora.md#4-put-the-incus-credentials-on-the-host). Add `APELORA_SECRET_KEY_FILE=/etc/apelora/secret.key` to `/etc/apelora/apelora.env`. Then run `systemctl restart apelora-control-plane apelora-deployment-worker`.
-- **Give every host the same file.** The control plane encrypts and never decrypts. The worker decrypts a secret only to write it into the instance that needs it.
+- **Give every host the same file.** The control plane encrypts. It decrypts only an account at a registry, to look an image up. The worker decrypts a secret only to write it into the instance that needs it, and an account only to have Incus fetch an image.
 - **Keep a copy in your secret store,** apart from the database's backups. The database alone does not give the secrets away, and neither does the key alone.
 - **Replace the key** when somebody who should not have it may have seen it:
 
@@ -280,7 +280,7 @@ Apelora encrypts the secrets of applications with the key in the file that `APEL
 
      With workers on other hosts, copy the new file to each of them before the restart: a worker opens only what its own file has the key for.
 
-  2. Set every secret of every application again. Until then the old key still opens them. A database keeps its first password: change it inside the database too, or enter the value it has ([secrets](deploying-applications.md#secrets)).
+  2. Set every secret of every application again, and replace every [registry account](deploying-applications.md#use-an-image-that-needs-a-sign-in). Until then the old key still opens them. A database keeps its first password: change it inside the database too, or enter the value it has ([secrets](deploying-applications.md#secrets)).
   3. Deploy the applications, so that their instances get the new values.
   4. Check that nothing needs the old key any more. When it starts, the control plane names the secrets that still do:
 
@@ -729,7 +729,7 @@ By default a design may use any image server its module classes name, on the int
    ```
 
    Good: `2`, one line per service. In **Servers → Preflight**, the `image-mirrors` check passes.
-3. **Decide which registries people may ask about images.** `APELORA_IMAGE_REGISTRIES` lists them. The control plane contacts Docker Hub, `ghcr.io` and `quay.io` for that when the setting is empty. Set `none` where the control plane must not reach the internet. Lookups through your mirrors still work.
+3. **Decide which registries people may ask about images.** `APELORA_IMAGE_REGISTRIES` lists them. The control plane contacts Docker Hub, `ghcr.io` and `quay.io` for that when the setting is empty. Set `none` where the control plane must not reach the internet. Lookups through your mirrors still work. An organisation can keep an [account](deploying-applications.md#use-an-image-that-needs-a-sign-in) only at a listed registry that no mirror stands in for. Ask for tokens that can only read images.
 4. **Keep the other outbound settings inside your network.** `APELORA_OTLP_ENDPOINT` names a receiver inside the installation, or stays `off`. Alert webhooks use `https://`.
 
 ## 12. Incus
@@ -747,6 +747,24 @@ Apelora is as safe as the Incus cluster it drives. These checks repeat what the 
    Good: `true`.
 3. **Keep the deploy identity restricted to its projects.** On a member: `incus config trust list -c ntrp`. Good: the deploy identity `RESTRICTED` `YES`, with its projects. Only the admin identity is unrestricted, and only the control plane holds its key ([the project and identities](apelora-project.md#4-trust-them)).
 4. **Let only the servers and the Apelora host reach the Incus API** (TCP 8443), with the member firewall of [install Incus, step 3.4](install-incus.md#34-firewall).
+5. **Treat Incus's database and log as places with passwords,** if an organisation has an [account at a registry](deploying-applications.md#use-an-image-that-needs-a-sign-in). Incus keeps the account readable with each image it downloaded, and writes it to its log when a download stands still for a minute.
+
+   - Stop Incus from signing in by itself, also with accounts that were removed. Projects that Apelora creates have this setting. On a member:
+
+     ```sh
+     incus project set "$PROJECT" images.auto_update_cached=false
+     ```
+
+   - If you send logs to another system, let only the administrators of the servers read those of Incus: its unit in the journal, and `/var/log/incus/incusd.log`.
+   - Run Incus 7.8 or later. The API of earlier releases shows the account to every client that may list the images.
+   - After a token was withdrawn or may have been seen, delete the images from Incus. Instances keep running, and Incus downloads an image again when it is needed. List them, then delete by fingerprint:
+
+     ```sh
+     incus image list --columns lfdu
+     incus image delete <fingerprint>
+     ```
+
+   To keep the accounts out of Incus altogether, let [a mirror of your own](#11-images-and-outbound-traffic) sign in at the registry.
 
 ## 13. Check the whole installation
 

@@ -266,6 +266,17 @@ scripts/test-cluster/nic-layouts.sh down --apply       # stop the VMs (kept); ad
 - **The check** creates, in the restricted project `apelora` (own networks, uplink `uplink`, service range `198.18.110.0/28`), an OVN network on the uplink, two Debian 13 containers on different members serving their names with NGINX (installed through the uplink), a client, and a load balancer on `198.18.110.1` with a health check. It reaches the address from the client, and from the uplink network on each member: from the member itself with one card, from a network namespace plugged into `br-uplink` or into Incus's Open vSwitch bridge with two cards. It prints which member holds the router, then deletes everything.
 - OVN runs with one database on `apelora-nic-1` and no TLS (the OVN page's trial shortcut). The layouts do not depend on it.
 
+### An image that needs a sign-in
+
+`private-registry.sh` runs an image from a registry that asks for a user name and a password (ADR 0035). It starts a small registry on this computer with two builds of a public image and a password made for the run. The members trust the registry's certificate authority until the script ends. It then removes the authority, the registry and the images that Incus kept.
+
+```sh
+source ~/.config/apelora/test-cluster/env
+DATABASE_URL=… bash scripts/test-cluster/private-registry.sh
+```
+
+The test creates an instance without the account and checks the error. It creates and updates one with the account, and looks for the password in the answers of Incus's API and in Apelora's jobs. An application without the account is then refused the cached image. At the end the script prints what Incus's database and log hold: the database always has the account while the image is kept. The log has it only after a slow download, which you get with `REGISTRY_DELAY=80` in front (about seven minutes). The VMs reach this computer as `host.lima.internal`, port 15443 (`APELORA_TEST_REGISTRY_PORT`).
+
 ### Lose a server
 
 `lost-server.sh` loses a server for good with a busy PostgreSQL on it, and restores the database onto the server that is left. It uses the two VMs of the network card layouts above, because a member of the test cluster that has the shared pool does not simply join again. The VMs need the layout `two`.

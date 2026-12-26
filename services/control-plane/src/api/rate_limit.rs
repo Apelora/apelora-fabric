@@ -483,20 +483,33 @@ pub async fn per_address(State(state): State<AppState>, req: Request, next: Next
     res
 }
 
-/// Inner layer (after authentication): the per-caller limits on writes and on image lookups.
+/// Requests with which Apelora asks a registry outside: a lookup, and setting an account there,
+/// which signs in with it. Unlimited, the second would try passwords at a registry for whoever
+/// may set accounts.
+fn asks_a_registry(req: &Request) -> bool {
+    let path = req.uri().path();
+    path == "/api/v1/images/lookup"
+        || (req.method() == Method::PUT && path.ends_with("/registry-accounts"))
+}
+
+/// Inner layer (after authentication): the per-caller limits on writes and on what asks a
+/// registry outside.
 pub async fn per_principal(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let write = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    let limit = if write {
-        Some(("writes", &state.rate_limits.writes))
-    } else if req.uri().path() == "/api/v1/images/lookup" {
-        Some(("image-lookups", &state.rate_limits.lookups))
-    } else {
-        None
-    };
-    if let (Some((name, limit)), Some(p)) = (limit, req.extensions().get::<Principal>()) {
-        let who = p.actor_ref();
-        if let Verdict::Refused { retry_after, first } = limit.ask(&who, Instant::now(), true) {
-            return refused(name, retry_after, first, Who::Actor(&who));
+    let limits = [
+        write.then_some(("writes", &state.rate_limits.writes)),
+        asks_a_registry(&req).then_some(("image-lookups", &state.rate_limits.lookups)),
+    ];
+    let who = req
+        .extensions()
+        .get::<Principal>()
+        .map(Principal::actor_ref);
+    for (name, limit) in limits.into_iter().flatten() {
+        let Some(who) = who.as_deref() else { break };
+        if let Verdict::Refused { retry_after, first } =
+            limit.ask(&who.to_owned(), Instant::now(), true)
+        {
+            return refused(name, retry_after, first, Who::Actor(who));
         }
     }
     next.run(req).await

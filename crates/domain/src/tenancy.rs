@@ -520,6 +520,9 @@ pub struct ProvisionSettings {
     pub service_range: Option<String>,
 }
 
+/// Whether Incus updates the images it keeps for instances of the project by itself.
+const IMAGE_UPDATES_KEY: &str = "images.auto_update_cached";
+
 /// The restrictions and features of a project Apelora creates (design §2.1). The effective
 /// values of the lab's deploy project, where every deployment test ran, written out in full.
 pub fn baseline_config(environment_id: &str, s: &ProvisionSettings) -> BTreeMap<String, String> {
@@ -552,6 +555,10 @@ pub fn baseline_config(environment_id: &str, s: &ProvisionSettings) -> BTreeMap<
         ("features.profiles", "true"),
         ("features.storage.volumes", "true"),
         ("features.storage.buckets", "true"),
+        // Incus would look for a newer build of each image it keeps, every few hours, with the
+        // registry account the image was fetched with, also after that account was replaced or
+        // removed (ADR 0035). It asks for the newest build at every creation anyway.
+        (IMAGE_UPDATES_KEY, "false"),
         (MANAGED_KEY, "true"),
     ]
     .into_iter()
@@ -760,6 +767,13 @@ pub fn findings(config: &BTreeMap<String, String>, s: &ProvisionSettings) -> Vec
             severity,
             key: Some(k.clone()),
             message,
+        });
+    }
+    if config.get(IMAGE_UPDATES_KEY).map(String::as_str) != Some("false") {
+        out.push(TenancyFinding {
+            severity: TenancyFindingSeverity::Info,
+            key: Some(IMAGE_UPDATES_KEY.into()),
+            message: format!("{IMAGE_UPDATES_KEY} is not false: Incus keeps signing in to registries with the account an image was fetched with, also after the account was replaced or removed"),
         });
     }
     if s.uplink.is_some() && config.get("features.networks").map(String::as_str) != Some("true") {
@@ -1058,6 +1072,7 @@ mod tests {
             c["restricted.backups"], "allow",
             "exports of volume backups"
         );
+        assert_eq!(c["images.auto_update_cached"], "false", "registry accounts");
         assert_eq!(c["features.networks"], "false");
         assert_eq!(c[ENVIRONMENT_KEY], "env-1");
         for (k, v) in &c {
@@ -1160,6 +1175,7 @@ mod tests {
             ("restricted.snapshots", "allow"),
             ("restricted.cluster.target", "allow"),
             ("restricted.backups", "allow"),
+            ("images.auto_update_cached", "false"),
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), v.into()))
@@ -1175,6 +1191,13 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, TenancyFindingSeverity::Warning);
         assert_eq!(f[0].key.as_deref(), Some("restricted.devices.gpu"));
+        // One that updates its images signs in with accounts that were removed.
+        let mut updates = lab.clone();
+        updates.remove("images.auto_update_cached");
+        let f = findings(&updates, &s);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, TenancyFindingSeverity::Info);
+        assert_eq!(f[0].key.as_deref(), Some("images.auto_update_cached"));
         // A project made before exports blocks Incus backups: exports would be refused.
         let mut older = lab.clone();
         older.remove("restricted.backups");

@@ -92,6 +92,8 @@ incus project set "$PROJECT" restricted.snapshots=allow
 incus project set "$PROJECT" restricted.cluster.target=allow
 # Exports of volume backups have Incus write an archive of a backup copy (ADR 0028).
 incus project set "$PROJECT" restricted.backups=allow
+# No sign-ins of its own at registries with accounts that may be gone (ADR 0035).
+incus project set "$PROJECT" images.auto_update_cached=false
 # Instances without an application network get one shared OVN network.
 if ! incus network show "$PROJECT-default" --project "$PROJECT" >/dev/null 2>&1; then
   incus network create "$PROJECT-default" --type=ovn network=incusbr0 --project "$PROJECT"

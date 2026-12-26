@@ -308,6 +308,15 @@ async fn image_lookups_are_limited_per_caller_though_they_only_read() {
     let (s, h, _) = send(&state, "GET", ask, "192.0.2.10:1", &[]).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
     assert!(h.contains_key("retry-after"));
+    // Setting an account signs in at a registry, so it counts as one more lookup.
+    let set = format!(
+        "/api/v1/identity/organizations/{}/registry-accounts",
+        uuid::Uuid::nil()
+    );
+    let (s, _, _) = send(&state, "PUT", &set, "192.0.2.10:1", &[]).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    let (s, _, _) = send(&state, "GET", &set, "192.0.2.10:1", &[]).await;
+    assert_ne!(s, StatusCode::TOO_MANY_REQUESTS, "the list asks nobody");
 }
 
 #[tokio::test]

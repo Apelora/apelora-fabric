@@ -425,7 +425,8 @@ pub(crate) enum Failure {
 
 impl From<AdapterError> for Failure {
     fn from(e: AdapterError) -> Self {
-        Failure::Retry(e.to_string())
+        // Incus answers some image errors at once, and others when its operation ends.
+        Failure::Retry(crate::registry::explain(&e.to_string()))
     }
 }
 
@@ -541,6 +542,10 @@ async fn converge(
                 if let Err(why) = crate::secrets::open(pool, keys, spec).await? {
                     return Ok(Outcome::Rejected(why));
                 }
+                let login = match crate::registry::login(pool, keys, spec).await? {
+                    Ok(l) => l,
+                    Err(why) => return Ok(Outcome::Rejected(why)),
+                };
                 // A pin is placed by its image's own architecture, which Incus follows whatever
                 // was declared: a mismatch is refused here, before anything exists (issue #84).
                 let image = provider.image_architecture(spec).await?;
@@ -594,7 +599,9 @@ async fn converge(
                 match fits {
                     Ok(()) => {
                         created = true;
-                        provider.create_instance_on(&spec, on.as_deref()).await?
+                        provider
+                            .create_instance_on(&spec, on.as_deref(), login.as_ref())
+                            .await?
                     }
                     Err((false, msg)) => return Ok(Outcome::Rejected(msg)),
                     Err((true, msg)) => return Err(Failure::Retry(msg)),
@@ -713,7 +720,12 @@ async fn converge(
                     && now.status == "Running"
                     && crate::image::needed(spec, now)
                 {
-                    crate::image::bring(pool, provider, job, worker, spec, now).await?;
+                    let login = match crate::registry::login(pool, keys, spec).await? {
+                        Ok(l) => l,
+                        Err(why) => return Ok(Outcome::Rejected(why)),
+                    };
+                    crate::image::bring(pool, provider, job, worker, spec, now, login.as_ref())
+                        .await?;
                     brought = true;
                     // A download takes a while: look again, also for a request to cancel.
                     continue;
@@ -727,6 +739,14 @@ async fn converge(
                 };
                 let files = match crate::secrets::open(pool, keys, spec).await? {
                     Ok(f) => f,
+                    Err(why) => return Ok(Outcome::Rejected(why)),
+                };
+                let login = match step {
+                    Step::Rebuild => crate::registry::login(pool, keys, spec).await?,
+                    _ => Ok(None),
+                };
+                let login = match login {
+                    Ok(l) => l,
                     Err(why) => return Ok(Outcome::Rejected(why)),
                 };
                 let had = now.built_from.as_deref();
@@ -750,7 +770,7 @@ async fn converge(
                     }
                 }
                 if step == Step::Rebuild {
-                    let op = match provider.rebuild_instance(spec).await {
+                    let op = match provider.rebuild_instance(spec, login.as_ref()).await {
                         Ok(op) => op,
                         Err(e) => {
                             // Incus answered, so nothing goes on there.
@@ -828,7 +848,10 @@ async fn converge(
                     tracing::info!(incus_operation = %op, instance = %format!("{project}/{name}"), error = %e, "lifecycle: Incus's operation failed, but the instance is already as the job wants it");
                     return Ok(Outcome::Succeeded);
                 }
-                return Err(Failure::Retry(format!("Incus operation {op} failed: {e}")));
+                return Err(Failure::Retry(format!(
+                    "Incus operation {op} failed: {}",
+                    crate::registry::explain(&e)
+                )));
             }
             OperationOutcome::StillRunning => {
                 return Ok(Outcome::Failed(format!(

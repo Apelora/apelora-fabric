@@ -61,6 +61,7 @@ Every key is from the pinned Incus release's documentation (`doc/config_options.
 | `restricted.snapshots` | `allow` | volume snapshots and schedules |
 | `restricted.backups` | `allow` | Apelora backs up by copying volumes; an export has Incus write an archive of a backup copy ([ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md)) |
 | `restricted.networks.zones` | `block` | no DNS zones |
+| `images.auto_update_cached` | `false` | Incus would keep signing in to registries with accounts that were replaced or removed ([ADR 0035](../adr/0035-registry-accounts-belong-to-an-organisation.md)); it asks for the newest build at every creation anyway |
 | `features.images` | `false` | images are shared with the `default` project, as in the lab's deploy project |
 | `features.profiles`, `features.storage.volumes`, `features.storage.buckets` | `true` | the environment's own profile and volumes |
 | `features.networks` | `true` with an uplink, else `false` | with `APELORA_NETWORK_UPLINK` the deploy identity creates each application's OVN network in the project |

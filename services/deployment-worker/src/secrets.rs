@@ -10,7 +10,7 @@ use apelora_incus_adapter::SecretFileContent;
 use apelora_persistence::secrets::{Keys, sealed};
 use apelora_persistence::{Pool, StoreError};
 
-const KEY_FILE: &str = "APELORA_SECRET_KEY_FILE";
+pub(crate) const KEY_FILE: &str = "APELORA_SECRET_KEY_FILE";
 
 /// Where the keys come from: `None` when no key file is set, an error when it cannot be used.
 /// `Sync`, so a job that holds one can move between threads.

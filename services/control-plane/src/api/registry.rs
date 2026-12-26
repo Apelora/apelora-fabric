@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Looks an image up in its container registry (ADR 0034): which digest a name has now, and what
 //! the image says about itself, so a module of one's own is pinned to one build and its ports,
-//! volumes and user need not be typed. Read-only and anonymous.
+//! volumes and user need not be typed. Read-only; anonymous, or with the account an organisation
+//! has at the registry (ADR 0035, `registry_accounts.rs`).
 //!
 //! The caller names the registry, so only listed ones are asked (`APELORA_IMAGE_REGISTRIES` and
 //! the image mirrors): anything else would let a caller look around in this host's network. What a
@@ -15,8 +16,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use apelora_domain::images::{Coverage, ImageMirrors};
+use apelora_domain::images::{Coverage, ImageMirrors, normalise};
 use apelora_domain::outbound::forbidden_address;
+use apelora_persistence::registry_accounts::Account;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -39,6 +41,8 @@ const DEADLINE: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 8;
 /// Of these, for one caller, so that one never keeps the others waiting. More are refused.
 const PER_CALLER: usize = 2;
+/// How many accounts one lookup tries: a person can belong to several organisations.
+pub(super) const ACCOUNTS: usize = 3;
 /// How often a lookup is sent on to another address.
 const REDIRECTS: usize = 4;
 /// The largest manifest or image configuration that is read.
@@ -305,11 +309,53 @@ impl Registries {
         }
     }
 
+    /// Registries without TLS on this computer.
+    #[cfg(test)]
+    pub(super) fn plain(listed: Vec<String>) -> Self {
+        Self::of(listed, true)
+    }
+
+    /// The registries an account can be for: listed, a host without a path, and not mirrored.
+    pub(super) fn for_accounts(&self, mirrors: &ImageMirrors) -> Vec<String> {
+        self.listed
+            .iter()
+            .filter(|r| mirrors.coverage(r) == Coverage::Upstream)
+            .filter(|r| self.plain || !r.trim_start_matches("https://").contains('/'))
+            .cloned()
+            .collect()
+    }
+
+    /// Signs in at the account's registry, so that a wrong password is found when it is typed.
+    /// `false`: the registry let Apelora in without asking for an account, so it is not known
+    /// whether this one is right.
+    pub(super) async fn try_account(&self, who: &str, account: &Account) -> Result<bool, ApiError> {
+        let _mine = self.place(who)?;
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| unreachable("the client could not be started"))?;
+        tokio::time::timeout(DEADLINE, async {
+            let _place = self.places.acquire().await;
+            let mut asked = Asked::new(self, client, &account.server, "", Some(account))?;
+            let url = format!("{}/v2/", asked.origin);
+            match asked.ask(&url).await?.status().as_u16() {
+                200 => Ok(!matches!(asked.pass, Pass::None)),
+                401 | 403 => Err(account_refused()),
+                code => Err(unreachable(format!("HTTP {code}"))),
+            }
+        })
+        .await
+        .map_err(|_| unreachable("no answer in time"))?
+    }
+
+    /// `accounts` are those the caller's organisations have at the registry: the first with which
+    /// the image is found is used. A mirror is asked without one.
     async fn lookup(
         &self,
         who: &str,
         q: &ImageQuery,
         mirrors: &ImageMirrors,
+        accounts: &[Account],
     ) -> Result<ImageLookup, ApiError> {
         let name = Name::parse(&q.alias).map_err(invalid)?;
         // Only ever a listed registry or a mirror from the settings.
@@ -322,8 +368,28 @@ impl Registries {
             .ok_or_else(|| unreachable("the client could not be started"))?;
         let found = tokio::time::timeout(DEADLINE, async {
             let _place = self.places.acquire().await;
-            let mut asked = Asked::new(self, client, &address, &name.repository)?;
-            asked.image(&name).await
+            let mirrored = address != normalise(&q.server);
+            let mut with: Vec<Option<&Account>> = accounts.iter().map(Some).collect();
+            if mirrored || with.is_empty() {
+                with = vec![None];
+            }
+            let mut found = Err(not_found());
+            for account in with.into_iter().take(ACCOUNTS) {
+                let mut asked = Asked::new(self, client, &address, &name.repository, account)?;
+                found = asked.image(&name).await;
+                if found.is_ok() {
+                    break;
+                }
+            }
+            if let Err(e) = &mut found
+                && !mirrored
+                && accounts.len() > ACCOUNTS
+            {
+                e.message.push_str(&format!(
+                    " More of your organisations have an account at this registry than Apelora tries: it tried {ACCOUNTS}. You can type the image with its digest (name@sha256:…) instead."
+                ));
+            }
+            found
         })
         .await
         .map_err(|_| unreachable("no answer in time"))??;
@@ -332,10 +398,6 @@ impl Registries {
             ..found
         })
     }
-}
-
-fn normalise(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
 fn invalid(why: String) -> ApiError {
@@ -359,7 +421,19 @@ fn not_found() -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         "image_not_found",
-        "The registry has no public image with this name and tag. Check the spelling. Images that need a sign-in cannot be looked up.",
+        "The registry has no image with this name and tag that Apelora may read. Check the spelling. If the image needs a sign-in, an owner of your organisation adds an account for the registry in the Fabric Console.",
+    )
+}
+
+/// The code of [`account_refused`].
+pub(super) const REFUSED: &str = "registry_account_refused";
+
+/// Its account was not accepted, or may not read the image: many registries do not say which.
+fn account_refused() -> ApiError {
+    ApiError::new(
+        StatusCode::BAD_GATEWAY,
+        REFUSED,
+        "The registry refuses your organisation's account. Check the user name, the password, and what the account may read there.",
     )
 }
 
@@ -480,6 +554,15 @@ fn architecture(name: &str) -> Option<&'static str> {
     }
 }
 
+/// What is sent with a request to a registry.
+enum Pass {
+    None,
+    /// From the registry's token service.
+    Token(String),
+    /// The account itself.
+    Account,
+}
+
 /// One lookup's conversation with a registry.
 struct Asked<'a> {
     registries: &'a Registries,
@@ -487,7 +570,8 @@ struct Asked<'a> {
     origin: String,
     /// The repository with the path a mirror's address may have in front.
     repository: String,
-    token: Option<String>,
+    account: Option<&'a Account>,
+    pass: Pass,
 }
 
 impl<'a> Asked<'a> {
@@ -496,6 +580,7 @@ impl<'a> Asked<'a> {
         client: &'a reqwest::Client,
         address: &str,
         repository: &str,
+        account: Option<&'a Account>,
     ) -> Result<Self, ApiError> {
         let url =
             url::Url::parse(address).map_err(|_| unreachable("the address cannot be read"))?;
@@ -514,7 +599,8 @@ impl<'a> Asked<'a> {
             } else {
                 format!("{prefix}/{repository}")
             },
-            token: None,
+            account,
+            pass: Pass::None,
         })
     }
 
@@ -623,35 +709,53 @@ impl<'a> Asked<'a> {
 
     async fn get(&mut self, path: &str) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}/v2/{}/{path}", self.origin, self.repository);
-        let mut answer = self.send(&url).await?;
-        if answer.status() == StatusCode::UNAUTHORIZED && self.token.is_none() {
-            let challenge = answer
-                .headers()
-                .get(WWW_AUTHENTICATE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(Challenge::parse)
-                // Not a token service: the registry wants a name and a password.
-                .ok_or_else(not_found)?;
-            self.token = Some(self.anonymous(&challenge).await?);
-            answer = self.send(&url).await?;
-        }
+        let answer = self.ask(&url).await?;
         match answer.status().as_u16() {
             200 => body(answer).await,
+            401 | 403 if self.account.is_some() => Err(account_refused()),
             401 | 403 | 404 => Err(not_found()),
             code => Err(unreachable(format!("HTTP {code}"))),
         }
     }
 
-    async fn send(&self, url: &str) -> Result<reqwest::Response, ApiError> {
-        let mut r = self.client.get(url).header(ACCEPT, MANIFESTS);
-        if let Some(t) = &self.token {
-            r = r.bearer_auth(t);
+    /// The registry's answer, after signing in the way it asks for.
+    async fn ask(&mut self, url: &str) -> Result<reqwest::Response, ApiError> {
+        let answer = self.send(url).await?;
+        if answer.status() != StatusCode::UNAUTHORIZED || !matches!(self.pass, Pass::None) {
+            return Ok(answer);
         }
+        // Only the registry itself says where to sign in. A host it sent the request on to could
+        // name a token service of its own, and would be given the account.
+        if answer.url().origin().ascii_serialization() != self.origin {
+            return Ok(answer);
+        }
+        let wants = answer
+            .headers()
+            .get(WWW_AUTHENTICATE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        self.pass = match (Challenge::parse(wants), self.account) {
+            (Some(c), _) => Pass::Token(self.token(&c).await?),
+            // Not a token service: the registry wants the name and the password itself.
+            (None, Some(_)) if wants.to_ascii_lowercase().starts_with("basic") => Pass::Account,
+            _ => return Err(not_found()),
+        };
+        self.send(url).await
+    }
+
+    async fn send(&self, url: &str) -> Result<reqwest::Response, ApiError> {
+        let r = self.client.get(url).header(ACCEPT, MANIFESTS);
+        let r = match (&self.pass, self.account) {
+            (Pass::Token(t), _) => r.bearer_auth(t),
+            (Pass::Account, Some(a)) => r.basic_auth(&a.username, Some(&a.password)),
+            _ => r,
+        };
         r.send().await.map_err(failed)
     }
 
-    /// The token a public registry gives to anybody, for reading this one repository.
-    async fn anonymous(&self, c: &Challenge) -> Result<String, ApiError> {
+    /// A token for reading this one repository: the one a public registry gives to anybody, or
+    /// the account's.
+    async fn token(&self, c: &Challenge) -> Result<String, ApiError> {
         let mut url = url::Url::parse(&c.realm)
             .map_err(|_| unreachable("the token service's address cannot be read"))?;
         if url.scheme() != "https" && !self.registries.plain {
@@ -665,11 +769,18 @@ impl<'a> Asked<'a> {
             if let Some(s) = &c.service {
                 q.append_pair("service", s);
             }
-            q.append_pair("scope", &format!("repository:{}:pull", self.repository));
+            if !self.repository.is_empty() {
+                q.append_pair("scope", &format!("repository:{}:pull", self.repository));
+            }
         }
-        let answer = self.client.get(url).send().await.map_err(failed)?;
+        let mut ask = self.client.get(url);
+        if let Some(a) = self.account {
+            ask = ask.basic_auth(&a.username, Some(&a.password));
+        }
+        let answer = ask.send().await.map_err(failed)?;
         match answer.status().as_u16() {
             200 => {}
+            401 | 403 if self.account.is_some() => return Err(account_refused()),
             401 | 403 | 404 => return Err(not_found()),
             code => return Err(unreachable(format!("token service: HTTP {code}"))),
         }
@@ -786,8 +897,9 @@ impl Challenge {
 /// Looks a container image up in its registry: the digest its name has now, and the processors,
 /// ports, directories, user and command it was built with. Deploy the answered `alias`, which names
 /// one build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this
-/// installation's image mirrors, without signing in, so images that need a sign-in are not found.
-/// Changes nothing. Needs `application.design` on any application.
+/// installation's image mirrors. Signs in with the account that an organisation of the caller has
+/// at the registry, when there is one (`registry_accounts`); without one, an image that needs a
+/// sign-in is not found. Changes nothing. Needs `application.design` on any application.
 #[utoipa::path(get, path = "/api/v1/images/lookup", tag = "applications", operation_id = "lookup_image",
     params(ImageQuery),
     responses((status = 200, body = ImageLookup), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody)))]
@@ -799,13 +911,14 @@ pub(super) async fn lookup_image(
     if !authz::holds_anywhere(&p, "application.design") {
         return Err(authz::forbidden("application.design", false));
     }
+    let accounts = super::registry_accounts::of_caller(&state, &p, &q.server).await?;
     state
         .registries
-        .lookup(&p.actor_ref(), &q, &state.image_mirrors)
+        .lookup(&p.actor_ref(), &q, &state.image_mirrors, &accounts)
         .await
         .map(Json)
 }
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]
-mod registry_tests;
+pub(super) mod registry_tests;

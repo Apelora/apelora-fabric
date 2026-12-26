@@ -246,7 +246,7 @@ Use this when the control plane's host or its database is lost. In a small insta
    - the database password;
    - the pinned Incus server certificate;
    - the API's TLS key;
-   - the key file for the secrets of applications (`APELORA_SECRET_KEY_FILE`). Without it the restored database holds secrets that nobody can open: each one must be set again;
+   - the key file for the secrets of applications and the accounts at registries (`APELORA_SECRET_KEY_FILE`). Without it the restored database holds secrets that nobody can open: each one must be set again;
    - for an encrypted backup, its private key;
    - the old Incus deploy and admin certificates (the `.crt` files only), to read their fingerprints in step 9. Do not use the old keys: the restored plane gets new identities in step 8.
 3. **Pick the backup and check its checksum.** Use the newest one with a passing drill if you can:

@@ -35,7 +35,8 @@ What shapes the design:
    one stays until everything is sealed again. A key's id is the start of its SHA-256. A file that
    every user of the host can read is refused.
 5. **The control plane and the worker have the file.** The control plane seals and never opens. The
-   worker opens a secret only to deliver it. Without the file everything else works, and setting a
+   worker opens a secret only to deliver it. (Accounts at registries are the exception:
+   [ADR 0035](0035-registry-accounts-belong-to-an-organisation.md).) Without the file everything else works, and setting a
    secret answers `503 secret_store_not_configured`.
 6. **A deployment names secrets and never holds them.** An instance's specification lists the secret,
    the file's name and the user who may read it. Jobs, plans, the audit trail and Incus see that list.

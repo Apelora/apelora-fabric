@@ -698,6 +698,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/identity/projects", get(identity::projects))
         .route(
+            "/api/v1/identity/organizations/{org}/registry-accounts",
+            get(registry_accounts::list).put(registry_accounts::set),
+        )
+        .route(
+            "/api/v1/identity/organizations/{org}/registry-accounts/{account}",
+            delete(registry_accounts::remove),
+        )
+        .route(
             "/api/v1/identity/organizations/{org}/projects",
             post(identity::create_project),
         )
@@ -2209,7 +2217,8 @@ impl Modify for ErrorResponses {
         storage::pool_usage, storage::volumes, storage::orphans, storage::backups, storage::back_up,
         storage::delete_backup, storage::set_schedules, storage::preview_restore, storage::restore,
         exports::list, exports::export, exports::import,
-        secrets::list, secrets::set, secrets::generate, secrets::remove),
+        secrets::list, secrets::set, secrets::generate, secrets::remove,
+        registry_accounts::list, registry_accounts::set, registry_accounts::remove),
     modifiers(&BearerAuth, &Timestamps, &ErrorResponses),
     security(("bearer" = [])),
     tags((name = "system"), (name = "inventory"), (name = "deployment"), (name = "applications"), (name = "cluster"), (name = "administration"), (name = "audit"), (name = "identity"), (name = "sessions"), (name = "alerts"))
@@ -2277,6 +2286,7 @@ pub mod provisioners;
 pub mod rate_limit;
 mod recovery;
 pub mod registry;
+mod registry_accounts;
 pub mod requests;
 mod second_factor;
 mod secrets;

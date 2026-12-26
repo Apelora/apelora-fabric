@@ -224,7 +224,7 @@ A module can run a container image that you or somebody else made. You name the 
 **Before you start**
 
 - A release after `v0.1.0-alpha.26`. In earlier ones, the module designer has no **Image** tab, and custom modules are design only.
-- The registry must give the image without a sign-in. Registries that ask for one are not supported yet.
+- An image that needs a sign-in needs an account of your organisation at its registry. See [use an image that needs a sign-in](#use-an-image-that-needs-a-sign-in).
 - The registry must be one that Apelora may ask. Docker Hub, `ghcr.io` and `quay.io` are, unless your administrator changed the list (`APELORA_IMAGE_REGISTRIES`).
 - The image must be built for the processors of your servers: x86-64, ARM64 or both.
 
@@ -271,6 +271,28 @@ Other designs keep the image they were saved with. Open such a design, open the 
 
 > **Security fixes do not arrive by themselves.** Look an image up again when its maker publishes a fix, and deploy.
 
+### Use an image that needs a sign-in
+
+Your organisation keeps one account for each registry. Apelora uses it to look images up, and Incus uses it to download them. People who design and deploy never see the password.
+
+**Before you start**
+
+- You need the role Organization Owner in the organisation, or another role with the permission `registry.manage`.
+- Make an access token at the registry, and use it in place of your own password. Let it read images only, and only those that your designers may use. Everybody who designs or deploys in the organisation can use every image the account can read.
+- Know where the password is kept. Apelora encrypts it. Incus keeps it readable on your servers for as long as it keeps an image that was downloaded with it, which is about ten days after the last use. Incus can also write it to its log. Whoever is an administrator on a server can read both. If that is not acceptable, fetch the images through [a mirror of your own](hardening-apelora.md#11-images-and-outbound-traffic) that signs in at the registry.
+- Choose a token that lasts for months. When it ends, running modules go on, but nothing new can be deployed from that registry until you replace it.
+
+**Add the account**
+
+1. In the Fabric Console, open **Organizations** under **Identity & Access**, and open your organisation.
+2. Beside **Registry accounts**, choose **Add account…**.
+3. Choose the **Registry**. Enter the **User name** and the **Password or access token**.
+4. Choose **Add account**. Apelora signs in at the registry first, and saves the account only when that works. You see *Signed in to … as …. The account is saved.* If you see *saved, but not checked* instead, the registry asked for no sign-in. Then look up one of its private images in the Studio to be sure.
+
+Now the **Look up** button in the Studio finds the registry's private images. Deploying needs nothing more.
+
+To change the password, choose **Replace…** beside the account. **Remove…** deletes it: what runs goes on, but its images cannot be deployed again, and a copy that is lost is not started again on another server. After you replace or remove an account, withdraw the old token at the registry, because Incus can still have it.
+
 ## Archive, restore and clean up
 
 - **Archive.** **Archive application…** is on the application's **Settings** tab. It hides the application from the list. Its drafts and versions are kept. A running application is refused with *stop the application before archiving it*: shut it down or stop it first.
@@ -300,7 +322,9 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | *Design only* for every module | None of them has a runtime yet | Use deployable modules ([module catalog](../architecture/CATALOG.md)) |
 | *Set the secret … first: …* | A module needs a secret that has no value | Under **Secrets** in the dialog, choose **Generate** or **Enter a value…** |
 | *Apelora does not look images up in this registry…* | The registry is not on this installation's list | Enter the image with its digest (`name@sha256:…`), or ask an administrator to add the registry to `APELORA_IMAGE_REGISTRIES` |
-| *The registry has no public image with this name and tag…* | The name or the tag is misspelt, or the image needs a sign-in | Check the spelling. Copy an image that needs a sign-in to a registry of your own that needs none |
+| *The registry has no image with this name and tag that Apelora may read…* | The name or the tag is misspelt, or the image needs a sign-in | Check the spelling. For an image that needs a sign-in, add an [account for the registry](#use-an-image-that-needs-a-sign-in) |
+| *The registry refuses your organisation's account…* | The password is wrong or has ended, or the account may not read this image | Check the account at the registry. Then choose **Replace…** beside it in the Fabric Console |
+| *the registry wants a sign-in, or refuses the account it was given…* in a job | The same, found when Incus asked for the image | The same. Then deploy again |
 | *This image is not built for x86-64 or ARM64 Linux…* | No server can run it | Use a build for one of them |
 | *The update of … stopped: the new image of … cannot be had, and the instance keeps running as it is…* | Incus could not download the image: the registry does not answer, or the image is gone from it | The module runs as before. Check the image with **Look up**, then deploy again |
 | A module of your own image stops right after it starts | The program ended, often because it cannot write to its storage or misses a variable | Read its console log. Check **User number**, **Variables** and **Command** on the **Image** tab |
@@ -332,6 +356,7 @@ The server decides. A button you may not use is greyed out, and its tooltip says
 | Deploy | `application.deploy` | Application Operator, Project Administrator, Organization Owner |
 | Start, Restart, Shut down, Stop, Migrate | `application.operate` | Application Operator, Project Administrator, Organization Owner |
 | Set, replace, generate and remove the application's secrets | `application.secret.manage` | Application Operator, Project Administrator, Organization Owner |
+| Set and remove the organisation's accounts at registries | `registry.manage` | Organization Owner |
 | Archive and restore | `application.delete` | Project Administrator, Organization Owner |
 
 Roles and scopes are explained in [access, roles and security](../architecture/ACCESS-AND-ROLES.md).

@@ -28,6 +28,8 @@ export const DOCS = {
   memberMaintenance: `${DOCS_URL}/runbooks/member-maintenance/`,
   storage: `${DOCS_URL}/concepts/storage/`,
   volumes: `${DOCS_URL}/runbooks/volumes/`,
+  /** What an account at a registry is for, and where its password is kept. */
+  registryAccounts: `${DOCS_URL}/start/deploy-and-update/#use-an-image-that-needs-a-sign-in`,
   upgrades: `${DOCS_URL}/runbooks/backups-and-upgrades/`,
 } as const;
 

@@ -86,19 +86,31 @@ impl std::fmt::Debug for Sealed {
     }
 }
 
+/// Whose secret it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Application(Uuid),
+    /// An organisation's account at a registry ([`crate::registry_accounts`]).
+    Organization(Uuid),
+}
+
 /// Where a secret belongs. It is part of what is authenticated, so a row that was copied to
-/// another application, name or version does not open.
+/// another owner, name, version or table does not open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
-    pub application: Uuid,
+    pub owner: Owner,
     pub secret: Uuid,
     pub version: i32,
 }
 
 impl Place {
     fn aad(&self, part: u8) -> Vec<u8> {
-        let mut out = vec![part];
-        out.extend_from_slice(self.application.as_bytes());
+        let (kind, id) = match self.owner {
+            Owner::Application(id) => (0, id),
+            Owner::Organization(id) => (0x10, id),
+        };
+        let mut out = vec![part | kind];
+        out.extend_from_slice(id.as_bytes());
         out.extend_from_slice(self.secret.as_bytes());
         out.extend_from_slice(&self.version.to_be_bytes());
         out
@@ -274,7 +286,7 @@ pub async fn list(db: impl sqlx::PgExecutor<'_>, application: Uuid) -> Result<Ve
 
 /// The secrets that `keys` would not seal the same way now: sealed with an older key of the file, or
 /// with one that the file does not hold and which therefore do not open. Each as
-/// `application/secret`, in order.
+/// `application/secret`, or `organisation: account at <registry>`, in order.
 pub async fn sealed_with_other_keys(
     db: impl sqlx::PgExecutor<'_>,
     keys: &Keys,
@@ -282,7 +294,11 @@ pub async fn sealed_with_other_keys(
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT a.name || '/' || s.name, s.key_id FROM application_secrets s
          JOIN applications a ON a.id = s.application_id
-         WHERE s.key_id <> $1 ORDER BY 1",
+         WHERE s.key_id <> $1
+         UNION ALL
+         SELECT o.slug || ': account at ' || r.server, r.key_id FROM registry_accounts r
+         JOIN organizations o ON o.id = r.organization_id
+         WHERE r.key_id <> $1 ORDER BY 1",
     )
     .bind(keys.current())
     .fetch_all(db)
@@ -338,7 +354,7 @@ pub async fn set_in(
         return Ok(Set::Exists);
     }
     let place = Place {
-        application,
+        owner: Owner::Application(application),
         secret: now.map_or_else(Uuid::new_v4, |(id, _)| id),
         version: now.map_or(1, |(_, v)| v + 1),
     };
@@ -402,7 +418,7 @@ pub async fn sealed(
     Ok(row.map(|(secret, version, key_id, wrapped_key, sealed)| {
         (
             Place {
-                application,
+                owner: Owner::Application(application),
                 secret,
                 version,
             },

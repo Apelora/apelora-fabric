@@ -1158,6 +1158,35 @@ async fn every_state_changing_route_audits_its_change_in_the_same_transaction(po
     )
     .await;
     settle(&s.l).await;
+    // An organisation's account at a registry, set and removed (ADR 0035).
+    let server = super::registry_accounts::tests::private(&mut s.l.state, &s.l.pool).await;
+    let org = "00000000-0000-0000-0000-000000000001";
+    let accounts = format!("/api/v1/identity/organizations/{org}/registry-accounts");
+    let route = "/api/v1/identity/organizations/{org}/registry-accounts";
+    s.step(
+        Atomic,
+        "PUT",
+        route,
+        &accounts,
+        r,
+        json!({ "server": server, "username": "puller", "password": super::registry_accounts::tests::PASSWORD }),
+        "registry_account.set",
+    )
+    .await;
+    let account: uuid::Uuid = sqlx::query_scalar("SELECT id FROM registry_accounts")
+        .fetch_one(&s.l.pool)
+        .await
+        .expect("account");
+    s.step(
+        Atomic,
+        "DELETE",
+        &format!("{route}/{{account}}"),
+        &super::tests::confirmed(format!("{accounts}/{account}"), &server),
+        r,
+        Value::Null,
+        "registry_account.remove",
+    )
+    .await;
     // A secret set, generated and removed (ADR 0033).
     let secret = "/api/v1/applications/shop/secrets/db-password";
     s.step(

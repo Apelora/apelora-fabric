@@ -59,8 +59,8 @@ What shapes the design:
   container, on the application's network, with only the connections that are drawn. The right to
   deploy an application is the right to run such code in it.
 - A security fix in an image arrives only when somebody looks it up again and deploys.
-- Registries that need a sign-in are not supported yet. A mirror inside the network that needs none
-  is the way around it.
+- A registry that needs a sign-in needs an account
+  ([ADR 0035](0035-registry-accounts-belong-to-an-organisation.md)).
 - The control plane needs outgoing HTTPS to the listed registries for a lookup. Without it, a digest
   can be typed.
 

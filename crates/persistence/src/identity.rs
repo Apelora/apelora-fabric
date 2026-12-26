@@ -26,7 +26,7 @@ pub const DEFAULT_PROJECT: Uuid = Uuid::from_u128(2);
 pub const DEFAULT_ENVIRONMENT: Uuid = Uuid::from_u128(3);
 
 /// `(organisations, projects, applications)` ids as SQL arrays.
-fn arrays(f: &AccessFilter) -> (Vec<Uuid>, Vec<Uuid>, Vec<Uuid>) {
+pub(crate) fn arrays(f: &AccessFilter) -> (Vec<Uuid>, Vec<Uuid>, Vec<Uuid>) {
     match f {
         AccessFilter::All => (vec![], vec![], vec![]),
         AccessFilter::Limited {
@@ -40,7 +40,7 @@ fn arrays(f: &AccessFilter) -> (Vec<Uuid>, Vec<Uuid>, Vec<Uuid>) {
         ),
     }
 }
-fn all(f: &AccessFilter) -> bool {
+pub(crate) fn all(f: &AccessFilter) -> bool {
     matches!(f, AccessFilter::All)
 }
 

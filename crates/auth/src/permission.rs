@@ -86,6 +86,12 @@ pub const PERMISSIONS: &[PermissionDef] = &[
         Org,
         "Rename an organisation and change its settings",
     ),
+    // Of the organisation: an account opens images to everybody who designs in it (ADR 0035).
+    t(
+        "registry.manage",
+        Org,
+        "Set and remove an organisation's accounts at container registries, without seeing their passwords",
+    ),
     t("project.view", Proj, "See a project and its environments"),
     t("project.create", Org, "Create projects in an organisation"),
     t("project.update", Proj, "Change a project"),

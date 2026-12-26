@@ -25,6 +25,7 @@ incus project set "$PROJECT" restricted.networks.subnets="$UPLINK:$SERVICE_RANGE
 incus project set "$PROJECT" restricted.snapshots=allow
 incus project set "$PROJECT" restricted.cluster.target=allow
 incus project set "$PROJECT" restricted.backups=allow
+incus project set "$PROJECT" images.auto_update_cached=false
 incus profile device add default root disk path=/ pool=local --project "$PROJECT"
 incus network create "$PROJECT-default" --type=ovn network="$UPLINK" --project "$PROJECT"
 incus profile device add default eth0 nic name=eth0 network="$PROJECT-default" --project "$PROJECT"
@@ -40,6 +41,7 @@ incus profile device add default eth0 nic name=eth0 network="$PROJECT-default" -
 | `restricted.snapshots=allow` | Volume snapshots, which a restricted project otherwise refuses. |
 | `restricted.cluster.target=allow` | Apelora places replicas on named members and moves instances; refused otherwise. |
 | `restricted.backups=allow` | Exports of volume backups: Incus writes an archive of a backup copy, which a restricted project otherwise refuses ([ADR 0028](../adr/0028-volume-exports-leave-the-cluster-encrypted.md)). |
+| `images.auto_update_cached=false` | Incus does not look for newer builds of the images it keeps. It would sign in to your registries by itself, also with an [account you have removed](deploying-applications.md#use-an-image-that-needs-a-sign-in). Apelora asks for an image whenever it creates or updates an instance. |
 | profile `root` on `local` | New instances get their root disk from the `local` pool. |
 | network `apelora-default`, profile `eth0` | Instances that are not part of an application network get one shared OVN network. |
 

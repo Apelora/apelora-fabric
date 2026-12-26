@@ -9,7 +9,9 @@
 //! downloaded for an instance, uses it for the rebuild and removes it when it is not used any more.
 
 use apelora_domain::InstanceSpec;
-use apelora_incus_adapter::{AdapterError, InstanceState, OperationOutcome, Provider};
+use apelora_incus_adapter::{
+    AdapterError, InstanceState, OperationOutcome, Provider, RegistryLogin,
+};
 use apelora_persistence::{ClaimedJob, Pool, record_operation};
 use sha2::{Digest as _, Sha256};
 
@@ -65,6 +67,7 @@ pub(crate) async fn bring(
     worker: &str,
     spec: &InstanceSpec,
     now: &InstanceState,
+    login: Option<&RegistryLogin>,
 ) -> Result<(), Failure> {
     let hold = placeholder(spec);
     let (project, name) = (spec.project.as_str(), spec.name.as_str());
@@ -75,7 +78,7 @@ pub(crate) async fn bring(
         }
     };
     tidy().await;
-    let refused = match provider.create_instance_on(&hold, member).await {
+    let refused = match provider.create_instance_on(&hold, member, login).await {
         Ok(op) => {
             record_operation(pool, job, worker, Some(&op)).await?;
             tracing::info!(incus_operation = %op, instance = %format!("{project}/{name}"), image = %spec.source.alias, "bringing the image before the instance is stopped");
@@ -98,7 +101,8 @@ pub(crate) async fn bring(
     };
     if about_the_image(&refused) {
         return Err(Failure::Retry(format!(
-            "the new image of {project}/{name} cannot be had, and the instance keeps running as it is: {refused}"
+            "the new image of {project}/{name} cannot be had, and the instance keeps running as it is: {}",
+            crate::registry::explain(&refused)
         )));
     }
     tracing::warn!(instance = %format!("{project}/{name}"), error = %refused, "the image could not be brought ahead; it is downloaded while the instance is stopped");

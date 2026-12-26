@@ -701,7 +701,7 @@ test.describe("roles and permissions", () => {
     await stub(page, base());
     await page.goto("/#/identity/roles");
     const rows = page.getByTestId("catalogue-row");
-    await expect(rows).toHaveCount(26);
+    await expect(rows).toHaveCount(27);
     await page.getByTestId("catalogue-class").selectOption("security");
     await expect(rows).toHaveCount(7);
     await expect(rows.first()).toContainText("Security");

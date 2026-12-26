@@ -61,7 +61,7 @@ async fn registry(files: HashMap<String, (u16, Vec<u8>)>) -> Stub {
 }
 
 /// `acme/shop:1.4`, built for two processors, with an attestation entry as build tools add.
-fn shop() -> (HashMap<String, (u16, Vec<u8>)>, String) {
+pub(crate) fn shop() -> (HashMap<String, (u16, Vec<u8>)>, String) {
     let (config, config_body) = digest(&json!({
         "os": "linux", "architecture": "amd64",
         "config": {
@@ -101,6 +101,7 @@ async fn ask(stub: &Stub, alias: &str) -> Result<ImageLookup, ApiError> {
                 alias: alias.into(),
             },
             &ImageMirrors::default(),
+            &[],
         )
         .await
 }
@@ -231,7 +232,7 @@ async fn only_listed_registries_and_mirrors_are_asked() {
         alias: "acme/shop:1.4".into(),
     };
     let e = r
-        .lookup("user:me", &q(&stub.address), &ImageMirrors::default())
+        .lookup("user:me", &q(&stub.address), &ImageMirrors::default(), &[])
         .await
         .expect_err("not listed");
     assert_eq!(e.code, "registry_not_listed");
@@ -263,6 +264,7 @@ async fn only_listed_registries_and_mirrors_are_asked() {
         &client,
         &format!("{}/hub", stub.address),
         &name.repository,
+        None,
     )
     .expect("address");
     assert_eq!(
@@ -433,7 +435,7 @@ async fn real_registries_answer() {
             server: server.into(),
             alias: alias.into(),
         };
-        let found = r.lookup("user:me", &q, &ImageMirrors::default()).await;
+        let found = r.lookup("user:me", &q, &ImageMirrors::default(), &[]).await;
         println!("{found:?}");
         let found = found.expect(alias);
         assert!(

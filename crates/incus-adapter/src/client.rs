@@ -1383,10 +1383,12 @@ impl IncusClient {
     }
 
     /// `POST /1.0/instances`; the spec must already be validated. Adds the ownership marker.
-    pub async fn create_instance(
+    /// `server` is the image's, with an account in it when it needs one: never log it.
+    pub(crate) async fn create_instance(
         &self,
         spec: &InstanceSpec,
         member: Option<&str>,
+        server: &str,
     ) -> Result<String, AdapterError> {
         let mut config = spec.config.clone();
         config.insert(MANAGED_KEY.into(), "true".into());
@@ -1401,7 +1403,7 @@ impl IncusClient {
                 ImageProtocol::Simplestreams => "simplestreams",
                 ImageProtocol::Oci => "oci",
             },
-            "server": spec.source.server,
+            "server": server,
             "alias": spec.source.alias,
         });
         // Incus prefers the fingerprint to the alias, so only the pinned image can be used.
@@ -2131,10 +2133,11 @@ impl IncusClient {
     /// `PATCH /1.0/instances/<name>`: merges the given limits into the instance's own
     /// configuration (an empty value removes a key). Refuses an instance Apelora does not own.
     /// `POST /1.0/instances/<name>/rebuild` from the spec's image (the spec is validated and
-    /// mirrored by the caller); Incus refuses a running instance.
+    /// mirrored by the caller); Incus refuses a running instance. `server` as for a creation.
     pub(crate) async fn rebuild_instance(
         &self,
         spec: &InstanceSpec,
+        server: &str,
     ) -> Result<String, AdapterError> {
         match self.instance(&spec.project, &spec.name).await? {
             None => {
@@ -2157,7 +2160,7 @@ impl IncusClient {
                 ImageProtocol::Simplestreams => "simplestreams",
                 ImageProtocol::Oci => "oci",
             },
-            "server": spec.source.server,
+            "server": server,
             "alias": spec.source.alias,
         });
         if let Some(fp) = &spec.source.fingerprint {

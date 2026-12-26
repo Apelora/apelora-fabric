@@ -82,6 +82,7 @@ The words Apelora uses, in plain English, each with the page that explains it. F
 | Term | Meaning | More |
 |---|---|---|
 | **Organisation, project, environment** | Organisations hold projects, projects hold environments such as production. Each environment deploys into its own restricted Incus project | [Access, roles and tokens](access-and-tokens.md#set-up-organisations-projects-and-environments) |
+| **Registry account** | An organisation's user name and password at a container registry, for images that need a sign-in. Stored encrypted and never shown again | [Use an image that needs a sign-in](deploying-applications.md#use-an-image-that-needs-a-sign-in) |
 | **Role** | A named set of permissions, such as Application Operator | [Signing in, roles](signing-in.md#3-roles) |
 | **Permission** | One thing a role allows, such as deploying an application (`application.deploy`) | [Access, roles and tokens](access-and-tokens.md#define-a-custom-role) |
 | **Scope** | Where a role applies: the platform, an organisation, a project or one application | [How access works](access-and-tokens.md#how-access-works) |

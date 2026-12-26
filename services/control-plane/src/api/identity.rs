@@ -132,7 +132,7 @@ fn actor(p: &Principal) -> (Engine, Subject) {
     )
 }
 
-async fn resource_of(pool: &apelora_persistence::Pool, scope: &Scope) -> Res<Resource> {
+pub(super) async fn resource_of(pool: &apelora_persistence::Pool, scope: &Scope) -> Res<Resource> {
     Ok(match scope {
         Scope::Platform => Resource::platform(),
         Scope::Pool { name } => {
@@ -956,7 +956,7 @@ pub(super) async fn create_project(
 }
 
 /// A missing scope looks the same as one the caller may not see, unless they could see everything.
-fn hide_missing(p: &Principal, e: ApiError, perm: &str, res: &Resource) -> ApiError {
+pub(super) fn hide_missing(p: &Principal, e: ApiError, perm: &str, res: &Resource) -> ApiError {
     if e.status == StatusCode::NOT_FOUND && allow(p, perm, res).is_err() {
         return ApiError::new(
             StatusCode::FORBIDDEN,

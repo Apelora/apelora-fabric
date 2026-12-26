@@ -5,6 +5,7 @@ import type { EnvKind, EnvironmentDto, OrganizationDto, ProjectDto, WhoAmI } fro
 import { Badge, ErrorPanel, FormDialog, MissingNote, Notice, Section, SectionHeader, Slug, sentence, useMissing } from "../../components/ui";
 import { client, useLoad } from "../../lib/api";
 import { ENV_KINDS, ENV_LABEL, SLUG_HINT, fmtDate, holds, holdsPlatform, useRun, validSlug } from "../../lib/identity";
+import { RegistryAccounts } from "./RegistryAccounts";
 
 // ---- creating things --------------------------------------------------------------------------
 
@@ -229,6 +230,7 @@ export function OrganizationsView({ me, onAuth }: { me: WhoAmI | null; onAuth: (
                 {list.map((o) => (
                   <Disclosure key={o.id} level="organization" title={o.name} meta={<><Slug name={o.name} slug={o.slug} />{o.disabled && <Badge tone="error">Disabled</Badge>}<span className="text-xs text-base-content/60">created {fmtDate(o.createdAt)}</span></>} open={open === o.id} onToggle={() => setOpen(open === o.id ? null : o.id)} controls={`projects-${o.id}`}>
                     <Projects org={o} me={me} onAuth={onAuth} />
+                    {holds(me, "registry.manage") && <RegistryAccounts org={o} onAuth={onAuth} />}
                   </Disclosure>
                 ))}
               </ul>

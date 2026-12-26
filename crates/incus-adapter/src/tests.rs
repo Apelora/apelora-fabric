@@ -642,7 +642,7 @@ async fn a_create_incus_answers_slowly_returns_incus_answer_not_a_timeout() {
         "{err:?}"
     );
     assert_eq!(
-        p.rebuild_instance(&oci_spec())
+        p.rebuild_instance(&oci_spec(), None)
             .await
             .expect("rebuild started"),
         OP
@@ -686,16 +686,22 @@ async fn a_pinned_image_is_requested_by_fingerprint() {
     );
 }
 
-#[tokio::test]
-async fn images_come_from_the_installations_mirror_with_the_pin_kept() {
-    // Process-wide setting: this test uses an upstream no other test uses, and stays permissive.
+/// The mirrors are one setting for the process: every test that needs one sets the same rules, for
+/// upstreams no other test uses, and other servers stay usable.
+fn use_mirrors() {
     crate::set_image_mirrors(
         apelora_domain::images::ImageMirrors::parse(
-            "https://upstream-only-in-this-test.example=https://images.mirror.internal",
+            "https://upstream-only-in-this-test.example=https://images.mirror.internal,\
+             https://mirrored-only-in-this-test.example=https://oci.mirror.internal",
             false,
         )
         .expect("rules"),
     );
+}
+
+#[tokio::test]
+async fn images_come_from_the_installations_mirror_with_the_pin_kept() {
+    use_mirrors();
     let (base, seen) =
         recording_server(vec![("POST /1.0/instances?project=apelora", accepted())]).await;
     let p = Provider::Incus(IncusClient::plain_for_tests(&base));
@@ -711,6 +717,59 @@ async fn images_come_from_the_installations_mirror_with_the_pin_kept() {
     assert_eq!(body["source"]["server"], "https://images.mirror.internal");
     assert_eq!(body["source"]["fingerprint"], FP);
     assert_eq!(body["source"]["alias"], "debian/13");
+}
+
+/// The account goes into the address of its own registry, as Incus takes one, and nowhere else.
+#[tokio::test]
+async fn an_account_goes_to_its_registry_and_never_to_a_mirror() {
+    use_mirrors();
+    let login = crate::RegistryLogin {
+        username: "robot$pull%7e".into(),
+        password: "p@ss/w:rd%41%+#? é".into(),
+    };
+    assert!(!format!("{login:?}").contains("p@ss"));
+    let (base, seen) =
+        recording_server(vec![("POST /1.0/instances?project=apelora", accepted())]).await;
+    let p = Provider::Incus(IncusClient::plain_for_tests(&base));
+    for server in [
+        "https://registry.example:5000",
+        "https://mirrored-only-in-this-test.example",
+    ] {
+        let mut spec = oci_spec();
+        spec.source.server = server.into();
+        p.create_instance_on(&spec, None, Some(&login))
+            .await
+            .expect("create");
+    }
+    let seen = seen.lock().expect("log");
+    let sent = seen[0].1["source"]["server"].as_str().expect("server");
+    let url = reqwest::Url::parse(sent).expect("url");
+    assert_eq!(
+        (url.host_str(), url.port()),
+        (Some("registry.example"), Some(5000))
+    );
+    assert!(!sent.ends_with('/') && !sent.contains("p@ss/"), "{sent}");
+    // What Incus reads out of it.
+    let decoded = |text: &str| {
+        let (mut bytes, mut rest) = (Vec::new(), text.as_bytes());
+        while let Some((&b, after)) = rest.split_first() {
+            if b == b'%' {
+                let hex = std::str::from_utf8(&after[..2]).expect("ascii");
+                bytes.push(u8::from_str_radix(hex, 16).expect("two hex digits"));
+                rest = &after[2..];
+            } else {
+                bytes.push(b);
+                rest = after;
+            }
+        }
+        String::from_utf8(bytes).expect("text")
+    };
+    assert_eq!(decoded(url.username()), login.username);
+    assert_eq!(decoded(url.password().expect("password")), login.password);
+    assert_eq!(seen[1].1["source"]["server"], "https://oci.mirror.internal");
+    for (_, body) in seen.iter() {
+        assert!(!body["config"].to_string().contains("p@ss"));
+    }
 }
 
 #[tokio::test]
@@ -1239,10 +1298,10 @@ async fn an_instance_is_created_on_the_member_that_is_named_and_the_name_is_chec
     )])
     .await;
     let p = Provider::Incus(IncusClient::plain_for_tests(&base));
-    p.create_instance_on(&oci_spec(), Some("node-2"))
+    p.create_instance_on(&oci_spec(), Some("node-2"), None)
         .await
         .expect("create");
-    let refused = p.create_instance_on(&oci_spec(), Some("a&b=c")).await;
+    let refused = p.create_instance_on(&oci_spec(), Some("a&b=c"), None).await;
     assert!(refused.is_err(), "never part of another query");
     assert_eq!(seen.lock().expect("log").len(), 1);
 }
@@ -1256,7 +1315,7 @@ async fn an_attached_instance_gets_its_nic_on_the_application_network_with_its_a
         "shop", "web-01", "incusbr0",
     ));
     IncusClient::plain_for_tests(&base)
-        .create_instance(&spec, None)
+        .create_instance(&spec, None, "https://registry.example")
         .await
         .expect("create");
     let (_, body) = seen.lock().expect("log")[0].clone();
@@ -1961,7 +2020,7 @@ async fn a_rebuild_sends_the_designs_image_and_settings_change_only_design_keys(
         config: [("environment.MODE".to_owned(), "green".to_owned())].into(),
         ..oci_spec()
     };
-    assert_eq!(p.rebuild_instance(&spec).await.as_deref(), Ok(OP));
+    assert_eq!(p.rebuild_instance(&spec, None).await.as_deref(), Ok(OP));
     let patch = apelora_domain::plan::settings_patch(&now.settings, &spec);
     p.apply_settings("apelora", "web-01", &patch, &[])
         .await

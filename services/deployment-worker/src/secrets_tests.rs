@@ -368,3 +368,101 @@ async fn an_instance_keeps_running_until_its_new_image_is_there(pool: Pool) {
     assert_eq!(done, Outcome::Succeeded);
     assert!(mock.net().creations.is_empty());
 }
+
+/// An image from a registry where the organisation has an account is fetched with it, before the
+/// first start and for an update; another application's organisation, and an instance of no
+/// application, get nothing of it.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_image_is_fetched_with_the_account_of_the_applications_organisation(pool: Pool) {
+    use apelora_persistence::registry_accounts::{Account, set_in};
+    let app = create_application(&pool, "shop").await.expect("app");
+    let org: uuid::Uuid = sqlx::query_scalar(
+        "SELECT p.organization_id FROM applications a JOIN projects p ON p.id = a.project_id
+         WHERE a.id = $1",
+    )
+    .bind(app.id)
+    .fetch_one(&pool)
+    .await
+    .expect("organisation");
+    let mut c = pool.acquire().await.expect("connection");
+    let account = Account {
+        server: "https://registry.example".into(),
+        username: "puller".into(),
+        password: "a registry password".into(),
+    };
+    let k = keys().expect("keys").expect("some");
+    set_in(&mut c, &k, org, &account, ("user:ada", "Ada"))
+        .await
+        .expect("written")
+        .expect("sealed");
+
+    let from = |server: &str, tag: &str| {
+        let mut s = spec(&format!("acme/shop:{tag}"), None);
+        s.source.protocol = apelora_domain::ImageProtocol::Oci;
+        s.source.server = server.into();
+        s
+    };
+    let mock = MockIncus::default();
+    let provider = Provider::Mock(mock.clone());
+    let v1 = from("https://Registry.example/", "1");
+    let done = job(&pool, &provider, "instance.create", &v1, &keys).await;
+    assert_eq!(done, Outcome::Succeeded);
+    let v2 = from("https://registry.example", "2");
+    let done = job(&pool, &provider, "instance.rebuild", &v2, &keys).await;
+    assert_eq!(done, Outcome::Succeeded);
+    let logins = std::mem::take(&mut mock.net().logins);
+    assert_eq!(
+        logins.len(),
+        3,
+        "created, brought ahead, rebuilt: {logins:?}"
+    );
+    assert!(logins.iter().all(|(_, user)| user == "puller"));
+
+    // Without the key file the module stays as it is, and the reason has no password in it.
+    let v3 = from("https://registry.example", "3");
+    let done = job(&pool, &provider, "instance.rebuild", &v3, &|| Ok(None)).await;
+    let Outcome::Rejected(why) = done else {
+        panic!("{done:?}")
+    };
+    assert!(why.contains("https://registry.example") && !why.contains("password"));
+    assert_eq!(state(&provider).await.expect("exists").status, "Running");
+
+    // Another registry, and an instance that belongs to no application.
+    let done = job(
+        &pool,
+        &provider,
+        "instance.rebuild",
+        &from("https://ghcr.io", "4"),
+        &keys,
+    )
+    .await;
+    assert_eq!(done, Outcome::Succeeded);
+    let mut nobody = from("https://registry.example", "1");
+    (nobody.name, nobody.owner) = ("loose".into(), None);
+    let done = job(&pool, &provider, "instance.create", &nobody, &keys).await;
+    assert_eq!(done, Outcome::Succeeded);
+    assert!(mock.net().logins.is_empty());
+
+    // Once a mirror stands in for the registry, an account set before is not even opened: without
+    // the key file the update goes on. The rules are the process's: no other test uses the name.
+    const BEHIND: &str = "https://behind-a-mirror.example";
+    let account = Account {
+        server: BEHIND.into(),
+        ..account
+    };
+    set_in(&mut c, &k, org, &account, ("user:ada", "Ada"))
+        .await
+        .expect("written")
+        .expect("sealed");
+    apelora_incus_adapter::set_image_mirrors(
+        apelora_domain::images::ImageMirrors::parse(
+            &format!("{BEHIND}=https://mirror.example"),
+            false,
+        )
+        .expect("rules"),
+    );
+    let v5 = from(BEHIND, "5");
+    let done = job(&pool, &provider, "instance.rebuild", &v5, &|| Ok(None)).await;
+    assert_eq!(done, Outcome::Succeeded);
+    assert!(mock.net().logins.is_empty());
+}

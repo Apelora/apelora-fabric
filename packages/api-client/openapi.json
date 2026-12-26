@@ -12007,6 +12007,369 @@
         }
       }
     },
+    "/api/v1/identity/organizations/{org}/registry-accounts": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "The organisation's accounts at container registries: the registry, the user name, and who set\neach. Never a password. Needs `registry.manage` on the organisation.",
+        "operationId": "registry_accounts",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organisation id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryAccountList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Sets the organisation's account at a registry, or replaces it. Apelora signs in with it first\nand stores nothing when the registry refuses. Everybody who designs or deploys an application\nof the organisation can then use every image the account may read. The answer never holds the\npassword, and nothing returns it later. Needs `registry.manage` on the organisation; audited\nwithout the password.",
+        "operationId": "set_registry_account",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organisation id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRegistryAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryAccountSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `registry_not_listed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `secret_not_sealed`, `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `registry_account_refused`, `registry_unreachable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `secret_store_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/organizations/{org}/registry-accounts/{account}": {
+      "delete": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Removes an account from Apelora. Incus keeps the address it fetched an image from, with the\npassword in it, for as long as it keeps the image: withdraw the password at the registry too.\nWhat runs goes on. Until it is set again, images that\nneed it can no longer be looked up or deployed, and a replica that is lost is not made again.\nThe registry's address is typed again to confirm. Needs `registry.manage` on the organisation;\naudited.",
+        "operationId": "remove_registry_account",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organisation id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account's id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "description": "The registry's address, typed again by the person removing the account.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; nothing is returned."
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `confirmation_mismatch`, `invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`, `mfa_required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `database_not_configured`, `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/identity/permissions": {
       "get": {
         "tags": [
@@ -15966,7 +16329,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Looks a container image up in its registry: the digest its name has now, and the processors,\nports, directories, user and command it was built with. Deploy the answered `alias`, which names\none build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this\ninstallation's image mirrors, without signing in, so images that need a sign-in are not found.\nChanges nothing. Needs `application.design` on any application.",
+        "summary": "Looks a container image up in its registry: the digest its name has now, and the processors,\nports, directories, user and command it was built with. Deploy the answered `alias`, which names\none build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this\ninstallation's image mirrors. Signs in with the account that an organisation of the caller has\nat the registry, when there is one (`registry_accounts`); without one, an image that needs a\nsign-in is not found. Changes nothing. Needs `application.design` on any application.",
         "operationId": "lookup_image",
         "parameters": [
           {
@@ -16068,7 +16431,7 @@
             }
           },
           "502": {
-            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `image_unusable`, `registry_unreachable`.",
+            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `image_unusable`, `registry_account_refused`, `registry_unreachable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16078,7 +16441,7 @@
             }
           },
           "503": {
-            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `store_unavailable`.",
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `secret_store_not_configured`, `store_unavailable`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -34393,6 +34756,91 @@
           }
         }
       },
+      "RegistryAccount": {
+        "type": "object",
+        "description": "What may be shown about an account. Its password is never shown.",
+        "required": [
+          "id",
+          "server",
+          "username",
+          "updatedAt",
+          "updatedBy",
+          "updatedByName"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "server": {
+            "type": "string",
+            "description": "The registry, for example `https://ghcr.io`."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this password was set (RFC 3339)."
+          },
+          "updatedBy": {
+            "type": "string",
+            "description": "Who set it: a stable id."
+          },
+          "updatedByName": {
+            "type": "string",
+            "description": "The name they had then."
+          },
+          "username": {
+            "type": "string",
+            "description": "The user name at the registry."
+          }
+        }
+      },
+      "RegistryAccountList": {
+        "type": "object",
+        "description": "An organisation's accounts at registries.",
+        "required": [
+          "configured",
+          "items",
+          "registries"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "The control plane has a key file (`APELORA_SECRET_KEY_FILE`); without one no account can\nbe set."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegistryAccount"
+            },
+            "description": "By registry."
+          },
+          "registries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The registries an account can be set for: those of `APELORA_IMAGE_REGISTRIES` that no\nmirror stands in for."
+          }
+        }
+      },
+      "RegistryAccountSet": {
+        "type": "object",
+        "description": "The account as it was set.",
+        "required": [
+          "account",
+          "checked"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/RegistryAccount"
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "The registry accepted the user name and the password. `false`: it asked for none, so\nApelora does not know whether they are right."
+          }
+        }
+      },
       "RemovalPlan": {
         "type": "object",
         "description": "Dry run of removing a member for good: what is still on it and whether the cluster keeps running\nwithout it.",
@@ -35796,6 +36244,32 @@
             "description": "Shown once. Present it as the `ticket.<value>` sub-protocol when opening the websocket;\nnever put it in a URL."
           }
         }
+      },
+      "SetRegistryAccount": {
+        "type": "object",
+        "description": "An account at a registry.",
+        "required": [
+          "server",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "The password, or better an access token that may only read images: 1 to 8192 bytes.",
+            "writeOnly": true
+          },
+          "server": {
+            "type": "string",
+            "description": "The registry, one of `registries` in the list."
+          },
+          "username": {
+            "type": "string",
+            "description": "The user name: 1 to 255 characters."
+          }
+        },
+        "additionalProperties": false
       },
       "SetSecret": {
         "type": "object",

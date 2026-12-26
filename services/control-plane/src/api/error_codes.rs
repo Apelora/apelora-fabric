@@ -1027,7 +1027,47 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
             ("400", &["invalid_request", "registry_not_listed"]),
             ("403", &["forbidden"]),
             ("404", &["image_not_found"]),
-            ("502", &["image_unusable", "registry_unreachable"]),
+            (
+                "502",
+                &[
+                    "image_unusable",
+                    "registry_account_refused",
+                    "registry_unreachable",
+                ],
+            ),
+            ("503", &["secret_store_not_configured"]),
+        ],
+    ),
+    (
+        "registry_accounts",
+        &[
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("503", &["database_not_configured"]),
+        ],
+    ),
+    (
+        "set_registry_account",
+        &[
+            ("400", &["invalid_request", "registry_not_listed"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("429", &["rate_limited"]),
+            ("500", &["secret_not_sealed"]),
+            ("502", &["registry_account_refused", "registry_unreachable"]),
+            (
+                "503",
+                &["database_not_configured", "secret_store_not_configured"],
+            ),
+        ],
+    ),
+    (
+        "remove_registry_account",
+        &[
+            ("400", &["confirmation_mismatch", "invalid_request"]),
+            ("403", &["forbidden", "mfa_required"]),
+            ("404", &["not_found"]),
+            ("503", &["database_not_configured"]),
         ],
     ),
     (

@@ -626,6 +626,125 @@ async fn an_instance_runs_until_its_new_image_is_on_its_server(pool: Pool) {
     converge(&pool, &provider, "instance.delete", &target).await;
 }
 
+/// What Incus answers to the deploy identity at `path`, as text.
+fn incus_says(path: &str) -> String {
+    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+    let (url, name) = (
+        env("APELORA_INCUS_URL"),
+        env("APELORA_INCUS_TLS_SERVER_NAME"),
+    );
+    let at = url.trim_start_matches("https://").trim_end_matches('/');
+    let port = at.rsplit(':').next().expect("port");
+    let out = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--fail",
+            "--cacert",
+            &env("APELORA_INCUS_SERVER_CERT"),
+        ])
+        .args(["--cert", &env("APELORA_INCUS_CLIENT_CERT")])
+        .args(["--key", &env("APELORA_INCUS_CLIENT_KEY")])
+        .args(["--connect-to", &format!("{name}:{port}:{at}")])
+        .arg(format!("https://{name}:{port}{path}"))
+        .output()
+        .expect("curl");
+    assert!(
+        out.status.success(),
+        "{path}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("text")
+}
+
+/// An image that needs a sign-in (ADR 0035): Incus fetches it with the account of the
+/// application's organisation, on creation and on an update, and its API shows the password
+/// nowhere (its database and its log are another matter: see the script). Another organisation's application does not get it, not even from Incus's cache.
+#[ignore = "needs a disposable Incus and its private registry: scripts/test-cluster/private-registry.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_image_that_needs_a_sign_in_is_fetched_with_the_organisations_account(pool: Pool) {
+    use apelora_persistence::registry_accounts::{Account, set_in};
+    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+    let provider = real_incus();
+    let (project, server) = (project(), env("APELORA_TEST_REGISTRY"));
+    let (name, stranger) = (unique("apl-reg"), unique("apl-reg"));
+    let spec = |name: &str, application: &str, tag: &str| {
+        json!({ "project": project, "name": name, "kind": "container", "start": true,
+            "source": { "protocol": "oci", "server": server, "alias": format!("acme/private:{tag}") },
+            "owner": { "application": application, "module": "web-01", "replica": 1 } })
+    };
+    let ours = apelora_persistence::ensure_application(&pool, "apl-reg-ours")
+        .await
+        .expect("application");
+    let key = std::fs::read_to_string(env("APELORA_SECRET_KEY_FILE")).expect("key file");
+    let keys = apelora_persistence::secrets::Keys::parse(&key).expect("keys");
+    let password = env("REGISTRY_PASSWORD");
+    let account = Account {
+        server: server.clone(),
+        username: env("REGISTRY_USER"),
+        password: password.clone(),
+    };
+
+    // Before the organisation has an account: refused, with what to do.
+    let first = spec(&name, "apl-reg-ours", "1");
+    let job = finish(&pool, &provider, "instance.create", &first).await;
+    let why = job.last_error.unwrap_or_default();
+    assert_eq!(job.status, "failed", "{why}");
+    assert!(why.contains("registry accounts"), "{why}");
+
+    let mut conn = pool.acquire().await.expect("connection");
+    let organization = sqlx::query_scalar(
+        "SELECT p.organization_id FROM applications a JOIN projects p ON p.id = a.project_id
+         WHERE a.id = $1",
+    )
+    .bind(ours.id)
+    .fetch_one(&pool)
+    .await
+    .expect("organisation");
+    set_in(&mut conn, &keys, organization, &account, ("test", "test"))
+        .await
+        .expect("written")
+        .expect("sealed");
+    drop(conn);
+    converge(&pool, &provider, "instance.create", &first).await;
+    let one = status(&provider, &project, &name).await.expect("created");
+    assert_eq!(one.status, "Running");
+    let second = spec(&name, "apl-reg-ours", "2");
+    converge(&pool, &provider, "instance.rebuild", &second).await;
+    let two = status(&provider, &project, &name).await.expect("exists");
+    assert_eq!(two.status, "Running");
+    assert_ne!(one.base_image, two.base_image);
+
+    // As it is written in the URL, and as it was typed.
+    let hex = password
+        .split('@')
+        .next()
+        .expect("the part made for this run");
+    for path in [
+        format!("/1.0/instances/{name}?project={project}"),
+        format!("/1.0/instances?recursion=2&project={project}"),
+        format!("/1.0/images?recursion=1&project={project}"),
+        format!("/1.0/operations?recursion=1&project={project}"),
+    ] {
+        let said = incus_says(&path);
+        assert!(!said.contains(hex), "{path} shows the password");
+    }
+    let jobs: Vec<String> = sqlx::query_scalar("SELECT to_jsonb(j)::text FROM jobs j")
+        .fetch_all(&pool)
+        .await
+        .expect("jobs");
+    assert!(jobs.iter().all(|j| !j.contains(hex)), "a job holds it");
+
+    // The image is in Incus's cache now. An application that nobody gave the account to is
+    // refused all the same.
+    let other = spec(&stranger, "apl-reg-unknown", "2");
+    let job = finish(&pool, &provider, "instance.create", &other).await;
+    assert_eq!(job.status, "failed");
+    assert!(status(&provider, &project, &stranger).await.is_none());
+
+    let target = json!({ "project": project, "name": name });
+    converge(&pool, &provider, "instance.delete", &target).await;
+}
+
 /// A join token issued through the admin identity is listed (without its secret) and revoked.
 /// The deploy identity cannot issue one. Nothing joins: the name is never used by a server.
 #[ignore = "needs a disposable Incus with the admin identity: scripts/test-cluster/up.sh"]
@@ -1925,7 +2044,7 @@ async fn a_database_lost_with_its_server_is_restored_onto_another_one(pool: Pool
     spec["secrets"][0]["version"] = json!(version.0);
     let on = serde_json::from_value(spec.clone()).expect("spec");
     let op = provider
-        .create_instance_on(&on, Some(&doomed))
+        .create_instance_on(&on, Some(&doomed), None)
         .await
         .expect("create");
     provider
