@@ -1042,6 +1042,15 @@ async fn network_objects_are_created_once_never_adopted_and_addresses_are_read()
             "GET /1.0/instances/stopped/state?project=apelora",
             sync(json!({ "status": "Stopped", "network": null })),
         ),
+        // A virtual machine names its interface itself. The one Incus gave it has a device on
+        // the member (`host_name`); a bridge a program made inside the machine has none.
+        (
+            "GET /1.0/instances/shop-vm-01/state?project=apelora",
+            sync(json!({ "status": "Running", "network": {
+                "docker0": { "host_name": "", "addresses": [{ "family": "inet", "address": "172.17.0.1", "scope": "global" }] },
+                "enp5s0": { "host_name": "tap91ce9c0f", "addresses": [{ "family": "inet", "address": "10.13.53.9", "scope": "global" }] },
+                "lo": { "host_name": "", "addresses": [{ "family": "inet", "address": "127.0.0.1", "scope": "local" }] } } })),
+        ),
     ])
     .await;
     let c = IncusClient::plain_for_tests(&base);
@@ -1063,6 +1072,10 @@ async fn network_objects_are_created_once_never_adopted_and_addresses_are_read()
         Ok(vec!["10.13.53.2/32".to_owned(), "fd42::2/128".to_owned()])
     );
     assert_eq!(c.instance_addresses("apelora", "stopped").await, Ok(vec![]));
+    assert_eq!(
+        c.instance_addresses("apelora", "shop-vm-01").await,
+        Ok(vec!["10.13.53.9/32".to_owned()])
+    );
     let log = seen.lock().expect("log").clone();
     let created = log
         .iter()
@@ -1071,7 +1084,9 @@ async fn network_objects_are_created_once_never_adopted_and_addresses_are_read()
     assert_eq!(
         created.1,
         json!({ "name": "shop", "type": "ovn", "description": "Apelora application network",
-                "config": { "network": "incusbr0", "user.apelora.managed": "true", "user.apelora.application": "shop" } })
+                "config": { "network": "incusbr0", "dns.domain": "shop.internal", "dns.search": "shop.internal,incus",
+                            "user.apelora.managed": "true", "user.apelora.application": "shop" } }),
+        "its name domain is there before the first instance: a later change splits their names"
     );
 }
 

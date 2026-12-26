@@ -1,7 +1,7 @@
 import { currentClasses, type ModuleClass } from "@apelora/assembly-model";
 import { MON, cls, p, prop, type ClassDef } from "./factory";
 import { EXTRA_CLASSES } from "./classes-extra";
-import { RUNTIMES } from "./runtimes";
+import { LISTENS, RUNTIMES } from "./runtimes";
 import { METRICS } from "./metrics";
 import { ROLES } from "./roles";
 import { placeOf } from "./taxonomy";
@@ -86,6 +86,7 @@ export const MODULE_CLASSES: readonly ModuleClass[] = [...BASE_CLASSES].sort((x,
   ...(ROLES[c.id] ? { role: ROLES[c.id] } : {}),
   ...(METRICS[c.id] ? { metrics: METRICS[c.id] } : {}),
   ...(RUNTIMES[c.id] ? { runtime: RUNTIMES[c.id] } : {}),
+  ...(LISTENS[c.id] ? { ports: c.ports.map((q) => (LISTENS[c.id]![q.id] ? { ...q, number: LISTENS[c.id]![q.id] } : q)) } : {}),
 }));
 
 const customClasses = new Map<string, ModuleClass>();

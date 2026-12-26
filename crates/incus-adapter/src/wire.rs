@@ -181,6 +181,8 @@ pub(crate) struct InstanceStateDetail {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct NetworkState {
+    /// The device on the member behind this interface; empty for one made inside the instance.
+    pub host_name: String,
     pub addresses: Vec<NetworkAddress>,
 }
 

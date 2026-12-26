@@ -1,8 +1,8 @@
 import { trimHyphens } from "./ops";
 import { effectiveValue, validateProperty } from "./config";
 import { SECRET_NAME } from "./schema";
-import { DEFAULT_PORTS, compileNetwork, serviceEnvName } from "./network";
-import type { ModuleClass, ModuleInstance, ApplicationAssembly, Property, Availability, GuestOs, InternetAccess, OciImage, Resources, Readiness, Runtime, SystemImage, Volume, VolumeClass } from "./schema";
+import { DEFAULT_PORTS, compileNetwork, listensOn, serviceEnvName } from "./network";
+import type { ModuleClass, ModuleInstance, ApplicationAssembly, Port, Property, Availability, GuestOs, InternetAccess, OciImage, Resources, Readiness, Runtime, SystemImage, Volume, VolumeClass } from "./schema";
 
 /**
  * Body of the control plane's "create instance" request (`InstanceSpec` in the API). Kept
@@ -55,6 +55,9 @@ const RESERVED_ENVIRONMENT = ["APELORA_", "SETUP_", "SECRET_"];
 
 const placeholders = (text: string) => [...text.matchAll(PLACEHOLDER)].map((m) => ({ id: m[1]!, yes: m[2], no: m[3], onOff: m[2] !== undefined }));
 
+/** A port whose module opens the connection: an output, and a metrics input, which reads the modules cabled to it. */
+const reaches = (p: Port) => p.direction === "output" || p.type === "metrics";
+
 /** Problems with the settings an OCI runtime puts into its command and environment. */
 function settingProblems(cls: ModuleClass): string[] {
   const rt = cls.runtime;
@@ -75,7 +78,7 @@ function settingProblems(cls: ModuleClass): string[] {
     if (RESERVED_ENVIRONMENT.some((r) => name.startsWith(r))) out.push(`${cls.id}: environment ${name} is reserved for Apelora`);
     if (rt.script && name === SCRIPT_VARIABLE) out.push(`${cls.id}: environment ${name} is reserved for the start script`);
     for (const w of value.matchAll(WIRING)) {
-      if (w[1] === "links" && !cls.ports.some((x) => x.id === w[2] && x.direction === "output")) out.push(`${cls.id}: environment ${name} uses ${w[0]}, but there is no output port ${w[2]}`);
+      if (w[1] === "links" && !cls.ports.some((x) => x.id === w[2] && reaches(x))) out.push(`${cls.id}: environment ${name} uses ${w[0]}, but ${w[2]} is no port that reaches other modules`);
     }
     for (const ph of placeholders(value)) {
       const p = prop(ph.id);
@@ -376,8 +379,9 @@ function wiringOf(assembly: ApplicationAssembly, lookup: (name: string, version:
     const words = new Map<string, Set<string>>();
     const add = (key: string, word: string) => words.set(key, (words.get(key) ?? new Set<string>()).add(word));
     for (const i of intents) if (i.from === m.id) add(`links.${i.fromPort}`, `${serviceEnvName(i.to)}:${i.number}`);
+    const cls = lookup(m.classRef.name, m.classRef.version);
     for (const p of m.ports) {
-      const number = p.direction === "input" ? (p.number ?? DEFAULT_PORTS[p.type]?.port) : undefined;
+      const number = p.direction === "input" ? (listensOn(p, cls) ?? DEFAULT_PORTS[p.type]?.port) : undefined;
       if (number) add(`listen.${p.type}`, String(number));
     }
     return Object.fromEntries([...words].map(([k, v]) => [k, [...v].join(" ")]));

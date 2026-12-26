@@ -235,7 +235,7 @@ Metrics (5) · Logs (4) · Traces (3) · Dashboards (3) · Alerting & uptime (2)
 
 | Module | Inputs (left) | Outputs (right) | vCPU / MiB | Metrics | Settings |
 |---|---|---|---|---|---|
-| **Prometheus** (`prometheus`) | `scrape` metrics, `api` http, `net` network (1) | `alerts` http, `mon` metrics | 1 / 1024 | built in · 9090 `/metrics` | Scrape interval (s), Retention (days) |
+| **Prometheus** (`prometheus`) | `scrape` metrics, `api` http 9090, `net` network (1) | `alerts` http, `mon` metrics | 1 / 1024 | built in · 9090 `/metrics` | Scrape interval (s), Retention (days) |
 | **VictoriaMetrics** (`victoriametrics`) | `scrape` metrics, `api` http, `net` network (1) | `mon` metrics | 1 / 1024 | built in · 8428 `/metrics` | Retention (months), Scrape interval (s) |
 | **Node exporter** (`node-exporter`) | `net` network (1) | `mon` metrics | 1 / 64 | built in · 9100 `/metrics` | Extra collectors, Service states |
 | **Blackbox exporter** (`blackbox-exporter`) | `net` network (1) | `probe` http, `mon` metrics | 1 / 64 | built in · 9115 `/metrics` | Check, Timeout (s) |
@@ -270,8 +270,8 @@ Metrics (5) · Logs (4) · Traces (3) · Dashboards (3) · Alerting & uptime (2)
 
 | Module | Inputs (left) | Outputs (right) | vCPU / MiB | Metrics | Settings |
 |---|---|---|---|---|---|
-| **Alertmanager** (`alertmanager`) | `api` http*, `net` network (1) | `notify` http, `mail` smtp (1), `mon` metrics | 1 / 256 | built in · 9093 `/metrics` | Wait before the first notification (s), Repeat interval (h) |
-| **Uptime Kuma** (`uptime-kuma`) | `ui` http*, `net` network (1) | `probe` http, `mail` smtp (1), `mon` metrics | 1 / 512 | built in · 3001 `/metrics`, off by default | Check interval (s), Retries before down |
+| **Alertmanager** (`alertmanager`) | `api` http 9093*, `net` network (1) | `notify` http, `mail` smtp (1), `mon` metrics | 1 / 256 | built in · 9093 `/metrics` | Wait before the first notification (s), Repeat interval (h) |
+| **Uptime Kuma** (`uptime-kuma`) | `ui` http 3001*, `net` network (1) | `probe` http, `mail` smtp (1), `mon` metrics | 1 / 512 | built in · 3001 `/metrics`, off by default | Check interval (s), Retries before down |
 
 ## Security & identity
 

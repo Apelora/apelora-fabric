@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstanceSpec } from "@apelora/api-client";
-import { ModuleClassSchema, ModuleInstanceSchema, addModule, addPort, connect, createEmptyAssembly, serviceEnvName, updatePort, type ApplicationAssembly, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, volumesOf, type ModuleClass, type Runtime } from "@apelora/assembly-model";
+import { ModuleClassSchema, ModuleInstanceSchema, addModule, addPort, compileNetwork, connect, createEmptyAssembly, serviceEnvName, updatePort, type ApplicationAssembly, appliedSettings, applicationName, deploymentModules, guestOsOf, instanceRequestFor, randomUid, resourceLimits, runtimeProblems, trimHyphens, setInternet, setLiveMigration, setReplicas, readinessOf, ReadinessSchema, restartsElsewhere, setReadiness, setVolumes, volumesOf, type ModuleClass, type Runtime } from "@apelora/assembly-model";
 import { MODULE_CLASSES, RUNTIMES, lookupClass, sampleCommerceStack } from "./index";
 
 const get = (id: string): ModuleClass => {
@@ -67,9 +67,10 @@ describe("runtimes", () => {
     expect(env.ok && env.request.config).toMatchObject({ "environment.MODE": "evict-allkeys-lru", "environment.PERSIST": "false" });
   });
 
+  const place = (a: ApplicationAssembly, cls: string) => { const r = addModule(a, get(cls), { x: 0, y: 0 }); return { a: r.assembly, id: r.id }; };
+  const cable = (a: ApplicationAssembly, from: string, fp: string, to: string, tp: string) => { const r = connect(a, { moduleId: from, portId: fp }, { moduleId: to, portId: tp }); if ("error" in r) throw new Error(r.error.message); return r.assembly; };
+
   it("NGINX sends requests to what its upstream port is cabled to, and listens on every HTTP input", () => {
-    const place = (a: ApplicationAssembly, cls: string) => { const r = addModule(a, get(cls), { x: 0, y: 0 }); return { a: r.assembly, id: r.id }; };
-    const cable = (a: ApplicationAssembly, from: string, fp: string, to: string, tp: string) => { const r = connect(a, { moduleId: from, portId: fp }, { moduleId: to, portId: tp }); if ("error" in r) throw new Error(r.error.message); return r.assembly; };
     const front = place(createEmptyAssembly("proxy"), "nginx");
     const one = place(front.a, "nginx");
     const status = place(one.a, "uptime-kuma");
@@ -90,13 +91,47 @@ describe("runtimes", () => {
     expect(config(front.id)?.["environment.MODULE_START"]).toBe((get("nginx").runtime as { script: string }).script);
   });
 
+  it("Prometheus watches what its scrape input is cabled to and sends alerts to its Alertmanager, which notifies its own cables", () => {
+    const prom = place(createEmptyAssembly("t"), "prometheus");
+    const am = place(prom.a, "alertmanager");
+    const front = place(am.a, "valkey");
+    const hook = place(front.a, "nginx");
+    let a = cable(hook.a, am.id, "mon", prom.id, "scrape");
+    a = cable(a, front.id, "mon", prom.id, "scrape");
+    a = cable(a, prom.id, "alerts", am.id, "api");
+    a = cable(a, am.id, "notify", hook.id, "http");
+    const config = (id: string) => deploymentModules(a, lookupClass, "apelora").deployable.find((d) => d.module === id)?.spec.config;
+    expect(config(prom.id)).toMatchObject({
+      "environment.PROMETHEUS_TARGETS": `${serviceEnvName(am.id)}:9093 ${serviceEnvName(front.id)}:9121`,
+      "environment.PROMETHEUS_ALERTMANAGERS": `${serviceEnvName(am.id)}:9093`, "environment.PROMETHEUS_INTERVAL": "15", "environment.PROMETHEUS_RETENTION": "15",
+    });
+    expect(config(am.id)).toMatchObject({ "environment.ALERTMANAGER_NOTIFY": `${serviceEnvName(hook.id)}:80`, "environment.ALERTMANAGER_WAIT": "30", "environment.ALERTMANAGER_REPEAT": "4" });
+  });
+
+  it("a program that listens elsewhere than its protocol's usual number says so, also in a design saved before", () => {
+    // NGINX listens where its ports say. Any other program with an HTTP input has a number of its own.
+    const silent = MODULE_CLASSES.filter((c) => c.runtime && c.id !== "nginx").flatMap((c) => c.ports.filter((p) => p.type === "http" && p.direction === "input" && !p.number).map((p) => `${c.id}.${p.id}`));
+    expect(silent).toEqual([]);
+    const front = place(createEmptyAssembly("status"), "nginx");
+    const kuma = place(front.a, "uptime-kuma");
+    const saved = cable(kuma.a, front.id, "upstream", kuma.id, "ui");
+    const before = { ...saved, spec: { ...saved.spec, modules: saved.spec.modules.map((m) => ({ ...m, ports: m.ports.map(({ number: _n, ...p }) => p) })) } };
+    for (const a of [saved, before]) {
+      expect(compileNetwork(a, "status", lookupClass).intents.map((i) => i.number)).toEqual([3001]);
+      expect(deploymentModules(a, lookupClass, "apelora").deployable.find((d) => d.module === front.id)?.spec.config).toMatchObject({ "environment.NGINX_UPSTREAMS": `${serviceEnvName(kuma.id)}:3001` });
+    }
+    // A number set on the port wins: a copy of the image may listen elsewhere.
+    const moved = updatePort(saved, kuma.id, "ui", { number: 8080 });
+    expect(compileNetwork(moved, "status", lookupClass).intents[0]!.number).toBe(8080);
+  });
+
   it("a start script is one line, instead of a command, and names only ports the module has", () => {
     const nginx = get("nginx");
     const oci = (extra: object): ModuleClass => ({ ...nginx, runtime: { ...nginx.runtime!, ...extra } as ModuleClass["runtime"] });
     expect(ModuleClassSchema.safeParse(oci({ script: "one\ntwo" })).success).toBe(false);
     expect(ModuleClassSchema.safeParse(oci({ script: "x".repeat(4001) })).success).toBe(false);
     expect(runtimeProblems(oci({ command: ["nginx"] }))).toEqual([expect.stringContaining("not both")]);
-    expect(runtimeProblems(oci({ environment: { UP: "{links.nope}" } }))).toEqual([expect.stringContaining("no output port nope")]);
+    expect(runtimeProblems(oci({ environment: { UP: "{links.nope}" } }))).toEqual([expect.stringContaining("nope is no port that reaches other modules")]);
     expect(runtimeProblems(oci({ environment: { MODULE_START: "x" } }))).toEqual([expect.stringContaining("reserved")]);
   });
 
@@ -120,9 +155,9 @@ describe("runtimes", () => {
     expect([...appliedSettings(get("nginx"))].sort()).toEqual(["channel", "gzip", "lb-method", "max-body-mib", "rate-limit", "server-name", "worker-connections", "workers"]);
     expect([...appliedSettings(get("valkey"))].sort()).toEqual(["append-only", "eviction", "maxmemory"]);
     expect([...appliedSettings(get("memcached"))].sort()).toEqual(["max-conn", "memory-mb"]);
-    // Scrape targets, the scrape interval, alert routing and the payload limit live in configuration files Apelora does not write yet.
-    expect([...appliedSettings(get("prometheus"))]).toEqual(["retention-days"]);
-    expect(appliedSettings(get("alertmanager")).size).toBe(0);
+    // Their start scripts write them. NATS keeps its payload limit in a configuration file Apelora does not write yet.
+    expect([...appliedSettings(get("prometheus"))].sort()).toEqual(["retention-days", "scrape-interval"]);
+    expect([...appliedSettings(get("alertmanager"))].sort()).toEqual(["group-wait-s", "repeat-h"]);
     expect([...appliedSettings(get("nats"))]).toEqual(["jetstream"]);
     expect([...appliedSettings(get("postgresql"))].sort()).toEqual(["database", "max-connections", "password-secret", "version"]);
   });

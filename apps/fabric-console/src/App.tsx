@@ -164,6 +164,8 @@ export function App() {
   // The token in hand came from the identity provider just now: a refusal is not "session ended".
   const fromProvider = useRef(false);
   const [me, setMe] = useState<WhoAmI | null>(null);
+  /** The server did not say who this is, for another reason than a refused sign-in: nothing is hidden then, and the server refuses what it must. */
+  const [unknownCaller, setUnknownCaller] = useState(false);
   const [route, setRoute] = useState<Route>(routeFromHash);
   const view = route.view;
   // `#/set-password?token=…`: a person choosing their password from a setup link.
@@ -250,13 +252,14 @@ export function App() {
     setApi({ kind: "checking" });
     setAuthNeeded(null);
     setClusterLoad(null);
+    setUnknownCaller(false);
     client.get("health")
       .then((health) => {
         setApi({ kind: "up", health });
         setAttempt((n) => n + 1);
         client.get("whoami")
           .then((who) => { submitted.current = false; fromProvider.current = false; setMe(who); })
-          .catch((e: unknown) => { if (e instanceof ApiRequestError && e.unauthenticated) onAuth(e.message); });
+          .catch((e: unknown) => { if (e instanceof ApiRequestError && e.unauthenticated) onAuth(e.message); else setUnknownCaller(true); });
       })
       .catch(() => setApi({ kind: "down" }));
   }, [onAuth]);
@@ -410,7 +413,8 @@ export function App() {
                     {current === "overview" && <ApprovalsWaiting count={waiting} />}
                     {current === "overview" && me && setsUp(me) && <FirstSteps onAuth={onAuth} />}
                     {current === "overview" && me?.permissions.includes("read-inventory") && <AlertsAtAGlance onAuth={onAuth} />}
-                    {current === "overview" && (!me || me.permissions.includes("read-inventory") ? <Members onAuth={onAuth} onLoad={setClusterLoad} /> : <YourAccess me={me} onAuth={onAuth} />)}
+                    {current === "overview" && (me?.permissions.includes("read-inventory") || (!me && unknownCaller)) && <Members onAuth={onAuth} onLoad={setClusterLoad} />}
+                    {current === "overview" && me && !me.permissions.includes("read-inventory") && <YourAccess me={me} onAuth={onAuth} />}
                     {current === "health" && <HealthView onAuth={onAuth} />}
                     {current === "applications" && <ApplicationsView me={me} onAuth={onAuth} />}
                     {current === "instances" && (() => {

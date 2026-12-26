@@ -6,7 +6,7 @@ import { catalogImagesJson } from "../src/images";
 type Class = (typeof MODULE_CLASSES)[number];
 const by = (cat: string) => MODULE_CLASSES.filter((c) => c.category === cat);
 const fmt = (c: Class, dir: "input" | "output") =>
-  c.ports.filter((p) => p.direction === dir).map((p) => `\`${p.name}\` ${p.type}${dir === "input" && !p.optional ? "*" : ""}${p.multiplicity === "one" ? " (1)" : ""}`).join(", ") || "—";
+  c.ports.filter((p) => p.direction === dir).map((p) => `\`${p.name}\` ${p.type}${p.number ? ` ${p.number}` : ""}${dir === "input" && !p.optional ? "*" : ""}${p.multiplicity === "one" ? " (1)" : ""}`).join(", ") || "—";
 
 const SOURCE = { native: "built in", exporter: "exporter", agent: "agent (optional)", platform: "Incus", none: "none" } as const;
 /** Metrics column: source, port and path, the format when it is not metrics text, and whether it is off or unverified. */

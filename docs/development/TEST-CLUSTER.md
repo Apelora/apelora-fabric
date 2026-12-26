@@ -283,6 +283,29 @@ DATABASE_URL=… bash scripts/test-cluster/private-registry.sh
 
 The test creates an instance without the account and checks the error. It creates and updates one with the account, and looks for the password in the answers of Incus's API and in Apelora's jobs. An application without the account is then refused the cached image. At the end the script prints what Incus's database and log hold: the database always has the account while the image is kept. The log has it only after a slow download, which you get with `REGISTRY_DELAY=80` in front (about seven minutes). The VMs reach this computer as `host.lima.internal`, port 15443 (`APELORA_TEST_REGISTRY_PORT`).
 
+### Use every module
+
+`module-uses.sh` deploys one application with every deployable module of the catalog and uses each of them as people do. It goes through an installed Apelora, with the images, commands and addresses that the Studio makes. A new deployable module makes it fail until the module has a place in `module-uses/design.ts`.
+
+```sh
+export MODULE_USES_PROJECT=<Incus project of the environment>
+export MODULE_USES_ENVIRONMENT=<id of the environment>   # only for the first run
+bash scripts/test-cluster/module-uses.sh plan     # the modules and connections, nothing changed
+bash scripts/test-cluster/module-uses.sh run      # deploy, check, restart, check again
+bash scripts/test-cluster/module-uses.sh remove   # delete the instances; the volumes stay
+```
+
+The VM that runs Apelora needs an API token that may deploy, in `/root/module-uses/token`. The script makes the database's password there and never prints it.
+
+The checks, each printed as `PASS` or `FAIL`:
+
+- Every Linux system installs a package from its own distribution and serves a page on a port that was added to it.
+- One module uses all the others over its connections: the databases and message servers with their own protocols, the exporter, the web pages.
+- Prometheus reads what is connected to it, and its alert reaches a receiver through Alertmanager.
+- The published addresses answer from outside. The script asks from the server that holds the gateway of the application's network, with a route that it removes again.
+- What no connection or internet setting allows is refused.
+- After a restart of every module, the same again, with the data that was written before.
+
 ### Lose a server
 
 `lost-server.sh` loses a server for good with a busy PostgreSQL on it, and restores the database onto the server that is left. It uses the two VMs of the network card layouts above, because a member of the test cluster that has the shared pool does not simply join again. The VMs need the layout `two`.

@@ -1,5 +1,6 @@
-import { DEFAULT_PORTS, PORT_TYPES, portOf, tagNames, tagNet, tagOf, type Port, type PortDirection } from "@apelora/assembly-model";
+import { DEFAULT_PORTS, PORT_TYPES, listensOn, portOf, tagNames, tagNet, tagOf, type Port, type PortDirection } from "@apelora/assembly-model";
 import { useStudio, useStudioApi } from "../../features/editor/context";
+import { lookupClass } from "@apelora/module-catalog";
 import { hasNumber } from "../../features/catalog/customCatalog";
 import { IconDown, IconTrash, IconUp, IconPlus } from "../icons";
 import type { ApplicationAssembly } from "@apelora/assembly-model";
@@ -25,6 +26,8 @@ function PortRow({ appId, port, first, last }: { appId: string; port: Port; firs
   const assembly = useStudio((st) => st.assembly);
   const tag = tagOf(assembly, { moduleId: appId, portId: port.id })?.tag ?? "";
   const listId = `tags-${appId}-${port.id}`;
+  const cls = assembly.spec.modules.find((m) => m.id === appId)?.classRef;
+  const usual = listensOn({ ...port, number: undefined }, cls && lookupClass(cls.name, cls.version));
   return (
     <li className="rounded-box border border-base-300 p-2" data-testid="port-row" data-port-id={port.id}>
       <div className="flex items-center gap-1">
@@ -46,7 +49,7 @@ function PortRow({ appId, port, first, last }: { appId: string; port: Port; firs
           {PORT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         {hasNumber(port) && <input key={`${port.type}-${port.number ?? ""}`} defaultValue={port.number ?? ""} inputMode="numeric" maxLength={5} data-testid="port-number" className="input input-xs w-16 tabular-nums"
-          aria-label={`Port number of ${port.name}`} title="The number the program listens on" placeholder={String(DEFAULT_PORTS[port.type]?.port ?? "port")}
+          aria-label={`Port number of ${port.name}`} title="The number the program listens on" placeholder={String(usual ?? DEFAULT_PORTS[port.type]?.port ?? "port")}
           onBlur={(e) => {
             const v = e.currentTarget.value.trim();
             const n = v === "" ? undefined : Number(v);

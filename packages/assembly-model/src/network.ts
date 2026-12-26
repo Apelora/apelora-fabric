@@ -1,4 +1,4 @@
-import type { ApplicationAssembly, Endpoint, ModuleInstance, Port, PortType } from "./schema";
+import type { ApplicationAssembly, Endpoint, ModuleClass, ModuleInstance, Port, PortType } from "./schema";
 import { metricsEndpoint } from "./metrics";
 import type { ClassLookup } from "./validate";
 
@@ -44,6 +44,13 @@ export const DEFAULT_PORTS: Readonly<Partial<Record<PortType, { transport: "tcp"
   bgp: { transport: "tcp", port: 179 },
   imap: { transport: "tcp", port: 143 },
 };
+
+/**
+ * The number a port's program listens on when it is not the protocol's usual one: set on the port,
+ * else declared by the class, so a design saved before the class declared it gets it too.
+ */
+export const listensOn = (port: Port, cls: ModuleClass | undefined): number | undefined =>
+  port.number ?? cls?.ports.find((p) => p.id === port.id && p.type === port.type && p.direction === port.direction)?.number;
 
 export interface ServiceEndpoint {
   port: string;
@@ -134,6 +141,12 @@ export function compileNetwork(a: ApplicationAssembly, application: string, clas
     return own ?? DEFAULT_PORTS.metrics;
   };
 
+  /** The number the program behind `t` listens on: set on the port, else declared by its class. */
+  const numberOf = (t: Terminal): number | undefined => {
+    const m = modules.get(t.module);
+    return listensOn(t.port, m ? classOf?.(m.classRef.name, m.classRef.version) : undefined);
+  };
+
   for (const [x, y] of links(a)) {
     if (x.port.type === "network" || y.port.type === "network") {
       if (x.port.type === "network" && y.port.type === "network") nicLinks.push([x.module, y.module]);
@@ -145,9 +158,10 @@ export function compileNetwork(a: ApplicationAssembly, application: string, clas
     // metrics output: it is an endpoint, and the collector at the input end reads it.
     const read = out.port.type === "metrics";
     const [from, to] = read ? [inp, out] : [out, inp];
-    const usual = read && to.port.number === undefined ? metricsPort(out) : DEFAULT_PORTS[to.port.type];
-    // A number set on the port says where the program really listens; the protocol only gives the usual one.
-    const known = to.port.number === undefined ? usual : { transport: usual?.transport ?? "tcp", port: to.port.number };
+    const own = numberOf(to);
+    const usual = read && own === undefined ? metricsPort(out) : DEFAULT_PORTS[to.port.type];
+    // A number set on the port, or declared by the class, says where the program really listens; the protocol only gives the usual one.
+    const known = own === undefined ? usual : { transport: usual?.transport ?? "tcp", port: own };
     if (!known) warnings.add(`${to.module}.${to.port.id} (${to.port.type}) has no well-known port: the rule allows any TCP port until one is set`);
     const id = `${from.module}.${from.port.id}->${to.module}.${to.port.id}`;
     intents.set(id, {

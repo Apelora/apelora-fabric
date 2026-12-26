@@ -1,4 +1,5 @@
 import type { Runtime } from "@apelora/assembly-model";
+import { ALERTMANAGER_START, PROMETHEUS_START } from "./monitoringStart";
 import { NGINX_START } from "./nginxStart";
 
 /**
@@ -7,6 +8,16 @@ import { NGINX_START } from "./nginxStart";
  * image has been tried. OCI images are pinned by digest; system images by alias, because
  * public image servers drop old builds (pin a fingerprint from an image server you control).
  */
+/**
+ * Input ports whose program listens elsewhere than the protocol's usual number, by class and port:
+ * cables, published addresses and start scripts use it. HTTP says 80, and few programs mean it.
+ */
+export const LISTENS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  "uptime-kuma": { ui: 3001 },
+  prometheus: { api: 9090 },
+  alertmanager: { api: 9093 },
+};
+
 export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   // Official nginx images, multi-architecture index digests resolved on 2026-10-30 (stable 1.30.6 is still the newest stable).
   // Serves files and proxies requests; keeps no data, so replicas are interchangeable. Requests go
@@ -187,26 +198,25 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
     image: { registry: "https://docker.io", reference: "library/memcached@sha256:bb8bea16b4cd536df6d0953ee213ab00efcc9a054b3119992a7f57ba13aa91ff", version: "1.6.46" },
     command: ["docker-entrypoint.sh", "memcached", "-m", "{memory-mb}", "-c", "{max-conn}"],
   },
-  // Multi-architecture index digest resolved on 2026-12-10 (tag v3.16.0). The image's own
-  // configuration file scrapes only Prometheus itself: cables to other modules open the network
-  // path, but scrape targets and the scrape interval are not written yet (kept in the design).
-  // Retention becomes its flag. No volume: it runs as an unprivileged user that cannot write to
-  // a new volume (permission denied on the test cluster, 2026-12-10), so its history is kept
-  // inside the instance and starts over when the instance is replaced.
+  // Multi-architecture index digest resolved on 2026-12-10 (tag v3.16.0). Its start script writes
+  // the scrape targets from the cables of `scrape` and the Alertmanagers from those of `alerts`,
+  // with one alert rule: a target that does not answer. The image runs as `nobody`, who owns the volume.
   prometheus: {
     kind: "incus-oci-container",
     image: { registry: "https://docker.io", reference: "prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06", version: "3.16.0" },
-    command: ["/bin/prometheus", "--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time={retention-days}d"],
+    script: PROMETHEUS_START,
+    environment: { PROMETHEUS_TARGETS: "{links.scrape}", PROMETHEUS_ALERTMANAGERS: "{links.alerts}", PROMETHEUS_INTERVAL: "{scrape-interval}", PROMETHEUS_RETENTION: "{retention-days}" },
+    volumes: [{ name: "data", sizeMiB: 10240, path: "/prometheus", owner: { uid: 65534, gid: 65534 } }],
   },
   // Multi-architecture index digest resolved on 2026-12-10 (tag v0.35.1). One instance: gossip
-  // with other instances is turned off. Its routing settings live in its configuration file,
-  // which Apelora does not write yet (kept in the design); the image's own file sends to a
-  // local webhook that does not exist. No volume, for the same reason as Prometheus: silences
-  // are kept inside the instance and lost when it is replaced.
+  // with other instances is turned off. Its start script sends alerts to what `notify` is cabled
+  // to, as webhooks; e-mail needs addresses the class does not ask for, so that cable only opens the network.
   alertmanager: {
     kind: "incus-oci-container",
     image: { registry: "https://docker.io", reference: "prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36", version: "0.35.1" },
-    command: ["/bin/alertmanager", "--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="],
+    script: ALERTMANAGER_START,
+    environment: { ALERTMANAGER_NOTIFY: "{links.notify}", ALERTMANAGER_WAIT: "{group-wait-s}", ALERTMANAGER_REPEAT: "{repeat-h}" },
+    volumes: [{ name: "data", sizeMiB: 256, path: "/alertmanager", owner: { uid: 65534, gid: 65534 } }],
   },
   // Multi-architecture index digest of the Alpine-based image resolved on 2026-12-10 (tag
   // 2.15.3-alpine; the plain image has no shell, so nothing could be checked inside it). Started

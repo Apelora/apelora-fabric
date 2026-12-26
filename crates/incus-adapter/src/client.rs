@@ -868,6 +868,18 @@ fn endpoint_for(
     })
 }
 
+/// The name domain and DHCP search list of an application's network. `incus` stays in the list so
+/// a short instance name still finds a record registered under that domain; the application's
+/// own domain is tried first.
+fn name_domain(application: &str) -> serde_json::Map<String, Value> {
+    let domain = format!("{application}.internal");
+    let search = format!("{domain},incus");
+    [("dns.domain", domain), ("dns.search", search)]
+        .map(|(k, v)| (k.to_owned(), Value::String(v)))
+        .into_iter()
+        .collect()
+}
+
 impl IncusClient {
     /// Builds a client that authenticates with a client certificate and trusts only the
     /// pinned server certificate, or in CA mode only certificates that chain to the trust
@@ -2022,16 +2034,7 @@ impl IncusClient {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        config.insert(
-            "dns.domain".into(),
-            Value::String(format!("{application}.internal")),
-        );
-        // DHCP search list. `incus` stays so a short instance name still finds the record
-        // OVN registered under that domain; the application's domain is tried first.
-        config.insert(
-            "dns.search".into(),
-            Value::String(format!("{application}.internal,incus")),
-        );
+        config.extend(name_domain(application));
         config.insert("user.apelora.dns".into(), Value::String(records.to_owned()));
         // `None` leaves dns.nameservers alone (the resolver is not ready yet). An empty
         // list removes one Apelora installed. A list makes the instances ask the resolver.
@@ -2423,7 +2426,12 @@ impl IncusClient {
         uplink: &str,
         application: &str,
     ) -> Result<(), AdapterError> {
-        let body = json!({ "type": "ovn", "description": "Apelora application network", "config": { "network": uplink } });
+        // Incus registers an instance's name under the network's domain when it starts, and the
+        // instance learns its search list then. Set later, the names of one application are
+        // spread over two domains, and those that started first cannot find the others.
+        let mut config = name_domain(application);
+        config.insert("network".into(), Value::String(uplink.to_owned()));
+        let body = json!({ "type": "ovn", "description": "Apelora application network", "config": config });
         self.ensure_owned("/1.0/networks", project, name, application, body)
             .await
     }
@@ -2664,7 +2672,9 @@ impl IncusClient {
         }
     }
 
-    /// The instance's global addresses on `eth0` (IPv4 and IPv6), as `address/32` or `/128`.
+    /// The instance's global addresses on its network (IPv4 and IPv6), as `address/32` or
+    /// `/128`. A container calls the interface `eth0`. A virtual machine names it itself
+    /// (`enp5s0`), so there it is the one Incus knows a device for on the member.
     pub async fn instance_addresses(
         &self,
         project: &str,
@@ -2676,7 +2686,10 @@ impl IncusClient {
         let mut out: Vec<String> = state
             .network
             .as_ref()
-            .and_then(|n| n.get("eth0"))
+            .and_then(|n| {
+                n.get("eth0")
+                    .or_else(|| n.values().find(|i| !i.host_name.is_empty()))
+            })
             .map(|n| {
                 n.addresses
                     .iter()
