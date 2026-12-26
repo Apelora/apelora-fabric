@@ -105,7 +105,7 @@ export function buildMenu(api: StudioStore, target: MenuTarget, rf: RfActions): 
         item("zoom", "Zoom to module", () => rf.fitView({ nodes: [{ id: app.id }], padding: 0.8, maxZoom: 1.5, duration: ms(250) })),
         sep,
         ...(cls?.composition ? [item("ungroup", "Ungroup component", () => s().ungroupSelection(app.id), { shortcut: "Ctrl+Shift+G" })] : []),
-        item("save-class", "Save as custom module…", () => useCustomCatalog.getState().openDesigner(draftFromPorts(app.name, app.ports, app.resources, cls?.iconAssetPath ?? "generic-box", cls?.properties, app.config)), { disabled: !!cls?.composition }),
+        item("save-class", "Save as custom module…", () => useCustomCatalog.getState().openDesigner(draftFromPorts(app.name, app.ports, app.resources, cls?.iconAssetPath ?? "generic-box", cls, app.config, app.volumes)), { disabled: !!cls?.composition }),
         ...(cls?.custom && !cls.composition ? [item("edit-class", "Edit module class…", () => useCustomCatalog.getState().openDesigner(draftFromClass(cls, true)))] : []),
         sep,
         item("delete", "Delete", () => s().deleteElements([app.id], []), { shortcut: "Del", danger: true }),

@@ -122,6 +122,21 @@ pub struct VolumeMount {
     /// The pool the class resolves to. Set by the control plane, never by a caller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
+    /// Who owns the new, empty volume inside the instance: a program that does not run as root
+    /// needs its own user here to write to it. Used only when the volume is made; none is root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<VolumeOwner>,
+}
+
+/// The user and group a new volume belongs to, as numbers inside the instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeOwner {
+    /// The user's number, 0 to 65535.
+    pub uid: u16,
+    /// The group's number, 0 to 65535.
+    pub gid: u16,
 }
 
 impl VolumeMount {
@@ -157,6 +172,9 @@ impl VolumeMount {
                 ));
             }
             (VolumeContent::Block, None) => {}
+        }
+        if self.owner.is_some() && self.content != VolumeContent::Filesystem {
+            return Err(format!("volume {n}: only a filesystem volume has an owner"));
         }
         if let Some(p) = &self.pool
             && !is_valid_name(p)
@@ -748,6 +766,7 @@ mod tests {
             class: VolumeClass::DataLocal,
             path: Some(path.into()),
             pool: None,
+            owner: None,
         }
     }
 

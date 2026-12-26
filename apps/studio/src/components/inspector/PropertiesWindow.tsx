@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ModuleInstanceSchema, MAX_VOLUMES, MAX_REPLICAS, PLATFORMS, PLATFORM_INFO, applicationDemand, availabilityOf, budgetIssues, cableColorOf, readinessOf, ReadinessSchema, restartsElsewhere, effectiveSize, formatMemory, platformOf, portOf, replicasOf, tagNet, volumesOf, type ModuleClass, type ApplicationAssembly, type InternetAccess, type PlatformId, type Readiness, type ResourceBudget, type Volume } from "@apelora/assembly-model";
+import { ModuleInstanceSchema, formatImageName, isDesignCopy, runtimeImage, MAX_VOLUMES, MAX_REPLICAS, PLATFORMS, PLATFORM_INFO, applicationDemand, availabilityOf, budgetIssues, cableColorOf, readinessOf, ReadinessSchema, restartsElsewhere, effectiveSize, formatMemory, platformOf, portOf, replicasOf, tagNet, volumesOf, type ModuleClass, type OciImage, type ApplicationAssembly, type InternetAccess, type PlatformId, type Readiness, type ResourceBudget, type Volume } from "@apelora/assembly-model";
 import type { InstanceViewAddress } from "@apelora/api-client";
-import { lookupClass } from "@apelora/module-catalog";
+import { allClasses, lookupClass } from "@apelora/module-catalog";
 import { whatRuns } from "../../features/catalog/runs";
 import { client, messageOf } from "../../features/deploy/api";
 import { useLive } from "../../features/deploy/live";
@@ -18,6 +18,9 @@ import { moveChoice, tabStop } from "../chrome/roving";
 import { DOCS, DocsLink } from "../chrome/DocsLink";
 
 const W = 420;
+
+/** An image as people write it: its name with the version it was pinned from. */
+const imageName = (i: OciImage) => { const [repository, digest] = i.reference.split("@") as [string, string]; return formatImageName({ registry: i.registry, repository, ...(i.version ? { tag: i.version } : { digest }) }); };
 
 type Api = ReturnType<typeof useStudioApi>;
 
@@ -217,6 +220,10 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
   const layout = assembly.editor.nodes.find((n) => n.id === id);
   if (!app || !layout) return null;
   const cls = lookupClass(app.classRef.name, app.classRef.version);
+  // What this browser's catalog has now under the same name, when the design keeps another definition.
+  const current = cls && isDesignCopy(cls) ? allClasses().find((c) => c.id === cls.id && c.version !== cls.version) : undefined;
+  const oci = cls && runtimeImage(cls, app.config);
+  const image = oci && "reference" in oci ? oci : undefined;
   const size = effectiveSize(layout, app.ports, assembly.editor.density);
   const mine = diagnostics.filter((d) => d.moduleId === app.id);
 
@@ -234,13 +241,20 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
         <input key={app.name} defaultValue={app.name} data-testid="instance-name" className="input input-sm w-full" onBlur={(e) => api.getState().rename(app.id, e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
       </label>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
-        <dt className="text-base-content/60">Class</dt><dd className="truncate">{cls?.displayName ?? app.classRef.name} <span className="text-base-content/70">v{app.classRef.version}</span></dd>
+        <dt className="text-base-content/60">Class</dt><dd className="truncate">{cls?.displayName ?? app.classRef.name} <span className="text-base-content/70">v{app.classRef.version.replace(/-c[0-9a-f]{8}.*$/, "")}</span></dd>
+        {image && <><dt className="text-base-content/60">Image</dt><dd className="truncate font-mono" title={image.reference} data-testid="module-image">{imageName(image)}</dd></>}
         <dt className="text-base-content/60">Id</dt><dd className="truncate font-mono">{app.id}</dd>
         <dt className="text-base-content/60">Network</dt><dd className="truncate" data-testid="nic-status">{nicStatus(assembly, app.id)}</dd>
         <dt className="text-base-content/60">Size</dt><dd className="tabular-nums" data-testid="node-size">{size.width} × {size.height}{layout.custom && <button className="link ml-2" onClick={() => api.getState().resetSize(app.id)}>reset</button>}</dd>
       </dl>
+      {cls && current && (
+        <div className="rounded-box border border-base-300 bg-base-200 p-3 text-xs" data-testid="class-differs">
+          <p>This design has its own version of {cls.displayName}. The one in your catalog is different.</p>
+          <button className="btn btn-xs mt-2" data-testid="use-current-class" onClick={() => { api.getState().followClass(cls, current, [app.id]); api.getState().toast("success", `${app.name} uses the ${current.displayName} of your catalog. Undo brings the design's own back.`); }}>Use the one in my catalog</button>
+        </div>
+      )}
       {whatRuns(cls) === "design"
-        ? <p className="text-xs" data-testid="design-only"><strong className="font-medium">Design only.</strong> {cls?.composition ? "A component is not deployed yet: use its modules one by one to run them." : "Nothing runs for this module when the application is deployed: its image has not been tested yet."}</p>
+        ? <p className="text-xs" data-testid="design-only"><strong className="font-medium">Design only.</strong> {cls?.composition ? "A component is not deployed yet: use its modules one by one to run them." : "Nothing runs for this module when the application is deployed: no image is set for it yet."}</p>
         : whatRuns(cls) === "runs" && <RunningSection moduleId={app.id} />}
       <Section title="Resources (request)">
         <div className="flex gap-2">
@@ -303,7 +317,7 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
       )}
       {cls && <MetricsSection cls={cls} app={app} />}
       <div className="flex gap-2">
-        <button className="btn btn-sm btn-outline flex-1" data-testid="save-as-class" title="Turn this module, with its ports, into a reusable catalog module" disabled={!!cls?.composition} onClick={() => useCustomCatalog.getState().openDesigner(draftFromPorts(app.name, app.ports, app.resources, cls?.iconAssetPath ?? "generic-box", cls?.properties, app.config))}><IconBox size={14} />Save as custom module…</button>
+        <button className="btn btn-sm btn-outline flex-1" data-testid="save-as-class" title="Turn this module, with its ports, into a reusable catalog module" disabled={!!cls?.composition} onClick={() => useCustomCatalog.getState().openDesigner(draftFromPorts(app.name, app.ports, app.resources, cls?.iconAssetPath ?? "generic-box", cls, app.config, app.volumes))}><IconBox size={14} />Save as custom module…</button>
         <button className="btn btn-sm btn-outline" data-testid="delete-module" onClick={() => { api.getState().deleteElements([app.id], []); }}><IconTrash size={14} />Delete</button>
       </div>
     </div>

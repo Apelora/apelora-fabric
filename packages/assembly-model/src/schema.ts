@@ -33,6 +33,8 @@ export const PortSchema = z.object({
   type: z.enum(PORT_TYPES),
   optional: z.boolean(),
   multiplicity: z.enum(["one", "many"]),
+  /** The number the program listens on; absent means the usual one of the protocol (`DEFAULT_PORTS`). */
+  number: z.number().int().min(1).max(65535).optional(),
   description: z.string().max(160).optional(),
 });
 
@@ -93,6 +95,8 @@ export const VolumeSchema = z.object({
   path: z.string().max(255).regex(/^(?!.*(?:^|\/)\.\.?(?:\/|$))\/[^\0\r\n]+$/, "an absolute path below /, without . or .. segments"),
   /** Absent means `data-local`. */
   class: z.enum(VOLUME_CLASSES).optional(),
+  /** The user and group in the image that own a new, empty volume; absent means root (ADR 0034). */
+  owner: z.object({ uid: z.number().int().min(0).max(65535), gid: z.number().int().min(0).max(65535) }).optional(),
 });
 const volumeList = z.array(VolumeSchema).max(MAX_VOLUMES).superRefine((vs, ctx) => {
   const seen = (key: (v: z.infer<typeof VolumeSchema>) => string, what: string) => {

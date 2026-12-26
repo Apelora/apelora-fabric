@@ -91,12 +91,13 @@ Fields are grouped (first group open; groups with changed or invalid fields open
 
 ## 5. Module Designer (custom modules)
 
-Dialog opened from **Create module…** in the Custom section, a tile's pencil, or **Save as custom module…**. Left: name, category, summary, vCPU, memory, generic icon, live node preview. Right, two tabs:
+Dialog opened from **Create module…** in the Custom section, a tile's pencil, or **Save as custom module…**. Left: name, category, summary, vCPU, memory, generic icon, live node preview. Right, three tabs:
 
-- **Ports** — name (short, shown on the canvas), protocol type, description (tooltip), required, several-cables, reorder, delete.
+- **Image** (first) — the container image the module runs ([ADR 0034](../adr/0034-your-own-images-are-looked-up-and-pinned.md)): its name and **Look up**, which pins one build; then command, variables, secrets, storage, user number, and whether it may run as several copies. Empty: the module is only drawn. A copy of a catalog module says that it runs the same as the original, until **Use an image of my own**.
+- **Ports** — name (short, shown on the canvas), protocol type, the number the program listens on (inputs), description (tooltip), required, several-cables, reorder, delete.
 - **Configuration** — fields with label, type, default, group, help text, required; enum options (comma separated), int min/max. Saving validates labels, enum option count, min ≤ max and that each default satisfies its own rules; errors list in a red alert and nothing is saved until fixed.
 
-"Save as custom module…" copies the instance's ports and uses its *current* configuration values as the new class defaults. Custom classes live in `localStorage`, are embedded in exported assemblies, and are restored on import.
+"Save as custom module…" copies the instance's ports and uses its *current* configuration values as the new class defaults. Custom classes live in `localStorage`, are embedded in exported assemblies, and are restored on import. A design keeps the classes it was saved with: when the browser has another definition, the design's own gets a version made from its content, and the module's **General** tab offers the browser's.
 
 ## 6. Motion
 

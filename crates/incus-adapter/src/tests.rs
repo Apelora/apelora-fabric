@@ -2525,6 +2525,56 @@ async fn volume_archives_are_made_downloaded_deleted_and_imported_through_the_do
     );
 }
 
+/// A volume of a program that does not run as root belongs to its user from the start (ADR 0034);
+/// without an owner nothing is asked of Incus, whose default is root.
+#[tokio::test]
+async fn a_new_volume_belongs_to_the_owner_it_was_given() {
+    let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let log = bodies.clone();
+    let app = axum::Router::new().fallback(move |body: axum::body::Bytes| {
+        let log = log.clone();
+        async move {
+            log.lock()
+                .expect("log")
+                .push(serde_json::from_slice(&body).expect("json"));
+            axum::Json(
+                json!({ "type": "sync", "status": "Success", "status_code": 200, "metadata": {} }),
+            )
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    let c = IncusClient::plain_for_tests(&format!("http://{addr}"));
+    let owner: apelora_domain::Owner =
+        serde_json::from_value(json!({ "application": "shop", "module": "web", "replica": 1 }))
+            .expect("owner");
+    for (mount, config) in [
+        (
+            json!({ "name": "data", "sizeMib": 64, "path": "/data", "pool": "local", "owner": { "uid": 1000, "gid": 50 } }),
+            (json!("1000"), json!("50")),
+        ),
+        (
+            json!({ "name": "data", "sizeMib": 64, "path": "/data", "pool": "local" }),
+            (Value::Null, Value::Null),
+        ),
+    ] {
+        let mount = serde_json::from_value(mount).expect("volume");
+        c.create_volume("apelora", Some("node-1"), "shop-web-data", &mount, &owner)
+            .await
+            .expect("created");
+        let body = bodies.lock().expect("log").pop().expect("a request");
+        let got = &body["config"];
+        assert_eq!(
+            (got["initial.uid"].clone(), got["initial.gid"].clone()),
+            config
+        );
+        assert_eq!(got["size"], "64MiB");
+    }
+}
+
 /// The mock models what an export needs: an archive holds the volume's data, it refuses as
 /// Incus does without `restricted.backups=allow`, a download can break part-way, and an import
 /// makes a labelled volume with the same data.

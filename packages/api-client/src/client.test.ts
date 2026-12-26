@@ -233,6 +233,7 @@ describe("api client", () => {
       "GET /api/v1/identity/users",
       "GET /api/v1/identity/users/lookup",
       "GET /api/v1/image-mirrors",
+      "GET /api/v1/images/lookup",
       "GET /api/v1/instances",
       "GET /api/v1/instances/{project}/{name}",
       "GET /api/v1/instances/{project}/{name}/console-log",

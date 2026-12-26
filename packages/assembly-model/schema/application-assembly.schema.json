@@ -148,6 +148,11 @@
                         "many"
                       ]
                     },
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
                     "description": {
                       "type": "string",
                       "maxLength": 160
@@ -223,6 +228,26 @@
                         "data-local",
                         "data-replicated"
                       ]
+                    },
+                    "owner": {
+                      "type": "object",
+                      "properties": {
+                        "uid": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "gid": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        }
+                      },
+                      "required": [
+                        "uid",
+                        "gid"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -797,6 +822,26 @@
                                 "data-local",
                                 "data-replicated"
                               ]
+                            },
+                            "owner": {
+                              "type": "object",
+                              "properties": {
+                                "uid": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 65535
+                                },
+                                "gid": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 65535
+                                }
+                              },
+                              "required": [
+                                "uid",
+                                "gid"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -956,6 +1001,26 @@
                                 "data-local",
                                 "data-replicated"
                               ]
+                            },
+                            "owner": {
+                              "type": "object",
+                              "properties": {
+                                "uid": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 65535
+                                },
+                                "gid": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 65535
+                                }
+                              },
+                              "required": [
+                                "uid",
+                                "gid"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -1106,6 +1171,26 @@
                                 "data-local",
                                 "data-replicated"
                               ]
+                            },
+                            "owner": {
+                              "type": "object",
+                              "properties": {
+                                "uid": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 65535
+                                },
+                                "gid": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 65535
+                                }
+                              },
+                              "required": [
+                                "uid",
+                                "gid"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -1280,6 +1365,11 @@
                         "one",
                         "many"
                       ]
+                    },
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
                     },
                     "description": {
                       "type": "string",
@@ -1666,6 +1756,11 @@
                                   "many"
                                 ]
                               },
+                              "number": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 65535
+                              },
                               "description": {
                                 "type": "string",
                                 "maxLength": 160
@@ -1741,6 +1836,26 @@
                                   "data-local",
                                   "data-replicated"
                                 ]
+                              },
+                              "owner": {
+                                "type": "object",
+                                "properties": {
+                                  "uid": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 65535
+                                  },
+                                  "gid": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 65535
+                                  }
+                                },
+                                "required": [
+                                  "uid",
+                                  "gid"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [

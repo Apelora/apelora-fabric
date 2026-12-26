@@ -50,7 +50,7 @@ One zustand store holds the whole assembly (immutable). History is a snapshot st
 - **Re-plugging.** Drag a cable's end to another compatible port to move it (validated; one undo step).
 - Every port shows a short text label inside the node next to its ring (truncated to the free space beside the logo, never over it); the full name, type and description appear in a tooltip. Links show the carried protocol as a small label. The `Aa` toggle in the canvas strip hides both.
 - **Module Designer** (Create module… in the Custom section, or the pencil on a tile, or "Save as custom module…" in the inspector): name, category and subcategory, summary, generic icon, resources and typed ports with a live preview. Custom classes persist in `localStorage` (`apelora.studio.catalog.v1`), appear in the catalog, and are embedded in exported assemblies (`catalog.classes`); importing an assembly registers any missing ones.
-- Editing a custom class does not change existing instances (they hold their own port copies); deleting is blocked while the current assembly uses it.
+- Editing a custom class changes what the modules of that class run in the open design, but not their ports (they hold their own copies). Other designs keep the definition they were saved with; deleting is blocked while the current assembly uses it.
 
 ## Tools, properties window, zones
 

@@ -30,7 +30,7 @@ The words Apelora uses, in plain English, each with the page that explains it. F
 | **Module** | One part of an application, such as a web server or a database. It becomes one or more instances | [Designing in the Studio](studio.md#modules-and-ports) |
 | **Module class** | The kind of a module, from the catalog: what it runs, its ports and its settings | [Module catalog](../architecture/CATALOG.md) |
 | **Catalog** | The list of module classes on the left of the Studio's canvas | [Designing in the Studio](studio.md#the-canvas-and-the-catalog) |
-| **Design only** | A module class that can be drawn and connected but not yet deployed. Deploying skips it, and the deploy dialog says so | [Which modules deploy](deploying-applications.md#which-modules-deploy) |
+| **Design only** | A module class that can be drawn and connected but not deployed, because nothing says what it runs. Deploying skips it, and the deploy dialog says so | [Which modules deploy](deploying-applications.md#which-modules-deploy) |
 | **Port** | A typed connection point on a module, drawn as a ring. Inputs are on the left, outputs on the right. Each has a protocol, such as `http` or `postgres` | [Module ports](../architecture/MODULE-PORTS.md) |
 | **Cable** | A line from an output to an input. It means "this module may reach that one". Nothing else between the application's modules is allowed | [Cables and what they become](studio.md#cables-and-what-they-become) |
 | **Gateway** | A module that stands for the outside world. Whatever it is cabled to is published | [Designing in the Studio](studio.md#cables-and-what-they-become) |

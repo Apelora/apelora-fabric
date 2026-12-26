@@ -13,6 +13,8 @@ export const DOCS = {
   sharedPools: `${DOCS_URL}/concepts/storage/#11-local-pools-and-shared-pools-the-part-that-decides-ha`,
   /** How a module finds the modules it is cabled to. */
   namesInside: `${DOCS_URL}/install/certificates-and-names/#names-inside-an-application`,
+  /** Making a module that runs an image of your own. */
+  ownImages: `${DOCS_URL}/start/deploy-and-update/#run-an-image-of-your-own`,
 } as const;
 
 /** A link into the documentation; it opens in a new tab, and says so to screen readers. */

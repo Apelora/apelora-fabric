@@ -15961,6 +15961,135 @@
         }
       }
     },
+    "/api/v1/images/lookup": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Looks a container image up in its registry: the digest its name has now, and the processors,\nports, directories, user and command it was built with. Deploy the answered `alias`, which names\none build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this\ninstallation's image mirrors, without signing in, so images that need a sign-in are not found.\nChanges nothing. Needs `application.design` on any application.",
+        "operationId": "lookup_image",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "query",
+            "description": "The registry, for example `https://ghcr.io`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "alias",
+            "in": "query",
+            "description": "The image's name in it with a tag or a digest: `acme/shop:1.4`, or\n`acme/shop@sha256:<64 hex digits>`. Without either, the tag `latest`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done; the response holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageLookup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid; the error says which part. `error.code`: `invalid_request`, `registry_not_listed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: no token, or one that is unknown, expired or revoked. `error.code`: `invalid_token`, `unauthenticated`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this. `error.code`: `account_disabled`, `forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller. `error.code`: `image_not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address or caller; retry after `Retry-After` seconds. `error.code`: `rate_limited`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before trying again."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Apelora failed; the response's `x-request-id` finds it in the server log. `error.code`: `store_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "A service Apelora relies on (Incus, an identity provider, a provisioner) refused or did not answer. `error.code`: `image_unusable`, `registry_unreachable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Something this needs is not configured or not reachable yet; the error code says what. `error.code`: `store_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances": {
       "get": {
         "tags": [
@@ -28614,6 +28743,78 @@
           }
         }
       },
+      "ImageLookup": {
+        "type": "object",
+        "description": "An image as its registry has it now.",
+        "required": [
+          "server",
+          "alias",
+          "architectures",
+          "command",
+          "ports",
+          "volumes",
+          "environment"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string",
+            "description": "The image pinned to its build: `acme/shop@sha256:…`. Deploy this."
+          },
+          "architectures": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Processors the image is built for, as Incus names them (`x86_64`, `aarch64`). Empty when it\nis built for none that Apelora knows."
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The program and its arguments, unless a module gives its own."
+          },
+          "environment": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the environment variables it sets. Values are left out."
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImagePort"
+            },
+            "description": "The ports it says it listens on."
+          },
+          "server": {
+            "type": "string",
+            "description": "The registry that was named (not the mirror that may have answered)."
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tag that was looked up; none when a digest was given."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user its program runs as, as the image gives it (`1000`, `1000:1000`, `nginx`); none is\nroot."
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The directories it says it keeps data in."
+          }
+        }
+      },
       "ImageMirrorsReport": {
         "type": "object",
         "description": "The image mirrors this installation is set up with, whether they answer, and which image servers\nthe catalog needs.",
@@ -28653,6 +28854,26 @@
               "$ref": "#/components/schemas/ImageServerUse"
             },
             "description": "Every image server the catalog's deployable classes use."
+          }
+        }
+      },
+      "ImagePort": {
+        "type": "object",
+        "description": "A port an image says it listens on.",
+        "required": [
+          "number",
+          "transport"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 to 65535.",
+            "minimum": 0
+          },
+          "transport": {
+            "type": "string",
+            "description": "`tcp` or `udp`."
           }
         }
       },
@@ -37399,6 +37620,17 @@
             "type": "string",
             "description": "Name in the design, e.g. `data`: lowercase letters, digits and `-`, at most 16."
           },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VolumeOwner",
+                "description": "Who owns the new, empty volume inside the instance: a program that does not run as root\nneeds its own user here to write to it. Used only when the volume is made; none is root."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path": {
             "type": [
               "string",
@@ -37420,6 +37652,29 @@
             "minimum": 0
           }
         }
+      },
+      "VolumeOwner": {
+        "type": "object",
+        "description": "The user and group a new volume belongs to, as numbers inside the instance.",
+        "required": [
+          "uid",
+          "gid"
+        ],
+        "properties": {
+          "gid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The group's number, 0 to 65535.",
+            "minimum": 0
+          },
+          "uid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The user's number, 0 to 65535.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "VolumeSchedules": {
         "type": "object",

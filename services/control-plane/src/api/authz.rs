@@ -89,7 +89,7 @@ fn count_denial(permission: &str) {
     apelora_metrics::AUTHZ_DENIALS.inc(&[label]);
 }
 
-fn forbidden(permission: &str, mfa: bool) -> ApiError {
+pub(super) fn forbidden(permission: &str, mfa: bool) -> ApiError {
     count_denial(permission);
     if mfa {
         ApiError::new(
@@ -1005,6 +1005,8 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     ("POST", "/api/v1/machines/{name}/admit", &["machine.enrol"]),
     ("GET", "/api/v1/preflight", &["cluster.view"]),
     ("GET", "/api/v1/image-mirrors", &["cluster.view"]),
+    // Asks a listed registry about an image; changes nothing and shows nothing of Apelora's.
+    ("GET", "/api/v1/images/lookup", &["application.design"]),
     ("GET", "/api/v1/projects", &["cluster.view"]),
     ("GET", "/api/v1/networks", &["cluster.view"]),
     // Infrastructure settings in effect: uplink, address ranges, project limits.

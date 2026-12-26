@@ -1254,6 +1254,7 @@ mod tests {
             class: Default::default(),
             path: Some("/data".into()),
             pool: Some("local".into()),
+            owner: None,
         }];
         let goal = Goal::Exists(s);
         let mut now = InstanceState {

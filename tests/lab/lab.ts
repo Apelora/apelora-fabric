@@ -32,6 +32,9 @@ export function inInstance(instance: string, script: string): string {
   return onMember(`incus exec ${instance} --project ${project} -- bash -s <<'APELORA_LAB'\n${script}\nAPELORA_LAB\n`);
 }
 
+/** A short command in an application container, which may have no bash; it must not hold a single quote. */
+export const sh = (instance: string, command: string): string => onMember(`incus exec ${instance} --project ${project} -- sh -c '${command}' </dev/null`);
+
 /** `n` HTTP requests from an instance; the last line of each answer, or FAIL. */
 export function probe(from: string, address: string, port = 80, n = 8): string[] {
   const script = `for i in $(seq 1 ${n}); do r=$(timeout 3 bash -c 'exec 3<>/dev/tcp/${address}/${port}; printf "GET / HTTP/1.0\\r\\n\\r\\n" >&3; tail -1 <&3' 2>/dev/null); echo "\${r:-FAIL}"; done`;

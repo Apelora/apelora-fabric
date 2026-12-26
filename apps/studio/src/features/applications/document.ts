@@ -16,6 +16,5 @@ export function documentOf(a: ApplicationAssembly): Record<string, unknown> {
 export function assemblyFromDocument(doc: unknown): { ok: true; assembly: ApplicationAssembly } | { ok: false; errors: string[] } {
   const r = parseAssembly(JSON.stringify(doc));
   if (!r.ok) return r;
-  useCustomCatalog.getState().addMissing(r.assembly.catalog?.classes ?? []);
-  return { ok: true, assembly: ensureNics(r.assembly, lookupClass) };
+  return { ok: true, assembly: ensureNics(useCustomCatalog.getState().bind(r.assembly).assembly, lookupClass) };
 }

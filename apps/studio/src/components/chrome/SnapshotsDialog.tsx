@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { diffAssemblies } from "@apelora/assembly-model";
 import { useStudio, useStudioApi } from "../../features/editor/context";
-import { addSnapshot, listSnapshots, readSnapshot, removeSnapshot, type Snapshot } from "../../features/snapshots/snapshots";
+import { addSnapshot, listSnapshots, peekSnapshot, readSnapshot, removeSnapshot, type Snapshot } from "../../features/snapshots/snapshots";
 import { Modal } from "./Modal";
 
 /** Named restore points kept in this browser, with a plain-language comparison against the current diagram. */
@@ -14,7 +14,7 @@ export function SnapshotsDialog() {
   const [compare, setCompare] = useState<string | null>(null);
   const diff = useMemo(() => {
     const s = list.find((x) => x.id === compare);
-    const old = s && readSnapshot(s);
+    const old = s && peekSnapshot(s);
     return old ? diffAssemblies(old, assembly) : null;
   }, [compare, list, assembly]);
   if (!open) return null;

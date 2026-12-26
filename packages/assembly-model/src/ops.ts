@@ -188,7 +188,7 @@ export function addPort(a: ApplicationAssembly, moduleId: string, direction: Por
   return { portId, assembly: growToFit(updateModule(a, moduleId, (x) => ({ ...x, ports: [...x.ports, port] })), moduleId) };
 }
 
-export function updatePort(a: ApplicationAssembly, moduleId: string, portId: string, patch: Partial<Pick<Port, "name" | "type" | "optional" | "multiplicity">>): ApplicationAssembly {
+export function updatePort(a: ApplicationAssembly, moduleId: string, portId: string, patch: Partial<Pick<Port, "name" | "type" | "optional" | "multiplicity" | "number">>): ApplicationAssembly {
   return updateModule(a, moduleId, (x) => ({ ...x, ports: x.ports.map((p) => (p.id === portId ? { ...p, ...patch, name: (patch.name ?? p.name).slice(0, 48) || p.name } : p)) }));
 }
 

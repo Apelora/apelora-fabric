@@ -5,7 +5,7 @@ import { categoryColor } from "../../features/editor/categories";
 import { draftFromClass, emptyDraft, useCustomCatalog } from "../../features/catalog/customCatalog";
 import { whatRuns } from "../../features/catalog/runs";
 import { catalogTree, isOpen, searchCatalog, setAll, type CategoryGroup } from "../../features/catalog/groups";
-import { DENSITY_SIZE, type ModuleClass } from "@apelora/assembly-model";
+import { DENSITY_SIZE, currentClasses, type ModuleClass } from "@apelora/assembly-model";
 import { useStudioApi } from "../../features/editor/context";
 import { loadCatalogOpen, loadCatalogRuns, saveCatalogOpen, saveCatalogRuns } from "../../features/editor/persistence";
 import { readCatalog } from "../../features/applications/transfer";
@@ -89,7 +89,7 @@ function CustomActions({ count }: { count: number }) {
     <div className="mb-1 flex items-center gap-1">
       <button type="button" className="btn btn-xs min-w-0 flex-1 px-1" data-testid="new-module" onClick={() => useCustomCatalog.getState().openDesigner(emptyDraft())}><IconPlus size={12} />Create module…</button>
       <div className="flex gap-1">
-        <button type="button" className="btn btn-xs btn-ghost btn-square" aria-label="Export custom modules" title="Export custom modules" data-testid="catalog-export" disabled={count === 0} onClick={() => { const file = catalogFile(useCustomCatalog.getState().classes); saveText(file.name, file.text); }}><IconDownload size={14} /></button>
+        <button type="button" className="btn btn-xs btn-ghost btn-square" aria-label="Export custom modules" title="Export custom modules" data-testid="catalog-export" disabled={count === 0} onClick={() => { const file = catalogFile(currentClasses(useCustomCatalog.getState().classes)); saveText(file.name, file.text); }}><IconDownload size={14} /></button>
         <button type="button" className="btn btn-xs btn-ghost btn-square" aria-label="Import custom modules" title="Import custom modules" data-testid="catalog-import" onClick={() => input.current?.click()}><IconUpload size={14} /></button>
       </div>
       <input ref={input} type="file" accept="application/json,.json" hidden data-testid="catalog-import-input" onChange={(e) => {
@@ -116,7 +116,8 @@ export function ModuleCatalog() {
   const [open, setOpen] = useState<Record<string, boolean>>(loadCatalogOpen);
   const searching = query.trim().length > 0;
 
-  const custom = useCustomCatalog((s) => s.classes);
+  const saved = useCustomCatalog((s) => s.classes);
+  const custom = useMemo(() => currentClasses([...MODULE_CLASSES, ...saved]).filter((c) => c.custom), [saved]);
   const [runsOnly, setRunsOnly] = useState(loadCatalogRuns);
   const every = useMemo(() => [...MODULE_CLASSES, ...custom], [custom]);
   const running = useMemo(() => every.filter((c) => whatRuns(c) !== "design"), [every]);

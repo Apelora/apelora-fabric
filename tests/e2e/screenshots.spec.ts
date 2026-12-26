@@ -57,6 +57,7 @@ for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
 
     await page.getByTestId("new-module").click();
     await page.getByTestId("designer-name").fill("Session cache");
+    await page.getByTestId("designer-tab-ports").click();
     await page.getByTestId("designer-add-output").click();
     await page.getByTestId("designer-port").first().getByLabel("Port type").selectOption("redis");
     await page.screenshot({ path: out("06-module-designer") });
@@ -350,4 +351,29 @@ test.describe("phone servers", () => {
     await settled(page);
     await page.screenshot({ path: "docs/screenshots/34-console-servers-phone-390x844.png" });
   });
+});
+
+test("own image (the module designer, for the deployment guide)", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/v1/images/lookup?*", (route) => route.fulfill({ json: {
+    server: "https://ghcr.io", alias: `acme/shop@sha256:${"3fa9".repeat(16)}`, tag: "1.4", architectures: ["aarch64", "x86_64"], user: "1000",
+    command: ["/shop", "serve"], ports: [{ number: 8080, transport: "tcp" }], volumes: ["/data"], environment: [],
+  } }));
+  await open(page);
+  await page.getByTestId("new-module").click();
+  await page.getByTestId("designer-name").fill("Shop");
+  await page.getByTestId("image-name").fill("ghcr.io/acme/shop:1.4");
+  await page.getByTestId("image-lookup").click();
+  await page.getByTestId("image-use-facts").click();
+  await page.getByTestId("image-add-variable").click();
+  await page.getByLabel("Variable name").fill("LOG_LEVEL");
+  await page.getByLabel("Value of LOG_LEVEL").fill("info");
+  await page.getByTestId("designer-tab-config").click();
+  await page.getByTestId("designer-add-prop").click();
+  await page.getByTestId("designer-prop").getByLabel("Field label").fill("Admin password");
+  await page.getByTestId("designer-prop").getByLabel("Field type").selectOption("secret");
+  await page.getByTestId("designer-tab-image").click();
+  await page.getByTestId("image-secret").getByRole("textbox").fill("ADMIN_PASSWORD_FILE");
+  await page.getByTestId("designer-name").focus();
+  await page.screenshot({ path: "docs/screenshots/50-studio-own-image-1440x900.png" });
 });

@@ -145,7 +145,9 @@ export function compileNetwork(a: ApplicationAssembly, application: string, clas
     // metrics output: it is an endpoint, and the collector at the input end reads it.
     const read = out.port.type === "metrics";
     const [from, to] = read ? [inp, out] : [out, inp];
-    const known = read ? metricsPort(out) : DEFAULT_PORTS[to.port.type];
+    const usual = read && to.port.number === undefined ? metricsPort(out) : DEFAULT_PORTS[to.port.type];
+    // A number set on the port says where the program really listens; the protocol only gives the usual one.
+    const known = to.port.number === undefined ? usual : { transport: usual?.transport ?? "tcp", port: to.port.number };
     if (!known) warnings.add(`${to.module}.${to.port.id} (${to.port.type}) has no well-known port: the rule allows any TCP port until one is set`);
     const id = `${from.module}.${from.port.id}->${to.module}.${to.port.id}`;
     intents.set(id, {

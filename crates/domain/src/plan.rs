@@ -936,6 +936,7 @@ mod tests {
             class: VolumeClass::DataLocal,
             path: Some(path.into()),
             pool: None,
+            owner: None,
         };
         let mut stateful = desired("db-01");
         stateful.spec.volumes = vec![volume("/srv/data", 1024)];

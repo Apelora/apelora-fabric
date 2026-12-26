@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-import { adminToken, api, canConnect, consoleUrl, enabled, inInstance, instanceType, ipv4ByInstance, probe, studioUrl, type AppStatus } from "./lab";
+import { adminToken, api, canConnect, consoleUrl, enabled, inInstance, instanceType, ipv4ByInstance, probe, sh, studioUrl, type AppStatus } from "./lab";
 
 // REAL INCUS TESTED, through the screens: an administrator signs in to the Console, creates a
 // local account and gives it a role; that person signs in to the Studio with a password, builds
@@ -47,9 +47,9 @@ async function newApplication(name: string) {
 }
 
 /** Drags a catalog tile onto the canvas (found with the catalog's search) and returns the new module's id. */
-async function place(classId: string, fx: number, fy: number): Promise<string> {
+async function place(classId: string, fx: number, fy: number, search = classId): Promise<string> {
   const before = await studio.locator("[data-testid=module-node]").evaluateAll((ns) => ns.map((n) => n.getAttribute("data-node-id")));
-  await studio.getByTestId("catalog-search").fill(classId);
+  await studio.getByTestId("catalog-search").fill(search);
   const canvas = studio.getByTestId("canvas");
   const box = (await canvas.boundingBox())!;
   await studio.locator(`[data-testid=catalog-tile][data-class-id="${classId}"]`).dragTo(canvas, { targetPosition: { x: box.width * fx, y: box.height * fy } });
@@ -103,19 +103,22 @@ async function publish(app: string, label: string) {
   expect(detail.application.design.publishedVersion, "a version was published").not.toBeNull();
 }
 
-/** Deploys the latest version from the Applications list and waits until every job succeeded. */
-async function deploy(app: string, changes: number) {
+/** Deploys the latest version from the Applications list and waits until every job, and an update that rebuilds, succeeded. */
+async function deploy(app: string, changes: number, rebuilds = 0) {
   await studio.goto("/studio/applications");
   await studio.locator(`[data-testid=app-card][data-app="${app}"]`).getByTestId("action-deploy").click();
   await studio.getByTestId("deploy-version-continue").click();
   const dialog = studio.getByTestId("deploy-dialog");
   await dialog.getByTestId("deploy-preview").click();
-  await expect(dialog.getByTestId("plan-row")).toHaveCount(changes);
+  await expect(dialog.locator('[data-testid=plan-row]:not([data-action=keep])')).toHaveCount(changes);
+  await expect(dialog.locator('[data-testid=plan-row][data-action=rebuild]')).toHaveCount(rebuilds);
+  if (rebuilds) await dialog.getByTestId("deploy-confirm-disruption").check();
   await expect(dialog.getByTestId("deploy-apply")).toHaveText(`Deploy ${changes} change${changes === 1 ? "" : "s"}`);
   await dialog.getByTestId("deploy-apply").click();
   const jobs = dialog.getByTestId("deploy-job");
-  await expect(jobs).toHaveCount(changes);
-  for (let i = 0; i < changes; i++) await expect(jobs.nth(i)).toContainText("succeeded", { timeout: DEPLOY_MS });
+  await expect(jobs).toHaveCount(changes - rebuilds);
+  if (rebuilds) await expect(dialog.getByTestId("deploy-update")).toHaveAttribute("data-state", "succeeded", { timeout: DEPLOY_MS });
+  for (let i = 0; i < changes - rebuilds; i++) await expect(jobs.nth(i)).toContainText("succeeded", { timeout: DEPLOY_MS });
   await dialog.getByTestId("deploy-done").click();
 }
 
@@ -315,6 +318,66 @@ test.describe("data and names: a client with a volume, a web module and the reso
     await stopAndStart(app);
     expect(inInstance(instance, `cat ${path}/proof`).trim()).toBe("kept-by-apelora");
     await expect.poll(() => inInstance(instance, `getent hosts ${web}.${app}.internal || true`).trim().split(/\s+/)[0], { timeout: 120_000, intervals: [5000] }).toBe(svc);
+  });
+});
+
+test.describe("an image of one's own (ADR 0034): a public one that runs as an ordinary user and keeps data", () => {
+  const app = "e2e-own";
+  const image = "quay.io/prometheus/prometheus";
+  let id = "";
+
+  /** Names an image in the module designer and pins it; returns the start of its digest. */
+  async function pin(tag: string): Promise<string> {
+    await studio.getByTestId("image-name").fill(`${image}:${tag}`);
+    await studio.getByTestId("image-lookup").click();
+    const pinned = studio.getByTestId("image-pinned");
+    await expect(pinned).toContainText("sha256:", { timeout: 30_000 });
+    return /sha256:[0-9a-f]+/.exec(await pinned.innerText())![0];
+  }
+
+  test("is looked up in its registry, designed and deployed; it writes to its volume and answers on its port only", async () => {
+    await newApplication(app);
+    await studio.getByTestId("new-module").click();
+    await studio.getByTestId("designer-name").fill("Own metrics");
+    await pin("v3.16.0");
+    await expect(studio.getByTestId("image-says")).toContainText("listens on 9090 and keeps data in /prometheus");
+    await studio.getByTestId("image-use-facts").click();
+    await expect(studio.getByTestId("designer-image")).toContainText("runs as “nobody”");
+    await studio.getByTestId("image-user").fill("65534");
+    await studio.getByLabel("Size of data in GiB").fill("1");
+    await studio.getByTestId("designer-save").click();
+
+    const client = await place("debian", 0.3, 0.45);
+    id = await place("custom-own-metrics", 0.75, 0.45, "Own metrics");
+    await studio.getByRole("button", { name: /Tidy/ }).click();
+    const out = await addHttpOutput(client);
+    await connect(client, out, id, "tcp-9090");
+    await publish(app, "lab own image");
+    await deploy(app, 2);
+    const s = await waitForStatus(app, (x) => x.items.length === 2 && x.items.every((i) => i.status === "Running"));
+    const [guest, instance] = [`${app}-${client}`, `${app}-${id}`];
+    // A module with storage has one instance and no service address: its clients use its name.
+    expect(s.services).toEqual([]);
+    await expect.poll(() => canConnect(guest, instance, 9090), { timeout: 90_000, intervals: [5000] }).toBe(true);
+    const ip = ipv4ByInstance()[instance]![0]!;
+    expect(canConnect(guest, ip, 80), "the usual web port, which it does not use").toBe(false);
+    // It runs as its own user, which owns the volume it was given empty.
+    expect(sh(instance, "stat -c %u:%g /prometheus; ls /prometheus; grep ^Uid /proc/1/status")).toMatch(/^65534:65534\n[^]*wal[^]*Uid:\s+65534/);
+    sh(instance, "echo kept-by-apelora > /prometheus/proof");
+  });
+
+  test("a newer image replaces it, and its data stays", async () => {
+    await studio.goto(`/studio/applications/${app}/designer`);
+    await studio.locator(`[data-testid=module-node][data-node-id="${id}"]`).click({ button: "right" });
+    await studio.getByTestId("menu-edit-class").click();
+    const before = /sha256:[0-9a-f]+/.exec(await studio.getByTestId("image-pinned").innerText())![0];
+    expect(await pin("v3.17.0")).not.toBe(before);
+    await studio.getByTestId("designer-save").click();
+    await publish(app, "lab newer image");
+    await deploy(app, 1, 1);
+    await waitForStatus(app, (x) => x.items.length === 2 && x.items.every((i) => i.status === "Running"));
+    const instance = `${app}-${id}`;
+    await expect.poll(() => sh(instance, "prometheus --version 2>&1 | head -1; cat /prometheus/proof"), { timeout: 60_000, intervals: [3000] }).toMatch(/version 3\.17\.0[^]*kept-by-apelora/);
   });
 });
 

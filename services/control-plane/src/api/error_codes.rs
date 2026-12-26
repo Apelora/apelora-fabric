@@ -1022,6 +1022,15 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
     ),
     ("image_mirrors", &[("403", &["forbidden", "mfa_required"])]),
     (
+        "lookup_image",
+        &[
+            ("400", &["invalid_request", "registry_not_listed"]),
+            ("403", &["forbidden"]),
+            ("404", &["image_not_found"]),
+            ("502", &["image_unusable", "registry_unreachable"]),
+        ],
+    ),
+    (
         "import_volume_export",
         &[
             ("400", &["confirmation_mismatch", "invalid_request"]),

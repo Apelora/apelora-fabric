@@ -2008,6 +2008,28 @@ export type IdentityProjectList = {
   items: ProjectDto[];
 };
 
+/** An image as its registry has it now. */
+export type ImageLookup = {
+  /** The image pinned to its build: `acme/shop@sha256:…`. Deploy this. */
+  alias: string;
+  /** Processors the image is built for, as Incus names them (`x86_64`, `aarch64`). Empty when it is built for none that Apelora knows. */
+  architectures: string[];
+  /** The program and its arguments, unless a module gives its own. */
+  command: string[];
+  /** The names of the environment variables it sets. Values are left out. */
+  environment: string[];
+  /** The ports it says it listens on. */
+  ports: ImagePort[];
+  /** The registry that was named (not the mirror that may have answered). */
+  server: string;
+  /** The tag that was looked up; none when a digest was given. */
+  tag?: string | null;
+  /** The user its program runs as, as the image gives it (`1000`, `1000:1000`, `nginx`); none is root. */
+  user?: string | null;
+  /** The directories it says it keeps data in. */
+  volumes: string[];
+};
+
 /** The image mirrors this installation is set up with, whether they answer, and which image servers the catalog needs. */
 export type ImageMirrorsReport = {
   /** The same checks Preflight shows. */
@@ -2020,6 +2042,14 @@ export type ImageMirrorsReport = {
   overall: CheckStatus;
   /** Every image server the catalog's deployable classes use. */
   servers: ImageServerUse[];
+};
+
+/** A port an image says it listens on. */
+export type ImagePort = {
+  /** 1 to 65535. */
+  number: number;
+  /** `tcp` or `udp`. */
+  transport: string;
 };
 
 /** How Incus fetches an image. */
@@ -5128,12 +5158,21 @@ export type VolumeMount = {
   content?: VolumeContent;
   /** Name in the design, e.g. `data`: lowercase letters, digits and `-`, at most 16. */
   name: string;
+  owner?: VolumeOwner | null;
   /** Where a filesystem volume is mounted inside the instance; none for a block volume. */
   path?: string | null;
   /** The pool the class resolves to. Set by the control plane, never by a caller. */
   pool?: string | null;
   /** The volume's size in MiB. */
   sizeMib: number;
+};
+
+/** The user and group a new volume belongs to, as numbers inside the instance. */
+export type VolumeOwner = {
+  /** The group's number, 0 to 65535. */
+  gid: number;
+  /** The user's number, 0 to 65535. */
+  uid: number;
 };
 
 /** A volume's snapshot and backup schedules. */
@@ -5313,6 +5352,7 @@ export const operations = {
   disable_user: { method: "POST", path: "/api/v1/identity/users/{user}/disable", params: ["user"], public: false },
   enable_user: { method: "POST", path: "/api/v1/identity/users/{user}/enable", params: ["user"], public: false },
   image_mirrors: { method: "GET", path: "/api/v1/image-mirrors", params: [], public: false },
+  lookup_image: { method: "GET", path: "/api/v1/images/lookup", params: [], public: false },
   instances: { method: "GET", path: "/api/v1/instances", params: [], public: false },
   create_instance: { method: "POST", path: "/api/v1/instances", params: [], public: false },
   instance_page: { method: "GET", path: "/api/v1/instances/{project}/{name}", params: ["project","name"], public: false },
@@ -5663,6 +5703,8 @@ export type Responses = {
   enable_user: null;
   /** Image mirrors: the configuration this control plane runs with (upstream → mirror pairs and whether only mirrors may be used; URLs, not secrets), whether each mirror answers (probed at most once a minute), and the image servers each deployable catalog class needs with whether it is covered. Read-only: configuration stays in the environment. Needs `read-inventory`. */
   image_mirrors: ImageMirrorsReport;
+  /** Looks a container image up in its registry: the digest its name has now, and the processors, ports, directories, user and command it was built with. Deploy the answered `alias`, which names one build; a tag can move. Asks only the registries in `APELORA_IMAGE_REGISTRIES` and this installation's image mirrors, without signing in, so images that need a sign-in are not found. Changes nothing. Needs `application.design` on any application. */
+  lookup_image: ImageLookup;
   /** Instances in all projects. Needs `read-inventory`. */
   instances: InstanceList;
   /** Queues creation of an instance. Needs `deploy`. Apelora marks it as its own; only such instances can later be stopped or deleted through Apelora. */
@@ -5939,6 +5981,7 @@ export type Bodies = {
   disable_user: never;
   enable_user: never;
   image_mirrors: never;
+  lookup_image: never;
   instances: never;
   create_instance: InstanceSpec;
   instance_page: never;

@@ -159,6 +159,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     apelora_incus_adapter::set_image_mirrors(mirrors.clone());
+    let registries = api::registry::Registries::from_env(|k| std::env::var(k).ok())?;
     // Set when the process is asked to stop; the embedded worker (development) stops on it.
     // Holds the moment the stop was asked for, which every stop step's time limit counts from.
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(None::<tokio::time::Instant>);
@@ -384,6 +385,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|e| format!("MAAS: {e}"))?,
         )
         .with_image_mirrors(mirrors)
+        .with_registries(registries)
         .with_db_backup_dir(
             std::env::var("APELORA_DB_BACKUP_DIR")
                 .ok()

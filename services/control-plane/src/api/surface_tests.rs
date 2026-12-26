@@ -297,6 +297,20 @@ async fn behind_a_trusted_proxy_each_forwarded_client_has_its_own_bucket() {
 }
 
 #[tokio::test]
+async fn image_lookups_are_limited_per_caller_though_they_only_read() {
+    let state = dev().with_rate_limits(limits((600, 200), (10, 5), (0, 0)));
+    // Refused for their registry, so nothing is asked outside.
+    let ask = "/api/v1/images/lookup?server=https%3A%2F%2Fregistry.example&alias=a%2Fb";
+    for _ in 0..10 {
+        let (s, _, _) = send(&state, "GET", ask, "192.0.2.9:1", &[]).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+    let (s, h, _) = send(&state, "GET", ask, "192.0.2.10:1", &[]).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    assert!(h.contains_key("retry-after"));
+}
+
+#[tokio::test]
 async fn writes_are_limited_per_caller_and_reads_are_not() {
     let state = dev().with_rate_limits(limits((600, 200), (10, 5), (60, 2)));
     for _ in 0..2 {

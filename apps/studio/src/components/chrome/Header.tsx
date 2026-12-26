@@ -61,8 +61,8 @@ export function Header({ theme, onTheme, saved, designer, appControls }: { theme
   const doImport = async (f: File) => {
     const r = parseAssembly(await f.text());
     if (!r.ok) { api.getState().setImportErrors(r.errors); return; }
-    const added = useCustomCatalog.getState().addMissing(r.assembly.catalog?.classes ?? []);
-    const assembly = ensureNics(r.assembly, lookupClass);
+    const { assembly: bound, added } = useCustomCatalog.getState().bind(r.assembly);
+    const assembly = ensureNics(bound, lookupClass);
     api.getState().replace(assembly);
     api.getState().toast("success", `Imported “${r.assembly.metadata.name}”${added ? ` and ${added} custom module${added > 1 ? "s" : ""}` : ""}. Undo restores the previous assembly.`);
   };

@@ -25,8 +25,7 @@ export async function readImport(file: File): Promise<{ ok: true; assembly: Appl
   try { text = await file.text(); } catch { return { ok: false, errors: ["The file could not be read."] }; }
   const r = parseAssembly(text);
   if (!r.ok) return r;
-  useCustomCatalog.getState().addMissing(r.assembly.catalog?.classes ?? []);
-  return { ok: true, assembly: ensureNics(r.assembly, lookupClass) };
+  return { ok: true, assembly: ensureNics(useCustomCatalog.getState().bind(r.assembly).assembly, lookupClass) };
 }
 
 /** Reads a catalog file. A problem adds nothing. A built-in class cannot be replaced. */

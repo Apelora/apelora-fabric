@@ -603,6 +603,7 @@ test.describe("network interface and link tags", () => {
     await open(page);
     await page.getByTestId("new-module").click();
     await page.getByTestId("designer-name").fill("Probe");
+    await page.getByTestId("designer-tab-ports").click();
     const ports = page.getByTestId("designer-port");
     await expect(ports).toHaveCount(3);
     const nic = ports.nth(1); // inputs are listed first: in, net
@@ -1389,6 +1390,7 @@ test.describe("custom modules", () => {
     await page.getByTestId("new-module").click();
     await expect(page.getByTestId("designer")).toBeVisible();
     await page.getByTestId("designer-name").fill("Session cache");
+    await page.getByTestId("designer-tab-ports").click();
     await page.getByTestId("designer-add-input").click();
     await page.getByTestId("designer-add-output").click();
     await expect(page.getByTestId("designer-port")).toHaveCount(5);

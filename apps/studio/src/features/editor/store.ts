@@ -2,9 +2,9 @@ import { create } from "zustand";
 import { allClasses, lookupClass, sampleCommerceStack } from "@apelora/module-catalog";
 import { useCustomCatalog } from "../catalog/customCatalog";
 import {
-  addModule, addPort, attachNew, connect, setPlatform, tidyLayout, type PlatformId, pruneCableStyles, setCableColor, reconnect, addShape, duplicateShape, moveShapes, orderShape, removeShapes, resizeShape, updateShape, zoneAround, shapeContents, type Shape, type ShapeKind, alignNodes, groupModules, ungroupModule, type ExposeChoice, cableToTag, removeTag, renameTag, tagPort, tagToCable, untagPort, resetConfig, setConfig, type ConfigValue, disconnectModule, disconnectPort, extractSubset, insertSubset, type AlignMode, type Subset, DENSITY_SIZE, findFreeSpot, createEmptyAssembly, disconnect, movePort, moveNodes, removeModules, removePort,
+  addModule, addPort, adoptClass, attachNew, connect, setPlatform, tidyLayout, type PlatformId, pruneCableStyles, setCableColor, reconnect, addShape, duplicateShape, moveShapes, orderShape, removeShapes, resizeShape, updateShape, zoneAround, shapeContents, type Shape, type ShapeKind, alignNodes, groupModules, ungroupModule, type ExposeChoice, cableToTag, removeTag, renameTag, tagPort, tagToCable, untagPort, resetConfig, setConfig, type ConfigValue, disconnectModule, disconnectPort, extractSubset, insertSubset, type AlignMode, type Subset, DENSITY_SIZE, findFreeSpot, createEmptyAssembly, disconnect, movePort, moveNodes, removeModules, removePort,
   renameModule, resetNodeSize, resizeNode, setBudget, setDensity, setInternet, setLiveMigration, setReadiness, setReplicas, setResources, setVolumes, updatePort, validateAssembly,
-  type ApplicationAssembly, type Density, type Diagnostic, type Endpoint, type InternetAccess, type PortDirection, type PortType, type ResourceBudget, type Resources, type Port, type Readiness, type Volume,
+  type ApplicationAssembly, type Density, type Diagnostic, type Endpoint, type InternetAccess, type ModuleClass, type PortDirection, type PortType, type ResourceBudget, type Resources, type Port, type Readiness, type Volume,
 } from "@apelora/assembly-model";
 
 export interface Toast { id: number; kind: "info" | "success" | "warning" | "error"; text: string }
@@ -141,11 +141,13 @@ export interface StudioState {
   setInternetAccess: (id: string, level: InternetAccess) => void;
   /** A module's volumes; `undefined` goes back to its class's. */
   setModuleVolumes: (id: string, volumes: Volume[] | undefined) => void;
+  /** Moves the modules of a custom class (all, or the ones named) to another definition of it. */
+  followClass: (was: ModuleClass, now: ModuleClass, only?: readonly string[]) => void;
   /** A VM module keeps running when it is moved. */
   setModuleLiveMigration: (id: string, on: boolean) => void;
   setModuleReadiness: (id: string, readiness: Readiness | undefined) => void;
   addPortTo: (id: string, direction: PortDirection, type?: PortType) => void;
-  editPort: (id: string, portId: string, patch: Partial<Pick<Port, "name" | "type" | "optional" | "multiplicity">>) => void;
+  editPort: (id: string, portId: string, patch: Partial<Pick<Port, "name" | "type" | "optional" | "multiplicity" | "number">>) => void;
   deletePort: (id: string, portId: string) => void;
   shiftPort: (id: string, portId: string, delta: -1 | 1) => void;
   changeDensity: (d: Density) => void;
@@ -459,6 +461,7 @@ export function createStudioStore(initial: ApplicationAssembly, view: Partial<Pi
       setRes: (id, r) => commit(setResources(get().assembly, id, r)),
       setReplicaCount: (id, n) => commit(setReplicas(get().assembly, id, n)),
       setInternetAccess: (id, level) => commit(setInternet(get().assembly, id, level)),
+      followClass: (was, now, only) => { const next = adoptClass(get().assembly, was, now, only); if (next !== get().assembly) commit(next); },
       setModuleVolumes: (id, volumes) => commit(setVolumes(get().assembly, id, volumes)),
       setModuleLiveMigration: (id, on) => commit(setLiveMigration(get().assembly, id, on)),
       setModuleReadiness: (id, readiness) => commit(setReadiness(get().assembly, id, readiness)),

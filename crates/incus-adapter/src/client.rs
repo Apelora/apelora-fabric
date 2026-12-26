@@ -1484,7 +1484,7 @@ impl IncusClient {
         owner: &Owner,
     ) -> Result<Option<String>, AdapterError> {
         let pool = mount.pool.as_deref().unwrap_or_default();
-        let body = json!({
+        let mut body = json!({
             "name": name,
             "content_type": mount.content.as_str(),
             "description": "Apelora volume",
@@ -1496,6 +1496,11 @@ impl IncusClient {
                 VOLUME_KEY: mount.name,
             },
         });
+        // Numbers inside the instance; Incus maps them as it maps the instance's users.
+        if let Some(o) = mount.owner {
+            body["config"]["initial.uid"] = json!(o.uid.to_string());
+            body["config"]["initial.gid"] = json!(o.gid.to_string());
+        }
         let mut path = format!("/1.0/storage-pools/{pool}/volumes/custom?project={project}");
         if let Some(m) = member {
             path.push_str(&format!("&target={m}"));

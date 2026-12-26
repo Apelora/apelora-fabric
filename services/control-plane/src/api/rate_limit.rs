@@ -353,7 +353,15 @@ pub struct Limiter {
     public: Buckets<IpAddr>,
     failed_auth: Buckets<IpAddr>,
     writes: Buckets<String>,
+    lookups: Buckets<String>,
 }
+
+/// Image lookups of one caller: each asks a registry outside, whose own limits count this whole
+/// installation as one.
+const LOOKUPS: Rate = Rate {
+    per_minute: 30,
+    burst: 10,
+};
 
 impl Default for Limiter {
     fn default() -> Self {
@@ -368,6 +376,7 @@ impl Limiter {
             public: Buckets::new(c.public, c.max_clients),
             failed_auth: Buckets::new(c.failed_auth, c.max_clients),
             writes: Buckets::new(c.writes, c.max_clients),
+            lookups: Buckets::new(LOOKUPS, c.max_clients),
         }
     }
 
@@ -474,15 +483,20 @@ pub async fn per_address(State(state): State<AppState>, req: Request, next: Next
     res
 }
 
-/// Inner layer (after authentication): the per-caller limit on writes.
+/// Inner layer (after authentication): the per-caller limits on writes and on image lookups.
 pub async fn per_principal(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let write = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    if let (true, Some(p)) = (write, req.extensions().get::<Principal>()) {
+    let limit = if write {
+        Some(("writes", &state.rate_limits.writes))
+    } else if req.uri().path() == "/api/v1/images/lookup" {
+        Some(("image-lookups", &state.rate_limits.lookups))
+    } else {
+        None
+    };
+    if let (Some((name, limit)), Some(p)) = (limit, req.extensions().get::<Principal>()) {
         let who = p.actor_ref();
-        if let Verdict::Refused { retry_after, first } =
-            state.rate_limits.writes.ask(&who, Instant::now(), true)
-        {
-            return refused("writes", retry_after, first, Who::Actor(&who));
+        if let Verdict::Refused { retry_after, first } = limit.ask(&who, Instant::now(), true) {
+            return refused(name, retry_after, first, Who::Actor(&who));
         }
     }
     next.run(req).await

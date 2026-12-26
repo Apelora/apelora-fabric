@@ -217,6 +217,60 @@ The data is on a volume of its own, 10 GiB unless you change it. Two limits:
 - **One replica.** The module has no standby copy yet. If its server fails, the database is down until the server returns, or until its volume is available on another one.
 - **The version stays.** A new major version cannot open the files of an older one: the database does not start, its data stays as it was, and deploying the earlier version again brings it back. To move to another version, deploy a second PostgreSQL module and copy the data with PostgreSQL's own tools.
 
+## Run an image of your own
+
+A module can run a container image that you or somebody else made. You name the image in the Studio, and Apelora asks its registry which build that name has now. Every server then runs exactly that build, also when the tag moves later.
+
+**Before you start**
+
+- A release after `v0.1.0-alpha.26`. In earlier ones, the module designer has no **Image** tab, and custom modules are design only.
+- The registry must give the image without a sign-in. Registries that ask for one are not supported yet.
+- The registry must be one that Apelora may ask. Docker Hub, `ghcr.io` and `quay.io` are, unless your administrator changed the list (`APELORA_IMAGE_REGISTRIES`).
+- The image must be built for the processors of your servers: x86-64, ARM64 or both.
+
+> **Run only images you trust.** Nobody at Apelora has looked at them. The program runs in a container without the rights of the server's root user. It reaches other modules through the connections you draw, when the installation enforces connections.
+
+**Make the module**
+
+1. In the Designer, choose **Create module…** in the catalog's **Custom** group. The module designer opens on the **Image** tab.
+2. Enter a **Name** for the module.
+3. Under **Container image**, enter the image with its tag, such as `ghcr.io/acme/shop:1.4`. Choose **Look up**. You see *Every server runs this build:* with the start of its digest, and the ports and folders the image names.
+4. Choose **Add its ports and storage**. The button is there only when the image names some that the module does not have yet.
+
+   <p align="center">
+     <img src="../screenshots/50-studio-own-image-1440x900.png" alt="The module designer, New custom module, with the name Shop and the Image tab open. The container image ghcr.io/acme/shop:1.4 is looked up: every server runs this build, sha256:3fa93fa93fa9, for ARM64 and x86-64, and the image listens on 8080 and keeps data in /data. Below are the Command, the variable LOG_LEVEL with the value info, a secret that arrives in /etc/apelora/secrets/admin-password, storage of 10 GiB for /data and the User number 1000." width="720">
+   </p>
+
+   *An image looked up and set. Sample data.*
+
+5. Check the rest of the tab. Most images need only some of it:
+
+   | Field | What it does |
+   |---|---|
+   | **Command** | Runs another command than the image's own. Words are separated by spaces. No shell is used, so quotes, `$` and `&` are refused |
+   | **Variables** | Environment variables. Everybody who sees the design sees their values, so never enter a password here. `{field}` puts in the value of a configuration field |
+   | **Secrets** | Passwords and keys, each as a file. See the next step |
+   | **Storage** | Folders whose files stay when the container is replaced, four at most. A module with storage runs as one copy |
+   | **User number** | The number of the user the program runs as, such as `1000` or `1000:1000`. That user owns the storage and the secrets. Empty means root |
+   | **It can run as several copies** | Allows more than one replica. A copy that is lost is started again on another server |
+
+6. If the program needs a password, open the **Configuration** tab and add a field of the type *secret*. Back on the **Image** tab you see the file it arrives in, such as `/etc/apelora/secrets/admin-password`. If the program reads the file's path from a variable, enter that variable's name, such as `ADMIN_PASSWORD_FILE`.
+7. On the **Ports** tab, check the number beside each input. It is the port the program listens on. Without a number, the usual port of its protocol is used, such as 80 for *http*.
+8. Choose **Create module**. The module is in the **Custom** group of the catalog.
+9. Place it, connect it, publish and deploy as [above](#deploy-a-version).
+
+**Take a newer image**
+
+A tag that moves changes nothing here. You decide when a newer build runs.
+
+1. Right-click the module and choose **Edit module class…**.
+2. Enter the newer tag, or leave the tag as it is. Choose **Look up**, then **Save changes**. The modules of this class in the open design follow.
+3. Publish and deploy. Copies are replaced one at a time. A module that runs as one instance is rebuilt after you confirm, and it is down meanwhile ([update a running application](#update-a-running-application)). Its storage is kept.
+
+Other designs keep the image they were saved with. Open such a design, open the module's Properties, and choose **Use the one in my catalog** to take the newer one.
+
+> **Security fixes do not arrive by themselves.** Look an image up again when its maker publishes a fix, and deploy.
+
 ## Archive, restore and clean up
 
 - **Archive.** **Archive application…** is on the application's **Settings** tab. It hides the application from the list. Its drafts and versions are kept. A running application is refused with *stop the application before archiving it*: shut it down or stop it first.
@@ -226,11 +280,11 @@ The data is on a volume of its own, 10 GiB unless you change it. Two limits:
 
 ## Which modules deploy
 
-Every catalog module can be designed and cabled. Only modules whose class has a *runtime* are deployed. A runtime is an image Apelora knows how to run on Incus, tested on a cluster. The other modules are **design only**.
+Every catalog module can be designed and cabled. Only modules whose class has a *runtime* are deployed. A runtime is an image and how to run it on Incus. The ones in the catalog were tested on a cluster. The other modules are **design only**.
 
 - In the Studio, a design-only module has a dashed border, in the catalog and on the canvas. Its **General** tab says so too. **Ready to deploy** at the top of the catalog leaves the design-only modules out.
 - The deploy dialog says which, per module: *Design only: … is design-only: its class has no runtime*.
-- Components and custom modules are always design only.
+- A component is always design only. A custom module deploys once it has an image ([run an image of your own](#run-an-image-of-your-own)).
 - A design-only module is skipped. It gets no instance, and cables to it do not apply.
 
 The [module catalog](../architecture/CATALOG.md) lists every module and which ones deploy today. Even for a deployable module, check its **Configuration** tab. Settings marked *Kept in the design* do not reach what runs yet.
@@ -245,6 +299,10 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | *The Apelora control plane is not reachable, so this design stays design-only.* | The API is down | [The control plane or the worker is down](../runbooks/api-outage.md) |
 | *Design only* for every module | None of them has a runtime yet | Use deployable modules ([module catalog](../architecture/CATALOG.md)) |
 | *Set the secret … first: …* | A module needs a secret that has no value | Under **Secrets** in the dialog, choose **Generate** or **Enter a value…** |
+| *Apelora does not look images up in this registry…* | The registry is not on this installation's list | Enter the image with its digest (`name@sha256:…`), or ask an administrator to add the registry to `APELORA_IMAGE_REGISTRIES` |
+| *The registry has no public image with this name and tag…* | The name or the tag is misspelt, or the image needs a sign-in | Check the spelling. Copy an image that needs a sign-in to a registry of your own that needs none |
+| *This image is not built for x86-64 or ARM64 Linux…* | No server can run it | Use a build for one of them |
+| A module of your own image stops right after it starts | The program ended, often because it cannot write to its storage or misses a variable | Read its console log. Check **User number**, **Variables** and **Command** on the **Image** tab |
 | *This installation cannot keep secrets yet…* | The control plane has no key file for secrets | An administrator makes it ([hardening guide, section 2.4](hardening-apelora.md#24-the-key-for-the-secrets-of-applications)) |
 | A **Conflict** row | An instance with that name exists, and this application did not create it | Rename the module, or create the application under another name |
 | *Over quota: nothing is deployed.* | The organisation, project or environment quota is used up | Remove modules or replicas, or ask for a larger quota ([tenancy and quotas](../runbooks/tenancy-quotas.md)) |
@@ -304,8 +362,9 @@ Roles and scopes are explained in [access, roles and security](../architecture/A
 
 ## Before you rely on it
 
-- These have been run against a real test cluster: deploying, rolling replacement of stateless replicas, resizing a running container, and Start, Stop and Shut down.
-- These have been run only against a simulated cluster: rebuilding a stateful module through the whole path, and a rolling update that stops on a failing replica.
+- These have been run against a real test cluster: deploying, rolling replacement of stateless replicas, rebuilding a module with storage, resizing a running container, and Start, Stop and Shut down.
+- This has been run only against a simulated cluster: a rolling update that stops on a failing replica.
+- An image of your own has been run on a real test cluster: looked up, deployed with storage as an ordinary user, reached on its own port, and replaced by a newer image with its data kept. One image from one public registry was used. Try yours on a test application first.
 - Resizing a virtual machine has not been tried.
 - The Migrate dialog and its dry run have been tried only against a simulated cluster. The migrations themselves were run on a real one. Try a migration on a test application before you rely on it, especially for virtual machines.
 - The capacity check is advice. Incus reserves nothing for limits, and root disks are not counted.

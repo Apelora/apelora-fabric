@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { GENERIC_ICONS, logoUrl } from "@apelora/module-catalog";
-import { CATEGORIES, NODE, PORT_TYPES, SUBCATEGORIES, minModuleHeight, portCenterY, type Category } from "@apelora/assembly-model";
-import { classFromDraft, emptyProp, newPortKey, useCustomCatalog, type Draft, type DraftPort, type DraftProp } from "../../features/catalog/customCatalog";
+import { CATEGORIES, DEFAULT_PORTS, NODE, PORT_TYPES, SUBCATEGORIES, isDesignCopy, minModuleHeight, portCenterY, type Category } from "@apelora/assembly-model";
+import { classFromDraft, emptyProp, hasNumber, newPortKey, useCustomCatalog, type Draft, type DraftPort, type DraftProp } from "../../features/catalog/customCatalog";
 import { useStudio, useStudioApi } from "../../features/editor/context";
 import { Jack } from "../canvas/Jack";
+import { ImageTab } from "./ImageTab";
 import { IconPlus, IconTrash, IconUp, IconDown } from "../icons";
 import { moveChoice, tabStop } from "../chrome/roving";
 import { useModal } from "../chrome/useModal";
@@ -44,8 +45,8 @@ function Designer({ draft }: { draft: Draft }) {
   const assembly = useStudio((s) => s.assembly);
   const [d, setD] = useState<Draft>(draft);
   const [errors, setErrors] = useState<string[]>([]);
-  const [tab, setTab] = useState<"ports" | "config">("ports");
-  useEffect(() => { setD(draft); setErrors([]); setTab("ports"); }, [draft]);
+  const [tab, setTab] = useState<"image" | "ports" | "config">("image");
+  useEffect(() => { setD(draft); setErrors([]); setTab("image"); }, [draft]);
   const store = useCustomCatalog;
 
   const inUse = useMemo(() => !!d.editingId && assembly.spec.modules.some((a) => a.classRef.name === d.editingId), [d.editingId, assembly]);
@@ -63,13 +64,15 @@ function Designer({ draft }: { draft: Draft }) {
     let k = 0;
     patch({ ports: d.ports.map((p) => (p.direction === me.direction ? re[k++]! : p)) });
   };
-  const addPort = (direction: DraftPort["direction"]) => patch({ ports: [...d.ports, { key: newPortKey(), name: direction === "input" ? `in${d.ports.filter((p) => p.direction === "input").length + 1}` : `out${d.ports.filter((p) => p.direction === "output").length + 1}`, direction, type: "tcp", optional: true, multiplicity: "many", description: "" }] });
+  const addPort = (direction: DraftPort["direction"]) => patch({ ports: [...d.ports, { key: newPortKey(), name: direction === "input" ? `in${d.ports.filter((p) => p.direction === "input").length + 1}` : `out${d.ports.filter((p) => p.direction === "output").length + 1}`, direction, type: "tcp", optional: true, multiplicity: "many", description: "", number: "" }] });
 
   const save = () => {
     const r = classFromDraft(d);
     if (!r.ok) { setErrors(r.errors); return; }
     store.getState().save(r.cls);
+    if (d.was) api.getState().followClass(d.was, r.cls);
     store.getState().closeDesigner();
+    if (isDesignCopy(r.cls)) { api.getState().toast("success", `Updated “${r.cls.displayName}” in this design. The one in your catalog stays as it is.`); return; }
     api.getState().toast("success", `${existing ? "Updated" : "Created"} module “${r.cls.displayName}”. It is in the catalog under ${r.cls.category}${r.cls.subcategory ? ` › ${r.cls.subcategory}` : ""}.`);
   };
   const del = () => {
@@ -96,6 +99,7 @@ function Designer({ draft }: { draft: Draft }) {
               <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Delete port" disabled={p.locked} title={p.locked ? "Every module has a network interface (net)" : undefined} onClick={() => patch({ ports: d.ports.filter((x) => x.key !== p.key) })}><IconTrash size={12} /></button>
             </div>
             <div className="mt-1 flex items-center gap-2">
+              {hasNumber(p) && <input className="input input-xs w-16 tabular-nums" inputMode="numeric" aria-label={`Port number of ${p.name || "the port"}`} title="The number the program listens on" placeholder={String(DEFAULT_PORTS[p.type]?.port ?? "port")} maxLength={5} value={p.number} onChange={(e) => setPort(p.key, { number: e.target.value })} />}
               <input className="input input-xs min-w-0 flex-1" aria-label="Port description" placeholder="what it carries (tooltip)" maxLength={160} value={p.description} onChange={(e) => setPort(p.key, { description: e.target.value })} />
               <label className="flex min-h-6 items-center gap-1 text-xs"><input type="checkbox" className="checkbox checkbox-xs" checked={!p.optional} onChange={(e) => setPort(p.key, { optional: !e.target.checked })} />required</label>
               <label className="flex min-h-6 items-center gap-1 text-xs"><input type="checkbox" className="checkbox checkbox-xs" checked={p.multiplicity === "many"} onChange={(e) => setPort(p.key, { multiplicity: e.target.checked ? "many" : "one" })} />many</label>
@@ -111,7 +115,7 @@ function Designer({ draft }: { draft: Draft }) {
   const configSection = (
     <section aria-label="Configuration fields" data-testid="designer-config">
       <div className="mb-1 flex items-center justify-between">
-        <p className="text-xs text-base-content/60">Fields users fill in on each instance (shown in the inspector). Secrets hold a reference name only.</p>
+        <p className="text-xs text-base-content/60">Fields users fill in on each instance (shown in the inspector). A secret holds only the name of the secret.</p>
         <button type="button" className="btn btn-ghost btn-xs" data-testid="designer-add-prop" onClick={() => patch({ properties: [...d.properties, emptyProp()] })}><IconPlus size={12} />Add field</button>
       </div>
       <ul className="flex flex-col gap-2">
@@ -144,7 +148,7 @@ function Designer({ draft }: { draft: Draft }) {
       <div className="modal-box flex max-h-[92vh] w-full max-w-4xl flex-col p-0">
         <div className="border-b border-base-300 px-6 py-3">
           <h3 id="designer-title" className="text-base font-semibold">{existing ? "Edit custom module" : "New custom module"}</h3>
-          <p className="text-xs text-base-content/60">Define the module's terminals (typed ports), resources and look. It is saved in this browser and embedded in exported assemblies. Nothing is deployed.</p>
+          <p className="text-xs text-base-content/60">Saved in this browser and in every design that uses it.</p>
         </div>
         <div className="scroll-cue grid min-h-0 flex-1 gap-6 overflow-y-auto p-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
           <div className="flex flex-col gap-3">
@@ -178,13 +182,18 @@ function Designer({ draft }: { draft: Draft }) {
           </div>
           <div className="flex flex-col gap-3">
             <div role="tablist" aria-label="Module parts" className="tabs tabs-border" onKeyDown={moveChoice}>
-              <button role="tab" type="button" aria-selected={tab === "ports"} tabIndex={tab === "ports" ? 0 : -1} className={`tab ${tab === "ports" ? "tab-active" : ""}`} data-testid="designer-tab-ports" onClick={() => setTab("ports")}>Ports ({d.ports.length})</button>
-              <button role="tab" type="button" aria-selected={tab === "config"} tabIndex={tab === "config" ? 0 : -1} className={`tab ${tab === "config" ? "tab-active" : ""}`} data-testid="designer-tab-config" onClick={() => setTab("config")}>Configuration ({d.properties.length})</button>
+              <button role="tab" type="button" aria-selected={tab === "image"} tabIndex={tab === "image" ? 0 : -1} className={`tab ${tab === "image" ? "tab-active" : "text-base-content/75"}`} data-testid="designer-tab-image" onClick={() => setTab("image")}>Image</button>
+              <button role="tab" type="button" aria-selected={tab === "ports"} tabIndex={tab === "ports" ? 0 : -1} className={`tab ${tab === "ports" ? "tab-active" : "text-base-content/75"}`} data-testid="designer-tab-ports" onClick={() => setTab("ports")}>Ports ({d.ports.length})</button>
+              <button role="tab" type="button" aria-selected={tab === "config"} tabIndex={tab === "config" ? 0 : -1} className={`tab ${tab === "config" ? "tab-active" : "text-base-content/75"}`} data-testid="designer-tab-config" onClick={() => setTab("config")}>Configuration ({d.properties.length})</button>
             </div>
-            {tab === "ports" ? <div className="flex flex-col gap-4">{section("input", "Inputs (left side)")}{section("output", "Outputs (right side)")}</div> : configSection}
+            {tab === "image" ? <ImageTab d={d} patch={patch} /> : tab === "ports" ? <div className="flex flex-col gap-4">{section("input", "Inputs (left side)")}{section("output", "Outputs (right side)")}</div> : configSection}
           </div>
         </div>
-        {errors.length > 0 && <ul className="mx-6 mb-2 list-disc rounded-box border border-error/40 bg-error/5 py-2 pl-8 pr-3 text-xs text-error" role="alert" data-testid="designer-errors">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+        {errors.length > 0 && (
+          <div className="mx-6 mb-2 rounded-box border border-error/40 bg-error/5 py-2 pl-8 pr-3 text-xs text-error" role="alert" data-testid="designer-errors">
+            <ul className="list-disc">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+          </div>
+        )}
         <div className="flex items-center gap-2 border-t border-base-300 px-6 py-3">
           {existing && <button type="button" className="btn btn-sm btn-ghost text-error" data-testid="designer-delete" disabled={inUse} title={inUse ? "In use by the current assembly" : "Delete this module from the catalog"} onClick={del}><IconTrash size={14} />Delete</button>}
           <div className="ml-auto flex gap-2">

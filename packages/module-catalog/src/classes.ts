@@ -1,4 +1,4 @@
-import type { ModuleClass } from "@apelora/assembly-model";
+import { currentClasses, type ModuleClass } from "@apelora/assembly-model";
 import { MON, cls, p, prop, type ClassDef } from "./factory";
 import { EXTRA_CLASSES } from "./classes-extra";
 import { RUNTIMES } from "./runtimes";
@@ -96,8 +96,10 @@ export function setCustomClasses(list: readonly ModuleClass[]): void {
   for (const c of list) customClasses.set(`${c.id}@${c.version}`, { ...c, custom: true });
 }
 
+/** Every class to choose from: one definition of each custom class, not the copies designs keep. */
 export function allClasses(): ModuleClass[] {
-  return [...MODULE_CLASSES, ...customClasses.values()];
+  // A custom class that takes a built-in name is never listed: a design could bring one.
+  return currentClasses([...MODULE_CLASSES, ...customClasses.values()]);
 }
 
 const key = (name: string, version: string) => `${name}@${version}`;

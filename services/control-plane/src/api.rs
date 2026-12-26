@@ -106,6 +106,8 @@ pub struct AppState {
     image_mirrors: Arc<apelora_domain::images::ImageMirrors>,
     /// Probes mirrors, at most once a minute each.
     prober: Arc<mirrors::Prober>,
+    /// The registries an image may be looked up in (`APELORA_IMAGE_REGISTRIES`, ADR 0034).
+    registries: Arc<registry::Registries>,
     /// How metrics are exposed, and their scrape-time cache (`metrics`).
     monitoring: Arc<metrics::Monitoring>,
     /// The settings variables this process started with (`settings::snapshot`), for the
@@ -177,6 +179,7 @@ impl AppState {
             db_backup_dir: None,
             image_mirrors: Arc::default(),
             prober: Arc::default(),
+            registries: Arc::default(),
             monitoring: Arc::default(),
             environment: Arc::default(),
             maas: provisioners::Maas::Off,
@@ -251,6 +254,11 @@ impl AppState {
 
     pub fn with_image_mirrors(mut self, m: apelora_domain::images::ImageMirrors) -> Self {
         self.image_mirrors = Arc::new(m);
+        self
+    }
+
+    pub fn with_registries(mut self, r: registry::Registries) -> Self {
+        self.registries = Arc::new(r);
         self
     }
 
@@ -605,6 +613,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/machines/{name}/admit", post(machines::admit))
         .route("/api/v1/preflight", get(preflight))
         .route("/api/v1/image-mirrors", get(mirrors::image_mirrors))
+        .route("/api/v1/images/lookup", get(registry::lookup_image))
         .route(
             "/api/v1/database-backups",
             get(db_backups::database_backups),
@@ -2167,7 +2176,7 @@ impl Modify for ErrorResponses {
         deploy::create_instance, deploy::change_state, deploy::delete_instance, mobility::preview, mobility::request, deploy::job, deploy::jobs,
         jobs::detail, jobs::retry, jobs::cancel,
         instance_detail::page, instance_detail::logs, instance_detail::log_file, instance_detail::console_log,
-        admin::list, admin::create, admin::revoke, admin::system, mirrors::image_mirrors, db_backups::database_backups, metrics::metrics, metrics::monitoring,
+        admin::list, admin::create, admin::revoke, admin::system, mirrors::image_mirrors, registry::lookup_image, db_backups::database_backups, metrics::metrics, metrics::monitoring,
         alerts::list, alerts::history, alerts::acknowledge, alerts::create_silence, alerts::end_silence,
         alerts::rules, alerts::update_rule, alerts::channels, alerts::create_channel, alerts::update_channel,
         alerts::delete_channel, alerts::test_channel,
@@ -2267,6 +2276,7 @@ mod networks;
 pub mod provisioners;
 pub mod rate_limit;
 mod recovery;
+pub mod registry;
 pub mod requests;
 mod second_factor;
 mod secrets;

@@ -13,6 +13,7 @@
 #   bash scripts/test-cluster/ui-e2e.sh            # run the tests
 #   bash scripts/test-cluster/ui-e2e.sh --plan-sessions  # read-only preflight
 #   bash scripts/test-cluster/ui-e2e.sh --sessions       # only sign-in and remote sessions
+#   bash scripts/test-cluster/ui-e2e.sh --only 'image of one'  # only sign-in and the tests of that name
 #   bash scripts/test-cluster/ui-e2e.sh --serve    # only start everything, for trying the screens
 set -euo pipefail
 
@@ -21,6 +22,8 @@ repo=$(cd "$here/../.." && pwd)
 run=$(mktemp -d -t apelora-ui-e2e)
 log="$run/ui-e2e.log"
 mode=${1:-test}
+only=${2:-}
+[ "$mode" != --only ] || [ -n "$only" ] || { echo "name the tests: --only '<pattern>'" >&2; exit 2; }
 export APELORA_API_ADDR=${APELORA_API_ADDR:-127.0.0.1:18383}
 STUDIO_PORT=${LAB_STUDIO_PORT:-5373}
 CONSOLE_PORT=${LAB_CONSOLE_PORT:-5374}
@@ -145,8 +148,11 @@ if [ "$mode" = --serve ]; then
   wait
 else
   set --
+  signs_in='an administrator signs in|the administrator creates|the person signs in'
   if [ "$mode" = --sessions ]; then
-    set -- --grep 'an administrator signs in|the administrator creates|the person signs in|brokered sessions' --trace off
+    set -- --grep "$signs_in|brokered sessions" --trace off
+  elif [ "$mode" = --only ]; then
+    set -- --grep "$signs_in|$only"
   fi
   (cd "$repo" && npx playwright test -c tests/lab/playwright.config.ts "$@") 2>&1 | tee -a "$log"
 fi

@@ -290,7 +290,19 @@ Whether instances may use image servers that are not mirrors.
 - **Allowed values:** `any`, or `mirrors-only`: every image must come from a mirror.
 - **Example:** `mirrors-only`
 - **If it is wrong:** Another value, or `mirrors-only` with no mirror: the service refuses to start. An image from a server that is not a mirror fails when the instance is created.
-- **Related:** `APELORA_IMAGE_MIRRORS`
+- **Related:** `APELORA_IMAGE_MIRRORS`, `APELORA_IMAGE_REGISTRIES`
+
+### `APELORA_IMAGE_REGISTRIES`
+
+The container registries in which the Studio can look up an image of your own ([ADR 0034](../adr/0034-your-own-images-are-looked-up-and-pinned.md)). The control plane asks only these and your image mirrors, and follows them to the token services and file stores they name. The list does not limit what may be deployed: `APELORA_IMAGE_SERVERS` does.
+
+- **Read by:** control plane
+- **Required:** No
+- **Default:** `https://docker.io,https://ghcr.io,https://quay.io`
+- **Allowed values:** `https://` addresses separated by commas, without credentials, or `none`. The list replaces the default one.
+- **Example:** `https://docker.io,https://registry.example.org`
+- **If it is wrong:** An address that is not https, or one with credentials: the control plane refuses to start. A registry that is not listed: the lookup is refused, and an image from it can be used by typing its digest.
+- **Related:** `APELORA_IMAGE_MIRRORS`, `APELORA_IMAGE_SERVERS`
 
 ## Serving the API
 

@@ -287,6 +287,7 @@ mod tests {
                         class,
                         path: Some("/data".into()),
                         pool: Some(p.into()),
+                        owner: None,
                     })
                     .into_iter()
                     .collect(),

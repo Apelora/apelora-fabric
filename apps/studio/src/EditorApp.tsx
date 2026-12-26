@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
-import { sampleCommerceStack } from "@apelora/module-catalog";
+import { lookupClass, sampleCommerceStack } from "@apelora/module-catalog";
 import { createStudioStore } from "./features/editor/store";
 import { StudioContext, useStudioApi } from "./features/editor/context";
 import { loadAssembly, loadView, saveAssembly, saveView } from "./features/editor/persistence";
 import { useTheme } from "./features/theme";
 import { useDraftSync, type DesignerBinding } from "./features/applications/draftSync";
 import { DraftConflictDialog } from "./components/applications/DraftConflictDialog";
-import type { ApplicationAssembly } from "@apelora/assembly-model";
+import { ensureNics, type ApplicationAssembly } from "@apelora/assembly-model";
 import { Header } from "./components/chrome/Header";
 import { Toasts } from "./components/chrome/Toasts";
 import { ModuleCatalog } from "./components/catalog/ModuleCatalog";
@@ -107,8 +107,7 @@ export function EditorApp({ initial, binding, appControls }: { initial?: Applica
       if (!r.ok) { store.getState().setImportErrors(r.errors); return; }
       const before = store.getState().assembly;
       if (before.spec.modules.length > 0) addSnapshot(`Before opening a shared link`, before);
-      useCustomCatalog.getState().addMissing(r.customClasses);
-      store.getState().replace(r.assembly);
+      store.getState().replace(ensureNics(useCustomCatalog.getState().bind(r.assembly).assembly, lookupClass));
       store.getState().toast("success", `Opened the shared diagram “${r.assembly.metadata.name}”. Your previous diagram is saved under Snapshots.`);
     });
   }, [store, binding]);

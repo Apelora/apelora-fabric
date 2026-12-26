@@ -1,5 +1,6 @@
-import { PORT_TYPES, portOf, tagNames, tagNet, tagOf, type Port, type PortDirection } from "@apelora/assembly-model";
+import { DEFAULT_PORTS, PORT_TYPES, portOf, tagNames, tagNet, tagOf, type Port, type PortDirection } from "@apelora/assembly-model";
 import { useStudio, useStudioApi } from "../../features/editor/context";
+import { hasNumber } from "../../features/catalog/customCatalog";
 import { IconDown, IconTrash, IconUp, IconPlus } from "../icons";
 import type { ApplicationAssembly } from "@apelora/assembly-model";
 
@@ -44,6 +45,15 @@ function PortRow({ appId, port, first, last }: { appId: string; port: Port; firs
         <select className="select select-xs min-w-0 flex-1" aria-label={`Type of ${port.name}`} value={port.type} onChange={(e) => s().editPort(appId, port.id, { type: e.target.value as Port["type"] })}>
           {PORT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
+        {hasNumber(port) && <input key={`${port.type}-${port.number ?? ""}`} defaultValue={port.number ?? ""} inputMode="numeric" maxLength={5} data-testid="port-number" className="input input-xs w-16 tabular-nums"
+          aria-label={`Port number of ${port.name}`} title="The number the program listens on" placeholder={String(DEFAULT_PORTS[port.type]?.port ?? "port")}
+          onBlur={(e) => {
+            const v = e.currentTarget.value.trim();
+            const n = v === "" ? undefined : Number(v);
+            if (n === port.number) return;
+            if (n === undefined || (Number.isInteger(n) && n >= 1 && n <= 65535)) s().editPort(appId, port.id, { number: n }); else e.currentTarget.value = String(port.number ?? "");
+          }}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />}
         <label className="flex min-h-6 items-center gap-1 text-xs" title="Allow several cables to plug into this port"><input type="checkbox" className="checkbox checkbox-xs" data-testid="port-multi" checked={port.multiplicity === "many"} onChange={(e) => s().editPort(appId, port.id, { multiplicity: e.target.checked ? "many" : "one" })} />multi</label>
         <label className="flex min-h-6 items-center gap-1 text-xs"><input type="checkbox" className="checkbox checkbox-xs" checked={!port.optional} onChange={(e) => s().editPort(appId, port.id, { optional: !e.target.checked })} />required</label>
       </div>

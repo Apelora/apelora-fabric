@@ -147,9 +147,11 @@ Right-click empty canvas and choose **Assembly properties…**. It shows counts 
 
 To define your own module, choose **Create module…** at the top of the catalog, or **Save as custom module…** on a module. The module designer opens. Set the name, category, ports, resources, icon and configuration fields. Only generic icons are offered.
 
+On the **Image** tab, name the container image the module runs ([run an image of your own](deploying-applications.md#run-an-image-of-your-own)). Without an image, the module is only drawn: it is design only.
+
 - Custom modules are kept in this browser.
-- They travel inside exported designs.
-- They have no runtime, so they are design only.
+- They travel inside exported designs. A design keeps the definition it was saved with. When this browser has another one, the module's **General** tab says so and offers **Use the one in my catalog**.
+- **Save as custom module…** on a module that deploys keeps what it runs. Choose **Use an image of my own** on the **Image** tab to change that.
 - To move them between browsers, use **Export custom modules** and **Import custom modules** in the catalog's **Custom** group. They travel as a catalog file.
 
 ## Saving, undo, import and export
@@ -211,7 +213,7 @@ When you import a file, the reasons are listed instead. For example: *Not valid 
 | **Changed elsewhere** | Someone saved this application since you opened it | Choose which draft to keep in the dialog |
 | *The draft is not saved yet, so it cannot be published.* | Publishing uses what is saved | Wait for **All changes saved**, or fix the save problem first |
 | A cable is refused while you drag | The protocols or directions do not match | Read the message. Use **Add module that connects here** to find a compatible module |
-| A module is listed as *Design only* when you deploy | Its class has no runtime yet, or it is a component or a custom module | See [which modules deploy](deploying-applications.md#which-modules-deploy) |
+| A module is listed as *Design only* when you deploy | Its class has no runtime yet, it is a component, or it is a custom module without an image | See [which modules deploy](deploying-applications.md#which-modules-deploy) |
 | **Mock · Design only** in the header | The editor is not showing a deployed application | Open the application's Designer from the Applications list after it is deployed |
 
 ## Details

@@ -712,7 +712,7 @@ The example proxy passes `/api/` and exactly `/metrics` to the control plane. A 
 
 ## 11. Images and outbound traffic
 
-By default a design may use any image server its module classes name, on the internet included. A hardened installation takes images from its own mirrors only.
+By default a design may use any image server its module classes name, on the internet included. People can also make modules that run [images of their own](deploying-applications.md#run-an-image-of-your-own). A hardened installation takes images from its own mirrors only. With `mirrors-only`, an image of one's own has to come from a registry that has a mirror too.
 
 1. **Set up the mirrors** ([running without internet access, section 3](../architecture/DISCONNECTED.md#3-setting-up-image-mirrors)), and add both settings to `apelora.env`, which both services read:
 
@@ -729,7 +729,8 @@ By default a design may use any image server its module classes name, on the int
    ```
 
    Good: `2`, one line per service. In **Servers → Preflight**, the `image-mirrors` check passes.
-3. **Keep the other outbound settings inside your network.** `APELORA_OTLP_ENDPOINT` names a receiver inside the installation, or stays `off`. Alert webhooks use `https://`.
+3. **Decide which registries people may ask about images.** `APELORA_IMAGE_REGISTRIES` lists them. The control plane contacts Docker Hub, `ghcr.io` and `quay.io` for that when the setting is empty. Set `none` where the control plane must not reach the internet. Lookups through your mirrors still work.
+4. **Keep the other outbound settings inside your network.** `APELORA_OTLP_ENDPOINT` names a receiver inside the installation, or stays `off`. Alert webhooks use `https://`.
 
 ## 12. Incus
 

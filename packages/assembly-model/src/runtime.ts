@@ -17,7 +17,7 @@ export interface InstanceRequest {
   /** Incus instance options; Apelora sets the resource limits here. */
   config?: Record<string, string>;
   /** Persistent volumes (filesystems); the control plane picks their pool. */
-  volumes?: { name: string; sizeMib: number; path?: string; class?: VolumeClass }[];
+  volumes?: { name: string; sizeMib: number; path?: string; class?: VolumeClass; owner?: { uid: number; gid: number } }[];
   /** Secrets of the application the worker writes to `/etc/apelora/secrets` before the start: names, never values. */
   secrets?: { secret: string; file: string; uid: number; gid: number }[];
 }
@@ -233,7 +233,7 @@ export function instanceRequestFor(
         ...setupEnvironment(cls, module.config),
         ...settings.config,
       },
-      ...(volumes.length ? { volumes: volumes.map((v) => ({ name: v.name, sizeMib: v.sizeMiB, path: v.path, ...(v.class === "data-replicated" ? { class: v.class } : {}) })) } : {}),
+      ...(volumes.length ? { volumes: volumes.map((v) => ({ name: v.name, sizeMib: v.sizeMiB, path: v.path, ...(v.class === "data-replicated" ? { class: v.class } : {}), ...(v.owner ? { owner: v.owner } : {}) })) } : {}),
       ...(secrets.secrets.length ? { secrets: secrets.secrets } : {}),
     },
   };

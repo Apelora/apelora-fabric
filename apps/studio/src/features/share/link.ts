@@ -46,14 +46,14 @@ export async function encodeShare(a: ApplicationAssembly): Promise<{ ok: true; f
 }
 
 /** Reads a fragment produced by encodeShare. The content is untrusted and goes through the normal import validation. */
-export async function decodeShare(fragment: string): Promise<{ ok: true; assembly: ApplicationAssembly; customClasses: NonNullable<ApplicationAssembly["catalog"]>["classes"] } | { ok: false; errors: string[] }> {
+export async function decodeShare(fragment: string): Promise<{ ok: true; assembly: ApplicationAssembly } | { ok: false; errors: string[] }> {
   if (!fragment.startsWith(SHARE_PREFIX)) return { ok: false, errors: ["Not a share link."] };
   if (fragment.length > MAX_LINK_CHARS * 2) return { ok: false, errors: ["The link is too long."] };
   try {
     const bytes = await pipe(fromB64Url(fragment.slice(SHARE_PREFIX.length)), new DecompressionStream("deflate-raw"), MAX_INFLATED);
     const r = parseAssembly(new TextDecoder().decode(bytes));
     if (!r.ok) return r;
-    return { ok: true, assembly: ensureNics(r.assembly, lookupClass), customClasses: r.assembly.catalog?.classes ?? [] };
+    return { ok: true, assembly: ensureNics(r.assembly, lookupClass) };
   } catch (e) {
     return { ok: false, errors: [`The link could not be read: ${(e as Error).message}`] };
   }
