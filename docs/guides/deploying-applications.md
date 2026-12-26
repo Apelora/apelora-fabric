@@ -271,7 +271,7 @@ The Studio tells you when the tag of an image has a newer build. It looks when y
 
 The deploy dialog also says when a newer build is available, and still deploys the build of the version you chose.
 
-If you see no **Build** line, the Studio is not connected to Apelora, or the image was entered by its digest. *Not checked* is followed by the reason, such as a registry that does not answer.
+If you see no **Build** line, the Studio is not connected to Apelora, the image was entered by its digest, or the module is a copy of a catalog module that still runs the catalog's image. *Not checked* is followed by the reason, such as a registry that does not answer.
 
 Other designs keep the image they were saved with. Open such a design, open the module's Properties, and choose **Use the one in my catalog** to take the newer one.
 

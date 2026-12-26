@@ -220,7 +220,7 @@ test.describe("a module that runs an image of one's own", () => {
   });
 
   test("a copy of a catalog module runs what the original runs, or an image of one's own", async ({ page }) => {
-    await registry(page);
+    const asked = await registry(page);
     await open(page);
     await openProps(page, "nginx-01");
     await page.getByTestId("save-as-class").click();
@@ -232,8 +232,10 @@ test.describe("a module that runs an image of one's own", () => {
     await openProps(page, m.id);
     await expect(page.getByTestId("design-only")).toHaveCount(0);
     await expect(page.getByTestId("module-image")).toContainText("nginx:");
+    await expect(page.getByTestId("module-build")).toHaveCount(0); // its number is not a tag anybody looked up
     await page.getByTestId("save-as-class").click();
     await page.getByTestId("image-own").click();
     await expect(page.getByTestId("image-name")).toHaveValue("");
+    expect(asked).toEqual([]);
   });
 });

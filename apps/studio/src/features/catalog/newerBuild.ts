@@ -7,16 +7,17 @@ import { lookUpImage, type PinnedImage } from "./imageDraft";
 /** What the registry has now under the tag a module's image was looked up by (ADR 0034). */
 export type NewestBuild = { kind: "asking" } | { kind: "newest" } | { kind: "newer"; pinned: PinnedImage } | { kind: "unknown"; why: string } | { kind: "offline" };
 
-/** An image as people type it: with its tag, or with the digest when it has none. */
+/** An image as people write it: with its tag, else the version it is known by, else its digest. */
 export function imageName(i: OciImage): string {
   const [repository, digest] = i.reference.split("@") as [string, string];
-  return formatImageName({ registry: i.registry, repository, ...(i.version ? { tag: i.version } : { digest }) });
+  const tag = i.tag ?? i.version;
+  return formatImageName({ registry: i.registry, repository, ...(tag ? { tag } : { digest }) });
 }
 
-/** The image of one's own whose tag can have a newer build; a digest alone never has one, and a catalog image follows Apelora's releases. */
+/** The image that was looked up by a tag, which can have a newer build. A catalog image, also in a copy of its module, has none and follows Apelora's releases. */
 export function followed(cls: ModuleClass | undefined): OciImage | undefined {
-  const rt = cls?.custom ? cls.runtime : undefined;
-  return rt?.kind === "incus-oci-container" && rt.image?.version ? rt.image : undefined;
+  const rt = cls?.runtime;
+  return rt?.kind === "incus-oci-container" && rt.image?.tag ? rt.image : undefined;
 }
 
 type Answer = Awaited<ReturnType<typeof lookUpImage>>;

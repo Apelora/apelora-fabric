@@ -46,7 +46,7 @@ export function imageDraftOf(cls: ModuleClass, propKey: (id: string) => string |
   const owner = rt.volumes?.find((v) => v.owner)?.owner ?? Object.values(rt.secrets ?? {})[0];
   const [repository, digest] = rt.image.reference.split("@") as [string, string];
   return {
-    image: formatImageName({ registry: rt.image.registry, repository, ...(rt.image.version ? { tag: rt.image.version } : { digest }) }),
+    image: formatImageName({ registry: rt.image.registry, repository, ...(rt.image.tag ? { tag: rt.image.tag } : { digest }) }),
     pinned: { image: rt.image, architectures: cls.architectures },
     command: (rt.command ?? []).join(" "),
     environment: Object.entries(rt.environment ?? {}).map(([name, value]) => ({ key: newRowKey(), name, value })),
@@ -134,12 +134,14 @@ export async function lookUpImage(text: string): Promise<{ ok: true; pinned: Pin
   if (!name.ok) return name;
   const { registry, repository, tag, digest } = name.image;
   const version = tag && tag.length <= 40 ? { version: tag } : {};
+  // A name with a digest asks for that build, whatever its tag has now.
+  const under = digest ? {} : { tag: tag ?? "latest" };
   try {
     const r = await client.request("lookup_image", { query: { server: registry, alias: digest ? `${repository}@${digest}` : `${repository}:${tag ?? "latest"}` } });
     const architectures = r.architectures.filter((a): a is ModuleClass["architectures"][number] => KNOWN.has(a));
     if (architectures.length === 0) return { ok: false, error: "This image is not built for x86-64 or ARM64 Linux, so no server can run it." };
     const ports = r.ports.flatMap((p) => { const type = portTypeOf(p.number, p.transport); return type ? [{ number: p.number, type }] : []; });
-    return { ok: true, pinned: { image: { registry, reference: r.alias, ...version }, architectures, facts: { command: r.command, ...(r.user ? { user: r.user } : {}), ports, volumes: r.volumes } } };
+    return { ok: true, pinned: { image: { registry, reference: r.alias, ...version, ...under }, architectures, facts: { command: r.command, ...(r.user ? { user: r.user } : {}), ports, volumes: r.volumes } } };
   } catch (e) {
     // An answer of the control plane itself, not a failed connection or a proxy's page.
     const refused = e instanceof ApiRequestError && e.status > 0 && e.code !== "http_error";

@@ -229,9 +229,9 @@ function BuildRow({ cls }: { cls: ModuleClass }) {
       <dd className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 self-baseline" data-testid="module-build" data-state={build.kind}>
         <span role="status" className={`min-w-0 break-words ${build.kind === "asking" ? "text-base-content/70" : ""}`}>
           {build.kind === "asking" ? "Checking…"
-            : build.kind === "newest" ? `Newest of ${image.version}`
+            : build.kind === "newest" ? `Newest of ${image.tag}`
             : build.kind === "unknown" ? `Not checked. ${build.why}`
-            : `A newer ${image.version} is available.`}
+            : `A newer ${image.tag} is available.`}
         </span>
         {build.kind === "newer" && <button type="button" className="btn btn-xs" data-testid="take-build" onClick={() => take(build.pinned)}>Use it</button>}
       </dd>

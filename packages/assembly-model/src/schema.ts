@@ -234,8 +234,10 @@ export const SystemImageSchema = z.object({
 export const OciImageSchema = z.object({
   registry: httpsServer,
   reference: z.string().max(200).regex(/^[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$/, "pin OCI images by digest: name@sha256:<64 hex digits>"),
-  /** Human-readable version of the pinned image, e.g. "1.30.6". */
+  /** Human-readable version of the pinned image, e.g. "1.30.6". Not always a tag of the registry. */
   version: z.string().max(40).optional(),
+  /** The registry's tag the image was looked up by. It can move; the reference is what runs. */
+  tag: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/, "a tag: letters, digits, dots, dashes and underscores").optional(),
 });
 
 /**

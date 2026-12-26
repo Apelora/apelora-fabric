@@ -374,7 +374,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
 /** Says that the registry has a newer build than this version of the design deploys. Not a reason to stop: the version is what was tested. */
 function NewerBuild({ cls }: { cls: ModuleClass | undefined }) {
   const image = followed(cls);
-  return useNewestBuild(image)?.kind === "newer" ? <span className="text-xs" data-testid="deploy-newer-build">A newer {image!.version} is available</span> : null;
+  return useNewestBuild(image)?.kind === "newer" ? <span className="text-xs" data-testid="deploy-newer-build">A newer {image!.tag} is available</span> : null;
 }
 
 /** The connections the design declares, as allow rules by service name, and whether they are enforced. */

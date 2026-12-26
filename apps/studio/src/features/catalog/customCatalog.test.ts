@@ -11,7 +11,7 @@ import { addSnapshot, peekSnapshot, readSnapshot } from "../snapshots/snapshots"
 import { ApiRequestError } from "@apelora/api-client";
 
 const digest = (d: string) => `sha256:${d.repeat(64)}`;
-const pinned = (d = "a"): PinnedImage => ({ image: { registry: "https://ghcr.io", reference: `acme/shop@${digest(d)}`, version: "1.4" }, architectures: ["x86_64"] });
+const pinned = (d = "a"): PinnedImage => ({ image: { registry: "https://ghcr.io", reference: `acme/shop@${digest(d)}`, version: "1.4", tag: "1.4" }, architectures: ["x86_64"] });
 const built = (d: Draft): ModuleClass => { const r = classFromDraft(d); if (!r.ok) throw new Error(r.errors.join("; ")); return r.cls; };
 const refused = (d: Draft) => { const r = classFromDraft(d); return r.ok ? [] : r.errors; };
 const builtin = (id: string) => MODULE_CLASSES.find((c) => c.id === id)!;
@@ -181,9 +181,13 @@ describe("a newer build of the image", () => {
   it("is looked for under a tag, and only for an image of one's own", () => {
     const mine = { ...built(shop()), custom: true };
     expect(imageName(followed(mine)!)).toBe("ghcr.io/acme/shop:1.4");
-    const { version: _tag, ...byDigest } = pinned().image;
+    const { tag: _tag, ...byDigest } = pinned().image;
     expect(followed(withBuild(mine, { ...pinned(), image: byDigest }))).toBeUndefined();
     for (const c of MODULE_CLASSES) expect(followed(c), c.id).toBeUndefined();
+    // The number a catalog image shows is not always its tag (3.16.0 and v3.16.0): a copy of the module has none to follow.
+    const copy = built({ ...draftFromClass(builtin("prometheus"), false), name: "My Prometheus" });
+    expect(copy.runtime).toMatchObject({ image: { version: expect.any(String) } });
+    expect(followed({ ...copy, custom: true })).toBeUndefined();
     expect(followed(undefined)).toBeUndefined();
   });
 });
@@ -196,7 +200,7 @@ describe("lookUpImage", () => {
     const request = vi.spyOn(client, "request").mockResolvedValue(answer as never);
     const r = await lookUpImage("ghcr.io/acme/shop:1.4");
     expect(request).toHaveBeenCalledWith("lookup_image", { query: { server: "https://ghcr.io", alias: "acme/shop:1.4" } });
-    expect(r).toEqual({ ok: true, pinned: { image: { registry: "https://ghcr.io", reference: answer.alias, version: "1.4" }, architectures: ["aarch64", "x86_64"], facts: { command: ["shop"], user: "1000", ports: [{ number: 8080, type: "http" }], volumes: ["/data", "/cache"] } } });
+    expect(r).toEqual({ ok: true, pinned: { image: { registry: "https://ghcr.io", reference: answer.alias, version: "1.4", tag: "1.4" }, architectures: ["aarch64", "x86_64"], facts: { command: ["shop"], user: "1000", ports: [{ number: 8080, type: "http" }], volumes: ["/data", "/cache"] } } });
     const d = shop().image;
     expect(r.ok && missingVolumes({ ...d, pinned: r.pinned })).toEqual(["/cache"]);
   });
