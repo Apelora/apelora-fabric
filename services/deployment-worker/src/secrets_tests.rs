@@ -309,3 +309,62 @@ async fn a_rebuild_that_does_not_happen_leaves_an_instance_that_starts_as_it_was
     assert_eq!(done, Outcome::Succeeded);
     assert_eq!(written(&mock), file("a value"));
 }
+
+/// A module that runs as one instance is stopped only once its new image is on its server: a
+/// registry that is down, or a tag that is gone, costs no time without it.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_instance_keeps_running_until_its_new_image_is_there(pool: Pool) {
+    create_application(&pool, "shop").await.expect("app");
+    let mock = MockIncus::default();
+    let provider = Provider::Mock(mock.clone());
+    let v1 = spec("debian/13", None);
+    job(&pool, &provider, "instance.create", &v1, &keys).await;
+    let before = state(&provider).await.expect("exists");
+    let instances = async || provider.instances().await.expect("instances").len();
+    let count = instances().await;
+
+    let v2 = spec("debian/14", None);
+    mock.net().create_refusals = vec![
+        "Failed getting remote image info: Failed to run: skopeo inspect: no such host".into(),
+    ];
+    let done = job(&pool, &provider, "instance.rebuild", &v2, &keys).await;
+    assert!(
+        matches!(&done, Outcome::Failed(why) if why.contains("keeps running") && why.contains("no such host")),
+        "{done:?}"
+    );
+    sqlx::query("DELETE FROM jobs WHERE status = 'pending'")
+        .execute(&pool)
+        .await
+        .expect("no second attempt by itself");
+    assert_eq!(state(&provider).await.as_ref(), Some(&before), "untouched");
+    assert!(mock.net().rebuilds.is_empty());
+
+    // The image can be had: fetched on the instance's own server, then used.
+    mock.net().creations.clear();
+    let done = job(&pool, &provider, "instance.rebuild", &v2, &keys).await;
+    assert_eq!(done, Outcome::Succeeded);
+    let fetched = mock.net().creations.clone();
+    assert_eq!(fetched.len(), 1);
+    assert_eq!(
+        (fetched[0].1.as_str(), fetched[0].2.as_str()),
+        ("debian/14", before.location.as_str())
+    );
+    assert_eq!(mock.net().rebuilds, [NAME]);
+    assert_eq!(instances().await, count, "nothing is left of the fetch");
+
+    // A project that has no room for one more instance is updated as before: stopped first.
+    let v3 = spec("debian/15", None);
+    mock.net().create_refusals =
+        vec!["Reached maximum number of instances in project \"apelora\"".into()];
+    let done = job(&pool, &provider, "instance.rebuild", &v3, &keys).await;
+    assert_eq!(done, Outcome::Succeeded);
+    assert_eq!(mock.net().rebuilds, [NAME, NAME]);
+
+    // Settings alone need no image.
+    let mut v4 = spec("debian/15", None);
+    v4.config.insert("environment.MODE".into(), "blue".into());
+    mock.net().creations.clear();
+    let done = job(&pool, &provider, "instance.rebuild", &v4, &keys).await;
+    assert_eq!(done, Outcome::Succeeded);
+    assert!(mock.net().creations.is_empty());
+}

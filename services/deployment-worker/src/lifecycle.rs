@@ -18,10 +18,10 @@ use crate::secrets::KeySource;
 
 /// How long one attempt waits on an Incus operation (image downloads can be slow). The lease
 /// is renewed meanwhile.
-const OPERATION_BUDGET: Duration = Duration::from_secs(600);
+pub(crate) const OPERATION_BUDGET: Duration = Duration::from_secs(600);
 /// Calls one job may make; each converges one step (e.g. create, add volumes, write secrets,
 /// start).
-const MAX_STEPS: usize = 6;
+const MAX_STEPS: usize = 7;
 
 /// What a lifecycle job wants to be true.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,7 +386,7 @@ async fn refuse(
 }
 
 /// Stops (at once) and deletes an Apelora instance, waiting on each operation.
-async fn remove(provider: &Provider, project: &str, name: &str) -> Result<(), String> {
+pub(crate) async fn remove(provider: &Provider, project: &str, name: &str) -> Result<(), String> {
     for _ in 0..3 {
         let now = provider
             .instance(project, name)
@@ -514,6 +514,8 @@ async fn converge(
     let (project, name) = goal.target();
     // Whether this attempt created the instance: only then is it deleted on a refusal.
     let mut created = false;
+    // Whether this attempt brought the image of a rebuild ahead of it.
+    let mut brought = false;
     for _ in 0..MAX_STEPS {
         let now = provider.instance(project, name).await?;
         let step = next_step(goal, now.as_ref());
@@ -703,6 +705,18 @@ async fn converge(
                     && let Err(why) = crate::secrets::open(pool, keys, spec).await?
                 {
                     return Ok(Outcome::Rejected(why));
+                }
+                // Nor does one whose new image cannot be had.
+                if let (Goal::Rebuilt(spec), InstanceAction::Stop, Some(now)) =
+                    (goal, action, now.as_ref())
+                    && !brought
+                    && now.status == "Running"
+                    && crate::image::needed(spec, now)
+                {
+                    crate::image::bring(pool, provider, job, worker, spec, now).await?;
+                    brought = true;
+                    // A download takes a while: look again, also for a request to cancel.
+                    continue;
                 }
                 provider.change_state(project, name, action, force).await?
             }

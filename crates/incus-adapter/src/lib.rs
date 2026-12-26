@@ -3219,6 +3219,10 @@ pub struct MockNetwork {
     pub rebuilds: Vec<String>,
     /// Rebuilds refused as Incus does while the image cannot be had, this many times (tests).
     pub rebuild_refusals: u32,
+    /// Creations refused with this message, as Incus words one (tests).
+    pub create_refusals: Vec<String>,
+    /// Instances created, in order, with their image and member (tests).
+    pub creations: Vec<(String, String, String)>,
     /// `project/instance` → the secret files written into it, as last written.
     pub secret_files: std::collections::BTreeMap<String, Vec<SecretFileContent>>,
     /// `project/network` → the service-name records (`user.apelora.dns`).
@@ -3566,6 +3570,12 @@ impl MockIncus {
             .filter(|i| i.instance.project == spec.project)
             .count();
         self.tenancy_admit(spec, in_project)?;
+        if let Some(message) = self.net().create_refusals.pop() {
+            return Err(AdapterError::Api {
+                status: 500,
+                message,
+            });
+        }
         // A pinned image's own architecture decides where it can run, as it does for Incus.
         let image_arch = self.image_architecture(spec);
         // Like Incus, never place on a member that is not Online.
@@ -3589,6 +3599,11 @@ impl MockIncus {
             }
             (None, _) => "mock-member-01".to_owned(),
         };
+        self.net().creations.push((
+            spec.name.clone(),
+            spec.source.alias.clone(),
+            location.clone(),
+        ));
         let uuid = self.op();
         self.lock().push(MockInstance {
             uuid,

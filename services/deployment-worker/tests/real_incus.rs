@@ -560,6 +560,72 @@ async fn an_instance_without_its_volume_is_not_started_until_it_has_it(pool: Poo
         .expect("volume deleted");
 }
 
+/// A rebuild stops the instance only once its new image is on its server: a tag that does not exist
+/// costs no time without the module, and a download is not part of the time it is down. Prints
+/// that time; delete the second image from Incus first to have the download in the run.
+#[ignore = "needs a disposable Incus: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_instance_runs_until_its_new_image_is_on_its_server(pool: Pool) {
+    let provider = real_incus();
+    let (project, name) = (project(), unique("apl-img"));
+    let target = json!({ "project": project, "name": name });
+    let with = |image: &str| {
+        json!({ "project": project, "name": name, "kind": "container", "start": true,
+            "source": { "protocol": "oci", "server": "https://docker.io", "alias": image } })
+    };
+    converge(
+        &pool,
+        &provider,
+        "instance.create",
+        &with("library/nginx:1.29"),
+    )
+    .await;
+    let before = status(&provider, &project, &name).await.expect("exists");
+
+    // How long the instance is not running while `work` goes on.
+    let down = async |work: &mut (dyn Future<Output = JobView> + Unpin)| {
+        let (started, mut down) = (std::time::Instant::now(), std::time::Duration::ZERO);
+        let mut last = started;
+        loop {
+            tokio::select! {
+                job = &mut *work => return (job, down, started.elapsed()),
+                () = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                    let s = status(&provider, &project, &name).await.expect("exists");
+                    if s.status != "Running" {
+                        down += last.elapsed();
+                    }
+                    last = std::time::Instant::now();
+                }
+            }
+        }
+    };
+
+    let gone = with("library/nginx:no-such-tag");
+    let mut work = Box::pin(finish(&pool, &provider, "instance.rebuild", &gone));
+    let (job, time, _) = down(&mut work).await;
+    assert_eq!(job.status, "failed");
+    let why = job.last_error.unwrap_or_default();
+    assert!(why.contains("keeps running"), "{why}");
+    assert!(time.is_zero(), "it was down for {time:?}");
+    let s = status(&provider, &project, &name).await.expect("exists");
+    assert_eq!(s, before, "untouched");
+
+    let new = with("prom/prometheus:v2.53.0");
+    let mut work = Box::pin(finish(&pool, &provider, "instance.rebuild", &new));
+    let (job, time, all) = down(&mut work).await;
+    assert_eq!(job.status, "succeeded", "{:?}", job.last_error);
+    eprintln!("rebuilt in {all:.1?}, not running for {time:.1?} of it");
+    let s = status(&provider, &project, &name).await.expect("exists");
+    assert_eq!(s.status, "Running");
+    assert_ne!(s.base_image, before.base_image);
+    let left = provider.instances().await.expect("instances");
+    assert!(
+        !left.iter().any(|i| i.name.starts_with("apelora-image-")),
+        "a placeholder is left"
+    );
+    converge(&pool, &provider, "instance.delete", &target).await;
+}
+
 /// A join token issued through the admin identity is listed (without its secret) and revoked.
 /// The deploy identity cannot issue one. Nothing joins: the name is never used by a server.
 #[ignore = "needs a disposable Incus with the admin identity: scripts/test-cluster/up.sh"]

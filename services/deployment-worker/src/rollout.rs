@@ -343,7 +343,7 @@ pub(crate) async fn stopped(
                 .await?;
                 notes.push(format!("{} is removed", s.name));
             }
-            // A rebuild that failed (after its attempts) leaves the instance stopped: it is
+            // A rebuild that failed (after its attempts) may leave the instance stopped: it is
             // started again as it is, so the module serves rather than stays down.
             "rebuild" => {
                 let mut conn = pool.acquire().await?;
@@ -361,7 +361,7 @@ pub(crate) async fn stopped(
                 )
                 .await?;
                 notes.push(format!(
-                    "{} is started again as it is, if it still has all it needs",
+                    "{} stays as it was, and is started if it is stopped and has all it needs",
                     s.name
                 ));
             }

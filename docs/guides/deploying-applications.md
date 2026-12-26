@@ -135,7 +135,7 @@ The recent events are what happened to the application: creation, saves, version
 |---|---|
 | CPU or memory | The instance is resized in place (**Resize**). Disk size is separate: grow a volume in the Fabric Console ([volumes](../runbooks/volumes.md)) |
 | Image or settings of a stateless module | Its replicas are replaced one at a time (**Replace**). See [rolling replacement](#rolling-replacement) |
-| Image or settings of a single-instance or stateful module | It is rebuilt in place after you confirm (**Rebuild**). Its clients lose service while it is rebuilt |
+| Image or settings of a single-instance or stateful module | It is rebuilt in place after you confirm (**Rebuild**). A new image is downloaded first, while the module still runs. Its clients then lose service while it is rebuilt |
 | A module's volumes | Not applied to a running instance. The plan keeps the instance and says so. To apply the change, move the data to a new module |
 | More replicas | The extra replicas are created |
 | Fewer replicas | Replicas no longer in the design are removed only if you tick the box |
@@ -265,7 +265,7 @@ A tag that moves changes nothing here. You decide when a newer build runs.
 
 1. Right-click the module and choose **Edit module class…**.
 2. Enter the newer tag, or leave the tag as it is. Choose **Look up**, then **Save changes**. The modules of this class in the open design follow.
-3. Publish and deploy. Copies are replaced one at a time. A module that runs as one instance is rebuilt after you confirm, and it is down meanwhile ([update a running application](#update-a-running-application)). Its storage is kept.
+3. Publish and deploy. Copies are replaced one at a time. A module that runs as one instance is rebuilt after you confirm. The image is downloaded first, and the module is down only while it is replaced ([update a running application](#update-a-running-application)). Its storage is kept.
 
 Other designs keep the image they were saved with. Open such a design, open the module's Properties, and choose **Use the one in my catalog** to take the newer one.
 
@@ -302,6 +302,7 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | *Apelora does not look images up in this registry…* | The registry is not on this installation's list | Enter the image with its digest (`name@sha256:…`), or ask an administrator to add the registry to `APELORA_IMAGE_REGISTRIES` |
 | *The registry has no public image with this name and tag…* | The name or the tag is misspelt, or the image needs a sign-in | Check the spelling. Copy an image that needs a sign-in to a registry of your own that needs none |
 | *This image is not built for x86-64 or ARM64 Linux…* | No server can run it | Use a build for one of them |
+| *The update of … stopped: the new image of … cannot be had, and the instance keeps running as it is…* | Incus could not download the image: the registry does not answer, or the image is gone from it | The module runs as before. Check the image with **Look up**, then deploy again |
 | A module of your own image stops right after it starts | The program ended, often because it cannot write to its storage or misses a variable | Read its console log. Check **User number**, **Variables** and **Command** on the **Image** tab |
 | *This installation cannot keep secrets yet…* | The control plane has no key file for secrets | An administrator makes it ([hardening guide, section 2.4](hardening-apelora.md#24-the-key-for-the-secrets-of-applications)) |
 | A **Conflict** row | An instance with that name exists, and this application did not create it | Rename the module, or create the application under another name |
