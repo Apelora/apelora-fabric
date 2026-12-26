@@ -137,7 +137,7 @@ To grow the lab, run `add-member.sh`, `ovn.sh`, `shared-storage.sh`, `backup-poo
 
 | What you see | Why | What to do |
 |---|---|---|
-| After about 30 seconds, `Error: Database(PoolTimedOut)` | The database container is not running | Run level 1, step 1, then start the control plane again |
+| After about 10 seconds, `Error: Database(PoolTimedOut)` | The database container is not running | Run level 1, step 1, then start the control plane again |
 | `APELORA_MOCK_WORKER needs a control plane built with --features dev-worker` | The command lacks `--features dev-worker` | Copy the command in level 1, step 2 exactly |
 | `APELORA_MOCK_WORKER runs a worker inside the control plane only with the mock provider` | The shell still has the lab's settings from level 2 | Open a new shell without them, or leave out `APELORA_MOCK_WORKER=1` and run the worker as in level 2 |
 | A deployment stays queued | No worker is running | In level 1, start the control plane with `APELORA_MOCK_WORKER=1`. In level 2, start the worker (step 6) |

@@ -54,8 +54,18 @@ pg_env_from_url() {
       PGUSER=$(urldecode "$userinfo")
     fi
   fi
-  [[ $hostport == *,* ]] && die "database URLs with several hosts are not supported here; set PGHOST and PGPORT instead"
-  if [[ $hostport =~ ^\[([0-9A-Fa-f:.]+)\](:([0-9]+))?$ ]]; then
+  if [[ $hostport == *,* ]]; then
+    # A first server and its standby: the client tools take both as lists, and are told to use
+    # the one that takes changes, as the services do.
+    local one hosts="" ports=""
+    local -a each
+    IFS=',' read -r -a each <<<"$hostport,"
+    for one in "${each[@]}"; do
+      [[ $one =~ ^(\[([0-9A-Fa-f:.]+)\]|([^]:[]+))(:([0-9]+))?$ ]] || die "the host part of the database URL is not valid"
+      hosts+=,${BASH_REMATCH[2]}${BASH_REMATCH[3]} ports+=,${BASH_REMATCH[5]:-5432}
+    done
+    export PGHOST=${hosts#,} PGPORT=${ports#,} PGTARGETSESSIONATTRS=read-write
+  elif [[ $hostport =~ ^\[([0-9A-Fa-f:.]+)\](:([0-9]+))?$ ]]; then
     export PGHOST=${BASH_REMATCH[1]}
     [[ -n ${BASH_REMATCH[3]} ]] && export PGPORT=${BASH_REMATCH[3]}
   elif [[ $hostport =~ ^([^:]*)(:([0-9]+))?$ ]]; then

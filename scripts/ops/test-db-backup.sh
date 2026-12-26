@@ -132,6 +132,14 @@ else
   fi
 fi
 
+# A first server and its standby in one URL: as the client tools take them.
+several=$(pg_env_from_url 'postgres://a:p%2Cw@db-1:5433,[fd00::2]/apelora'; echo "$PGHOST $PGPORT $PGTARGETSESSIONATTRS $PGPASSWORD $PGDATABASE")
+if [[ $several == 'db-1,fd00::2 5433,5432 read-write p,w apelora' ]] && ! (pg_env_from_url 'postgres://a:pw@db-1,,db-2/x') 2>/dev/null; then
+  pass "a URL with two servers is read as the client tools take it"
+else
+  flunk "a URL with two servers is read as '$several'"
+fi
+
 # No password in anything printed or written; no scratch database left behind.
 password=$(pg_env_from_url "$DATABASE_URL"; printf '%s' "${PGPASSWORD:-}")
 if [[ -n $password ]] && grep -rqF -- "$password" "$log" "$dir" "$other"; then

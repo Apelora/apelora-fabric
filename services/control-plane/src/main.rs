@@ -714,13 +714,26 @@ async fn connect_database(
     url: &str,
     on: (apelora_persistence::schema::OnConnect, bool),
 ) -> Result<apelora_persistence::Pool, Box<dyn std::error::Error>> {
-    let options = database_options(url)?;
+    let database = database(url)?;
+    let chosen = database.choose(FIND_DATABASE).await?;
+    if let Some(notice) = &chosen.notice {
+        tracing::error!("{notice}");
+    }
+    let options = database.options(&chosen);
     let pool = apelora_persistence::pool::PoolSettings::from_env(|k| std::env::var(k).ok())?;
     let (on, default) = on;
     if default {
         tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
     }
     let pool = apelora_persistence::connect_with(options, &pool, on).await?;
+    // Another server took over: start again on it (`apelora_persistence::servers`). At once, as
+    // after a crash: no request here can be finished, and the sessions' records are in the
+    // database.
+    tokio::spawn(async move {
+        let why = database.taken_over(&chosen).await;
+        tracing::error!("control plane stopped, to start again on the new database server: {why}");
+        std::process::exit(1);
+    });
     // A newer release only expanded the schema (ADR 0025): this program runs on it, and says so.
     if let Some(note) = apelora_persistence::schema::newer_note(&pool).await? {
         tracing::warn!("{note}");
@@ -728,16 +741,31 @@ async fn connect_database(
     Ok(pool)
 }
 
-/// The transport policy and the connection options, as [`connect_database`] uses them.
-fn database_options(
+/// How long a start waits for a database server that takes changes, when there are several.
+const FIND_DATABASE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The servers in `url`, once each passed the transport policy.
+fn database(
     url: &str,
-) -> Result<apelora_persistence::PgConnectOptions, Box<dyn std::error::Error>> {
-    let env = |k: &str| std::env::var(k).ok();
-    let transport = apelora_persistence::transport::transport(url, env)?;
-    if let Some(warning) = transport.warning() {
+) -> Result<apelora_persistence::servers::Database, Box<dyn std::error::Error>> {
+    let database =
+        apelora_persistence::servers::Database::read(url, |k: &str| std::env::var(k).ok())?;
+    for warning in database.warnings() {
         tracing::warn!("{warning}");
     }
-    Ok(apelora_persistence::transport::options(url, env)?)
+    Ok(database)
+}
+
+/// How `migrate` connects: to the server that takes changes.
+async fn database_options(
+    url: &str,
+) -> Result<apelora_persistence::PgConnectOptions, Box<dyn std::error::Error>> {
+    let database = database(url)?;
+    let chosen = database.choose(FIND_DATABASE).await?;
+    if let Some(notice) = &chosen.notice {
+        tracing::error!("{notice}");
+    }
+    Ok(database.options(&chosen))
 }
 
 /// `migrate [--service-role <role>]`: applies the pending schema changes, connected as the role
@@ -749,7 +777,7 @@ async fn migrate_command(args: &[String], url: &str) -> Result<(), Box<dyn std::
         && flag == "--plan"
     {
         let pool = apelora_persistence::open_with(
-            database_options(url)?,
+            database_options(url).await?,
             &apelora_persistence::pool::PoolSettings::MIGRATE,
         )
         .await?;
@@ -781,7 +809,7 @@ async fn migrate_command(args: &[String], url: &str) -> Result<(), Box<dyn std::
     };
     // Schema changes are never cut off part way: no statement limit here.
     let pool = apelora_persistence::open_with(
-        database_options(url)?,
+        database_options(url).await?,
         &apelora_persistence::pool::PoolSettings::MIGRATE,
     )
     .await?;

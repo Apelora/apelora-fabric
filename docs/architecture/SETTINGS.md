@@ -43,9 +43,9 @@ The PostgreSQL database that holds Apelora's state. Both services check at start
 - **Read by:** control plane and worker
 - **Required:** Yes, except for development on loopback
 - **Default:** None
-- **Allowed values:** A PostgreSQL connection URL. It holds a password. On this host (a Unix socket, `localhost`, `127.0.0.1` or `::1`), any `sslmode`. On another host, `sslmode=verify-full`: TLS, with the server's certificate and name checked. For a certificate from a private CA, put that CA in `APELORA_CA_BUNDLE`, or add `sslrootcert=` and the path of the CA's PEM file, readable by the services; `sslrootcert` replaces the bundle for this connection. The standard `PGSSLMODE` and `PGSSLROOTCERT` variables count too.
+- **Allowed values:** A PostgreSQL connection URL. It holds a password. On this host (a Unix socket, `localhost`, `127.0.0.1` or `::1`), any `sslmode`. On another host, `sslmode=verify-full`: TLS, with the server's certificate and name checked. For a certificate from a private CA, put that CA in `APELORA_CA_BUNDLE`, or add `sslrootcert=` and the path of the CA's PEM file, readable by the services; `sslrootcert` replaces the bundle for this connection. The standard `PGSSLMODE` and `PGSSLROOTCERT` variables count too. A database server and its standby are written as `host1:5432,host2:5432`: the service uses the one that takes changes, and starts again on the other within seconds once that one is promoted. Each server must meet the same rules.
 - **Example:** `postgres://apelora:PASSWORD@db.internal:5432/apelora?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt`
-- **If it is wrong:** Another host without `sslmode=verify-full`: the service refuses to start and says why, unless `APELORA_DATABASE_ALLOW_PLAINTEXT=1`. A certificate that is not signed by a trusted CA or does not name the host as written in the URL: the service stops at start with a TLS error. Unreachable or refused: the service stops at start with the database's error. Not set: the control plane runs without sign-in, every caller acts as an administrator, it listens only on loopback, and anything that needs the database answers 503. The worker logs a warning and exits.
+- **If it is wrong:** Another host without `sslmode=verify-full`: the service refuses to start and says why, unless `APELORA_DATABASE_ALLOW_PLAINTEXT=1`. A certificate that is not signed by a trusted CA or does not name the host as written in the URL: the service stops at start with a TLS error. Unreachable or refused: the service stops at start with the database's error. Two servers that are not a server and its standby: the service refuses to start. Not set: the control plane runs without sign-in, every caller acts as an administrator, it listens only on loopback, and anything that needs the database answers 503. The worker logs a warning and exits.
 - **Related:** `APELORA_DATABASE_ALLOW_PLAINTEXT`, `APELORA_DATABASE_MIGRATE_ON_START`, `APELORA_DATABASE_MAX_CONNECTIONS`, `APELORA_DATABASE_STATEMENT_TIMEOUT_SECS`, `APELORA_CA_BUNDLE`, `APELORA_API_ADDR`, `APELORA_MOCK_WORKER`
 
 ### `APELORA_DATABASE_ALLOW_PLAINTEXT`
@@ -74,14 +74,14 @@ Whether a service applies schema changes when it starts. With `0`, only `apelora
 
 ### `APELORA_DATABASE_MAX_CONNECTIONS`
 
-The most connections one service opens to PostgreSQL at once. Each control plane and each worker has its own connections, opened when needed and closed after ten minutes unused. A request that finds them all busy waits for one to come free, for up to 30 seconds. The worker keeps one open all the time, to hear about new jobs at once.
+The most connections one service opens to PostgreSQL at once. Each control plane and each worker has its own connections, opened when needed and closed after ten minutes unused. A request that finds them all busy waits for one to come free, for up to 10 seconds. The worker keeps one open all the time, to hear about new jobs at once.
 
 - **Read by:** control plane and worker
 - **Required:** No
 - **Default:** `10`
 - **Allowed values:** A whole number from `4` to `1000`. Keep the sum over every service, plus a few for backups, `apelora-control-plane migrate` and administrators, below PostgreSQL's `max_connections` (100 unless changed). More connections rarely make PostgreSQL faster: each busy connection is a process that competes for the same CPU cores and disks.
 - **Example:** `20`
-- **If it is wrong:** Not a whole number in that range: the service refuses to start. Too high for the server: PostgreSQL refuses connections beyond its `max_connections` (`too many connections`), and requests that needed one fail with `503 store_unavailable`. Too low: requests wait for a connection, and fail with `503 store_unavailable` after 30 seconds.
+- **If it is wrong:** Not a whole number in that range: the service refuses to start. Too high for the server: PostgreSQL refuses connections beyond its `max_connections` (`too many connections`), and requests that needed one fail with `503 store_unavailable`. Too low: requests wait for a connection, and fail with `503 store_unavailable` after 10 seconds.
 - **Related:** `APELORA_DATABASE_STATEMENT_TIMEOUT_SECS`, `DATABASE_URL`
 
 ### `APELORA_DATABASE_STATEMENT_TIMEOUT_SECS`

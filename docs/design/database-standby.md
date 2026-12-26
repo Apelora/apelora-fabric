@@ -1,0 +1,73 @@
+# A standby for Apelora's database
+
+Status: agreed, slice 1 built   Review item: B2   Date: 2026-12-26
+
+## 1. Problem and scope
+
+Several control planes and workers survive the loss of a host ([guide](../guides/several-control-planes.md)). They share one PostgreSQL server, so losing that server still stops every change, every sign-in and every recovery.
+
+**Goals**
+
+- A second PostgreSQL server takes over when the first is lost, and the services follow without a restart.
+- No change that Apelora confirmed is lost ([ADR 0024](../adr/0024-enterprise-roadmap-decisions.md), decision 2, asks for a synchronous standby).
+- Two servers never both take changes.
+- The gap is measured, with clients asking throughout.
+
+**Not in this item:** a standby on another site (B11), more than one writing server, and reading from the standby.
+
+## 2. What happens today when the database's host vanishes
+
+Measured on one workstation with the simulated cluster: a control plane, PostgreSQL 18 in a container whose network was taken away for 40 s, and five clients. MOCK VERIFIED.
+
+| | Result |
+|---|---|
+| Readiness | 503 within 2 s, so a load balancer sees it |
+| Requests | 503 after 30 s: the pool tests each connection before it hands it out, and gives up after its default of 30 s |
+| When the same address answers again | Every waiting request went on at once. Nothing was restarted |
+
+Not measured yet: a request whose statement is running at that moment, and the connections that only listen for notifications. The driver sets no TCP keepalive and no limit of its own, so both may wait far longer. The idle checks (2 s in the worker, a minute for sign-in settings) cover for a listener that hears nothing.
+
+## 3. Options
+
+**How the services find the server that takes changes**
+
+| Option | For | Against |
+|---|---|---|
+| **A. `DATABASE_URL` names both servers; Apelora uses the one that is not in recovery** (chosen) | Nothing to install. The form `host1:5432,host2:5432` is PostgreSQL's own, so `psql` and `pg_dump` read it too. Each server keeps its own name in its certificate. It works with any way of promoting the standby | The driver takes one server, so Apelora chooses and points its pool at it (the pool allows that while it runs) |
+| B. An address that moves between the servers | No change in Apelora | Two servers can both hold the address when they lose sight of each other. One certificate must fit both |
+| C. A proxy in front of both | No change in Apelora | One more part to run twice, to secure and to upgrade |
+
+**Who promotes the standby**
+
+| Option | For | Against |
+|---|---|---|
+| **1. A person, with one command** (chosen first) | Two servers are enough. A person can see whether the first server is really gone | Takes as long as the person does |
+| 2. A failover manager with three voters | Seconds, at any hour | A third host, and a consensus store to run and upgrade |
+
+Two servers alone cannot tell a lost partner from a cut cable, so nothing on two servers may promote by itself. Option A follows either, so option 2 can come later without a change in Apelora.
+
+## 4. Design
+
+Decided in [ADR 0038](../adr/0038-the-services-follow-the-database-server-that-takes-changes.md): option A, with a person who promotes, synchronous replication, and services that start again on the new server. An earlier version of this note pointed the running service at the new server. The driver rules that out: it tests a connection without a time limit when the connection is given back, so one that was busy when its server vanished keeps its place in the pool until TCP gives up.
+
+The plane's record ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)) stays as it is: a synchronous standby is the same database, not an older copy, so it needs no `plane advance`.
+
+## 5. What was found out
+
+MOCK VERIFIED on one workstation, PostgreSQL 18 in containers, the simulated cluster.
+
+| Question | Answer |
+|---|---|
+| How long are changes away? (`scripts/ops/test-db-standby.sh`: two control planes, eight clients) | The first server vanished, and the standby was promoted 5 s later. Changes were accepted again 3.7 s after the promotion |
+| Is a confirmed change ever lost? | No: 4,126 deployments were accepted in that run, and each was on the promoted server once |
+| What happens while the standby is lost? | Changes wait, and all go through when it is back. Reads went on in the drill. From the code, they stop too once waiting changes hold all ten connections of a control plane |
+| Does the statement limit cut that wait short, and confirm a change that only one server has? | No. With a limit of 2 s, a commit still waited after 8 s, in the simple and the extended protocol |
+| May the services' role read the timeline, and see that its own commits wait? | Yes, both |
+| What does the promoted server need? | `ALTER SYSTEM RESET synchronous_standby_names` before the promotion: its copied settings name a standby that it does not have, and every change would wait |
+
+## 6. Slices
+
+1. **Done:** the services choose and follow the server; the backup scripts read the same URL; the test and the drill above.
+2. An administrator sees that changes wait for the standby: in the log, in **Health** and as a metric. An alert of Apelora's own cannot say it, because raising it is a change that waits too.
+3. One script to set up a standby, to say how the pair is, to promote, to let the first server go on alone, and to make the old server the new standby.
+4. A drill on two lab machines with TLS, a worker and real instances, and then the guide.

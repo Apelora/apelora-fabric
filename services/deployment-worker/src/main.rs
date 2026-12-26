@@ -84,6 +84,9 @@ async fn stop_requested() {
     }
 }
 
+/// How long a start waits for a database server that takes changes, when there are several.
+const FIND_DATABASE: std::time::Duration = std::time::Duration::from_secs(30);
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let Some(url) = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty()) else {
         return Err("DATABASE_URL is not set; the worker has no job queue to read".into());
@@ -94,11 +97,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // before connecting so the password never leaves in clear text. The trust bundle is the
     // authority unless the URL names its own.
     let env = |k: &str| std::env::var(k).ok();
-    let transport = apelora_persistence::transport::transport(&url, env)?;
-    if let Some(warning) = transport.warning() {
+    let database = apelora_persistence::servers::Database::read(&url, env)?;
+    for warning in database.warnings() {
         tracing::warn!("{warning}");
     }
-    let options = apelora_persistence::transport::options(&url, env)?;
+    // With a standby in the URL: the server that takes changes.
+    let chosen = database.choose(FIND_DATABASE).await?;
+    if let Some(notice) = &chosen.notice {
+        tracing::error!("{notice}");
+    }
+    let options = database.options(&chosen);
     // The pool's size and statement limit (APELORA_DATABASE_MAX_CONNECTIONS,
     // APELORA_DATABASE_STATEMENT_TIMEOUT_SECS).
     let pool_settings = apelora_persistence::pool::PoolSettings::from_env(env)?;
@@ -109,6 +117,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("{}", apelora_persistence::schema::DEPRECATED_DEFAULT);
     }
     let pool = apelora_persistence::connect_with(options, &pool_settings, on_start).await?;
+    // Another server took over: start again on it (`servers`). At once, as after a crash: the
+    // jobs and roles of this process pass on when their leases run out, and it can write nothing.
+    tokio::spawn(async move {
+        let why = database.taken_over(&chosen).await;
+        tracing::error!("worker stopped, to start again on the new database server: {why}");
+        std::process::exit(1);
+    });
     // A newer release only expanded the schema (ADR 0025): this worker runs on it, and says so.
     if let Some(note) = apelora_persistence::schema::newer_note(&pool).await? {
         tracing::warn!("{note}");

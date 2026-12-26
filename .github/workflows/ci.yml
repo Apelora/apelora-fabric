@@ -199,6 +199,8 @@ jobs:
         env:
           # The volume export tests run, rather than skip, because age is installed (ADR 0028).
           APELORA_REQUIRE_AGE: "1"
+      - name: The services follow a promoted standby (two PostgreSQL servers in containers)
+        run: cargo test --locked -p apelora-persistence --test postgres_standby -- --ignored
       - name: Backup and restore drill of Apelora's own database (scripts/ops)
         # `apelora-control-plane migrate` applies the migrations to the service database (command
         # line tools never change the schema, ADR 0023); the

@@ -30,6 +30,10 @@ pub const MAX_CONNECTIONS: &str = "APELORA_DATABASE_MAX_CONNECTIONS";
 /// PostgreSQL cancels a statement of the services that runs longer than this many seconds.
 pub const STATEMENT_TIMEOUT: &str = "APELORA_DATABASE_STATEMENT_TIMEOUT_SECS";
 
+/// How long a request waits for a connection before it fails. The pool tests a connection before
+/// it gives it out, so this is also how long a request waits when the database's host is gone.
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The connection pool of one process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolSettings {

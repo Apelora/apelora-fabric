@@ -41,6 +41,7 @@ pub mod schema;
 pub mod second_factor;
 pub mod secrets;
 pub mod sectors;
+pub mod servers;
 pub mod status;
 pub mod tenancy;
 pub mod transport;
@@ -169,6 +170,7 @@ pub async fn open_with(
 ) -> Result<PgPool> {
     Ok(PgPoolOptions::new()
         .max_connections(settings.max_connections)
+        .acquire_timeout(pool::ACQUIRE_TIMEOUT)
         .connect_with(settings.connect_options(options))
         .await?)
 }
