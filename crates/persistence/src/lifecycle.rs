@@ -587,6 +587,7 @@ pub async fn derived_statuses(
             .map(|o| (o.application_id, o))
             .collect();
     let deployments = crate::list_deployments(pool).await?;
+    let unhealthy = crate::unhealthy_instances(pool, &ids).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let away = if row.sector.is_some() {
@@ -611,16 +612,8 @@ pub async fn derived_statuses(
         let desired: Vec<DesiredModule> = dep
             .and_then(|d| serde_json::from_value(d.desired.clone()).ok())
             .unwrap_or_default();
-        let health = if dep.is_some() {
-            crate::application_health(pool, &row.name).await?
-        } else {
-            Vec::new()
-        };
-        let unhealthy = |instance: &str| {
-            health
-                .iter()
-                .any(|h| h.instance == instance && h.health == "unhealthy")
-        };
+        let ill = unhealthy.get(&row.id);
+        let unhealthy = |instance: &str| ill.is_some_and(|i| i.contains(instance));
         let observed = match (instances, dep) {
             // Another sector's instances are not in the home sector's list.
             (_, Some(_)) if row.sector.is_some() => None,

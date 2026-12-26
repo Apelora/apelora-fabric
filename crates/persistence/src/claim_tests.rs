@@ -296,3 +296,36 @@ async fn a_claim_waits_for_a_claim_another_worker_is_making(pool: PgPool) {
     // The start waits for the stop of the same instance, which A now runs.
     assert_eq!(b.await.expect("task"), None);
 }
+
+/// PostgreSQL makes one plan for a statement that is prepared once and run often, without looking
+/// at the values. With it, a claim once read the whole table again for every waiting job.
+#[sqlx::test]
+async fn a_claim_from_a_long_queue_takes_no_longer_with_a_reused_plan(pool: PgPool) {
+    sqlx::query(
+        "INSERT INTO jobs (id, kind, payload, idempotency_key, status, lease_owner, lease_until, max_attempts)
+         SELECT gen_random_uuid(), 'instance.create',
+                jsonb_build_object('project', 'apelora', 'name', 'web-' || n,
+                                   'owner', jsonb_build_object('application', 'a' || n, 'module', 'web')),
+                'long-' || n, CASE WHEN n <= 4 THEN 'running' ELSE 'pending' END,
+                CASE WHEN n <= 4 THEN 'other' END, CASE WHEN n <= 4 THEN now() + interval '1 hour' END, 3
+         FROM generate_series(1, 10000) n",
+    )
+    .execute(&pool)
+    .await
+    .expect("queued");
+    sqlx::query("ANALYZE jobs")
+        .execute(&pool)
+        .await
+        .expect("analysed");
+    let mut conn = pool.acquire().await.expect("connection");
+    for set in [
+        "SET plan_cache_mode = force_generic_plan",
+        "SET statement_timeout = '3s'",
+    ] {
+        sqlx::query(set).execute(&mut *conn).await.expect("set");
+    }
+    let claimed = claim_on(&mut conn, "w", 30, &ClaimFilter::default())
+        .await
+        .expect("in time");
+    assert!(claimed.is_some());
+}

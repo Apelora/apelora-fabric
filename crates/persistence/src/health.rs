@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Instance health decided by the supervisor (Phase 08); read by the status API.
 
+use std::collections::{HashMap, HashSet};
+
 use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -67,6 +69,26 @@ pub async fn application_health(pool: &Pool, application: &str) -> Result<Vec<He
     .bind(application)
     .fetch_all(pool)
     .await?)
+}
+
+/// The unhealthy instances of these applications, by application, in one query: a list of many
+/// applications must not ask for each.
+pub async fn unhealthy_instances(
+    pool: &Pool,
+    applications: &[Uuid],
+) -> Result<HashMap<Uuid, HashSet<String>>> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT application_id, instance FROM instance_health
+         WHERE application_id = ANY($1) AND health = 'unhealthy'",
+    )
+    .bind(applications)
+    .fetch_all(pool)
+    .await?;
+    let mut out: HashMap<Uuid, HashSet<String>> = HashMap::new();
+    for (application, instance) in rows {
+        out.entry(application).or_default().insert(instance);
+    }
+    Ok(out)
 }
 
 /// Forgets the application's instances that are no longer checked.

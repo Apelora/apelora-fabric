@@ -476,3 +476,31 @@ async fn service_addresses_are_allocated_once_kept_and_released(pool: PgPool) {
         Some("198.18.100.1".to_owned())
     );
 }
+
+#[sqlx::test]
+async fn unhealthy_instances_are_read_for_many_applications_at_once(pool: PgPool) {
+    let mut ids = Vec::new();
+    for (name, health) in [
+        ("shop", "unhealthy"),
+        ("blog", "healthy"),
+        ("wiki", "unhealthy"),
+    ] {
+        let id = ensure_application(&pool, name).await.expect("app").id;
+        let instance = format!("{name}-web");
+        let record = NewHealth {
+            application_id: id,
+            project: "apelora",
+            instance: &instance,
+            module: "web",
+            health,
+            since: time::OffsetDateTime::now_utc(),
+            detail: "",
+            restarted_at: None,
+        };
+        record_health(&pool, &record).await.expect("recorded");
+        ids.push(id);
+    }
+    let found = unhealthy_instances(&pool, &ids[..2]).await.expect("read");
+    assert_eq!(found.len(), 1, "of the applications asked for: {found:?}");
+    assert!(found[&ids[0]].contains("shop-web"));
+}

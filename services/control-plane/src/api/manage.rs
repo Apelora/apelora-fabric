@@ -9,7 +9,7 @@
 //! cannot be read the answer is `unknown` and marked stale. Every handler authorises against the
 //! application's own project, so a person sees and operates only what they have been assigned.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::extract::{Path, Query};
 use apelora_auth::{EnvKind, Resource};
@@ -20,6 +20,7 @@ use apelora_domain::lifecycle::{
 use apelora_domain::mobility::MovePlan;
 use apelora_domain::plan::{Availability, DesiredModule};
 use apelora_domain::{Instance, ProviderMode, is_valid_name};
+use apelora_persistence::image_checks::ImageCheck;
 use apelora_persistence::lifecycle as db;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
@@ -409,27 +410,38 @@ fn action_states(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn build_info(
-    state: &AppState,
+/// What the database knows about the instances and images of applications, read for all of them
+/// at once: the list of applications must not ask for each.
+struct Known {
+    unhealthy: HashMap<Uuid, HashSet<String>>,
+    images: HashMap<Uuid, Vec<ImageCheck>>,
+}
+
+impl Known {
+    async fn of(pool: &apelora_persistence::Pool, applications: &[Uuid]) -> Res<Self> {
+        let unhealthy = apelora_persistence::unhealthy_instances(pool, applications).await?;
+        let mut images: HashMap<Uuid, Vec<ImageCheck>> = HashMap::new();
+        for c in apelora_persistence::image_checks::current(pool, Some(applications)).await? {
+            images.entry(c.application_id).or_default().push(c);
+        }
+        Ok(Self { unhealthy, images })
+    }
+}
+
+fn build_info(
     p: &Principal,
-    pool: &apelora_persistence::Pool,
+    known: &Known,
     row: db::ApplicationRow,
     obs: &Observation,
     deployments: &[apelora_persistence::DeploymentRecord],
     latest_op: Option<&db::OperationRow>,
     deployed_at: Option<time::OffsetDateTime>,
-) -> Res<ApplicationInfo> {
-    let _ = state;
+) -> ApplicationInfo {
     let dep = pick_deployment(&row, deployments);
     let desired = dep.as_ref().map(desired_of).unwrap_or_default();
     let want = replicas_of(&desired);
-    let health = apelora_persistence::application_health(pool, &row.name).await?;
-    let unhealthy = |instance: &str| {
-        health
-            .iter()
-            .any(|h| h.instance == instance && h.health == "unhealthy")
-    };
+    let ill = known.unhealthy.get(&row.id);
+    let unhealthy = |instance: &str| ill.is_some_and(|i| i.contains(instance));
     let observed: Option<Vec<Observed>> = match (&obs.instances, &dep) {
         (Some(all), Some(d)) => Some(observed_for(&row.name, &d.project, all, &unhealthy)),
         (Some(_), None) => Some(Vec::new()),
@@ -452,13 +464,13 @@ async fn build_info(
     let may_operate = allow(p, "application.operate", &resource_of(&row)).is_ok();
     let actions = action_states(status, running, may_operate, dep.is_some());
     let design = design_of(&row);
-    let images = images_of(pool, &row, &desired).await?;
+    let images = images_of(known.images.get(&row.id), &desired);
     let modules = if desired.is_empty() {
         0
     } else {
         desired.len() as u32
     };
-    Ok(ApplicationInfo {
+    ApplicationInfo {
         id: row.id,
         name: row.name.clone(),
         latest_revision: row.latest_revision,
@@ -514,32 +526,19 @@ async fn build_info(
             }),
         },
         actions,
-    })
+    }
 }
 
 /// The images of one's own that run and what their registries say about them.
-async fn images_of(
-    pool: &apelora_persistence::Pool,
-    row: &db::ApplicationRow,
-    desired: &[DesiredModule],
-) -> Res<Vec<ImageStatus>> {
-    if !desired.iter().any(|m| m.spec.source.alias.contains('@')) {
-        return Ok(Vec::new());
-    }
-    Ok(
-        apelora_persistence::image_checks::current(pool, Some(&[row.id]))
-            .await?
-            .into_iter()
-            .map(|c| {
-                let runs = |m: &&DesiredModule| {
-                    m.spec.source.alias == c.deployed && m.spec.source.server == c.server
-                };
-                let modules = desired.iter().filter(runs).map(|m| m.module.clone());
-                let modules = modules.collect();
-                ImageStatus::of(c, modules)
-            })
-            .collect(),
-    )
+fn images_of(checks: Option<&Vec<ImageCheck>>, desired: &[DesiredModule]) -> Vec<ImageStatus> {
+    let of = |c: &ImageCheck| {
+        let runs = |m: &&DesiredModule| {
+            m.spec.source.alias == c.deployed && m.spec.source.server == c.server
+        };
+        let modules = desired.iter().filter(runs).map(|m| m.module.clone());
+        ImageStatus::of(c.clone(), modules.collect())
+    };
+    checks.into_iter().flatten().map(of).collect()
 }
 
 /// A row the caller may view, with the resource it stands for. Unknown or invisible: 404.
@@ -619,7 +618,11 @@ pub(super) async fn list(
         .await?
         .into_iter()
         .collect();
-    let all_deployments = apelora_persistence::list_deployments(pool).await?;
+    let mut deployments: HashMap<Uuid, Vec<apelora_persistence::DeploymentRecord>> = HashMap::new();
+    for d in apelora_persistence::list_deployments(pool).await? {
+        deployments.entry(d.application_id).or_default().push(d);
+    }
+    let known = Known::of(pool, &ids).await?;
     // Applications in other sectors (ADR 0018): their records and their sector's instances, each
     // sector read once.
     let mut away: BTreeMap<String, Observation> = BTreeMap::new();
@@ -627,11 +630,7 @@ pub(super) async fn list(
     for row in rows {
         let mine: Vec<apelora_persistence::DeploymentRecord> = match &row.sector {
             Some(_) => db::deployments_of(pool, row.id).await?,
-            None => all_deployments
-                .iter()
-                .filter(|d| d.application_id == row.id)
-                .cloned()
-                .collect(),
+            None => deployments.remove(&row.id).unwrap_or_default(),
         };
         if let Some(sector) = &row.sector
             && !away.contains_key(sector)
@@ -644,7 +643,7 @@ pub(super) async fn list(
             .and_then(|s| away.get(s))
             .unwrap_or(&obs);
         let (op, at) = (ops.get(&row.id), deployed.get(&row.id).copied());
-        items.push(build_info(&state, &p, pool, row, seen, &mine, op, at).await?);
+        items.push(build_info(&p, &known, row, seen, &mine, op, at));
     }
     Ok(Json(ApplicationList {
         items,
@@ -779,16 +778,14 @@ pub(super) async fn detail(
         (None, _) => Vec::new(),
     };
     let info = build_info(
-        &state,
         &p,
-        pool,
+        &Known::of(pool, &[row.id]).await?,
         row.clone(),
         &obs,
         &deployments,
         ops.first(),
         deployed_at,
-    )
-    .await?;
+    );
     Ok(Json(ApplicationDetail {
         application: info,
         modules,
@@ -916,9 +913,10 @@ pub(super) async fn create(
         .await?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "not found"))?;
     let obs = observe(&state).await;
+    let known = Known::of(pool, &[row.id]).await?;
     Ok((
         StatusCode::CREATED,
-        Json(build_info(&state, &p, pool, row, &obs, &[], None, None).await?),
+        Json(build_info(&p, &known, row, &obs, &[], None, None)),
     ))
 }
 
@@ -980,19 +978,16 @@ pub(super) async fn update(
     let obs = observe(&state).await;
     let deployments = db::deployments_of(pool, fresh.id).await?;
     let op = db::list_operations(pool, fresh.id, 1).await?;
-    Ok(Json(
-        build_info(
-            &state,
-            &p,
-            pool,
-            fresh,
-            &obs,
-            &deployments,
-            op.first(),
-            None,
-        )
-        .await?,
-    ))
+    let known = Known::of(pool, &[fresh.id]).await?;
+    Ok(Json(build_info(
+        &p,
+        &known,
+        fresh,
+        &obs,
+        &deployments,
+        op.first(),
+        None,
+    )))
 }
 
 // ---- drafts and versions ----------------------------------------------------------------------
@@ -1318,7 +1313,15 @@ async fn set_archived(
     if archived {
         let obs = observe(state).await;
         let deployments = db::deployments_of(pool, row.id).await?;
-        let info = build_info(state, p, pool, row.clone(), &obs, &deployments, None, None).await?;
+        let info = build_info(
+            p,
+            &Known::of(pool, &[row.id]).await?,
+            row.clone(),
+            &obs,
+            &deployments,
+            None,
+            None,
+        );
         if !matches!(
             info.deployment.status,
             DeploymentStatus::NotDeployed | DeploymentStatus::Stopped
@@ -1604,16 +1607,14 @@ pub(super) async fn operate(
     };
     let ops_now = db::list_operations(pool, row.id, 1).await?;
     let info = build_info(
-        &state,
         &p,
-        pool,
+        &Known::of(pool, &[row.id]).await?,
         row.clone(),
         &observed_now,
         &deployments,
         ops_now.first(),
         None,
-    )
-    .await?;
+    );
     let verdict = match req.action {
         OperationKind::Start => &info.actions.start,
         OperationKind::Stop => &info.actions.stop,

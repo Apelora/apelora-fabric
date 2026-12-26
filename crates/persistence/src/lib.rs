@@ -43,7 +43,9 @@ pub mod status;
 pub mod tenancy;
 pub mod transport;
 pub mod upgrades;
-pub use health::{HealthRecord, NewHealth, application_health, forget_health, record_health};
+pub use health::{
+    HealthRecord, NewHealth, application_health, forget_health, record_health, unhealthy_instances,
+};
 mod tokens;
 pub mod user_sessions;
 mod volumes;
@@ -1022,6 +1024,9 @@ fn target_key(t: &str) -> String {
 ///   ([`placement_key`]). Claims take [`CLAIM_LOCK`] first, so this holds between workers too.
 /// - Recovery work is never held back by `filter`'s kinds and sectors.
 ///
+/// The few running jobs are read once (`busy`). Read for each waiting job, a claim from a queue of
+/// thousands took a second, because PostgreSQL reuses a plan made for a short one.
+///
 /// Concurrent workers never claim the same job (`FOR UPDATE SKIP LOCKED`). The claim uses an
 /// attempt, so a lost lease counts as one. The attempt is recorded in `job_attempts` in the same
 /// statement; an earlier attempt that never finished (its worker stopped renewing the lease) is
@@ -1056,7 +1061,11 @@ async fn claim_on(
         Priority::Normal
     };
     let sql = format!(
-        "WITH pick AS (
+        "WITH busy AS MATERIALIZED (
+             SELECT {running} AS target, {running_place} AS place
+             FROM jobs r WHERE r.status = 'running' AND r.lease_until >= now()
+         ),
+         pick AS (
              SELECT j.id,
                     CASE WHEN j.status = 'pending' THEN greatest(j.run_after, j.created_at) ELSE j.lease_until END AS due
              FROM jobs j
@@ -1064,10 +1073,8 @@ async fn claim_on(
                     OR (j.status = 'running' AND j.lease_until < now() AND j.attempts < j.max_attempts))
                AND j.priority <= $3
                AND (j.priority = 0 OR (j.kind <> ALL($4) AND (j.sector IS NULL OR j.sector <> ALL($5))))
-               AND NOT EXISTS (
-                   SELECT 1 FROM jobs r
-                   WHERE r.status = 'running' AND r.lease_until >= now() AND r.id <> j.id
-                     AND ({running} = {candidate} OR {running_place} = {candidate_place}))
+               AND NOT EXISTS (SELECT 1 FROM busy b WHERE b.target = {candidate})
+               AND NOT EXISTS (SELECT 1 FROM busy b WHERE b.place = {candidate_place})
              ORDER BY j.priority, j.run_after, j.created_at
              FOR UPDATE OF j SKIP LOCKED
              LIMIT 1
