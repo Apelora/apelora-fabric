@@ -21,8 +21,9 @@ Where to start, by what you want to do. The same pages are published, with the A
 7. [Backups and upgrades](guides/looking-after-apelora.md): Apelora's database, new Apelora releases and new Incus releases.
 8. [Harden an installation](guides/hardening-apelora.md): every setting and step that hardens an installation, each with a check, and what Apelora cannot protect yet.
 9. [Run several control planes](guides/several-control-planes.md): a second host, so that the API and the screens survive the loss of one.
-10. [Availability and recovery](architecture/AVAILABILITY-AND-RECOVERY.md): what keeps working when each part fails, what Apelora does by itself, what you must do, and the measured recovery times.
-11. [Runbooks](runbooks/README.md): what to do when something fails, step by step.
+10. [A standby for Apelora's database](guides/database-standby.md): a second PostgreSQL server that takes over when the first is lost.
+11. [Availability and recovery](architecture/AVAILABILITY-AND-RECOVERY.md): what keeps working when each part fails, what Apelora does by itself, what you must do, and the measured recovery times.
+12. [Runbooks](runbooks/README.md): what to do when something fails, step by step.
 12. [Settings reference](architecture/SETTINGS.md): every environment variable.
 
 ## I automate through the API

@@ -51,13 +51,14 @@ A job that a stopped worker was running is safe. See Details.
 
 While it is down, both services fail every request that needs the database. Incus keeps running everything.
 
-1. **Bring PostgreSQL back.** Check the server, its disk space and its log.
-2. **If the database is lost, restore it from a backup.** Job and revision history live there. Follow [back up and restore Apelora's own database](apelora-database-backup.md).
-3. **Check.** **Health** shows the database as healthy, and queued jobs complete.
+1. **With a standby, let it take over** when the first server does not come back soon: [when the first server is lost](../guides/database-standby.md#when-the-first-server-is-lost). Nothing that Apelora confirmed is lost.
+2. **Without one, bring PostgreSQL back.** Check the server, its disk space and its log.
+3. **If the database is lost, restore it from a backup.** Job and revision history live there. Follow [back up and restore Apelora's own database](apelora-database-backup.md).
+4. **Check.** **Health** shows the database as healthy, and queued jobs complete.
 
 ## Changes wait for the database's standby
 
-This happens only when PostgreSQL has a synchronous standby. PostgreSQL confirms a change once the standby has it too, so while the standby is away nothing can be changed. **Health** shows the database as **Down** with the reason. Reading goes on. Changes and sign-ins answer `503 changes_wait`. Jobs and recovery wait. Incus keeps running everything.
+This happens only when PostgreSQL has [a standby](../guides/database-standby.md). PostgreSQL confirms a change once the standby has it too, so while the standby is away nothing can be changed. **Health** shows the database as **Down** with the reason. Reading goes on. Changes and sign-ins answer `503 changes_wait`. Jobs and recovery wait. Incus keeps running everything.
 
 1. **Look at the standby server.** Is it running, and does it reach the first server? Its PostgreSQL log says why it is not connected.
 2. **Bring it back.** Apelora notices within a few seconds, and everything that waited goes on by itself.

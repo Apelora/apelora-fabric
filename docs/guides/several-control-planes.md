@@ -4,12 +4,12 @@ This page is for the administrator of an Apelora installation who does not want 
 
 One control plane is enough for the load of 3 to 10 servers. A second one is for availability.
 
-**PostgreSQL stays one server.** While it is down, neither control plane can work. Keep [continuous backups](../runbooks/apelora-database-backup.md) of it. Your applications keep running whatever happens to Apelora.
+**Both control planes share one PostgreSQL database.** While its server is down, neither can work. Give it [a standby](database-standby.md) too, before or after this page. Your applications keep running whatever happens to Apelora.
 
 ## Before you start
 
 - [ ] **A working installation** on a first host, made with [install Apelora](installing-apelora.md). It runs a release newer than `v0.1.0-alpha.26`.
-- [ ] **PostgreSQL on a server of its own**, reached [over TLS](installing-apelora.md#on-another-server-over-tls). With PostgreSQL on the first host, the second host would be lost with the first.
+- [ ] **PostgreSQL on a server of its own**, reached [over TLS](installing-apelora.md#on-another-server-over-tls). With PostgreSQL on the first host only, the second host would be lost with the first. With [a standby](database-standby.md), the two hosts themselves can run PostgreSQL.
 - [ ] **A second host** like the first: Debian 13, outside the Incus cluster, on the same network, on other hardware.
 - [ ] **A free address** on that network, which will move between the two hosts. You do not need one if your organisation has a load balancer.
 - [ ] **A root shell** on both hosts, and `ssh` from the first to the second as root.
@@ -250,7 +250,7 @@ systemctl list-timers apelora-upgrade.timer
 | A control plane crashes | The same. systemd starts it again after 2 seconds | A change that it was working on gets `502` |
 | A web server, or a whole host | The shared address moves to the other host | No answer for 4 to 9 seconds |
 | The first host comes back | The address goes back to it | Each open connection breaks once. Browsers open a new one |
-| PostgreSQL | Both control planes answer `503` | Nothing works until it is back |
+| PostgreSQL | Both control planes answer `503` | Nothing works until it is back, or until its [standby](database-standby.md) is promoted |
 
 **A change that got `502`** may or may not have been carried out, so nothing repeats it by itself. A program sends it again with the same `Idempotency-Key`, and Apelora carries it out once ([automating with the API](api.md)). A person looks at the page first, and repeats it if it did not happen.
 
@@ -263,7 +263,7 @@ systemctl list-timers apelora-upgrade.timer
 ## Before you rely on it
 
 - This set-up has run on two machines of a test cluster, with eight clients asking through the shared address. No request failed when a control plane was stopped or killed. When NGINX stopped, or a machine was cut off from the network, clients got no answer for up to nine seconds.
-- There, PostgreSQL was reached without TLS, and the workers did not run on these two machines. Two workers sharing the work have been tried separately.
+- There, PostgreSQL was reached without TLS, and the workers did not run on these two machines. Control planes and workers on two hosts, with TLS to two PostgreSQL servers, have run separately ([a standby for the database](database-standby.md#before-you-rely-on-it)).
 - An upgrade of one host after the other has not been tried on two hosts. A release working with the tables of the one after it is tested for every change.
 - An organisation's load balancer in front has not been tried.
 - It has not run on a production server or on x86-64.

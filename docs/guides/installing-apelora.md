@@ -215,7 +215,7 @@ On the Apelora host:
 
    Good: one row, `t` and `TLSv1.3` (or `TLSv1.2`). An error about the certificate means the services would refuse it too: see [if something goes wrong](#if-something-goes-wrong).
 
-*A separate PostgreSQL server has not been tried with these units.*
+To survive the loss of this server, add [a standby](database-standby.md) once the installation works.
 
 ### Passwords with other characters
 

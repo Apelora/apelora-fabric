@@ -225,7 +225,7 @@ promote() {
   first_port=$(get "SHOW primary_conninfo" | grep -oE "(^| )port='?[0-9]+" | grep -oE '[0-9]+$') || true
   if [[ -n $first ]]; then
     local answer=0
-    "$bin/pg_isready" -q -t 5 -h "$first" -p "${first_port:-5432}" || answer=$?
+    "$bin/pg_isready" -q -t 3 -h "$first" -p "${first_port:-5432}" || answer=$?
     # 0: it accepts connections; 1: it answers and refuses them, as while it starts.
     ((answer > 1)) || die "PostgreSQL on $first still answers, and two servers must never both take changes. Stop it there first: systemctl stop postgresql@$version-$name"
   fi
