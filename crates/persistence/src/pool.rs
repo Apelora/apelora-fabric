@@ -34,6 +34,13 @@ pub const STATEMENT_TIMEOUT: &str = "APELORA_DATABASE_STATEMENT_TIMEOUT_SECS";
 /// it gives it out, so this is also how long a request waits when the database's host is gone.
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A condition that is always true, for a statement that is a transaction of its own and only
+/// records that something was used: the statement then does not wait for the disk or a standby. A
+/// crash may lose the last moments of such records. Every signed-in request writes one. While a
+/// synchronous standby is lost, commits wait for it, and without this reading would stop as well.
+pub(crate) const DO_NOT_WAIT: &str =
+    "(SELECT set_config('synchronous_commit', 'off', true)) IS NOT NULL";
+
 /// The connection pool of one process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolSettings {

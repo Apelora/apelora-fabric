@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # A first PostgreSQL server and its synchronous standby, two control planes with both in
-# DATABASE_URL, and clients that read and deploy without a pause (docs/design/database-standby.md).
-# The standby is lost and comes back. Then the first server's host vanishes and the standby is
-# promoted. Every deployment that was accepted must be on the new server, once.
+# DATABASE_URL, and clients that read or deploy without a pause (docs/design/database-standby.md).
+# The standby is lost and comes back: changes wait for it, reading must not. Then the first
+# server's host vanishes and the standby is promoted. Every deployment that was accepted must be
+# on the new server, once.
 #
 #   bash scripts/ops/test-db-standby.sh
 #
@@ -60,7 +61,8 @@ for cp in cp1 cp2; do
 done
 
 cat >"$run/clients.py" <<'EOF'
-# Eight clients read and deploy until /tmp/stop exists. As the example web server does, a client
+# Four clients read and four deploy until /tmp/stop exists: one that did both would stop reading
+# while its change waits, and hide whether reading waits too. As the example web server does, a client
 # goes to the other control plane when one cannot be reached. A deployment that failed is sent
 # again with the same key.
 import http.client, json, os, sys, threading, time, uuid
@@ -82,11 +84,16 @@ def ask(n, method, path, headers={}, data=None):
         except Exception: break
     with lock: seen.append((began, time.time() - began, method, status))
     return status
-def client(n):
+def reader(n):
     turn = 0
     while running():
         turn += 1
-        ask(n + turn, "GET", ("/whoami", "/applications", "/jobs")[turn % 3])
+        ask(n + turn, "GET", ("/whoami", "/applications", "/jobs", "/health/components")[turn % 4])
+        time.sleep(0.05)
+def deployer(n):
+    turn = 0
+    while running():
+        turn += 1
         app, key = f"s-{n}-{turn}", str(uuid.uuid4())
         while ask(n + turn, "POST", f"/applications/{app}/deployments", {"Idempotency-Key": key}, body) not in (200, 202):
             if not running(): break
@@ -94,7 +101,7 @@ def client(n):
         else:
             with lock: accepted.append(app)
         time.sleep(0.05)
-threads = [threading.Thread(target=client, args=(n,)) for n in range(8)]
+threads = [threading.Thread(target=(reader, deployer)[n % 2], args=(n // 2,)) for n in range(8)]
 [t.start() for t in threads]; [t.join() for t in threads]
 json.dump({"seen": seen, "accepted": accepted}, open("/tmp/result", "w"))
 EOF
@@ -142,6 +149,9 @@ print(f"First change accepted after the first server vanished: {back - vanished:
 kept = {a: (int(b), int(c)) for a, b, c in (l.rstrip("\n").split("|") for l in open(run + "/kept") if l.strip())}
 lost = [a for a in r["accepted"] if a not in kept]; twice = [a for a in r["accepted"] if a in kept and kept[a] != (1, 1)]
 print(f"{len(r['accepted'])} deployments accepted, {len(lost)} lost, {len(twice)} not there exactly once {twice[:3]}")
-if lost or twice or not back: sys.exit("FAILED")
+alone = next(i for i, (_, name) in enumerate(steps) if name == "the standby is lost")
+waited = [s for s in seen if s[2] == "GET" and steps[alone][0] <= s[0] < steps[alone + 1][0] and (s[1] > 2 or not good(s))]
+print(f"{len(waited)} reads waited or failed while the standby was lost")
+if lost or twice or waited or not back: sys.exit("FAILED")
 print("PASSED")
 EOF

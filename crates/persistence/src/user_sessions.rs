@@ -8,6 +8,7 @@ use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::pool::DO_NOT_WAIT;
 use crate::tokens::{hash, random_secret};
 use crate::{Pool, Result};
 
@@ -102,7 +103,7 @@ pub async fn authenticate_session(
         "UPDATE user_sessions s SET last_used_at = now() FROM users u
          WHERE s.token_hash = $1 AND u.id = s.user_id AND u.disabled_at IS NULL
            AND s.revoked_at IS NULL AND s.expires_at > now()
-           AND s.last_used_at > now() - make_interval(secs => $2)
+           AND s.last_used_at > now() - make_interval(secs => $2) AND {DO_NOT_WAIT}
          RETURNING {}",
         COLS.split(", ")
             .map(|c| format!("s.{c}"))

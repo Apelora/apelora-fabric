@@ -215,3 +215,92 @@ async fn the_services_follow_a_promoted_standby_and_not_the_old_server() {
     let notice = notice.expect("two servers take changes");
     assert!(notice.contains("stop 127.0.0.1:"), "{notice}");
 }
+
+/// With the standby lost, a change waits for it. Checking a credential must not: it records when
+/// the credential was used, and every signed-in request does it, also those that only read.
+#[tokio::test]
+#[ignore = "needs docker"]
+async fn a_signed_in_request_does_not_wait_for_a_lost_standby() {
+    use apelora_persistence::{identity, personal_tokens, user_sessions};
+    let pair = Pair::start();
+    let url = pair.url().replace("service:", "postgres:");
+    let database = Database::read(&url, |_| None).expect("url");
+    let chosen = database
+        .choose(Duration::from_secs(1))
+        .await
+        .expect("first");
+    let pool = apelora_persistence::connect_with(
+        database.options(&chosen),
+        &apelora_persistence::pool::PoolSettings::DEFAULT,
+        apelora_persistence::schema::OnConnect::Migrate,
+    )
+    .await
+    .expect("connect");
+    let expires = Some(time::OffsetDateTime::now_utc() + Duration::from_secs(86_400));
+    let (token, _) = apelora_persistence::create_token(&pool, "t", "fabric-admin", expires)
+        .await
+        .expect("token");
+    let seen = || identity::user_seen(&pool, "https://id.test", "ada", Some("ada"), None, None);
+    let user = seen().await.expect("user").id;
+    let (session, _) =
+        user_sessions::create_session(&pool, user, "password", Default::default(), 86_400)
+            .await
+            .expect("session");
+    let (personal, _) =
+        personal_tokens::create_in(&mut pool.acquire().await.expect("conn"), user, "p", 1)
+            .await
+            .expect("personal token");
+    let (_, service) = identity::create_service_identity(
+        &pool,
+        "s",
+        "automation",
+        None,
+        &serde_json::json!({}),
+        expires,
+        "test",
+    )
+    .await
+    .expect("service identity");
+    let service = service.expect("its token");
+
+    sql(
+        &pair.first(),
+        "ALTER SYSTEM SET synchronous_standby_names = '*'",
+    );
+    sql(&pair.first(), "SELECT pg_reload_conf()");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    docker(&["pause", &pair.standby()]);
+    let soon = Duration::from_secs(3);
+    let waits = tokio::time::timeout(
+        soon,
+        apelora_persistence::create_token(&pool, "waits", "fabric-admin", expires),
+    )
+    .await;
+    let checks = async {
+        let known = "a known credential";
+        apelora_persistence::authenticate(&pool, &token)
+            .await
+            .expect("token")
+            .expect(known);
+        user_sessions::authenticate_session(&pool, &session, 3600)
+            .await
+            .expect("session")
+            .expect(known);
+        personal_tokens::authenticate(&pool, &personal)
+            .await
+            .expect("personal")
+            .expect(known);
+        identity::authenticate_service(&pool, &service)
+            .await
+            .expect("service")
+            .expect(known);
+        seen().await.expect("user");
+    };
+    let checked = tokio::time::timeout(soon, checks).await;
+    docker(&["unpause", &pair.standby()]);
+    assert!(waits.is_err(), "a change did not wait for the standby");
+    assert!(
+        checked.is_ok(),
+        "a signed-in request waited for the standby"
+    );
+}

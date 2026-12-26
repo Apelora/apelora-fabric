@@ -6,6 +6,7 @@ use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::pool::DO_NOT_WAIT;
 use crate::{Pool, Result, StoreError};
 
 const PREFIX: &str = "apl_";
@@ -70,11 +71,12 @@ pub async fn authenticate(pool: &Pool, presented: &str) -> Result<Option<TokenRe
     if !presented.starts_with(PREFIX) || presented.len() != PREFIX.len() + 64 {
         return Ok(None);
     }
-    Ok(sqlx::query_as::<_, TokenRecord>(
+    Ok(sqlx::query_as::<_, TokenRecord>(&format!(
         "UPDATE api_tokens SET last_used_at = now()
          WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
-         RETURNING id, name, role, created_at, expires_at, revoked_at, last_used_at",
-    )
+           AND {DO_NOT_WAIT}
+         RETURNING id, name, role, created_at, expires_at, revoked_at, last_used_at"
+    ))
     .bind(hash(presented))
     .fetch_optional(pool)
     .await?)

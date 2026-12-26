@@ -19,6 +19,7 @@ use sqlx::{FromRow, PgPool, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::pool::DO_NOT_WAIT;
 use crate::{Result, StoreError};
 
 pub const DEFAULT_ORGANIZATION: Uuid = Uuid::from_u128(1);
@@ -543,8 +544,41 @@ pub async fn upsert_user(
     email: Option<&str>,
     display_name: Option<&str>,
 ) -> Result<UserRow> {
+    write_user(db, "", (issuer, subject), username, email, display_name).await
+}
+
+/// [`upsert_user`] for a request with an identity provider's token, which every such request
+/// does: it does not wait for a standby ([`crate::pool::DO_NOT_WAIT`]).
+pub async fn user_seen(
+    pool: &PgPool,
+    issuer: &str,
+    subject: &str,
+    username: Option<&str>,
+    email: Option<&str>,
+    display_name: Option<&str>,
+) -> Result<UserRow> {
+    let only = format!("WHERE {DO_NOT_WAIT}");
+    write_user(
+        pool,
+        &only,
+        (issuer, subject),
+        username,
+        email,
+        display_name,
+    )
+    .await
+}
+
+async fn write_user(
+    db: impl sqlx::PgExecutor<'_>,
+    only: &str,
+    (issuer, subject): (&str, &str),
+    username: Option<&str>,
+    email: Option<&str>,
+    display_name: Option<&str>,
+) -> Result<UserRow> {
     Ok(sqlx::query_as(&format!(
-        "INSERT INTO users (id, issuer, subject, username, email, display_name, last_seen_at) VALUES ($1,$2,$3,$4,$5,$6, now())
+        "INSERT INTO users (id, issuer, subject, username, email, display_name, last_seen_at) SELECT $1,$2,$3,$4,$5,$6, now() {only}
          ON CONFLICT (issuer, subject) DO UPDATE SET username = EXCLUDED.username, email = EXCLUDED.email, display_name = EXCLUDED.display_name, last_seen_at = now()
          RETURNING {USER_COLS}"
     ))
@@ -1366,7 +1400,7 @@ pub async fn authenticate_service(
     token: &str,
 ) -> Result<Option<ServiceIdentityRow>> {
     let row = sqlx::query_as::<_, ServiceIdentityRow>(&format!(
-        "UPDATE service_identities SET last_used_at = now() WHERE token_hash = $1 AND kind = 'automation' AND disabled_at IS NULL AND (expires_at IS NULL OR expires_at > now()) RETURNING {SERVICE_COLS}"
+        "UPDATE service_identities SET last_used_at = now() WHERE token_hash = $1 AND kind = 'automation' AND disabled_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND {DO_NOT_WAIT} RETURNING {SERVICE_COLS}"
     ))
     .bind(hash(token))
     .fetch_optional(pool)

@@ -8,6 +8,7 @@ use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::pool::DO_NOT_WAIT;
 use crate::tokens::{hash, random_secret};
 use crate::{Pool, Result, StoreError};
 
@@ -120,12 +121,12 @@ pub async fn authenticate(pool: &Pool, presented: &str) -> Result<Option<Persona
     if !presented.starts_with(PREFIX) || presented.len() != PREFIX.len() + 64 {
         return Ok(None);
     }
-    Ok(sqlx::query_as::<_, PersonalTokenUse>(
+    Ok(sqlx::query_as::<_, PersonalTokenUse>(&format!(
         "UPDATE personal_tokens t SET last_used_at = now() FROM users u
          WHERE t.token_hash = $1 AND u.id = t.user_id AND u.disabled_at IS NULL
-           AND t.revoked_at IS NULL AND t.expires_at > now()
-         RETURNING t.id, t.user_id, t.name",
-    )
+           AND t.revoked_at IS NULL AND t.expires_at > now() AND {DO_NOT_WAIT}
+         RETURNING t.id, t.user_id, t.name"
+    ))
     .bind(hash(presented))
     .fetch_optional(pool)
     .await?)

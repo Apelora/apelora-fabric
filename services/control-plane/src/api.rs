@@ -1130,7 +1130,7 @@ async fn resolve_principal(
             .verify(token, authz::now())
             .await
             .map_err(|e| ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token", e.to_string()))?;
-        let user = apelora_persistence::identity::upsert_user(
+        let user = apelora_persistence::identity::user_seen(
             pool,
             &identity.issuer,
             &identity.subject,

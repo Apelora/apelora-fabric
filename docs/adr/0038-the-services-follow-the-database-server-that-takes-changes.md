@@ -38,6 +38,8 @@ standby is promoted, the services must find it, and must never write to the old 
 ## Consequences
 
 - Terminal sessions end when the database server changes, as when a control plane stops.
-- While the standby is lost, changes wait. An administrator must see that, and must be able to let
+- While the standby is lost, changes wait, and so do sign-ins and revoking a credential. Reading goes
+  on: the record of when a credential was last used does not wait, so a crash may lose the last
+  moments of it. An administrator must see that, and must be able to let
   the first server go on alone. Both are still to be built.
 - With one server in `DATABASE_URL`, nothing changes.
