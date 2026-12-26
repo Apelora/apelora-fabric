@@ -90,15 +90,16 @@ mod tests {
         apelora_persistence::audit(&pool, "user:t", "test.run", "a", &json!({}))
             .await
             .expect("audit");
-        let mut settled = pass(&pool, None).await.expect("first pass");
+        let settled = pass(&pool, None).await.expect("first pass");
         assert_eq!(seals().await, 0, "not settled yet");
         let first = audit_seals::last_check(&pool)
             .await
             .expect("read")
             .expect("checked at once");
-        // Transactions of other tests on this server can hold a pass back for a moment.
+        // Transactions of other tests on this server can hold a pass back for a moment. Only those
+        // of the first pass: a later point would wait for newer ones, without end on a busy server.
         for _ in 0..200 {
-            settled = pass(&pool, Some(&settled)).await.expect("pass");
+            pass(&pool, Some(&settled)).await.expect("pass");
             if seals().await == 1 {
                 break;
             }
