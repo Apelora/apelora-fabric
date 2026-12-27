@@ -713,6 +713,22 @@ pub async fn last_lifecycle_job(
     .await?)
 }
 
+/// Whether the instance's latest lifecycle job is a delete that is waiting, running or done: the
+/// instance is going or gone. A delete that failed left it there.
+pub async fn delete_under_way(pool: &PgPool, project: &str, name: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, bool>(
+        "SELECT kind = 'instance.delete' AND status IN ('pending', 'running', 'succeeded') FROM jobs
+         WHERE kind IN ('instance.create', 'instance.start', 'instance.stop', 'instance.restart', 'instance.delete')
+           AND payload->>'project' = $1 AND payload->>'name' = $2
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(project)
+    .bind(name)
+    .fetch_optional(pool)
+    .await?
+    .unwrap_or(false))
+}
+
 /// The status of the application's latest job of `kind` and how many seconds ago it last
 /// changed.
 pub async fn latest_application_job(

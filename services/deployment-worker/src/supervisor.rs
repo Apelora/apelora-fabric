@@ -769,6 +769,15 @@ impl Supervisor {
                     tracing::debug!(application = %d.application, instance = %format!("{}/{}", d.project, item.instance), "supervisor: stopped on purpose through Apelora; left stopped");
                     continue;
                 }
+                if stopped
+                    && apelora_persistence::delete_under_way(pool, &d.project, &item.instance)
+                        .await?
+                {
+                    // A delete stops an instance before it removes it, and this pass may have
+                    // read the cluster in between: a start would find nothing (lab, 2026-12-27).
+                    tracing::debug!(application = %d.application, instance = %format!("{}/{}", d.project, item.instance), "supervisor: stopped by its own delete; not started");
+                    continue;
+                }
                 if in_flight
                     || apelora_persistence::job_failed_recently(
                         pool,
@@ -1617,6 +1626,61 @@ mod tests {
         assert_eq!(
             supervise_once(&pool, &provider).await.expect("pass"),
             Vec::<String>::new()
+        );
+    }
+
+    // On the lab (2026-12-27) a server came back with a replica that had been replaced meanwhile.
+    // Its delete stopped it and then removed it; a pass that had read the cluster in between saw
+    // it stopped, and 14 s after the delete had ended queued a start, which failed (`does not
+    // exist`) and raised `job-failures`.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_replica_that_its_delete_has_stopped_is_not_started_again(pool: Pool) {
+        let provider = Provider::Mock(MockIncus::default());
+        deploy(&pool, &provider).await;
+        provider
+            .change_state(
+                PROJECT,
+                "shop-web-01",
+                apelora_domain::InstanceAction::Stop,
+                true,
+            )
+            .await
+            .expect("stopped by its delete");
+        let delete = enqueue_job(
+            &pool,
+            "instance.delete",
+            None,
+            &json!({ "project": PROJECT, "name": "shop-web-01" }),
+            None,
+        )
+        .await
+        .expect("enqueue")
+        .id();
+        let set = |status: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("UPDATE jobs SET status = $2 WHERE id = $1")
+                    .bind(delete)
+                    .bind(status)
+                    .execute(&pool)
+                    .await
+                    .expect("update");
+            }
+        };
+        // Waiting, running, or ended since this pass read the cluster: the replica is going.
+        for status in ["pending", "running", "succeeded"] {
+            set(status).await;
+            assert_eq!(
+                supervise_once(&pool, &provider).await.expect("pass"),
+                Vec::<String>::new(),
+                "{status}"
+            );
+        }
+        // A delete that failed left it there, stopped: it is started, as before.
+        set("failed").await;
+        assert_eq!(
+            supervise_once(&pool, &provider).await.expect("pass"),
+            vec!["shop-web-01".to_owned()]
         );
     }
 
