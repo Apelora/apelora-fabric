@@ -227,6 +227,10 @@ pub struct ApplicationStatus {
     /// what happens, which member, and what to do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub traffic_blocked: Option<String>,
+    /// The names given to modules in the newest version, by module id. A module is left out when
+    /// its name is its id, or when another module has the same name.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub module_names: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -1540,12 +1544,17 @@ pub(super) async fn status(
             .filter(|e| e.starts_with(apelora_domain::network::TRAFFIC_BLOCKED)),
         Auth::DisabledForDevelopment => None,
     };
+    let module_names = match &state.auth {
+        Auth::Tokens(pool) => apelora_persistence::module_names(pool, &name).await?,
+        Auth::DisabledForDevelopment => std::collections::BTreeMap::new(),
+    };
     Ok(Json(ApplicationStatus {
         source: source(at.provider.mode()),
         sector: at.sector,
         items,
         services,
         traffic_blocked,
+        module_names,
     }))
 }
 

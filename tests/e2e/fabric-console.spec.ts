@@ -673,7 +673,9 @@ test.describe("fabric console views", () => {
       "GET /api/v1/applications": () => ({ json: { items: [{ name: "shop", createdAt: now, latestRevision: 4 }] } }),
       "GET /api/v1/applications/shop/status": () => ({ json: { source: { provider: "incus", observedAt: now }, items: [
         { module: "web-01", instance: "shop-web-01", project: "apelora", status: "Running", location: "node-1" },
-      ], services: [] } }),
+      ], services: [{ module: "web-01", project: "apelora", address: "198.18.100.1", publishedPorts: [] }], moduleNames: { "web-01": "shop front", "db-01": "orders" } } }),
+      "GET /api/v1/applications/shop/volumes/shop-web-01-logs/backups": () => ({ json: { items: [], backupPool: "backup", schedules: {} } }),
+      "GET /api/v1/applications/shop/volumes/shop-web-01-logs/exports": () => ({ json: { items: [], configured: false } }),
       "GET /api/v1/applications/shop/volumes": () => ({ json: { source: { provider: "incus", observedAt: now }, items: [
         vol("shop-web-01-logs", "attached", ["shop-web-01"]),
         ...(deleted ? [] : [vol("shop-db-01-data", "retained", [])]),
@@ -685,6 +687,17 @@ test.describe("fabric console views", () => {
     await page.getByTestId("application-toggle").click();
     const volumes = page.getByTestId("application-volume");
     await expect(volumes).toHaveCount(2);
+    // Modules go by the names people gave them; the ids stay in the instances' and volumes' names.
+    await expect(page.getByTestId("application-row")).toContainText("198.18.100.1 shop front");
+    await expect(page.getByTestId("application-instance")).toContainText("shop front · apelora");
+    await expect(volumes.nth(1)).toContainText("data of orders, on node-2");
+    // Backups open here too, not only on the Storage page.
+    await volumes.nth(0).getByRole("button", { name: "Backups of shop-web-01-logs" }).click();
+    const backups = page.getByTestId("backups-dialog");
+    await expect(backups).toContainText("No backups yet.");
+    await expect(backups.getByTestId("backup-now")).toBeEnabled();
+    await backups.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(backups).toBeHidden();
     await expect(volumes.nth(0)).toContainText("In use by shop-web-01");
     await expect(volumes.nth(0).getByTestId("delete-volume")).toHaveCount(0);
     await expect(volumes.nth(1)).toContainText("Kept, not in use");

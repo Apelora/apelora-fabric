@@ -1991,6 +1991,61 @@ async fn stateless_replicas_are_deployed_recorded_and_restored(pool: Pool) {
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn the_status_carries_the_names_people_gave_modules(pool: Pool) {
+    let state = AppState::new(
+        Provider::Mock(MockIncus::default()),
+        Auth::Tokens(pool.clone()),
+    );
+    let operator = apelora_persistence::create_token(&pool, "op", "operator", None)
+        .await
+        .expect("token")
+        .0;
+    let app = apelora_persistence::ensure_application(&pool, "shop")
+        .await
+        .expect("application");
+    let names = async |document: Value| {
+        apelora_persistence::add_revision(&pool, app.id, &document, "op")
+            .await
+            .expect("revision");
+        let (status, body) = send(
+            state.clone(),
+            "GET",
+            "/api/v1/applications/shop/status",
+            &operator,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["moduleNames"].clone()
+    };
+    assert_eq!(
+        names(json!({ "spec": { "modules": [
+            { "id": "nginx-01", "name": "shop front" },
+            { "id": "debian-01", "name": "debian-01" },
+            { "id": "valkey-01", "name": "cache" },
+            { "id": "valkey-02", "name": "cache" },
+        ] } }))
+        .await,
+        json!({ "nginx-01": "shop front" }),
+        "a name equal to the id says nothing, and a shared one would mislead"
+    );
+    assert_eq!(
+        names(json!({ "spec": { "modules": [{ "id": "nginx-01", "name": "front" }] } })).await,
+        json!({ "nginx-01": "front" }),
+        "the newest version counts"
+    );
+    // A document written by another client may hold anything.
+    for odd in [
+        json!({}),
+        json!({ "spec": { "modules": "none" } }),
+        json!({ "spec": { "modules": [{ "id": 7, "name": "x" }, 3, null] } }),
+    ] {
+        assert_eq!(names(odd).await, Value::Null);
+    }
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn connected_stateless_modules_get_a_service_address_until_removed(pool: Pool) {
     let mock = MockIncus::default();
     let provider = Provider::Mock(mock.clone());

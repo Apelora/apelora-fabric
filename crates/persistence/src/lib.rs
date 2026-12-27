@@ -343,6 +343,29 @@ pub async fn latest_revision(pool: &PgPool, application_id: Uuid) -> Result<Opti
     .await?)
 }
 
+/// The names people gave modules in the application's newest version, by module id. Only names
+/// that tell something: not the id itself, and not one that two modules share.
+pub async fn module_names(
+    pool: &PgPool,
+    application: &str,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    Ok(sqlx::query_as::<_, (String, String)>(
+        "SELECT id, name FROM (
+             SELECT m->>'id' AS id, m->>'name' AS name, count(*) OVER (PARTITION BY m->>'name') AS uses
+             FROM (SELECT r.document FROM application_revisions r
+                   JOIN applications a ON a.id = r.application_id
+                   WHERE a.name = $1 ORDER BY r.revision DESC LIMIT 1) newest,
+                  jsonb_path_query(newest.document, '$.spec.modules[*]') m
+             WHERE jsonb_typeof(m->'id') = 'string' AND jsonb_typeof(m->'name') = 'string'
+         ) named WHERE uses = 1 AND id <> name",
+    )
+    .bind(application)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect())
+}
+
 /// What an application should run in a project, as last deployed.
 #[derive(Debug, Clone, PartialEq, FromRow)]
 pub struct DeploymentRecord {

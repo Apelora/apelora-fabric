@@ -10,6 +10,7 @@ type Schema = {
   oneOf?: Schema[];
   items?: Schema;
   properties?: Record<string, Schema>;
+  additionalProperties?: Schema | boolean;
   required?: string[];
   description?: string;
 };
@@ -51,7 +52,7 @@ function ts(s: Schema, indent: string): string {
     case "integer": case "number": return `number${nullable}`;
     case "array": return `${wrap(ts(s.items ?? {}, indent))}[]${nullable}`;
     case "object": {
-      if (!s.properties) return `Record<string, unknown>${nullable}`;
+      if (!s.properties) return `Record<string, ${typeof s.additionalProperties === "object" ? ts(s.additionalProperties, indent) : "unknown"}>${nullable}`;
       const req = new Set(s.required ?? []);
       const inner = indent + "  ";
       const fields = Object.entries(s.properties).map(([k, v]) => `${comment(v.description, inner)}${inner}${k}${req.has(k) ? "" : "?"}: ${ts(v, inner)};`);

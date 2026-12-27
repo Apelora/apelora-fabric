@@ -25134,6 +25134,16 @@
             },
             "description": "One entry per instance, by module."
           },
+          "moduleNames": {
+            "type": "object",
+            "description": "The names given to modules in the newest version, by module id. A module is left out when\nits name is its id, or when another module has the same name.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "sector": {
             "type": [
               "string",

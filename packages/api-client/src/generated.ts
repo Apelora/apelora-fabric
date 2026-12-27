@@ -509,6 +509,8 @@ export type ApplicationList = {
 export type ApplicationStatus = {
   /** One entry per instance, by module. */
   items: ModuleStatus[];
+  /** The names given to modules in the newest version, by module id. A module is left out when its name is its id, or when another module has the same name. */
+  moduleNames?: Record<string, string>;
   /** The registered sector the application lives in; absent for the home sector. */
   sector?: string | null;
   /** Allocated service addresses (empty without a database or service range). */
@@ -801,7 +803,7 @@ export type CertificateStatus = {
 /** A change to cluster settings: each key is one of the listed settings; an empty or null value removes it so Incus's default applies again. */
 export type ChangeSettings = {
   /** The settings to change, by key; an empty or null value removes the setting so Incus's default applies. */
-  changes: Record<string, unknown>;
+  changes: Record<string, string | null>;
   /** Only report what would change and what to watch for; nothing is changed and no approval is needed. */
   dryRun?: boolean;
 };
@@ -1489,7 +1491,7 @@ export type EnvironmentDto = {
   /** The restricted Incus project this environment deploys into. */
   incusProject?: string | null;
   /** The restrictions and features of a project Apelora creates; an adopted project keeps its own (see the Tenancy page for what Incus has). */
-  incusProjectConfig: Record<string, unknown>;
+  incusProjectConfig: Record<string, string>;
   /** Apelora created or adopted the Incus project (`incusState` is not `pending`). */
   incusProvisioned: boolean;
   /** Where preparing its Incus project stands; `pending` until Apelora has created or adopted it. */
@@ -2182,7 +2184,7 @@ export type Instance = {
   /** `container`, `virtual-machine`, or `unknown`. */
   kind: InstanceKind;
   /** The resource limits set on the instance itself (`limits.cpu`, `limits.cpu.allowance`, `limits.memory`), as Incus reports them; no other keys. */
-  limits?: Record<string, unknown>;
+  limits?: Record<string, string>;
   /** The member it runs on; empty on a standalone server. */
   location: string;
   /** Carries Apelora's ownership marker: only these can be stopped or deleted through Apelora. */
@@ -2305,7 +2307,7 @@ export type InstanceSpec = {
   /** Architectures the image is known to run on, as Incus names them (`x86_64`, `aarch64`, …); empty allows any. Checked against the cluster before creating and against the instance Incus created. With a fingerprint, the image's own architecture must be one of them, or the request is refused with `image_architecture_mismatch`; empty, the image's own is used. */
   architectures?: string[];
   /** Extra instance config; keys under `user.apelora.` are reserved. */
-  config?: Record<string, unknown>;
+  config?: Record<string, string>;
   /** `container` (system or OCI) or `virtual-machine`. */
   kind: InstanceKind;
   /** The instance's name: 1 to 63 letters, digits and hyphens, starting with a letter. */
@@ -4867,7 +4869,7 @@ export type SystemInfo = {
 /** An environment with its quota and its Incus project. */
 export type TenancyEnvironment = {
   /** The limit keys Apelora last wrote to the Incus project. */
-  apeloraLimits: Record<string, unknown>;
+  apeloraLimits: Record<string, string>;
   /** The caller may create or adopt the Incus project now. */
   canPrepare: boolean;
   /** The caller may change this environment's quota. */
@@ -4917,9 +4919,9 @@ export type TenancyIncusState = "pending" | "created" | "adopted";
 /** What Incus reports for an environment's project. */
 export type TenancyIncusView = {
   /** `limits.*` keys as set. */
-  limits: Record<string, unknown>;
+  limits: Record<string, string>;
   /** `restricted*` and `features.*` keys as set. */
-  restrictions: Record<string, unknown>;
+  restrictions: Record<string, string>;
   /** Use and limits per dimension, as Incus counts them. */
   usage: TenancyProjectUse;
 };
@@ -4935,7 +4937,7 @@ export type TenancyLimitOutcome = {
   /** Its Incus project; absent before it is prepared. */
   incusProject?: string | null;
   /** The limit keys asked for (`limits.cpu` = `8`, …). */
-  limits: Record<string, unknown>;
+  limits: Record<string, string>;
   /** What happened. */
   result: TenancyLimitResult;
 };
@@ -4964,7 +4966,7 @@ export type TenancyOverview = {
   /** An admin identity is configured: Apelora can prepare Incus projects and set limits. */
   adminConfigured: boolean;
   /** The configuration of a project Apelora would create now (restrictions and features). */
-  baseline: Record<string, unknown>;
+  baseline: Record<string, string>;
   /** The organisations the caller can see. */
   organizations: TenancyOrganization[];
   /** Where the answer comes from (`incus`, or `mock` in development) and when it was read. */

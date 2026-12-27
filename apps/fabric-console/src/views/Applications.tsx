@@ -8,6 +8,8 @@ import { ErrorPanel, FormDialog, Section, SectionHeader, TableFrame, sentence } 
 import { client, messageOf, useLoad } from "../lib/api";
 import { holds } from "../lib/identity";
 import { instanceHref } from "../lib/routes";
+import { size } from "../lib/size";
+import { BackupsDialog, type BackupsTarget } from "./StorageBackups";
 
 type Statuses = Record<string, ApplicationStatus | { error: string }>;
 
@@ -25,6 +27,9 @@ export function summary(items: readonly ModuleStatus[]): { label: string; dot: s
   return { label: sentence(parts.join(", ")), dot: failing === items.length || stopped === items.length ? "status-error" : "status-warning" };
 }
 
+/** The name people gave a module, else its id. */
+export const nameOf = (names: Readonly<Record<string, string>> | undefined, module: string): string => names?.[module] ?? module;
+
 /** An instance's health, in words. */
 /** `checked`: the module has a service address, so the worker checks it (the first decision takes a moment). */
 const health = (i: ModuleStatus, checked: boolean): string => {
@@ -36,13 +41,6 @@ const health = (i: ModuleStatus, checked: boolean): string => {
 };
 
 const dot = (i: ModuleStatus) => (i.status !== "Running" ? "status-error" : i.health?.health === "unhealthy" ? "status-warning" : "status-success");
-
-/** A size in MiB, in the largest whole unit. */
-export function size(mib: number): string {
-  if (mib >= 1024 * 1024 && mib % (1024 * 1024) === 0) return `${mib / (1024 * 1024)} TiB`;
-  if (mib >= 1024 && mib % 1024 === 0) return `${mib / 1024} GiB`;
-  return `${mib} MiB`;
-}
 
 const volumeState = (v: VolumeItem): { label: string; dot: string } =>
   v.state === "attached" ? { label: `In use by ${v.usedBy.join(", ")}`, dot: "status-success" }
@@ -149,8 +147,8 @@ function SnapshotsDialog({ application, volume, onClose }: { application: string
           <tbody>
             {list.items.map((sn) => (
               <tr key={sn.name} data-testid="snapshot-row">
-                <td className="font-mono text-sm">{sn.name}</td>
-                <td className="max-sm:hidden text-sm">{Number.isNaN(Date.parse(sn.createdAt)) ? sn.createdAt : new Date(sn.createdAt).toLocaleString()}</td>
+                <td className="font-mono">{sn.name}</td>
+                <td className="max-sm:hidden">{Number.isNaN(Date.parse(sn.createdAt)) ? sn.createdAt : new Date(sn.createdAt).toLocaleString()}</td>
                 <td className="text-right">
                   {restoring === sn.name ? (
                     <span className="inline-flex flex-wrap items-center justify-end gap-1">
@@ -226,11 +224,12 @@ function GrowVolumeDialog({ application, volume, onClose, onGrown }: { applicati
  * The application's persistent volumes. Removing a module keeps its volume; this is where
  * a kept volume is deleted, on purpose.
  */
-function Volumes({ application }: { application: string }) {
+function Volumes({ application, names, me }: { application: string; names?: Readonly<Record<string, string>>; me: WhoAmI | null }) {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "ok"; data: ApplicationVolumes } | { kind: "error"; message: string }>({ kind: "loading" });
   const [deleting, setDeleting] = useState<VolumeItem | null>(null);
   const [growing, setGrowing] = useState<VolumeItem | null>(null);
   const [snapshotting, setSnapshotting] = useState<VolumeItem | null>(null);
+  const [backups, setBackups] = useState<BackupsTarget | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
@@ -255,12 +254,13 @@ function Volumes({ application }: { application: string }) {
               const st = volumeState(v);
               return (
                 <tr key={v.incusName} data-testid="application-volume">
-                  <td className="font-medium break-words">{v.incusName}<span className="block text-xs font-normal text-base-content/60">{v.name} of {v.module}, on {v.member || "the server"}</span></td>
+                  <td className="font-medium break-words">{v.incusName}<span className="block text-xs font-normal text-base-content/60">{v.name} of {nameOf(names, v.module)}, on {v.member || "the server"}</span></td>
                   <td className="max-sm:hidden">{size(v.sizeMib)}</td>
-                  <td className="text-sm"><span className={`status mr-2 ${st.dot}`} aria-hidden="true" />{st.label}<span className="block text-xs text-base-content/60 sm:hidden">{size(v.sizeMib)}</span></td>
+                  <td><span className={`status mr-2 ${st.dot}`} aria-hidden="true" />{st.label}<span className="block text-xs text-base-content/60 sm:hidden">{size(v.sizeMib)}</span></td>
                   <td className="text-right">
                     <div className="flex flex-wrap justify-end gap-1">
                       {v.state !== "missing" && <button type="button" className="btn btn-xs btn-ghost" aria-label={`Snapshots of ${v.incusName}`} onClick={() => { setDone(null); setSnapshotting(v); }} data-testid="volume-snapshots">Snapshots…</button>}
+                      <button type="button" className="btn btn-xs btn-ghost" aria-label={`Backups of ${v.incusName}`} onClick={() => { setDone(null); setBackups({ application, volume: v.incusName, name: v.name, users: v.usedBy }); }} data-testid="volume-backups">Backups…</button>
                       {v.state !== "missing" && <button type="button" className="btn btn-xs btn-ghost" aria-label={`Grow ${v.incusName}`} onClick={() => { setDone(null); setGrowing(v); }} data-testid="grow-volume">Grow…</button>}
                       {v.state !== "attached" && (
                         <button type="button" className="btn btn-xs btn-ghost text-error" aria-label={`Delete ${v.incusName}`} onClick={() => { setDone(null); setDeleting(v); }} data-testid="delete-volume">Delete…</button>
@@ -273,6 +273,7 @@ function Volumes({ application }: { application: string }) {
           </tbody>
         </TableFrame>
       ))}
+      <BackupsDialog me={me} target={backups} onClose={() => setBackups(null)} onChanged={() => setRound((r) => r + 1)} />
       <SnapshotsDialog application={application} volume={snapshotting} onClose={() => setSnapshotting(null)} />
       <GrowVolumeDialog
         application={application}
@@ -301,10 +302,10 @@ function Instances({ application, status, onTerminal }: { application: string; s
         <tbody>
           {status.items.map((i) => (
             <tr key={`${i.project}/${i.instance}`} data-testid="application-instance">
-              <td className="font-medium break-words"><a href={instanceHref(i.project, i.instance)} className="link link-hover" data-testid="instance-link" title="Addresses, disks, snapshots and logs">{i.instance}</a><span className="block text-xs font-normal text-base-content/60">{i.module} · {i.project}</span></td>
+              <td className="font-medium break-words"><a href={instanceHref(i.project, i.instance)} className="link link-hover" data-testid="instance-link" title="Addresses, disks, snapshots and logs">{i.instance}</a><span className="block text-xs font-normal text-base-content/60">{nameOf(status.moduleNames, i.module)} · {i.project}</span></td>
               <td className="max-sm:hidden"><span className={`status mr-2 ${dot(i)}`} aria-hidden="true" />{i.status}</td>
               <td className="max-sm:hidden">{i.location}</td>
-              <td className="text-sm"><span className={`status mr-2 sm:hidden ${dot(i)}`} aria-hidden="true" /><span className="sm:hidden">{i.status === "Running" ? "" : `${i.status}. `}</span>{health(i, status.services.some((x) => x.module === i.module && x.project === i.project))}</td>
+              <td><span className={`status mr-2 sm:hidden ${dot(i)}`} aria-hidden="true" /><span className="sm:hidden">{i.status === "Running" ? "" : `${i.status}. `}</span>{health(i, status.services.some((x) => x.module === i.module && x.project === i.project))}</td>
               {onTerminal && (
                 <td className="text-right">
                   <button type="button" className="btn btn-xs btn-ghost" aria-label={`Terminal in ${i.instance}`} onClick={() => onTerminal({ application, instance: i.instance })} data-testid="terminal-open">Terminal…</button>
@@ -371,7 +372,7 @@ export function ApplicationsView({ me, onAuth }: { me?: WhoAmI | null; onAuth: (
                             : "error" in s ? <span className="text-error">{s.error}</span>
                             : <><span className={`status mr-2 ${sum!.dot}`} aria-hidden="true" />{sum!.label}<span className="block text-xs text-base-content/60">{ok!.items.filter((i) => i.status === "Running").length} of {ok!.items.length} running</span>{ok!.trafficBlocked && <span role="status" className="mt-1 block max-w-md text-xs text-warning-content bg-warning/15 rounded px-2 py-1" data-testid="traffic-blocked">{ok!.trafficBlocked}</span>}</>}
                         </td>
-                        <td className="font-mono text-xs max-sm:hidden">{ok?.services.map((v) => <span key={`${v.project}/${v.module}`} className="block">{v.address} <span className="font-sans text-base-content/60">{v.module}</span></span>) ?? null}{ok && !ok.services.length && <span className="font-sans text-base-content/60">None</span>}</td>
+                        <td className="font-mono text-xs max-sm:hidden">{ok?.services.map((v) => <span key={`${v.project}/${v.module}`} className="block">{v.address} <span className="font-sans text-base-content/60">{nameOf(ok.moduleNames, v.module)}</span></span>) ?? null}{ok && !ok.services.length && <span className="font-sans text-base-content/60">None</span>}</td>
                         <td className="text-right">{a.actions && <ApplicationActions name={a.name} actions={a.actions} control={operations} />}</td>
                         <td className="text-right">
                           <button type="button" className="btn btn-xs btn-ghost" disabled={!ok} aria-expanded={expanded} aria-controls={`details-${a.name}`} onClick={() => setOpen(expanded ? null : a.name)} data-testid="application-toggle">
@@ -380,7 +381,7 @@ export function ApplicationsView({ me, onAuth }: { me?: WhoAmI | null; onAuth: (
                         </td>
                       </tr>
                       {expanded && ok && (
-                        <tr id={`details-${a.name}`}><td colSpan={5} className="bg-base-200/40"><div className="flex flex-col gap-4 py-1"><Instances application={a.name} status={ok} onTerminal={canSession ? setTerminal : undefined} /><Volumes application={a.name} /></div></td></tr>
+                        <tr id={`details-${a.name}`}><td colSpan={5} className="bg-base-200/40"><div className="flex flex-col gap-4 py-1"><Instances application={a.name} status={ok} onTerminal={canSession ? setTerminal : undefined} /><Volumes application={a.name} names={ok.moduleNames} me={me ?? null} /></div></td></tr>
                       )}
                     </Fragment>
                   );

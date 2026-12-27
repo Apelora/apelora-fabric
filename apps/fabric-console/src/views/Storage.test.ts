@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { every } from "./Storage";
+import { every } from "./StorageBackups";
 
 test("every names weeks, days, hours and leftover minutes", () => {
   expect(every(10080)).toBe("every week");

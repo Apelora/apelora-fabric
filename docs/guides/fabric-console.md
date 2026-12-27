@@ -191,12 +191,13 @@ Each check says what is wrong and what to do. **Check again** runs them again. A
 
 ## Applications
 
-Applications as they run: each with its instances (status, member, port check), service addresses and volumes. Who sees one: people who may view that application (`application.view`). You design and deploy in the Studio ([deploying and updating applications](deploying-applications.md)). Here you operate what is deployed.
+Applications as they run: each with its instances (status, member, port check), service addresses and volumes. Modules go by the names you gave them in the Studio; a module whose name another module shares goes by its id. Who sees one: people who may view that application (`application.view`). You design and deploy in the Studio ([deploying and updating applications](deploying-applications.md)). Here you operate what is deployed.
 
 - **Start**, **Restart…**, **Shut down…** and **Stop…**, as the server allows them now. All but Start ask first. They ask again when clients of a single-instance or stateful module would lose service. The row then follows the operation until it ends.
 - **Show details**: the instances. People who may open terminals (`instance.console`) get **Terminal…** ([terminal sessions](terminal-sessions.md)). **Addresses, disks, snapshots and logs** opens each instance's page.
 - **Volumes**:
   - **Snapshots…**: take, restore and delete snapshots;
+  - **Backups…**: back up now, restore from a backup and delete backups, as on the Storage page;
   - **Grow…**: a new size in GiB, larger only;
   - **Delete…**.
 

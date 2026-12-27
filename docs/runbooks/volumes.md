@@ -9,7 +9,7 @@ Use this page to look after the volumes (disks for data) that an application's m
 
 Volumes appear in two places in the Fabric Console:
 
-- **Applications** → the application → **Show details** → **Volumes**: each volume with **Snapshots…**, **Grow…** and **Delete…**.
+- **Applications** → the application → **Show details** → **Volumes**: each volume with **Snapshots…**, **Backups…**, **Grow…** and **Delete…**.
 - **Storage** → **Application volumes**: each volume with **Backups…** and **Schedules…**.
 
 A volume's state is one of **In use by …**, **Kept, not in use** or **Not found in Incus**. The Storage page may also show **Not read from Incus** when it could not ask Incus.
@@ -92,7 +92,7 @@ A backup is a copy of the volume, taken through a short-lived snapshot. It goes 
 
 It needs `application.operate`.
 
-1. **Open the backups.** In the Fabric Console, open **Storage** and choose **Backups…** next to the volume.
+1. **Open the backups.** In the Fabric Console, open **Storage**, or the application's details, and choose **Backups…** next to the volume.
 2. **Choose Back up now.** You should see "Backup made." and the new backup in the list.
 
 A backup made this way is kept until someone deletes it.

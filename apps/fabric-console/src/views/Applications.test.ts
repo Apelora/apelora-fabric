@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 
 import type { InstanceHealth, ModuleStatus } from "@apelora/api-client";
 
-import { size, summary } from "./Applications";
+import { size } from "../lib/size";
+import { nameOf, summary } from "./Applications";
 
 const item = (status: string, health?: InstanceHealth): ModuleStatus => ({
   instance: "shop-web-01",
@@ -37,4 +38,10 @@ test("size uses the largest whole binary unit", () => {
   expect(size(1024)).toBe("1 GiB");
   expect(size(1536)).toBe("1536 MiB");
   expect(size(1024 * 1024)).toBe("1 TiB");
+});
+
+test("a module goes by the name people gave it, and by its id without one", () => {
+  expect(nameOf({ "nginx-01": "shop front" }, "nginx-01")).toBe("shop front");
+  expect(nameOf({ "nginx-01": "shop front" }, "nginx-02")).toBe("nginx-02");
+  expect(nameOf(undefined, "nginx-01")).toBe("nginx-01");
 });
