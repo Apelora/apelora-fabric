@@ -157,7 +157,7 @@ function Volumes({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: string) => voi
                     <tr key={`${v.application}/${v.incusName}`} data-testid="storage-volume-row">
                       <td className="align-top break-words">
                         <span className="block text-sm font-medium">{v.incusName}</span>
-                        <span className="block text-xs">{size(v.sizeMib)}, {v.name} of {v.module} in {v.application}</span>
+                        <span className="block text-xs">{size(v.sizeMib)}, {v.name} of {v.moduleName ?? v.module} in {v.application}</span>
                         <span className="block text-xs text-base-content/70">Pool {v.pool}{v.member ? ` on ${v.member}` : ""}</span>
                         <span className="mt-1 block"><Badge tone={st.tone} testId="storage-volume-state">{st.label}</Badge></span>
                       </td>

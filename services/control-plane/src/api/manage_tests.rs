@@ -51,7 +51,7 @@ fn doc() -> Value {
     json!({ "apiVersion": "fabric.apelora/v1alpha1", "kind": "ApplicationAssembly", "metadata": { "name": "x", "uid": "u" },
         "spec": { "modules": [
             { "id": "web-01", "ports": [{ "id": "http", "direction": "input" }, { "id": "db", "direction": "output" }] },
-            { "id": "db-01", "ports": [{ "id": "sql", "direction": "input" }] } ],
+            { "id": "db-01", "name": "orders", "ports": [{ "id": "sql", "direction": "input" }] } ],
           "connections": [{ "id": "conn-01", "source": { "moduleId": "web-01", "portId": "db" }, "target": { "moduleId": "db-01", "portId": "sql" } }] },
         "editor": { "layoutVersion": 1, "density": "compact", "nodes": [] } })
 }

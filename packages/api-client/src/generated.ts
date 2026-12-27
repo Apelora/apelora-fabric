@@ -3004,6 +3004,8 @@ export type NetApplication = {
   drift: string[];
   /** Connections are enforced on the application's own OVN network. */
   enforced: boolean;
+  /** The names people gave modules in the newest version, by module id. A module is left out when its name is its id, or when another module has the same name. */
+  moduleNames?: Record<string, string>;
   /** Each module's rules. */
   modules: NetModule[];
   /** The application's own network in Incus. */
@@ -4821,6 +4823,8 @@ export type StorageVolume = {
   member: string;
   /** The module it belongs to. */
   module: string;
+  /** The name people gave the module, when it says more than its id. */
+  moduleName?: string | null;
   /** The design's name (`data`). */
   name: string;
   /** The Incus storage pool it lives in. */

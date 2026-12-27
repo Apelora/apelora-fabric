@@ -241,6 +241,9 @@ pub struct StorageVolume {
     pub application: String,
     /// The module it belongs to.
     pub module: String,
+    /// The name people gave the module, when it says more than its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_name: Option<String>,
     /// The instance it was created for.
     pub instance: String,
     /// The design's name (`data`).
@@ -343,6 +346,13 @@ pub(super) async fn volumes(
             records.push(r);
         }
     }
+    let mut names = BTreeMap::new();
+    for application in visible.iter().filter(|(_, ok)| **ok).map(|(a, _)| a) {
+        names.insert(
+            application.clone(),
+            apelora_persistence::module_names(pool, application).await?,
+        );
+    }
     let summaries: BTreeMap<(String, String), apelora_persistence::BackupSummary> =
         apelora_persistence::backup_summaries(pool)
             .await?
@@ -381,6 +391,10 @@ pub(super) async fn volumes(
                 last_backup_at: summary.and_then(|s| s.newest).map(rfc3339),
                 application: r.application.clone(),
                 module: v.module.clone(),
+                module_name: names
+                    .get(&r.application)
+                    .and_then(|n| n.get(&v.module))
+                    .cloned(),
                 instance: v.instance.clone(),
                 name: v.name.clone(),
                 incus_name: v.incus_name.clone(),

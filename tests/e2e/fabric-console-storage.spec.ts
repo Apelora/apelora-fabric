@@ -82,7 +82,7 @@ const storageRoutes = (me: unknown, extra: Record<string, Handler> = {}): Record
       members: [{ member: "node-1", usedBytes: 1 * GIB, totalBytes: 100 * GIB }], total: { usedBytes: 1 * GIB, totalBytes: 100 * GIB } },
   ] } },
   "GET /api/v1/storage/volumes": { json: { source: src, backupPool: "backup", incusError: null, items: [
-    volume(), volume({ module: "web-01", instance: "shop-web-01", incusName: "shop-web-01-cache", name: "cache", state: "attached", usedBy: ["shop-web-01"], backups: 0, lastBackupAt: null,
+    volume({ moduleName: "orders" }), volume({ module: "web-01", instance: "shop-web-01", incusName: "shop-web-01-cache", name: "cache", state: "attached", usedBy: ["shop-web-01"], backups: 0, lastBackupAt: null,
       schedules: { snapshots: null, backups: schedule(1440, 7, "no backup pool is configured") } }),
   ] } },
   "GET /api/v1/storage/orphans": { json: { source: src, projects: ["apelora"], items: [
@@ -120,6 +120,9 @@ test("storage shows pool use per server, volumes with their protection, and volu
   const vols = page.getByTestId("storage-volume-row");
   await expect(vols).toHaveCount(2);
   await expect(vols.nth(0)).toContainText("Kept, not in use");
+  // By the name people gave the module; by its id when it has none.
+  await expect(vols.nth(0)).toContainText("of orders in shop");
+  await expect(vols.nth(1)).toContainText("of web-01 in shop");
   await expect(vols.nth(0).getByTestId("storage-volume-protection")).toContainText("Snapshots every hour, keeping 24");
   await expect(vols.nth(0).getByTestId("storage-volume-protection")).toContainText("2 backups");
   await expect(vols.nth(1)).toContainText("In use by shop-web-01");
@@ -466,7 +469,7 @@ test("a section that fails keeps its error and retry; the rest of the page works
 });
 
 const netApp = (drift: boolean) => ({
-  application: "shop", project: "apelora", revision: 3, enforced: true, network: "shop", uplink: "incusbr0", serviceRange: "198.18.100.0/28",
+  application: "shop", project: "apelora", revision: 3, moduleNames: { "db-01": "orders" }, enforced: true, network: "shop", uplink: "incusbr0", serviceRange: "198.18.100.0/28",
   networkObserved: { kind: "ovn", status: "Created", ipv4Address: "10.99.0.1/24", routerAddress: "10.8.171.100" },
   connections: [{ from: "web-01", to: "db-01", transport: "tcp", port: 5432 }],
   published: [{ module: "web-01", transport: "tcp", port: 443 }],
@@ -503,8 +506,10 @@ test("networks show each application's rules next to Incus, with differences, an
   await expect(row.getByTestId("network-application-state")).toHaveText("2 differences");
   await row.getByTestId("network-application-toggle").click();
   const details = page.getByTestId("network-details");
-  await expect(details.getByTestId("network-connections")).toContainText("web-01 may reach db-01 on tcp 5432");
+  await expect(details.getByTestId("network-connections")).toContainText("web-01 may reach orders on tcp 5432");
   const db = details.getByTestId("network-module").nth(1);
+  await expect(db.getByRole("heading", { level: 4 })).toHaveText("ordersdb-01");
+  await expect(details.getByTestId("network-module").nth(0)).toContainText("To orders on tcp 5432");
   await expect(db.getByTestId("network-rule").nth(0)).toContainText("From web-01 on tcp 5432");
   await expect(db.getByTestId("network-rule").nth(0)).toContainText("Missing in Incus");
   await expect(db.getByTestId("network-rule").nth(1)).toContainText("Not in the design");

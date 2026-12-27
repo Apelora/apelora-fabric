@@ -7,6 +7,7 @@ import { TerminalDialog, type TerminalTarget } from "../components/TerminalDialo
 import { ErrorPanel, FormDialog, Section, SectionHeader, TableFrame, sentence } from "../components/ui";
 import { client, messageOf, useLoad } from "../lib/api";
 import { holds } from "../lib/identity";
+import { nameOf } from "../lib/names";
 import { instanceHref } from "../lib/routes";
 import { size } from "../lib/size";
 import { BackupsDialog, type BackupsTarget } from "./StorageBackups";
@@ -26,9 +27,6 @@ export function summary(items: readonly ModuleStatus[]): { label: string; dot: s
   ].filter(Boolean);
   return { label: sentence(parts.join(", ")), dot: failing === items.length || stopped === items.length ? "status-error" : "status-warning" };
 }
-
-/** The name people gave a module, else its id. */
-export const nameOf = (names: Readonly<Record<string, string>> | undefined, module: string): string => names?.[module] ?? module;
 
 /** An instance's health, in words. */
 /** `checked`: the module has a service address, so the worker checks it (the first decision takes a moment). */

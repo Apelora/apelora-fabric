@@ -3,7 +3,8 @@ import { expect, test } from "vitest";
 import type { InstanceHealth, ModuleStatus } from "@apelora/api-client";
 
 import { size } from "../lib/size";
-import { nameOf, summary } from "./Applications";
+import { nameOf } from "../lib/names";
+import { summary } from "./Applications";
 
 const item = (status: string, health?: InstanceHealth): ModuleStatus => ({
   instance: "shop-web-01",

@@ -76,6 +76,7 @@ async fn a_volume_is_backed_up_on_request_and_restored_from_a_backup_through_a_j
     let (st, list) = l.req("GET", "/api/v1/storage/volumes", o, None).await;
     assert_eq!(st, StatusCode::OK, "{list}");
     let v = &list["items"][0];
+    assert_eq!(v["moduleName"], json!("orders"), "{v}");
     assert_eq!(
         (
             v["incusName"].as_str(),
@@ -546,6 +547,7 @@ async fn application_networks_show_the_compiled_rules_next_to_incus_and_flag_dri
         .await;
     assert_eq!(st, StatusCode::OK, "{n}");
     let app = &n["items"][0];
+    assert_eq!(app["moduleNames"], json!({ "db-01": "orders" }), "{app}");
     assert_eq!(
         (
             app["application"].as_str(),

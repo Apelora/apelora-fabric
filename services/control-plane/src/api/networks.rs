@@ -489,6 +489,10 @@ pub struct NetApplication {
     pub published: Vec<Published>,
     /// Each module's rules.
     pub modules: Vec<NetModule>,
+    /// The names people gave modules in the newest version, by module id. A module is left out
+    /// when its name is its id, or when another module has the same name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub module_names: BTreeMap<String, String>,
     /// Each service address.
     pub services: Vec<NetService>,
     /// Differences between what Apelora intends and what Incus holds, for the whole application.
@@ -837,6 +841,7 @@ pub(super) async fn applications(
             connections,
             published,
             modules,
+            module_names: apelora_persistence::module_names(pool, &d.application).await?,
             services,
             drift,
         });

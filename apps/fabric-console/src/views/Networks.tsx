@@ -4,6 +4,7 @@ import type { NetApplication, NetApplications, NetModule, NetRule, NetSettings, 
 
 import { Badge, Notice, Section, SectionHeader, TableFrame, sentence, type Tone } from "../components/ui";
 import { client, useLoad } from "../lib/api";
+import { nameOf } from "../lib/names";
 import { can } from "../lib/permissions";
 
 const INTERNET: Record<string, string> = { none: "None", web: "Web and DNS", any: "Any port" };
@@ -106,11 +107,11 @@ function Rules({ title, rules, modules, direction }: { title: string; rules: Net
   );
 }
 
-function Module({ m, modules }: { m: NetModule; modules: Map<string, string> }) {
+function Module({ m, name, modules }: { m: NetModule; name: string; modules: Map<string, string> }) {
   return (
     <li className="flex flex-col gap-2 rounded-box border border-base-300 p-3" data-testid="network-module">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="font-medium">{m.module}</h4>
+        <h4 className="font-medium">{name}{name !== m.module && <span className="ml-2 font-mono text-xs font-normal text-base-content/70">{m.module}</span>}</h4>
         <span className="text-xs text-base-content/70">Internet: {INTERNET[m.internet] ?? m.internet}, {m.addresses == null ? "addresses not read" : `${m.addresses.length} ${m.addresses.length === 1 ? "address" : "addresses"}`}</span>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
@@ -123,7 +124,8 @@ function Module({ m, modules }: { m: NetModule; modules: Map<string, string> }) 
 }
 
 function Details({ a }: { a: NetApplication }) {
-  const modules = new Map(a.modules.map((m) => [m.acl, m.module]));
+  const called = (module: string) => nameOf(a.moduleNames, module);
+  const modules = new Map(a.modules.map((m) => [m.acl, called(m.module)]));
   return (
     <div className="flex flex-col gap-4 py-1" data-testid="network-details">
       {a.drift.length > 0 && (
@@ -136,7 +138,7 @@ function Details({ a }: { a: NetApplication }) {
         {a.connections.length === 0 ? <p className="text-sm text-base-content/70">None: no module may reach another.</p> : (
           <ul className="flex flex-col gap-1 text-sm" data-testid="network-connections">
             {a.connections.map((c) => (
-              <li key={`${c.from}-${c.to}-${c.transport}-${c.port ?? "any"}`}>{c.from} may reach {c.to} on <span className="font-mono">{port(c.transport, c.port == null ? "" : String(c.port))}</span></li>
+              <li key={`${c.from}-${c.to}-${c.transport}-${c.port ?? "any"}`}>{called(c.from)} may reach {called(c.to)} on <span className="font-mono">{port(c.transport, c.port == null ? "" : String(c.port))}</span></li>
             ))}
           </ul>
         )}
@@ -146,7 +148,7 @@ function Details({ a }: { a: NetApplication }) {
       ) : (
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold">Rules per module</h3>
-          <ul className="flex flex-col gap-2">{a.modules.map((m) => <Module key={m.module} m={m} modules={modules} />)}</ul>
+          <ul className="flex flex-col gap-2">{a.modules.map((m) => <Module key={m.module} m={m} name={called(m.module)} modules={modules} />)}</ul>
         </div>
       )}
       {a.services.length > 0 && (
@@ -157,7 +159,7 @@ function Details({ a }: { a: NetApplication }) {
             <tbody>
               {a.services.map((s) => (
                 <tr key={s.module} data-testid="network-service">
-                  <td className="align-top">{s.module}<span className="block text-xs text-base-content/70">{s.published ? "Published outside the application" : "Inside the application"}</span></td>
+                  <td className="align-top">{called(s.module)}<span className="block text-xs text-base-content/70">{s.published ? "Published outside the application" : "Inside the application"}</span></td>
                   <td className="align-top">
                     <span className="font-mono">{s.address ?? "None yet"}</span>
                     {s.address && <span className="block font-mono text-xs text-base-content/70" data-testid="network-service-name">{s.module}.{a.application}.internal</span>}
