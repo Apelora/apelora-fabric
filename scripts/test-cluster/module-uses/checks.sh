@@ -25,6 +25,13 @@ system() { # <module> <install command>
 }
 export -f system in_ check
 export P A serve failed
+# Incus lists a virtual machine as Running before its guest answers; a person waits for it too.
+began=$SECONDS; booted=no
+for _ in $(seq 60); do
+  incus exec --project "$P" "$A-linux-base-01" -- true </dev/null 2>/dev/null && { booted=yes; break; }
+  sleep 5
+done
+check "linux-base-01, a virtual machine, answers within five minutes (after $((SECONDS - began)) s)" "$booted" yes
 desk_tools=$(mktemp); tools > "$desk_tools" &
 t=$(mktemp -d)
 apt='for i in 1 2 3; do apt-get -qq update && break; sleep 3; done; DEBIAN_FRONTEND=noninteractive apt-get -qq -y install python3'
