@@ -597,7 +597,7 @@ export function PropertiesWindow() {
       className="apl-props fixed z-40 flex flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm"
       style={{ left: pos.x, top: pos.y, width: `min(${W}px, calc(100vw - 16px))`, maxHeight: `min(720px, calc(100vh - ${Math.round(pos.y)}px - 12px))` }}
     >
-      <div className="flex cursor-move select-none items-center gap-2 border-b border-base-300 px-3 py-2" onPointerDown={drag} data-testid="props-header" style={accent ? { boxShadow: `inset 0 3px 0 ${accent}` } : undefined}>
+      <div className="flex cursor-move select-none items-center gap-2 border-b border-base-300 px-4 py-2" onPointerDown={drag} data-testid="props-header" style={accent ? { boxShadow: `inset 0 3px 0 ${accent}` } : undefined}>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold" data-testid="props-title">{title}</h2>
           {subtitle && <p className="truncate font-mono text-xs text-base-content/70">{subtitle}</p>}
