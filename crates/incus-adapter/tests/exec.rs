@@ -92,6 +92,8 @@ struct Seen {
     patches: Vec<Value>,
     /// The program of the last exec call, when the fixture runs them.
     program: Option<Program>,
+    /// Which of its input, output and error are connected.
+    connected: std::collections::BTreeSet<String>,
 }
 
 /// A program the fixture really runs, on this machine.
@@ -238,7 +240,30 @@ async fn serve_one(
             stream_of(STDOUT_SECRET),
             stream_of(STDERR_SECRET),
         );
-        let allowed = path.starts_with(&format!("/1.0/operations/{OP}/websocket?"))
+        // Incus starts a program once its input, output and error are connected, without waiting
+        // for the control channel. An operation that has ended refuses it.
+        let over = if fx.runs.is_some() && is_control {
+            let exit = {
+                let seen = seen.lock().unwrap();
+                (seen.connected.len() == 3).then(|| seen.program.as_ref().unwrap().exit.clone())
+            };
+            match exit {
+                Some(mut exit) => {
+                    let ended = exit.wait_for(Option::is_some);
+                    tokio::time::timeout(Duration::from_millis(500), ended)
+                        .await
+                        .is_ok()
+                }
+                None => false,
+            }
+        } else {
+            if !is_control {
+                seen.lock().unwrap().connected.insert(path.clone());
+            }
+            false
+        };
+        let allowed = !over
+            && path.starts_with(&format!("/1.0/operations/{OP}/websocket?"))
             && ((is_data && fx.data_secret_ok) || is_control || is_stdin || is_stdout || is_stderr);
         let stream = Replay {
             head: buf,
@@ -403,7 +428,9 @@ async fn serve_one(
             .unwrap_or(Value::Null);
         if let Some(path) = &fx.runs {
             let program = start(&v, path);
-            seen.lock().unwrap().program = Some(program);
+            let mut seen = seen.lock().unwrap();
+            seen.program = Some(program);
+            seen.connected.clear();
         }
         let fds = if v["interactive"] == json!(false) {
             json!({"0": STDIN_SECRET, "1": STDOUT_SECRET, "2": STDERR_SECRET, "control": CONTROL_SECRET})

@@ -32,6 +32,7 @@ use time::format_description::well_known::Rfc3339;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::plane::Plane;
 use crate::supervisor::{AbortOnDrop, LEADER_LEASE_SECS, LEADER_RENEW_EVERY, LeaderLease};
 
 /// The leader lease the evaluator runs under.
@@ -45,6 +46,8 @@ pub struct Config {
     pub restore_drill_record: Option<PathBuf>,
     /// What `scripts/ops/apelora-upgrade.sh` says about its last run ([`UPGRADE_RECORD`]).
     pub upgrade_record: PathBuf,
+    /// Why this worker's plane changes nothing (ADR 0027), as [`evaluate`] found it before the pass.
+    pub changes_stopped: Option<String>,
 }
 
 /// Where `scripts/ops/apelora-upgrade.sh` leaves its record. Not a setting: the command writes
@@ -77,6 +80,7 @@ pub fn config_from_env(get: impl Fn(&str) -> Option<String>) -> Result<Option<Co
         every: Duration::from_secs(every),
         restore_drill_record: record,
         upgrade_record: UPGRADE_RECORD.into(),
+        changes_stopped: None,
     }))
 }
 
@@ -610,6 +614,15 @@ pub async fn gather(
         restore_drill(cfg.restore_drill_record.as_deref(), now),
     );
     out.insert("upgrade-needs-person", upgrade(&cfg.upgrade_record));
+    out.insert(
+        "changes-stopped",
+        Findings::Observed(
+            cfg.changes_stopped
+                .iter()
+                .map(|why| Observation::new("apelora", 1.0, clip(why, 300)))
+                .collect(),
+        ),
+    );
     out.insert("image-newer-build", observed(newer_builds(pool).await));
     out.insert(
         "audit-altered",
@@ -873,7 +886,14 @@ pub async fn evaluate_once(
 
 /// Evaluates every `cfg.every` while this worker (`holder`) holds the `alert-evaluator` lease,
 /// until the task is dropped. The lease is renewed on its own task.
-pub async fn evaluate(pool: Pool, provider: Provider, cfg: Arc<Config>, holder: String) {
+pub async fn evaluate(
+    pool: Pool,
+    provider: Provider,
+    cfg: Config,
+    plane: Arc<Plane>,
+    holder: String,
+) {
+    let mut cfg = cfg;
     let mut lease = LeaderLease::new(LEADER_LEASE, &holder, LEADER_LEASE_SECS);
     let (tx, rx) = watch::channel(lease.tick(&pool).await);
     let renewals = tokio::spawn({
@@ -897,6 +917,7 @@ pub async fn evaluate(pool: Pool, provider: Provider, cfg: Arc<Config>, holder: 
             None => apelora_metrics::ALERTS_FIRING.replace([]),
             Some(l) => {
                 let started = Instant::now();
+                cfg.changes_stopped = plane.stopped();
                 let result = evaluate_once(&pool, &provider, &cfg, Some(&l), &holder).await;
                 apelora_metrics::ALERT_EVALUATION.observe(
                     &[if result.is_ok() { "ok" } else { "error" }],
@@ -932,6 +953,7 @@ mod tests {
             every: Duration::from_secs(30),
             restore_drill_record: None,
             upgrade_record: "/nonexistent/apelora-upgrade-last.json".into(),
+            changes_stopped: None,
         }
     }
 
@@ -951,6 +973,7 @@ mod tests {
                 every: Duration::from_secs(30),
                 restore_drill_record: None,
                 upgrade_record: UPGRADE_RECORD.into(),
+                changes_stopped: None,
             }))
         );
         assert_eq!(
@@ -1088,6 +1111,59 @@ mod tests {
             .filter(|m| m.topic == db::ALERT_TOPIC)
             .map(|m| m.payload)
             .collect()
+    }
+
+    /// The worker claims no job and is not ready then, but it still evaluates the alerts.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_worker_whose_plane_is_not_the_recorded_one_raises_an_alert(pool: Pool) {
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        let plane = Plane::new(
+            pool.clone(),
+            "w".into(),
+            provider.clone(),
+            "apelora".into(),
+            crate::plane::TIMING,
+        );
+        mock.put_plane_config(
+            "apelora",
+            BTreeMap::from([
+                (
+                    apelora_incus_adapter::plane::PLANE_ID_KEY.to_owned(),
+                    "8d3f0f53-6a0e-4c43-9f43-3b0f3b6a1b11".to_owned(),
+                ),
+                (
+                    apelora_incus_adapter::plane::PLANE_EPOCH_KEY.to_owned(),
+                    "1".to_owned(),
+                ),
+            ]),
+        );
+        plane.check_all().await;
+        let every = Config {
+            every: Duration::from_millis(50),
+            ..cfg()
+        };
+        let _evaluator = AbortOnDrop(tokio::spawn(evaluate(
+            pool.clone(),
+            provider,
+            every,
+            plane,
+            "w".into(),
+        )));
+        for _ in 0..100 {
+            let mut c = pool.acquire().await.expect("connection");
+            let open = db::open_alerts(&mut *c).await.expect("alerts");
+            if let Some(a) = open.iter().find(|a| a.rule == "changes-stopped") {
+                assert_eq!(
+                    (a.subject.as_str(), a.severity.as_str()),
+                    ("apelora", "critical")
+                );
+                assert!(a.summary.contains("another Apelora plane"), "{}", a.summary);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no alert");
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

@@ -78,6 +78,8 @@ Read these first. Most entries below come from one of four causes:
 
 ## Control plane and identity
 
+- **The worker stopped changing things and no alert said so** (2026-12-27) → `/readyz` and the log knew, but the rules only looked at heartbeats, which went on. → A state in which a service refuses its work on purpose gets an alert rule of its own (`changes-stopped`).
+- **Every shutdown left a failed `network.sync`, and one stopped instance made it fail again every minute** (2026-12-27) → the job waited for the addresses of instances that had been stopped on purpose. The mock tests never stopped one before a sync. → What someone stopped is left out and noted in the deployment's record, so that a worker that takes over still syncs once it runs.
 - **Eight correct sign-ins from one office locked the ninth person out** (2026-12-26, nine lab accounts behind one address) → the limit against guessing counted every attempt. → Only a wrong answer uses the allowance (`rate_limit::settle`). Try a limit with several people behind one address before calling it done.
 - **A request for approval waited, and nobody was told** (2026-12-26) → it was listed on one tab that the approver had no reason to open. → What waits for a person shows on the page they start from and in the navigation, with the number.
 - **A person with a small role met refusals, empty tables and platform words** (2026-12-26) → every screen had been checked as an administrator. → Check each screen as at least a viewer, a designer and an operator of one project; `fabric-console-people.spec.ts` does so for the first pages.
@@ -178,6 +180,7 @@ Read these first. Most entries below come from one of four causes:
 
 ## Incus (REAL INCUS TESTED behaviour that the documentation did not make obvious)
 
+- **An unknown package was reported as "cannot reach the Incus server: HTTP 500"** (2026-12-27, one system of eight) → Incus starts a program once its input, output and error are connected, without waiting for the control channel. A program that fails at once takes the operation with it, and the control channel, opened last, is refused. → Open the control channel first (`IncusClient::attach`); the stand-in in `tests/exec.rs` ends the operation the same way.
 - **A virtual machine never joined its application's network rules** (2026-12-26, first cable to a VM) → Apelora read addresses from the interface `eth0`, and a VM names its own (`enp5s0`). The network step waited five times and failed, and the VM had no name lookups. → Take the interface that Incus knows a device for (`host_name`). Test each kind of instance with a cable to it, not alone.
 - **Some modules of an application could not find others by name for up to an hour** (2026-12-26) → the network got its name domain after the first instances had started. Incus registers a name under the domain in force at that start, and a module learns its search list then. → Everything an instance reads when it starts is set when its network is created, never afterwards.
 - **`pkill -f` and `pgrep -f` matched the shell that ran them, three times in one script** (2026-12-26) → the pattern was in the same command line, and `[x]` helps only when the plain text is nowhere else in it. → Ask the port or a PID file.
@@ -251,6 +254,7 @@ Read these first. Most entries below come from one of four causes:
 
 ## Lab, shell and tooling
 
+- **`dns.sh --help` ran the test and took the lab installation's plane record** (2026-12-27) → the script ignored its arguments, and nothing looked whether an installed worker was driving the cluster. That worker changed nothing for 47 minutes. → `scripts/test-cluster/guard.sh`: scripts without arguments refuse any, and a run that takes the record refuses while an installed worker runs. Read a script's first lines, never try `--help`.
 - **A new lab test waited four minutes for a service address that never comes** (2026-12-26) → only stateless modules get one; a module with storage is reached by its instance name (`stateless` in `crates/domain/src/network.rs`). The plan also lists instances it keeps, so counting rows is not counting changes. → Look up what the product promises before writing the expectation. `deploy(app, changes, rebuilds)` in `tests/lab/ui.spec.ts` counts changes and ticks the box for a rebuild.
 
 - **One failing test hid another, unrelated one** (2026-12-25, audit seals) → `cargo test --workspace` stops after the first test program with a failure, so the crates after it are not tested; a timeout in the control plane hid that the new migration broke the expand-then-contract check in `crates/persistence`. → After a failure, run `cargo test --workspace --no-fail-fast` before concluding that only that test is wrong.

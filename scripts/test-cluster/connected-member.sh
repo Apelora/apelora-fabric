@@ -39,6 +39,9 @@ layout=${2:-apart}
 replicas=2; [[ $layout == apart ]] || replicas=4
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+# shellcheck source=scripts/test-cluster/guard.sh
+source "$here/guard.sh"
+[[ $mode == plan ]] || no_installed_worker
 run=$(mktemp -d -t apelora-cmf)
 log="$run/run.log"
 APP=cmf

@@ -239,6 +239,15 @@ If you decide to wait for the next release, silence the alert. A download that f
 
 The rule is **Not set up** until `apelora-upgrade` has run on the worker's host. It needs no setting.
 
+### Apelora changes nothing in Incus
+`changes-stopped` · subject: `apelora`.
+
+The workers have stopped on purpose, so that two installations never change the same cluster. Another Apelora installation, or a newer copy of this one, is recorded as driving it, or the database was restored and not yet advanced. The alert's text says which.
+
+Running applications go on, and people can still sign in and read. Jobs wait, a failed replica is not replaced, and scheduled snapshots and backups are not taken.
+
+Find the reason in [A worker says its plane is not the one recorded](apelora-database-backup.md#a-worker-says-its-plane-is-not-the-one-recorded), and do what the table says. The worker goes on within 15 seconds, without a restart.
+
 ### The audit trail was altered
 `audit-altered` · subject: `audit trail`.
 
@@ -305,6 +314,7 @@ The threshold can be changed within its bounds. Rules marked *while it lasts* ha
 | Messages are not being delivered | `outbox-stuck` | the oldest undelivered message has waited, in seconds | 600 (60–86400) | 0 s | Warning |
 | Apelora's database restore is not proven | `restore-drill-age` | days since the last verified restore reach | 35 (1–365) | 0 s | Warning |
 | An Apelora upgrade needs a person | `upgrade-needs-person` | while it lasts | — | 0 s | Warning |
+| Apelora changes nothing in Incus | `changes-stopped` | while it lasts | — | 60 s | Critical |
 | The audit trail was altered | `audit-altered` | while it lasts | — | 0 s | Critical |
 | An image has a newer build | `image-newer-build` | while it lasts | — | 0 s | Info |
 

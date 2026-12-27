@@ -434,8 +434,9 @@ impl IncusClient {
         }
     }
 
-    /// Starts `req.command` and connects to its channels, in Incus's order: the terminal, or
-    /// standard input, output and error; then the control channel. Also returns the operation.
+    /// Starts `req.command` and connects to its channels. Returns them in Incus's order: the
+    /// terminal, or standard input, output and error; then the control channel. Also returns the
+    /// operation.
     async fn attach(&self, req: &ShellRequest) -> Result<(String, Vec<Ws>), AdapterError> {
         req.check()?;
         self.ws_target()?;
@@ -516,10 +517,17 @@ impl IncusClient {
         let ws = self.ws_target()?;
         let socket = |secret: &str| format!("/1.0/operations/{id}/websocket?secret={secret}");
         let connected = tokio::time::timeout(CONNECT_TIMEOUT, async {
+            // The control channel first: Incus starts the program as soon as the others are there,
+            // and one that ends at once takes the operation with it.
+            let (last, others) = secrets
+                .split_last()
+                .ok_or_else(|| AdapterError::Decode("no exec channels".into()))?;
+            let control = ws.connect(&socket(last)).await?;
             let mut sockets = Vec::with_capacity(secrets.len());
-            for secret in &secrets {
+            for secret in others {
                 sockets.push(ws.connect(&socket(secret)).await?);
             }
+            sockets.push(control);
             Ok::<_, AdapterError>(sockets)
         })
         .await;

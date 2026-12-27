@@ -26,6 +26,13 @@ log="$run/ui-e2e.log"
 mode=${1:-test}
 only=${2:-}
 [ "$mode" != --only ] || [ -n "$only" ] || { echo "name the tests: --only '<pattern>'" >&2; exit 2; }
+case "$mode" in
+  test | --plan-sessions | --sessions | --only | --serve) ;;
+  *) echo "usage: $0 [--plan-sessions | --sessions | --only '<pattern>' | --serve]" >&2; exit 2 ;;
+esac
+# shellcheck source=scripts/test-cluster/guard.sh
+source "$here/guard.sh"
+[ "$mode" = --plan-sessions ] || no_installed_worker
 export APELORA_API_ADDR=${APELORA_API_ADDR:-127.0.0.1:18383}
 STUDIO_PORT=${LAB_STUDIO_PORT:-5373}
 CONSOLE_PORT=${LAB_CONSOLE_PORT:-5374}

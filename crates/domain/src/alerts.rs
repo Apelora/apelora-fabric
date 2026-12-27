@@ -337,6 +337,15 @@ pub const RULES: &[AlertRule] = &[
         "alerts.md#an-apelora-upgrade-needs-a-person",
     ),
     state_rule(
+        "changes-stopped",
+        "Apelora changes nothing in Incus",
+        "The workers stopped: another Apelora installation, or a newer copy of this one, is recorded as driving the cluster, or the database was restored and not yet advanced. Running applications go on. Jobs wait, and nothing is repaired.",
+        60,
+        Critical,
+        "Plane record in Incus",
+        "alerts.md#apelora-changes-nothing-in-incus",
+    ),
+    state_rule(
         "audit-altered",
         "The audit trail was altered",
         "The daily check found audit entries that no longer match their seals: somebody with more rights in the database than Apelora's services changed, removed or added entries, or removed seals.",
@@ -549,7 +558,7 @@ mod tests {
             assert_eq!(r.check(&r.defaults()), Ok(()), "{}", r.id);
             assert!(r.threshold_min <= r.threshold && r.threshold <= r.threshold_max);
         }
-        assert_eq!(RULES.len(), 20);
+        assert_eq!(RULES.len(), 21);
         assert!(alert_rule("job-failures").is_some());
         assert!(alert_rule("nope").is_none());
     }

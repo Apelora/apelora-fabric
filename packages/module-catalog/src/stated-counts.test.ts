@@ -15,7 +15,9 @@ import { RUNTIMES } from "./runtimes";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
-const COUNT = `(?:${WORDS.join("|")}|\\d+)`;
+for (const unit of WORDS.slice(1, 10)) WORDS.push(`twenty-${unit}`);
+// Not from the middle of a word: "twenty-one" is not "one".
+const COUNT = `(?<![\\w-])(?:${WORDS.toReversed().join("|")}|\\d+)`;
 
 const asCount = (raw: string): number => {
   const text = raw.toLowerCase();
@@ -68,6 +70,7 @@ describe("stated counts", () => {
     for (const file of pages(join(root, "docs"))) {
       const text = readFileSync(file, "utf8");
       for (const hit of text.matchAll(new RegExp(`(${COUNT})\\s+built-in rules`, "gi"))) expectCount("built-in rules", file, hit[1]!, rules);
+      for (const hit of text.matchAll(new RegExp(`Apelora's (${COUNT})\\s+built-in alerts`, "gi"))) expectCount("built-in alerts", file, hit[1]!, rules);
       for (const hit of text.matchAll(new RegExp(`checks\\s+(${COUNT})\\s+rules\\b`, "gi"))) expectCount("rules checked", file, hit[1]!, rules);
       for (const hit of text.matchAll(/(\d+)\s+original module classes/g)) expectCount("module classes", file, hit[1]!, modules);
       for (const hit of text.matchAll(/^(\d+)\s+modules in /gm)) expectCount("modules", file, hit[1]!, modules);

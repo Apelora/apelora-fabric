@@ -357,7 +357,8 @@ pub struct DeploymentRecord {
     pub service_range: Option<String>,
     pub published: Option<Value>,
     /// The Apelora version that last completed a network sync of it
-    /// ([`record_network_synced`]); `None` when none has since the column exists.
+    /// ([`record_network_synced`]), and whether it left out stopped instances; `None` when none has
+    /// since the column exists.
     pub network_synced_version: Option<String>,
 }
 

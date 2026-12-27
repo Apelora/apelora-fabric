@@ -449,6 +449,6 @@ Roles and scopes are explained in [access, roles and security](../architecture/A
 - An image of your own has been run on a real test cluster: looked up, deployed with storage as an ordinary user, reached on its own port, and replaced by a newer image with its data kept. One image from one public registry was used. Try yours on a test application first.
 - Resizing a virtual machine has not been tried.
 - NGINX, Valkey, Memcached, NATS, PostgreSQL, Prometheus, Alertmanager, Blackbox exporter, Uptime Kuma, the name resolver and every Linux system have been used in one application on a real test cluster, over their cables and through their public addresses.
-- Extra packages have been installed in simulated instances only. The commands for Debian, Ubuntu, Alpine, Rocky Linux and openSUSE were run in containers of those systems. Fedora and AlmaLinux were not tried. Try yours on a test application first.
+- Extra packages have been added to running modules of every Linux system in the catalog, and to a virtual machine, on a real test cluster. Installing them again after a rebuild has been run only against a simulated cluster.
 - The Migrate dialog and its dry run have been tried only against a simulated cluster. The migrations themselves were run on a real one. Try a migration on a test application before you rely on it, especially for virtual machines.
 - The capacity check is advice. Incus reserves nothing for limits, and root disks are not counted.

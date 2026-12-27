@@ -351,7 +351,7 @@ If you recovered to a point in time instead (section 6), follow steps 7 to 16 to
 
 ## A worker says its plane is not the one recorded
 
-The worker changes nothing in Incus and claims no job. Its `/readyz` answers `not_ready` with the reason, its log has an error line `plane: this worker stops changing anything in Incus`, and the collector's `ApeloraPlaneStopped` alert fires. Find the reason in the table and act on it.
+The worker changes nothing in Incus and claims no job. Its `/readyz` answers `not_ready` with the reason, its log has an error line `plane: this worker stops changing anything in Incus`, the alert *Apelora changes nothing in Incus* fires, and so does the collector's `ApeloraPlaneStopped`. Find the reason in the table and act on it.
 
 | What you see | Why it happens | What to do |
 |---|---|---|

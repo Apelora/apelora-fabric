@@ -28,6 +28,8 @@ set -euo pipefail
 MODE=${1:-plan}
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+# shellcheck source=scripts/test-cluster/guard.sh
+source "$here/guard.sh"
 CONF=$HOME/.config/apelora/test-cluster
 API_ADDR=127.0.0.1:8095
 METRICS_ADDR=127.0.0.1:9495
@@ -166,6 +168,7 @@ case $MODE in
     exit 0 ;;
   run)
     planfile=${2:-}
+    no_installed_worker
     [ -n "$planfile" ] && [ -f "$planfile" ] || { echo "run needs the plan file that '$0 plan' wrote" >&2; exit 2; }
     [ $(( $(date +%s) - $(stat -f %m "$planfile") )) -lt 1800 ] || { echo "the plan is older than 30 minutes: plan again" >&2; exit 2; }
     check || { echo "the lab is not ready any more: nothing was changed" >&2; exit 1; }

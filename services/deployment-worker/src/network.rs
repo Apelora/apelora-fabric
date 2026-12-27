@@ -52,16 +52,41 @@ pub fn from_payload(payload: &serde_json::Value) -> Result<NetworkSync, String> 
 
 pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome {
     match apply(pool, provider, s).await {
-        Ok((missing, settling)) if missing.is_empty() && settling.is_empty() => Outcome::Succeeded,
+        Ok(Applied {
+            missing,
+            settling,
+            stopped,
+        }) if missing.is_empty() && settling.is_empty() => {
+            // Which version completed it, for the supervisor's sync after an upgrade.
+            let version = if stopped.is_empty() {
+                apelora_domain::VERSION.to_owned()
+            } else {
+                tracing::debug!(application = %s.application, project = %s.project, stopped = %stopped.join(", "), "network: instances stopped on purpose are left out; synced again once they run");
+                format!("{}{LEFT_OUT}", apelora_domain::VERSION)
+            };
+            match apelora_persistence::record_network_synced(
+                pool,
+                &s.application,
+                &s.project,
+                &version,
+            )
+            .await
+            {
+                Ok(()) => Outcome::Succeeded,
+                Err(e) => Outcome::Failed(format!("database: {e}")),
+            }
+        }
         // Only replicas settling before they join: a short wait that uses no attempt.
-        Ok((missing, settling)) if missing.is_empty() => {
+        Ok(Applied {
+            missing, settling, ..
+        }) if missing.is_empty() => {
             tracing::debug!(application = %s.application, project = %s.project, settling = %settling.join(", "), "network: waiting for new replicas to settle before they join their service address");
             Outcome::Waiting(SETTLE_LOOK_SECS)
         }
         // Normal while instances start: a retry that uses an attempt, so the retry limit still
         // ends a sync that can never complete (an instance that never gets an address), but is
         // not logged as a failure until then.
-        Ok((missing, _)) => {
+        Ok(Applied { missing, .. }) => {
             let waiting = missing.join(", ");
             // A replica whose create is still queued or running will come: the sync waits for
             // it without using an attempt. Since jobs run side by side (ADR 0026) the sync runs
@@ -92,6 +117,26 @@ pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome 
         }
         Err(SyncError::Store(e)) => Outcome::Failed(format!("database: {e}")),
     }
+}
+
+/// Follows the version in the record of a sync that left out instances stopped on purpose. The
+/// record, unlike what the supervisor remembers, outlives the worker.
+const LEFT_OUT: &str = " without stopped instances";
+
+/// Whether this version's last sync of a deployment (`network_synced_version`) left out
+/// instances that were stopped on purpose.
+pub(crate) fn left_out(synced: &str) -> bool {
+    synced.strip_suffix(LEFT_OUT) == Some(apelora_domain::VERSION)
+}
+
+/// What one sync did not finish.
+struct Applied {
+    /// What it waits for.
+    missing: Vec<String>,
+    /// The replicas settling before they join a service address.
+    settling: Vec<String>,
+    /// The instances left out because they were stopped on purpose.
+    stopped: Vec<String>,
 }
 
 /// How often a sync looks again while it waits for replicas whose create is queued.
@@ -283,13 +328,8 @@ fn skip_ipv6_wait(provider: &Provider, instance: &str) -> bool {
     }
 }
 
-/// Applies the sync; returns what is still missing, and the replicas settling before they join
-/// a service address.
-async fn apply(
-    pool: &Pool,
-    provider: &Provider,
-    s: &NetworkSync,
-) -> Result<(Vec<String>, Vec<String>), SyncError> {
+/// Applies the sync; returns what it did not finish.
+async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Applied, SyncError> {
     let (p, app) = (&s.project, s.application.as_str());
     let mut missing = Vec::new();
     if !s.modules.is_empty() {
@@ -309,7 +349,8 @@ async fn apply(
             .get("ipv6.address")
             .is_some_and(|v| !v.is_empty() && v != "none")
     });
-    let inv = Inventory::read(pool, provider).await?;
+    let mut inv = Inventory::read(pool, provider).await?;
+    inv.find_stopped(pool, s).await?;
     // Instances that have every address they will get: only these can say which resolvers
     // the network hands out (the IPv6 resolver arrives with the IPv6 address).
     let mut settled = Vec::new();
@@ -336,7 +377,8 @@ async fn apply(
                 missing.push(replica_name(app, a, replica));
             }
             for (instance, reachable) in &slot {
-                if !reachable {
+                // One stopped on purpose has no address until someone starts it.
+                if !reachable || inv.stopped.contains(instance) {
                     continue;
                 }
                 let found = provider.instance_addresses(p, instance).await?;
@@ -424,7 +466,11 @@ async fn apply(
     let (waiting, settling) = services(pool, provider, s, &inv, &addresses, &dns).await?;
     missing.extend(waiting);
     remove_stale(provider, s).await?;
-    Ok((missing, settling))
+    Ok(Applied {
+        missing,
+        settling,
+        stopped: inv.stopped,
+    })
 }
 
 /// What one sync knows about name lookups on the application network.
@@ -593,11 +639,16 @@ async fn services(
         // Replicas about to be moved by an evacuation or a restore stay out, unless nothing
         // else would serve: then they serve until they stop.
         let mut draining = Vec::new();
+        let mut stopped = false;
         for replica in 1..=s.replicas.get(a).copied().unwrap_or(1).max(1) {
             let base = replica_name(app, a, replica);
             for (instance, reachable) in inv.slot(s, a, replica) {
                 if !reachable {
                     tracing::debug!(instance = %format!("{p}/{instance}"), "network: not a backend: its member is not online");
+                    continue;
+                }
+                if inv.stopped.contains(&instance) {
+                    stopped = true;
                     continue;
                 }
                 let into = if inv.draining(p, &instance) {
@@ -643,7 +694,10 @@ async fn services(
             tracing::info!(application = %app, module = %a, drained = draining.len(), "network: replicas about to move, or that other members cannot reach, are left out of the service address");
         }
         if backends.is_empty() {
-            waiting.push(format!("an address of a {a} replica for its service"));
+            // The load balancer stays as it is; the sync after the start brings it up to date.
+            if !stopped {
+                waiting.push(format!("an address of a {a} replica for its service"));
+            }
             continue;
         }
         // A replica joining a service address that others already serve (one that moved back
@@ -735,6 +789,7 @@ async fn services(
                 waiting.push(why);
                 None
             }
+            ResolverDns::Stopped => None,
             ResolverDns::Clear => Some(String::new()),
             ResolverDns::Ready { nameservers } => Some(nameservers),
         };
@@ -759,6 +814,8 @@ async fn services(
 enum ResolverDns {
     /// The resolver is not running yet: leave the advertisement as it is.
     Wait(String),
+    /// The resolver was stopped on purpose: leave the advertisement as it is, and do not wait.
+    Stopped,
     /// The design has no resolver: remove one Apelora installed.
     Clear,
     /// Advertise `nameservers`.
@@ -805,6 +862,9 @@ async fn prepare_resolver(
                     return Ok(ResolverDns::Wait(format!(
                         "the resolver {instance}'s server"
                     )));
+                }
+                if inv.stopped.contains(&instance) {
+                    return Ok(ResolverDns::Stopped);
                 }
                 let found = provider.instance_addresses(p, &instance).await?;
                 let Some(ip) = host_address(&found) else {
@@ -1098,9 +1158,29 @@ pub(crate) struct Inventory {
     observed: Vec<Instance>,
     unavailable: Vec<String>,
     drains: Vec<apelora_persistence::drains::Drain>,
+    /// The instances of the application being synced that do not run because someone stopped
+    /// them through Apelora ([`Inventory::find_stopped`]).
+    stopped: Vec<String>,
 }
 
 impl Inventory {
+    /// Fills `stopped`: what does not run, and whose latest lifecycle job is a stop.
+    async fn find_stopped(&mut self, pool: &Pool, s: &NetworkSync) -> Result<(), SyncError> {
+        for i in self.observed.iter().filter(|i| {
+            i.project == s.project
+                && i.status != "Running"
+                && i.owner
+                    .as_ref()
+                    .is_some_and(|o| o.application == s.application)
+        }) {
+            let last = apelora_persistence::last_lifecycle_job(pool, &i.project, &i.name).await?;
+            if last.as_deref() == Some("instance.stop") {
+                self.stopped.push(i.name.clone());
+            }
+        }
+        Ok(())
+    }
+
     async fn read(pool: &Pool, provider: &Provider) -> Result<Self, SyncError> {
         let drains = apelora_persistence::drains::active_drains(pool).await?;
         let observed = provider.instances().await?;
@@ -1118,6 +1198,7 @@ impl Inventory {
             observed,
             unavailable,
             drains,
+            stopped: Vec::new(),
         })
     }
 
@@ -1131,6 +1212,7 @@ impl Inventory {
             observed,
             unavailable,
             drains,
+            stopped: Vec::new(),
         }
     }
 

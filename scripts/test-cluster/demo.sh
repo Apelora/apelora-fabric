@@ -27,6 +27,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+# shellcheck source=scripts/test-cluster/guard.sh
+source "$here/guard.sh"
+no_arguments "$@"
+no_installed_worker
 run=$(mktemp -d -t apelora-demo)
 log="$run/demo.log"
 APP=demo

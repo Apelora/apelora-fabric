@@ -3,10 +3,10 @@
 # Uses every deployable module of the catalog on the disposable test cluster, in one application,
 # through an installed Apelora: each module over its cable with its own protocol, the published
 # addresses from outside, what no cable allows, packages from every distribution's servers, an
-# alert from Prometheus through Alertmanager, and all of it again after a restart.
+# alert from Prometheus through Alertmanager, and all of it again after a shutdown and a start.
 #
 #   module-uses.sh plan      # default: print what would run, change nothing
-#   module-uses.sh run       # deploy, check, restart, check that data is still there
+#   module-uses.sh run       # deploy, check, shut down, start, check that data is still there
 #   module-uses.sh deploy | check | outside | restart | again    # one step of it
 #   module-uses.sh remove    # delete the instances; volumes are kept, and named
 #
@@ -49,7 +49,7 @@ plan() {
   echo "application $APP in Incus project ${PROJECT:-<MODULE_USES_PROJECT>} through $API on $VM"
   npx --prefix "$repo" tsx "$repo/scripts/test-cluster/module-uses/design.ts" "${PROJECT:-project}" |
     jq -r '.body | "\(.modules | map(.replicas) | add) instances of \(.modules | length) modules, \(.connections | length) allowed connections:", (.modules[] | "  " + .module), "published: " + ([.published[] | .module + ":" + (.port | tostring)] | join(" "))'
-  echo "run: deploy, use every module, restart the application, use every module again"
+  echo "run: deploy, use every module, shut the application down, start it, use every module again"
 }
 
 deploy() {
@@ -67,10 +67,13 @@ deploy() {
   echo "PASS  the application is deployed"
 }
 
-restart() {
-  echo '{"action": "restart", "confirmDisruption": true}' | api POST "/applications/$APP/operations" - >/dev/null
-  settle 600
-  echo "PASS  every module was restarted"
+restart() { # shut down and started: every release allows that of a running application
+  local verb
+  for verb in shutdown start; do
+    echo "{\"action\": \"$verb\", \"confirmDisruption\": true}" | api POST "/applications/$APP/operations" - >/dev/null
+    settle 600
+  done
+  echo "PASS  every module was shut down and started again"
 }
 
 # What a person outside sees: a published address answers on the server that holds the gateway of

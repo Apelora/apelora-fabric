@@ -31,6 +31,9 @@ mode=${1:-plan}
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+# shellcheck source=scripts/test-cluster/guard.sh
+source "$here/guard.sh"
+[[ $mode == plan ]] || no_installed_worker
 APP=prd
 API_ADDR=${DRILL_API_ADDR:-127.0.0.1:8188}
 API=http://$API_ADDR/api/v1

@@ -39,7 +39,7 @@ An installed client does not guarantee a running service or a database account. 
 
 ## Copy a file
 
-You can copy one file at a time into or out of a running Linux module, from the Studio. Whoever may open a terminal in the module may copy files.
+You can copy a file into or out of a running Linux module, from the Studio. Whoever may open a terminal in the module may copy files.
 
 1. Open the application's **Monitoring** tab and choose **Copy a file** beside the instance. You can also right-click the module on the **Designer** tab and choose **Copy a file…**.
 2. Choose the direction: **Into the module** or **Out of the module**.

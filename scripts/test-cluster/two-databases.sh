@@ -20,6 +20,9 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+# shellcheck source=scripts/test-cluster/guard.sh
+source "$here/guard.sh"
+no_arguments "$@"
 A=${LAB_FIRST_VM:-apelora-incus-3} B=${LAB_SECOND_VM:-apelora-incus-4} CLIENT=${LAB_CLIENT_VM:-apelora-incus-2}
 NIC=${LAB_NIC:-eth0}
 DIR=${APELORA_TEST_DIR:-$HOME/.config/apelora/test-cluster}
@@ -41,6 +44,7 @@ for vm in "$A" "$B"; do
 done
 ! grep -q '^pair-' <<<"$(incus_ list --project apelora -c n -f csv)" || fail "the project apelora already has pair-* instances"
 [ "${APPLY:-0}" = 1 ] || { say "nothing was changed; APPLY=1 runs it"; exit 0; }
+no_installed_worker
 
 run=$(mktemp -d -t apelora-pair)
 cleanup() {

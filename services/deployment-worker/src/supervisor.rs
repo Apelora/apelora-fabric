@@ -882,8 +882,22 @@ impl Supervisor {
             // Not urgent, so behind recovery, and not during a rolling update or while a member is
             // unavailable. A sync that failed is retried above.
             let version_key = (d.application_id, d.project.clone());
+            // One that left out stopped instances is repeated once they all run.
+            let sync_due = match d.network_synced_version.as_deref() {
+                Some(v) if v == apelora_domain::VERSION => false,
+                Some(v) if crate::network::left_out(v) => observed
+                    .iter()
+                    .filter(|i| {
+                        i.project == d.project
+                            && i.owner
+                                .as_ref()
+                                .is_some_and(|o| o.application == d.application)
+                    })
+                    .all(|i| i.status == "Running"),
+                _ => true,
+            };
             if let Some(sync) = &sync
-                && d.network_synced_version.as_deref() != Some(apelora_domain::VERSION)
+                && sync_due
                 && !in_flight
                 && !sync_queued
                 && !updating
@@ -894,7 +908,7 @@ impl Supervisor {
                     .get(&version_key)
                     .is_none_or(|at| at.elapsed() >= VERSION_SYNC_AGAIN)
             {
-                tracing::info!(application = %d.application, project = %d.project, synced_by = d.network_synced_version.as_deref().unwrap_or("-"), version = apelora_domain::VERSION, "supervisor: another Apelora version synced this application's network last; syncing it");
+                tracing::info!(application = %d.application, project = %d.project, synced_by = d.network_synced_version.as_deref().unwrap_or("-"), version = apelora_domain::VERSION, "supervisor: another Apelora version synced this application's network last, or left out instances that were stopped; syncing it");
                 queue_network_sync(
                     pool,
                     self.leadership.as_ref(),
@@ -3945,6 +3959,122 @@ mod tests {
             Outcome::Succeeded
         );
         assert_eq!(backends().await, ["r1", "r2"]);
+    }
+
+    // On the lab (2026-12-27) every shutdown left a failed network sync behind, and one stopped
+    // instance made it fail again every minute for as long as it was stopped.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_does_not_wait_for_what_was_stopped_on_purpose(pool: Pool) {
+        use apelora_domain::network::{Connection, SyncRequest, network_name};
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        record_enforced(&pool).await;
+        let s = SyncRequest {
+            project: PROJECT.into(),
+            application: "shop".into(),
+            uplink: "incusbr0".into(),
+            modules: vec!["web-01".into(), "db-01".into()],
+            connections: vec![Connection {
+                from: "db-01".into(),
+                to: "web-01".into(),
+                transport: "tcp".into(),
+                port: Some(80),
+            }],
+            replicas: [("web-01".to_owned(), 2)].into(),
+            stateless: vec!["web-01".into()],
+            service_range: Some("198.18.100.0/28".into()),
+            published: Vec::new(),
+            internet: Default::default(),
+            resolvers: Vec::new(),
+        };
+        let backends = || async {
+            let lbs = provider
+                .load_balancers(PROJECT, &network_name("shop"))
+                .await
+                .expect("lbs");
+            let mut names: Vec<String> = lbs[0].backends.iter().map(|b| b.name.clone()).collect();
+            names.sort();
+            names
+        };
+        let synced = || async {
+            apelora_persistence::list_deployments(&pool)
+                .await
+                .expect("deployments")[0]
+                .network_synced_version
+                .clone()
+                .unwrap_or_default()
+        };
+        let sync = || crate::network::sync(&pool, &provider, &s);
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(synced().await, apelora_domain::VERSION);
+
+        // One that nobody stopped through Apelora is waited for, as before.
+        provider
+            .change_state(
+                PROJECT,
+                "shop-web-01",
+                apelora_domain::InstanceAction::Stop,
+                true,
+            )
+            .await
+            .expect("stopped in Incus");
+        match sync().await {
+            Outcome::Retry(m) => assert!(m.contains("shop-web-01"), "{m}"),
+            other => panic!("the sync must be retried: {other:?}"),
+        }
+
+        // Stopped through Apelora: left out, and noted.
+        let job = |kind: &'static str, name: &'static str| {
+            let pool = pool.clone();
+            async move {
+                enqueue_job(
+                    &pool,
+                    kind,
+                    None,
+                    &json!({ "project": PROJECT, "name": name }),
+                    None,
+                )
+                .await
+                .expect("enqueue");
+            }
+        };
+        job("instance.stop", "shop-web-01").await;
+        drain(&pool, &provider).await;
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r2"]);
+        assert!(crate::network::left_out(&synced().await), "noted");
+
+        // All of it stopped: nothing to wait for, and the service address stays.
+        job("instance.stop", "shop-web-01-r2").await;
+        job("instance.stop", "shop-db-01").await;
+        drain(&pool, &provider).await;
+        assert_eq!(sync().await, Outcome::Succeeded);
+
+        // A worker that has just taken over knows nothing of the stop. It leaves the network
+        // alone while instances are stopped, and syncs it once they all run.
+        let syncs = || async {
+            recent_jobs(&pool, 50)
+                .await
+                .expect("jobs")
+                .into_iter()
+                .filter(|j| j.kind == "network.sync")
+                .count()
+        };
+        supervise_once(&pool, &provider).await.expect("pass");
+        assert_eq!(syncs().await, 0, "stopped on purpose");
+        // Being started: waited for again.
+        job("instance.start", "shop-web-01").await;
+        assert!(matches!(sync().await, Outcome::Retry(_)));
+        job("instance.start", "shop-web-01-r2").await;
+        job("instance.start", "shop-db-01").await;
+        drain(&pool, &provider).await;
+        supervise_once(&pool, &provider).await.expect("pass");
+        assert_eq!(syncs().await, 1, "everything runs again");
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, ["r1", "r2"]);
+        assert_eq!(synced().await, apelora_domain::VERSION);
     }
 
     // Since jobs run side by side (ADR 0026) a deployment's sync runs beside its creates, and

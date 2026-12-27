@@ -283,6 +283,26 @@ DATABASE_URL=… bash scripts/test-cluster/private-registry.sh
 
 The test creates an instance without the account and checks the error. It creates and updates one with the account, and looks for the password in the answers of Incus's API and in Apelora's jobs. An application without the account is then refused the cached image. At the end the script prints what Incus's database and log hold: the database always has the account while the image is kept. The log has it only after a slow download, which you get with `REGISTRY_DELAY=80` in front (about seven minutes). The VMs reach this computer as `host.lima.internal`, port 15443 (`APELORA_TEST_REGISTRY_PORT`).
 
+### Lab runs beside an installation
+
+Several scripts here start a worker of their own: `connected-member`, `demo`, `dns`, `drill-worker-restart`, `ha-drill`, `ipv6`, `measure`, `plane-restore-drill`, `two-databases` and `ui-e2e`. Such a run takes the record that says which Apelora drives the cluster ([ADR 0027](../adr/0027-one-plane-drives-a-cluster.md)). A worker installed on the lab then changes nothing any more.
+
+The scripts refuse to start while an installed worker runs. To run one anyway:
+
+1. Stop the installed worker on the machine that the message names: `systemctl stop apelora-deployment-worker`.
+2. Run the script.
+3. Give the record back to the installation. On its machine, as root:
+
+   ```sh
+   set -a; . /etc/apelora/apelora.env; set +a
+   setpriv --reuid=apelora --regid=apelora --init-groups \
+     /usr/local/bin/apelora-control-plane plane advance --take-over
+   ```
+
+4. Start the worker: `systemctl start apelora-deployment-worker`.
+
+`LAB_TAKE_PLANE=1` skips the check, for a lab whose installation may stand still.
+
 ### Use every module
 
 `module-uses.sh` deploys one application with every deployable module of the catalog and uses each of them as people do. It goes through an installed Apelora, with the images, commands and addresses that the Studio makes. A new deployable module makes it fail until the module has a place in `module-uses/design.ts`.
@@ -291,7 +311,7 @@ The test creates an instance without the account and checks the error. It create
 export MODULE_USES_PROJECT=<Incus project of the environment>
 export MODULE_USES_ENVIRONMENT=<id of the environment>   # only for the first run
 bash scripts/test-cluster/module-uses.sh plan     # the modules and connections, nothing changed
-bash scripts/test-cluster/module-uses.sh run      # deploy, check, restart, check again
+bash scripts/test-cluster/module-uses.sh run      # deploy, check, shut down, start, check again
 bash scripts/test-cluster/module-uses.sh remove   # delete the instances; the volumes stay
 ```
 
@@ -304,7 +324,7 @@ The checks, each printed as `PASS` or `FAIL`:
 - Prometheus reads what is connected to it, and its alert reaches a receiver through Alertmanager.
 - The published addresses answer from outside. The script asks from the server that holds the gateway of the application's network, with a route that it removes again.
 - What no connection or internet setting allows is refused.
-- After a restart of every module, the same again, with the data that was written before.
+- After a shutdown and a start of every module, the same again, with the data that was written before.
 
 ### Lose a server
 
