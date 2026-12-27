@@ -57,14 +57,14 @@ You can also deploy without leaving the canvas: in the Designer's header, choose
 
 The dialog shows:
 
-- the **Application name**, and the **Project**: the Incus project of the application's environment. Instances are named `<application>-<module>`.
+- the project it runs in, which is the Incus project of the application's environment, and how its instances are named: the application, the module and a number.
 - the **Sector**, only when there is a choice: the Incus cluster the application runs in. It lists this installation's own cluster and each other one, registered under Servers → Sectors in the Fabric Console, that admits the project ([another Incus cluster as a sector](sectors.md)). The first deployment fixes it; later deployments show it greyed out with *Stays where it was first deployed.* In another sector, volumes, quotas, moving replicas between servers, automatic replica recovery and enforced connections are not available yet.
 - **Setup**: the fields asked at deploy time, one row per module and field. They are names, public addresses and the names of secrets. A field appears only when its module deploys and uses it.
 - **Secrets**: the passwords and keys the modules need, only when a module needs one. Each is **Set** or **Not set**.
 - every module. Those that deploy show their CPU, memory, replicas, volumes and image. A gateway or a network says what it does instead, because it runs nothing itself. The others are marked *Design only:* with the reason.
 
 <p align="center">
-  <img src="../screenshots/39-studio-deploy-dialog-1440x900.png" alt="The deploy dialog for version 1 of commerce-stack: application name, project apelora, a Setup section with nginx-01 · Server name, nginx-02 · Server name and postgresql-01 · Password secret reference, a Secrets section where db-password for postgresql-01 is Not set with the buttons Generate and Enter a value…, then a list: nginx-01, nginx-02 and postgresql-01 with their CPU, memory and image, gateway-01 with the note that it opens the ports it is cabled to and runs nothing itself, and haproxy-01 and nodejs-01 marked Design only because their class has no runtime." width="720">
+  <img src="../screenshots/39-studio-deploy-dialog-1440x900.png" alt="The deploy dialog for version 1 of commerce-stack: it runs in project apelora, then a Setup section with nginx-01 · Server name, nginx-02 · Server name and postgresql-01 · Password secret reference, a Secrets section where db-password for postgresql-01 is Not set with the buttons Generate and Enter a value…, then a list: nginx-01, nginx-02 and postgresql-01 with their CPU, memory and image, gateway-01 with the note that it opens the ports it is cabled to and runs nothing itself, and haproxy-01 and nodejs-01 marked Design only because their class has no runtime." width="720">
 </p>
 
 *What will deploy, what is asked now, and what is design only. Sample data.*
