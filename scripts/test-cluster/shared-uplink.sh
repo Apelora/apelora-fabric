@@ -46,6 +46,17 @@ for p in $peers; do [ "\$p" = "\$me" ] || bridge fdb append 00:00:00:00:00:00 de
 ip link set vx-up mtu 1450 master br-up up
 ip link set br-up mtu 1450 up
 ip addr replace 10.77.0.$n/24 dev br-up
+# The gateway does what a site's router does: names (it hands itself out as the DNS server) and a
+# way out. Without it, modules on this uplink have neither.
+if [ $n = 1 ]; then
+  dns=\$(resolvectl dns lima0 | grep -oE '([0-9]+\.){3}[0-9]+' | head -1)
+  nft delete table ip lab_l2up 2>/dev/null || true
+  nft "add table ip lab_l2up
+    add chain ip lab_l2up pre { type nat hook prerouting priority dstnat; }
+    add rule ip lab_l2up pre iifname br-up ip daddr ${GATEWAY%/*} meta l4proto { tcp, udp } th dport 53 dnat to \$dns
+    add chain ip lab_l2up post { type nat hook postrouting priority srcnat; }
+    add rule ip lab_l2up post ip saddr 10.77.0.0/24 oifname != br-up masquerade"
+fi
 EOF
     echo "$vm: 10.77.0.$n on br-up"
   done
