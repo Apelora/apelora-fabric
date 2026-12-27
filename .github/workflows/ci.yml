@@ -3,7 +3,7 @@ name: CI
 # Fast gate for every push and pull request (docs/development/CI.md): frontend checks, Rust lint
 # and tests, generated-file drift, dependency licences and advisories, API compatibility, and the
 # @smoke browser tests. Only the areas a change touches run (scripts/ci/changed-areas.sh, against
-# the pull request's base or the previous commit on main). The full browser suite runs nightly and on
+# the pull request's base or the newest commit on main whose CI passed). The full browser suite runs nightly and on
 # demand (e2e-full.yml). No secrets and no Incus credentials are available here; nothing touches
 # real infrastructure. Actions are pinned to commit SHAs; Dependabot moves them.
 on:
@@ -16,7 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # The group of a push is its commit: in a shared group a newer push would drop the waiting run.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   # A new push to a pull request replaces its run; every commit on main keeps its own result.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -32,6 +33,9 @@ jobs:
     name: Changed areas
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # which commits passed (scripts/ci/last-passed-commit.sh)
     outputs:
       frontend: ${{ steps.areas.outputs.frontend }}
       rust: ${{ steps.areas.outputs.rust }}
@@ -41,10 +45,14 @@ jobs:
           fetch-depth: 0
       - id: areas
         env:
-          # A pull request compares with its base; a push with the commit before it (all zeros for
-          # a new branch, which runs everything); a manual run has no base and runs everything.
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
-        run: bash scripts/ci/changed-areas.sh "$BASE" | tee -a "$GITHUB_OUTPUT"
+          # A pull request compares with its base; a push with the newest commit whose CI passed
+          # (none: everything runs); a manual run has no base and runs everything.
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then BASE=$(bash scripts/ci/last-passed-commit.sh); fi
+          echo "comparing with ${BASE:-nothing: everything runs}"
+          bash scripts/ci/changed-areas.sh "$BASE" | tee -a "$GITHUB_OUTPUT"
 
   frontend:
     name: Frontend (typecheck, lint, unit, build, generated files)

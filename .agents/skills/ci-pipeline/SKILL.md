@@ -11,7 +11,7 @@ description: Change Apelora's GitHub Actions CI — the fast gate (ci.yml), the 
 
 | Area | Rule |
 |---|---|
-| Tiers | Every change: `ci.yml`, only the areas it touches (`scripts/ci/changed-areas.sh`). The whole Playwright suite runs in `e2e-full.yml` (nightly, by hand, `full-e2e` label), never on every push |
+| Tiers | Every change: `ci.yml`, only the areas changed since the newest commit on main that passed (`scripts/ci/changed-areas.sh`, `last-passed-commit.sh`). The whole Playwright suite runs in `e2e-full.yml` (nightly, by hand, `full-e2e` label), never on every push |
 | Smoke | `{ tag: "@smoke" }` on one or two tests per area (main page, main job). New area → one smoke test. Keep it near 30 tests |
 | Actions | Full commit SHA + `# vX.Y.Z` comment; resolve with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`. Runner `ubuntu-24.04` (or `-arm`), never `-latest` |
 | Jobs | `timeout-minutes` on every job; least `permissions` (workflow default `contents: read`, widen per job); add new jobs to `ci-ok.needs` |

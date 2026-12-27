@@ -18,7 +18,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 | `upstream-check.yml` | as described in the file | | |
 | `release.yml` | a version tag (`v*`) | checks the tag, that it is on `main` and that CI passed; builds each service for both architectures and each screen, plus one archive of install files, with checksums and a provenance attestation; publishes pre-releases, drafts final versions | [releasing](RELEASING.md) |
 
-Which areas run is decided by `scripts/ci/changed-areas.sh`: a pull request compares with its base, a push with the commit before it. A change to `.github/workflows/`, `.github/actions/` or `scripts/ci/` runs everything, and so does a manual run or an unknown base. A documentation-only change runs only the API compatibility job and the dependency and secret job, which also checks that counts stated in the documentation (built-in alert rules, module classes, deployable classes, API operations) match the code.
+Which areas run is decided by `scripts/ci/changed-areas.sh`: a pull request compares with its base, a push with the newest commit on main whose CI passed (`scripts/ci/last-passed-commit.sh`). A change whose own run failed or was cancelled is therefore tested again by the next push. A change to `.github/workflows/`, `.github/actions/` or `scripts/ci/` runs everything, and so does a manual run or an unknown base. A documentation-only change runs only the API compatibility job and the dependency and secret job, which also checks that counts stated in the documentation (built-in alert rules, module classes, deployable classes, API operations) match the code.
 
 ## The smoke set
 

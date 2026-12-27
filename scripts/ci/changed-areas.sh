@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Decides which CI areas a change touches, so a pull request runs only the jobs it needs
 # (Phase 10). Prints `frontend=true|false` and `rust=true|false` (append to $GITHUB_OUTPUT).
-# The base is a pull request's base, or for a push to main the commit before it. Everything runs
+# The base is a pull request's base, or for a push to main the newest commit whose CI passed
+# (last-passed-commit.sh). Everything runs
 # for manual runs, when the base is unknown (a new branch, a force push), and when CI itself
 # changes; a skipped job still satisfies the `CI passed` check.
 #   bash scripts/ci/changed-areas.sh                 # all areas (no base given)
