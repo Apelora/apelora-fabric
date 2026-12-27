@@ -92,7 +92,7 @@ remove() {
     incus network delete "$NET"
   fi
   for vm in $(vms); do
-    on "$vm" 'systemctl disable lab-l2up.service 2>/dev/null; rm -f /etc/systemd/system/lab-l2up.service /usr/local/sbin/lab-l2up; ip link del vx-up 2>/dev/null; ip link del br-up 2>/dev/null; systemctl daemon-reload'
+    on "$vm" 'systemctl disable lab-l2up.service 2>/dev/null; rm -f /etc/systemd/system/lab-l2up.service /usr/local/sbin/lab-l2up; ip link del vx-up 2>/dev/null; ip link del br-up 2>/dev/null; nft delete table ip lab_l2up 2>/dev/null; systemctl daemon-reload'
     echo "$vm: removed"
   done
 }

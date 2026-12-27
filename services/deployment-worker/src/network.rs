@@ -52,53 +52,7 @@ pub fn from_payload(payload: &serde_json::Value) -> Result<NetworkSync, String> 
 
 pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome {
     match apply(pool, provider, s).await {
-        Ok(Applied {
-            missing,
-            settling,
-            stopped,
-        }) if missing.is_empty() && settling.is_empty() => {
-            // Which version completed it, for the supervisor's sync after an upgrade.
-            let version = if stopped.is_empty() {
-                apelora_domain::VERSION.to_owned()
-            } else {
-                tracing::debug!(application = %s.application, project = %s.project, stopped = %stopped.join(", "), "network: instances stopped on purpose are left out; synced again once they run");
-                format!("{}{LEFT_OUT}", apelora_domain::VERSION)
-            };
-            match apelora_persistence::record_network_synced(
-                pool,
-                &s.application,
-                &s.project,
-                &version,
-            )
-            .await
-            {
-                Ok(()) => Outcome::Succeeded,
-                Err(e) => Outcome::Failed(format!("database: {e}")),
-            }
-        }
-        // Only replicas settling before they join: a short wait that uses no attempt.
-        Ok(Applied {
-            missing, settling, ..
-        }) if missing.is_empty() => {
-            tracing::debug!(application = %s.application, project = %s.project, settling = %settling.join(", "), "network: waiting for new replicas to settle before they join their service address");
-            Outcome::Waiting(SETTLE_LOOK_SECS)
-        }
-        // Normal while instances start: a retry that uses an attempt, so the retry limit still
-        // ends a sync that can never complete (an instance that never gets an address), but is
-        // not logged as a failure until then.
-        Ok(Applied { missing, .. }) => {
-            let waiting = missing.join(", ");
-            // A replica whose create is still queued or running will come: the sync waits for
-            // it without using an attempt. Since jobs run side by side (ADR 0026) the sync runs
-            // beside the creates, and creates of one module run one after the other, so a
-            // module of several replicas, or a slow image download, outlasts the retries.
-            if let Some(queued) = queued_creates(pool, &s.project, &missing).await {
-                tracing::debug!(application = %s.application, project = %s.project, %queued, "network: waiting for replicas whose create is queued or running");
-                return Outcome::Waiting(CREATE_WAIT_SECS);
-            }
-            tracing::debug!(application = %s.application, project = %s.project, %waiting, "network: not everything has an address yet; the sync is retried");
-            Outcome::Retry(format!("waiting for {waiting}"))
-        }
+        Ok(applied) => outcome_of(pool, s, applied).await,
         Err(SyncError::Incus(e)) => {
             let error = e.to_string();
             match offline_member_blocking(&error) {
@@ -119,12 +73,64 @@ pub async fn sync(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Outcome 
     }
 }
 
-/// Follows the version in the record of a sync that left out instances stopped on purpose. The
-/// record, unlike what the supervisor remembers, outlives the worker.
+/// What a sync that Incus accepted comes to.
+async fn outcome_of(pool: &Pool, s: &NetworkSync, applied: Applied) -> Outcome {
+    let Applied {
+        missing,
+        away,
+        settling,
+        stopped,
+    } = applied;
+    // An instance that a queued or running job is about to start will come: the sync waits for it
+    // without using an attempt. Since jobs run side by side (ADR 0026) the sync runs beside the
+    // creates, and creates of one module run one after the other, so a module of several
+    // replicas, a slow image download or a recovery outlasts the retries. A database error
+    // counts as none: the sync then retries.
+    let names: Vec<String> = missing
+        .iter()
+        .chain(&away)
+        .flat_map(|m| m.instances.clone())
+        .collect();
+    if !names.is_empty()
+        && let Ok(Some(job)) = apelora_persistence::start_in_flight(pool, &s.project, &names).await
+    {
+        tracing::debug!(application = %s.application, project = %s.project, %job, "network: waiting for an instance that a queued or running job starts");
+        return Outcome::Waiting(START_WAIT_SECS);
+    }
+    // Normal while instances start: a retry that uses an attempt, so the retry limit still ends a
+    // sync that can never complete (an instance that never gets an address), but is not logged as
+    // a failure until then.
+    if !missing.is_empty() {
+        let waiting = texts(&missing);
+        tracing::debug!(application = %s.application, project = %s.project, %waiting, "network: not everything has an address yet; the sync is retried");
+        return Outcome::Retry(format!("waiting for {waiting}"));
+    }
+    // Only replicas settling before they join: a short wait that uses no attempt.
+    if !settling.is_empty() {
+        tracing::debug!(application = %s.application, project = %s.project, settling = %settling.join(", "), "network: waiting for new replicas to settle before they join their service address");
+        return Outcome::Waiting(SETTLE_LOOK_SECS);
+    }
+    // Which version completed it, for the supervisor's sync after an upgrade.
+    let version = if stopped.is_empty() && away.is_empty() {
+        apelora_domain::VERSION.to_owned()
+    } else {
+        tracing::debug!(application = %s.application, project = %s.project, stopped = %stopped.join(", "), away = %texts(&away), "network: instances stopped on purpose, and services whose server does not answer, are left as they are; synced again once they run");
+        format!("{}{LEFT_OUT}", apelora_domain::VERSION)
+    };
+    match apelora_persistence::record_network_synced(pool, &s.application, &s.project, &version)
+        .await
+    {
+        Ok(()) => Outcome::Succeeded,
+        Err(e) => Outcome::Failed(format!("database: {e}")),
+    }
+}
+
+/// Follows the version in the record of a sync that left out instances stopped on purpose, or
+/// services whose replicas are all on servers that do not answer. The record, unlike what the supervisor remembers, outlives the worker.
 const LEFT_OUT: &str = " without stopped instances";
 
 /// Whether this version's last sync of a deployment (`network_synced_version`) left out
-/// instances that were stopped on purpose.
+/// instances that were stopped on purpose or could not be reached.
 pub(crate) fn left_out(synced: &str) -> bool {
     synced.strip_suffix(LEFT_OUT) == Some(apelora_domain::VERSION)
 }
@@ -132,30 +138,48 @@ pub(crate) fn left_out(synced: &str) -> bool {
 /// What one sync did not finish.
 struct Applied {
     /// What it waits for.
-    missing: Vec<String>,
+    missing: Vec<Missing>,
+    /// The services whose replicas are all on members that do not answer: their load balancers
+    /// stay as they are.
+    away: Vec<Missing>,
     /// The replicas settling before they join a service address.
     settling: Vec<String>,
     /// The instances left out because they were stopped on purpose.
     stopped: Vec<String>,
 }
 
-/// How often a sync looks again while it waits for replicas whose create is queued.
-const CREATE_WAIT_SECS: u32 = 10;
+/// Something a sync could not finish, and the instances that would let it.
+struct Missing {
+    /// For people: "an address of a web-01 replica for its service".
+    what: String,
+    /// Empty when no instance's start would change it.
+    instances: Vec<String>,
+}
 
-/// The missing instances that still have an `instance.create` job queued or running, or `None`.
-/// A database error counts as none: the sync then retries as before.
-async fn queued_creates(pool: &Pool, project: &str, missing: &[String]) -> Option<String> {
-    let mut queued = Vec::new();
-    for name in missing {
-        if apelora_persistence::job_in_flight(pool, "instance.create", project, name)
-            .await
-            .unwrap_or(false)
-        {
-            queued.push(name.as_str());
+impl Missing {
+    fn instance(name: String) -> Self {
+        Missing {
+            what: name.clone(),
+            instances: vec![name],
         }
     }
-    (!queued.is_empty()).then(|| queued.join(", "))
+
+    fn other(what: String) -> Self {
+        Missing {
+            what,
+            instances: Vec::new(),
+        }
+    }
 }
+
+fn texts(missing: &[Missing]) -> String {
+    let texts: Vec<&str> = missing.iter().map(|m| m.what.as_str()).collect();
+    texts.join(", ")
+}
+
+/// How often a sync looks again while it waits for instances that a job is about to start. Short:
+/// after a server failed, a service answers again only once this sync has run.
+const START_WAIT_SECS: u32 = 3;
 
 enum SyncError {
     Incus(AdapterError),
@@ -376,7 +400,7 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
         for replica in 1..=s.replicas.get(a).copied().unwrap_or(1).max(1) {
             let slot = inv.slot(s, a, replica);
             if slot.is_empty() {
-                missing.push(replica_name(app, a, replica));
+                missing.push(Missing::instance(replica_name(app, a, replica)));
             }
             for (instance, reachable) in &slot {
                 // One stopped on purpose has no address until someone starts it.
@@ -405,7 +429,7 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
                         "network: IPv6 address never arrived; the address set holds IPv4 only"
                     );
                 } else {
-                    missing.push(instance.clone());
+                    missing.push(Missing::instance(instance.clone()));
                 }
                 addresses.extend(found);
             }
@@ -484,12 +508,13 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
                 .filter(|ip| !ip.is_unspecified())
         }),
     };
-    let (waiting, settling) = services(pool, provider, s, &inv, &addresses, &dns).await?;
-    missing.extend(waiting);
+    let services = services(pool, provider, s, &inv, &addresses, &dns).await?;
+    missing.extend(services.waiting);
     remove_stale(provider, s).await?;
     Ok(Applied {
         missing,
-        settling,
+        away: services.away,
+        settling: services.settling,
         stopped: inv.stopped,
     })
 }
@@ -616,11 +641,20 @@ async fn allocate_service_addresses(
     Ok(addresses)
 }
 
+/// What [`services`] did not finish.
+struct ServicesLeft {
+    /// What could not be set up yet.
+    waiting: Vec<Missing>,
+    /// The services whose replicas are all on members that do not answer.
+    away: Vec<Missing>,
+    /// The replicas still settling before they join a service address.
+    settling: Vec<String>,
+}
+
 /// Gives every connected stateless module a service address: an OVN load balancer over its
 /// replicas' IPv4 addresses on the ports it is reached on, with health checks. Removes the
 /// application's load balancers (and frees their addresses) for modules that no longer
-/// get one. Returns the services that could not be set up yet, and the replicas still settling
-/// before they join one.
+/// get one.
 async fn services(
     pool: &Pool,
     provider: &Provider,
@@ -628,11 +662,12 @@ async fn services(
     inv: &Inventory,
     addresses: &ServiceAddresses,
     dns: &NetworkDns,
-) -> Result<(Vec<String>, Vec<String>), SyncError> {
+) -> Result<ServicesLeft, SyncError> {
     let (p, app) = (&s.project, s.application.as_str());
     let network = network_name(app);
     let (application_id, wanted) = (addresses.application_id, &addresses.wanted);
-    let mut waiting = Vec::new();
+    let mut waiting: Vec<Missing> = Vec::new();
+    let mut away = Vec::new();
     let mut settling = Vec::new();
     let mut kept: Vec<String> = Vec::new();
     let mut names: Vec<(String, String)> = Vec::new();
@@ -645,10 +680,10 @@ async fn services(
     };
     for a in wanted {
         let Some(address) = addresses.listen.get(a) else {
-            waiting.push(format!(
+            waiting.push(Missing::other(format!(
                 "a free service address for {a} (range {} is exhausted)",
                 s.service_range.as_deref().unwrap_or("")
-            ));
+            )));
             continue;
         };
         let Ok(listen_address) = address.parse::<IpAddr>() else {
@@ -661,10 +696,14 @@ async fn services(
         // else would serve: then they serve until they stop.
         let mut draining = Vec::new();
         let mut stopped = false;
+        let mut unreachable = false;
+        let mut replicas = Vec::new();
         for replica in 1..=s.replicas.get(a).copied().unwrap_or(1).max(1) {
             let base = replica_name(app, a, replica);
+            replicas.push(base.clone());
             for (instance, reachable) in inv.slot(s, a, replica) {
                 if !reachable {
+                    unreachable = true;
                     tracing::debug!(instance = %format!("{p}/{instance}"), "network: not a backend: its member is not online");
                     continue;
                 }
@@ -685,7 +724,10 @@ async fn services(
                     // A running replica gets its address shortly (after a move, the IPv4 lease can
                     // come after the instance runs): sync again then, or it would never serve.
                     if inv.running(p, &instance) {
-                        waiting.push(format!("an address of {instance} for {a}'s service"));
+                        waiting.push(Missing {
+                            what: format!("an address of {instance} for {a}'s service"),
+                            instances: vec![instance.clone()],
+                        });
                     }
                     tracing::debug!(instance = %format!("{p}/{instance}"), "network: not a backend: no address of the service address's family");
                     continue;
@@ -717,7 +759,17 @@ async fn services(
         if backends.is_empty() {
             // The load balancer stays as it is; the sync after the start brings it up to date.
             if !stopped {
-                waiting.push(format!("an address of a {a} replica for its service"));
+                let missing = Missing {
+                    what: format!("an address of a {a} replica for its service"),
+                    instances: replicas,
+                };
+                // On a server that does not answer, nothing changes until the server is back or
+                // substitutes are made, and both make the supervisor sync again.
+                if unreachable {
+                    away.push(missing);
+                } else {
+                    waiting.push(missing);
+                }
             }
             continue;
         }
@@ -774,7 +826,7 @@ async fn services(
                 }
                 match rejoin_check(provider, s, inv, a, &instance, b.address).await {
                     Rejoin::Join => admitted.push((b, instance)),
-                    Rejoin::Hold(why) => waiting.push(why),
+                    Rejoin::Hold(why) => waiting.push(Missing::other(why)),
                 }
             }
             backends = admitted;
@@ -807,7 +859,7 @@ async fn services(
         let text = apelora_domain::dns::records_text(&records);
         let nameservers = match prepare_resolver(provider, s, inv, &text, dns).await? {
             ResolverDns::Wait(why) => {
-                waiting.push(why);
+                waiting.push(Missing::other(why));
                 None
             }
             ResolverDns::Stopped => None,
@@ -828,7 +880,11 @@ async fn services(
             )
             .await?;
     }
-    Ok((waiting, settling))
+    Ok(ServicesLeft {
+        waiting,
+        away,
+        settling,
+    })
 }
 
 /// What to do with the nameservers the application network advertises.

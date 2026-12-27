@@ -100,7 +100,12 @@ The second: a deployment's `network.sync` now runs beside its creates instead of
 waited for replicas still queued with its ordinary retries (five attempts, about 30 s of
 back-off), so it failed when the creates took longer. **A sync now waits without using an
 attempt while a missing replica's create is queued or running** (`network::sync`, test
-`a_sync_waits_without_using_attempts_for_replicas_whose_create_is_queued`).
+`a_sync_waits_without_using_attempts_for_replicas_whose_create_is_queued`). The same holds while
+a start, restart, recovery or move of an instance it waits for is queued or running, and for the
+create of a substitute. A service whose replicas are all on a server that does not answer is left
+as it is, and the sync is repeated once everything runs (tests
+`a_sync_keeps_its_attempts_while_an_instance_is_recovered_or_started`,
+`a_sync_leaves_a_service_on_a_failed_server_until_its_substitutes_are_made`).
 
 The third: a sync retried after a failure ran after a newer sync of the same application, and
 put back the network and ACLs the newer one (an empty design) had removed. **A `network.sync`

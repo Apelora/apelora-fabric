@@ -4083,9 +4083,10 @@ mod tests {
         };
         supervise_once(&pool, &provider).await.expect("pass");
         assert_eq!(syncs().await, 0, "stopped on purpose");
-        // Being started: waited for again.
+        // Being started: waited for again, and while its start is queued without using an
+        // attempt.
         job("instance.start", "shop-web-01").await;
-        assert!(matches!(sync().await, Outcome::Retry(_)));
+        assert!(matches!(sync().await, Outcome::Waiting(_)));
         job("instance.start", "shop-web-01-r2").await;
         job("instance.start", "shop-db-01").await;
         drain(&pool, &provider).await;
@@ -4137,6 +4138,110 @@ mod tests {
         match crate::network::sync(&pool, &provider, &s).await {
             Outcome::Waiting(secs) => assert!(secs > 0),
             other => panic!("the sync must wait for the queued create: {other:?}"),
+        }
+    }
+
+    // On the lab (2026-12-27) a server was switched off: until its modules had been started on
+    // other servers, each application's sync used its five attempts and was recorded as failed.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_leaves_a_service_on_a_failed_server_until_its_substitutes_are_made(pool: Pool) {
+        use apelora_domain::network::network_name;
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        record_enforced(&pool).await;
+        let s = web_sync();
+        let sync = || crate::network::sync(&pool, &provider, &s);
+        let backends = || async {
+            provider
+                .load_balancers(PROJECT, &network_name("shop"))
+                .await
+                .expect("lbs")
+                .iter()
+                .flat_map(|lb| lb.backends.iter().map(|b| b.target_address.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sync().await, Outcome::Succeeded);
+        let before = backends().await;
+        assert_eq!(before.len(), 2);
+        for m in mock.members.lock().expect("lock").iter_mut() {
+            m.status = "Offline".into();
+        }
+        // Nothing is on its way: the service address stays as it is, and the sync is noted as
+        // one that left something out, so the supervisor repeats it once everything runs.
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!(backends().await, before);
+        let synced = apelora_persistence::list_deployments(&pool)
+            .await
+            .expect("deployments")[0]
+            .network_synced_version
+            .clone()
+            .unwrap_or_default();
+        assert!(crate::network::left_out(&synced), "noted: {synced}");
+        // A substitute is being made: the sync waits for it, and keeps its attempts.
+        enqueue_job(
+            &pool,
+            "instance.create",
+            None,
+            &json!({ "project": PROJECT, "name": "shop-web-01-r2-s1" }),
+            None,
+        )
+        .await
+        .expect("enqueue");
+        match sync().await {
+            Outcome::Waiting(secs) => assert!(secs > 0),
+            other => panic!("the sync must wait for the substitute: {other:?}"),
+        }
+    }
+
+    // The same night: a module with data, being started on another server or started again by
+    // hand, was waited for with attempts that ran out after about 35 s.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_sync_keeps_its_attempts_while_an_instance_is_recovered_or_started(pool: Pool) {
+        use apelora_persistence::Outcome;
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        provider
+            .change_state(
+                PROJECT,
+                "shop-db-01",
+                apelora_domain::InstanceAction::Stop,
+                true,
+            )
+            .await
+            .expect("stopped in Incus");
+        let s = web_sync();
+        for kind in [
+            "instance.recover",
+            "instance.start",
+            "instance.restart",
+            "instance.move",
+        ] {
+            let sync = || crate::network::sync(&pool, &provider, &s);
+            assert!(
+                matches!(sync().await, Outcome::Retry(_)),
+                "{kind}: nothing starts it, so an attempt is used"
+            );
+            let job = enqueue_job(
+                &pool,
+                kind,
+                None,
+                &json!({ "project": PROJECT, "name": "shop-db-01" }),
+                None,
+            )
+            .await
+            .expect("enqueue");
+            assert!(
+                matches!(sync().await, Outcome::Waiting(_)),
+                "{kind}: waited for without using an attempt"
+            );
+            sqlx::query("DELETE FROM jobs WHERE id = $1")
+                .bind(job.id())
+                .execute(&pool)
+                .await
+                .expect("delete");
         }
     }
 

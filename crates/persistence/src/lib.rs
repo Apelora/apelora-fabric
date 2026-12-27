@@ -649,6 +649,30 @@ pub async fn job_in_flight(pool: &PgPool, kind: &str, project: &str, name: &str)
     .await?)
 }
 
+/// The first waiting or running job that is about to make one of the instances `names` run (its
+/// create, start, restart, recovery or move), or a substitute of one (`<name>-s<n>`), as
+/// `<kind> <instance>`.
+pub async fn start_in_flight(
+    pool: &PgPool,
+    project: &str,
+    names: &[String],
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar::<_, String>(
+        "SELECT kind || ' ' || (payload->>'name') FROM jobs
+         WHERE status IN ('pending', 'running')
+           AND kind IN ('instance.create', 'instance.start', 'instance.restart',
+                        'instance.recover', 'instance.move')
+           AND payload->>'project' = $1
+           AND regexp_replace(payload->>'name', '-s[0-9]+$', '')
+               IN (SELECT regexp_replace(n, '-s[0-9]+$', '') FROM unnest($2::text[]) AS n)
+         ORDER BY created_at LIMIT 1",
+    )
+    .bind(project)
+    .bind(names)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// Whether a job of `kind` for the instance failed within the last `secs` seconds (used to
 /// back off instead of re-queuing a change that keeps failing).
 pub async fn job_failed_recently(
