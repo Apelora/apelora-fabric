@@ -405,7 +405,9 @@ To rehearse it on the Mac lab first: `bash scripts/test-cluster/upgrade-drill.sh
    - region B cut off for 30 minutes (Stage 2).
 4. **Collect** the metrics with the example collector (`infra/observe`), and the alerts.
 
-Passes when every injected failure raises its alert and the alert clears, every failure is recovered without a person (except where a confirmation is the design), no job stays running for more than 15 minutes, failed requests outside the injection windows stay below 0.1 %, and the memory of the control plane and the workers shows no steady growth over the 72 hours. Record PostgreSQL's growth per day.
+On the lab of Lima VMs, [`soak.py`](TEST-CLUSTER.md#keep-applications-under-traffic-for-days) does all of this and judges the run.
+
+Passes when every injected failure that lasts longer than its alert rule waits raises the alert and the alert clears, every failure is recovered without a person (except where a confirmation is the design), no job stays running for more than 15 minutes, failed requests outside the injection windows stay below 0.1 %, and the memory of the control plane and the workers shows no steady growth over the 72 hours. Record PostgreSQL's growth per day.
 
 ### T11. Backup, restore, and restore on a new host, with the old plane locked out
 

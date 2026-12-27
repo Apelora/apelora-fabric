@@ -24,7 +24,7 @@ test.describe("navigation", () => {
     await stub(page, { ...base(whoami(["audit.read", "user.view", "organization.view"], { platform: [] })), "GET /api/v1/cluster": cluster });
     await page.goto("/");
     const group = page.getByRole("navigation", { name: "Console" }).getByRole("group", { name: "Identity & Access" });
-    await expect(group.getByRole("link")).toHaveText(["Users", "Groups", "Organizations", "Tenancy & quotas", "Project memberships", "Roles & permissions", "Access policies", "Access history"]);
+    await expect(group.getByRole("link")).toHaveText(["Users", "Groups", "Organizations", "Tenancy & quotas", "Project memberships", "Roles & permissions", "Policies & approvals", "Access history"]);
     await expect(group.getByRole("link", { name: "Service identities" })).toHaveCount(0);
   });
 
@@ -165,17 +165,24 @@ test.describe("assignment dialog", () => {
     await expect(dialog.getByTestId("assignment-role")).toBeFocused();
     await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
     await expect(dialog.getByTestId("assignment-role-note")).toContainText("Can be assigned at: Project, Application");
-    await expect(dialog.getByTestId("assignment-missing")).toHaveText("Choose an organization.");
+    // This role is never given to a whole organization: Where moves to the next narrower level by itself.
+    const where = dialog.getByTestId("assignment-scope-type");
+    await expect(where).toHaveValue("project");
+    await expect(where.locator("option:not(:disabled)")).toHaveText(["Project", "Application"]);
+    await expect(dialog.getByTestId("assignment-missing")).toHaveText("Choose a project.");
     await dialog.getByTestId("assignment-save").click();
-    await expect(dialog.getByTestId("assignment-org")).toBeFocused();
-    await dialog.getByTestId("assignment-scope-type").selectOption("organization");
-    await dialog.getByTestId("assignment-org").selectOption({ label: "Acme Corp" });
+    await expect(dialog.getByTestId("assignment-project")).toBeFocused();
+    // A role that can be given to an organization goes back to the level that was chosen.
+    await dialog.getByTestId("assignment-role").selectOption({ label: "Viewer" });
+    await expect(where).toHaveValue("organization");
+    await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
+    await dialog.getByTestId("assignment-project").selectOption({ label: "acme / Shop" });
     await expect(dialog.getByTestId("assignment-missing")).toHaveCount(0);
     expect(countOf(calls, "POST /api/v1/identity/assignments")).toBe(0);
 
     const preview = dialog.getByTestId("assignment-preview");
     await expect(preview.getByTestId("preview-allowed")).toHaveText("You can save this assignment.");
-    await expect(preview.getByTestId("preview-summary")).toContainText("Sam Support can do 1 thing at Organization Acme Corp now and would be able to do 2 afterwards; this adds 1.");
+    await expect(preview.getByTestId("preview-summary")).toContainText("Sam Support can do 1 thing at Project acme / Shop now and would be able to do 2 afterwards; this adds 1.");
     await expect(preview.getByTestId("preview-added")).toHaveText(/What this adds.*Deploy/);
     await expect(preview.getByTestId("preview-inert")).toContainText("approval.request");
     await expect(preview.getByTestId("preview-warning")).toContainText("have no effect at this scope");
@@ -189,10 +196,10 @@ test.describe("assignment dialog", () => {
     await expect(dialog.getByTestId("assignment-save")).toBeEnabled();
 
     await dialog.getByTestId("assignment-save").click();
-    await expect(page.getByTestId("users-notice")).toContainText("Application Operator assigned to Sam Support at Organization Acme Corp");
+    await expect(page.getByTestId("users-notice")).toContainText("Application Operator assigned to Sam Support at Project acme / Shop");
     await expect(dialog).toHaveCount(0);
     expect(bodyOf(calls, "POST /api/v1/identity/assignments")).toEqual([{
-      principal: { type: "user", id: SAM.id }, role: { type: "builtin", key: "application-operator" }, scope: { type: "organization", id: ACME.id },
+      principal: { type: "user", id: SAM.id }, role: { type: "builtin", key: "application-operator" }, scope: { type: "project", id: SHOP.id },
       conditions: { requireMfa: false, environments: null }, expiresAt: null, reason: null,
     }]);
   });
@@ -204,8 +211,7 @@ test.describe("assignment dialog", () => {
         : { json: previewOk() }),
     });
     await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
-    await dialog.getByTestId("assignment-scope-type").selectOption("organization");
-    await dialog.getByTestId("assignment-org").selectOption({ label: "Acme Corp" });
+    await dialog.getByTestId("assignment-project").selectOption({ label: "acme / Shop" });
     await expect(dialog.getByTestId("assignment-save")).toBeEnabled();
     await dialog.getByTestId("assignment-role").selectOption({ label: "Platform Super Admin" });
     await expect(dialog.getByTestId("preview-denied")).toContainText("You cannot save this assignment");
@@ -1373,8 +1379,7 @@ test.describe("quality", () => {
     await page.getByRole("button", { name: "Assign a role to Sam Support" }).click();
     const dialog = page.getByRole("dialog", { name: "Assign a role" });
     await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
-    await dialog.getByTestId("assignment-scope-type").selectOption("organization");
-    await dialog.getByTestId("assignment-org").selectOption({ label: "Acme Corp" });
+    await dialog.getByTestId("assignment-project").selectOption({ label: "acme / Shop" });
     await expect(dialog.getByTestId("preview-allowed")).toBeVisible();
     expect(await serious(page)).toEqual([]);
     await expectTargets(dialog);
@@ -1469,7 +1474,7 @@ test.describe("quality", () => {
     await page.getByRole("button", { name: "Assign a role to Sam Support" }).click();
     const dialog = page.getByRole("dialog", { name: "Assign a role" });
     await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
-    await dialog.getByTestId("assignment-scope-type").selectOption("platform");
+    await dialog.getByTestId("assignment-project").selectOption({ label: "acme / Shop" });
     await expect(dialog.getByTestId("preview-allowed")).toBeVisible();
     expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth), "assignment dialog").toBeLessThanOrEqual(0);
     if (shots) await page.screenshot({ path: `${shots}/phone-assignment-dialog.png` });
@@ -1503,8 +1508,7 @@ test.describe("quality", () => {
     await page.getByRole("button", { name: "Assign a role to Sam Support" }).click();
     const dialog = page.getByRole("dialog", { name: "Assign a role" });
     await dialog.getByTestId("assignment-role").selectOption({ label: "Application Operator" });
-    await dialog.getByTestId("assignment-scope-type").selectOption("organization");
-    await dialog.getByTestId("assignment-org").selectOption({ label: "Acme Corp" });
+    await dialog.getByTestId("assignment-project").selectOption({ label: "acme / Shop" });
     await expect(dialog.getByTestId("preview-allowed")).toBeVisible();
     await page.screenshot({ path: `${shots}/desktop-assignment-dialog.png` });
     await page.keyboard.press("Escape");

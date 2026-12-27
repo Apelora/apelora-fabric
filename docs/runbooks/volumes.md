@@ -385,7 +385,7 @@ With `APELORA_EXPORT_SCHEDULED=1`, every scheduled backup is exported the same w
 
 Use this when your organisation wants a second person to agree before anyone sends a backup out of the cluster or brings an export back. You need the permission `access_policy.manage`, usually held by a platform super admin.
 
-1. **Open the policies.** In the Fabric Console, open **Identity & Access → Access policies** and choose **Create policy**.
+1. **Open the policies.** In the Fabric Console, open **Identity & Access → Policies & approvals** and choose **Create policy**.
 2. **Choose the actions.** Set **Kind** to *Approval*. Under **Actions that need approval**, tick `volume.export`, `volume.import`, or both.
 3. **Save it.** Give it a **Name**, such as `Exports need two people`, keep **Enabled** ticked and save. The policy is listed with the actions it covers.
 
@@ -405,7 +405,7 @@ When a policy covers exports or imports, the person who exports or imports asks 
 
 1. **Ask for the export or import** in the **Backups…** dialog. The step shows **Approval needed**, with the action and the target to approve.
 2. **Request the approval.** Write why it is needed and choose **Request approval**. The step shows **Waiting for approval**.
-3. **Another person approves it.** They need the permission `approval.grant` for the application, as an organisation owner or project administrator has. They open **Identity & Access → Access policies → Approvals** and choose **Approve** on the request. Nobody can approve their own request.
+3. **Another person approves it.** They need the permission `approval.grant` for the application, as an organisation owner or project administrator has. They open **Identity & Access → Policies & approvals → Approvals** and choose **Approve** on the request. Nobody can approve their own request.
 4. **Finish the export or import.** The step shows **Approved** by itself within a few seconds, or when you choose **Check now**. Choose **Export backup** or **Import export** again. The approval works once, within 30 minutes.
 
 From the API, ask with the target the `409` message names, then send the approval id with the export or import:

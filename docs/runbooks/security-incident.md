@@ -35,7 +35,7 @@ Pick what fits. You will often do several.
 | An emergency-access grant | Revoke the assignment (**Project memberships → Revoke…**). Grants also end by themselves within 4 hours. | Next request |
 | A sign-in method | **Identity & Access → Sign-in**: turn off the identity provider, the directory, local accounts (**Turn off local accounts…**) or API tokens (**Turn off API tokens…**). The server refuses a change that would lock everyone out. | At once |
 | All terminal access | Set `APELORA_CONSOLE_ACCESS=disabled` on the control plane and restart it. This also ends every running session. | On restart |
-| A person's pending approvals | **Identity & Access → Access policies → Approvals**: **Cancel request** or **Reject** | At once |
+| A person's pending approvals | **Identity & Access → Policies & approvals → Approvals**: **Cancel request** or **Reject** | At once |
 | An Incus certificate (deploy or admin identity) | Rotate it: [Rotate Apelora's Incus certificates](certificates.md) | After the rotation |
 | A server | Remove it ([Remove a server](member-removal.md)), or switch it off and treat it as failed ([A server fails](member-failure.md)) | — |
 
@@ -76,7 +76,7 @@ Pick what fits. You will often do several.
 1. **Write down what happened:** when, how it was found, and how long containment took.
 2. **Close the gap.** For example:
    - shorter terminal session limits (`APELORA_CONSOLE_IDLE_SECS`, `APELORA_CONSOLE_MAX_SECS`, see Details);
-   - an approval rule or a multi-factor requirement under **Identity & Access → Access policies**;
+   - an approval rule or a multi-factor requirement under **Identity & Access → Policies & approvals**;
    - a narrower role;
    - fewer legacy tokens.
 3. **Correct this page** if it missed a step or got one wrong.

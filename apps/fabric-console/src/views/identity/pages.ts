@@ -15,7 +15,7 @@ export const IDENTITY_PAGES = [
   { id: "identity/sign-in", label: "Sign-in methods", any: ["platform.security.manage"] },
   // Everyone's sign-ins and personal tokens (views/identity/Credentials.tsx).
   { id: "identity/credentials", label: "User sign-ins & tokens", any: ["user.manage", "token.manage"] },
-  { id: "identity/policies", label: "Access policies", any: ["access_policy.manage", "audit.read", "approval.request", "approval.grant"] },
+  { id: "identity/policies", label: "Policies & approvals", any: ["access_policy.manage", "audit.read", "approval.request", "approval.grant"] },
   { id: "identity/audit", label: "Access history", any: ["audit.read"] },
   // Who is inside which instance right now, and ending it (`#/sessions`; views/Sessions.tsx).
   { id: "sessions", label: "Sessions", any: ["instance.console", "instance.root", "instance.desktop", "application.operate"] },

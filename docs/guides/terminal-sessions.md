@@ -80,7 +80,7 @@ In a production environment another person approves each terminal session before
 
 1. In the Fabric Console, open the terminal dialog. It shows **Approval needed**.
 2. Type why you need access in **Why do you need access?**, then choose **Request approval**. The dialog shows *Waiting for approval*.
-3. Ask a person who may approve to open Identity & Access → **Access policies** → Approvals, where your request appears.
+3. Ask a person who may approve to open Identity & Access → **Policies & approvals** → Approvals, where your request appears.
 4. Wait. The dialog checks again every few seconds. Choose **Check now** to check at once. When it says **Approved**, **Open terminal** becomes available.
 5. Choose **Open terminal**. The approval is sent with the request and is then used up.
 

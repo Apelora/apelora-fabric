@@ -13,6 +13,12 @@ export function designReason(app: AppView): string | null {
   return may && !may.allowed ? sentence(may.reason) ?? "You cannot change this application's design." : null;
 }
 
+/** Why its secrets cannot be changed, or it cannot be archived, by this person. A control plane older than this Studio does not say. */
+export function mayNot(app: AppView, action: "secrets" | "archive"): string | null {
+  const may = app.actions[action] as AppView["actions"]["secrets"] | undefined;
+  return may && !may.allowed ? sentence(may.reason) ?? "Your roles do not let you do this." : null;
+}
+
 const sentence = (s: string | null | undefined): string | null => (s ? `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? "" : "."}` : null);
 
 /** Why this application cannot be deployed right now, or null when it can. */

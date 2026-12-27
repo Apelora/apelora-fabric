@@ -17,6 +17,18 @@ export type AssignPreset = { principal?: { ref: PrincipalRef; label: string }; s
 const POOL_NAME = /^[A-Za-z0-9._-]{1,80}$/;
 const SCOPE_TYPES: Scope["type"][] = ["platform", "organization", "project", "application", "pool"];
 
+/**
+ * The level a role is given at: the chosen one when the role allows it, else the next narrower
+ * one, and only when there is none a wider one.
+ */
+export function levelFor(role: RoleDto | undefined, chosen: Scope["type"]): Scope["type"] {
+  if (!role || role.scopes.length === 0 || role.scopes.includes(chosen)) return chosen;
+  const at = SCOPE_TYPES.indexOf(chosen);
+  return SCOPE_TYPES.slice(at + 1).find((t) => role.scopes.includes(t))
+    ?? SCOPE_TYPES.slice(0, at).reverse().find((t) => role.scopes.includes(t))
+    ?? chosen;
+}
+
 type PreviewState =
   | { key: string; status: "loading" }
   | { key: string; status: "ok"; data: AssignmentPreview }
@@ -28,7 +40,7 @@ function Segmented<T extends string>({ legend, value, options, onChange }: { leg
       <legend className="mb-1 text-sm font-medium">{legend}</legend>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {options.map((o) => (
-          <label key={o.value} className="flex min-h-6 items-center gap-2 text-sm">
+          <label key={o.value} className="flex min-h-6 max-sm:min-h-11 items-center gap-2 text-sm">
             <input type="radio" className="radio radio-xs" name={legend} checked={value === o.value} onChange={() => onChange(o.value)} />
             {o.label}
           </label>
@@ -88,15 +100,13 @@ function ScopeFields({ box, scopeType, setScopeType, orgId, setOrgId, projectId,
   const typeId = useId();
   const appInput = useId();
   const poolInput = useId();
-  const allowed = role?.scopes.includes(scopeType);
   return (
     <div ref={box} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 text-sm">
         <label htmlFor={typeId}>Where</label>
         <select id={typeId} className="select select-sm w-full" value={scopeType} onChange={(e) => setScopeType(e.target.value as Scope["type"])} data-testid="assignment-scope-type">
-          {SCOPE_TYPES.map((t) => <option key={t} value={t}>{LEVEL_LABEL[t]}</option>)}
+          {SCOPE_TYPES.map((t) => <option key={t} value={t} disabled={!!role && role.scopes.length > 0 && !role.scopes.includes(t)}>{LEVEL_LABEL[t]}</option>)}
         </select>
-        {role && !allowed && <span className="text-xs text-base-content/60">{role.name} cannot be assigned at this level; the preview shows the server&apos;s answer.</span>}
       </div>
       {scopeType === "platform" && <p className="text-xs text-base-content/60">The whole platform: everything below it as well.</p>}
       {scopeType === "organization" && (
@@ -132,7 +142,7 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
   const [groupId, setGroupId] = useState(p?.type === "group" ? p.id : "");
   const [serviceId, setServiceId] = useState(p?.type === "service" ? p.id : "");
   const [roleId, setRoleId] = useState("");
-  const [scopeType, setScopeType] = useState<Scope["type"]>(s?.type ?? "organization");
+  const [chosenLevel, setScopeType] = useState<Scope["type"]>(s?.type ?? "organization");
   const [orgId, setOrgId] = useState(s?.type === "organization" ? s.id : "");
   const [projectId, setProjectId] = useState(s?.type === "project" ? s.id : "");
   const [appId, setAppId] = useState(s?.type === "application" ? s.id : "");
@@ -148,6 +158,7 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
 
   const roleList = roles.kind === "ok" ? roles.data : [];
   const role = roleList.find((r) => r.key === roleId);
+  const scopeType = levelFor(role, chosenLevel);
 
   const principal: PrincipalRef | null =
     ptype === "user" ? (person ? { type: "user", id: person.id } : null)
@@ -233,7 +244,6 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-base-content/70">Choose who gets which role, and where; the preview shows exactly what would change before you choose Save assignment.</p>
       <PrincipalFields box={whoBox} ptype={ptype} setPtype={setPtype} person={person} setPerson={setPerson} groupId={groupId} setGroupId={setGroupId} serviceId={serviceId} setServiceId={setServiceId} dir={dir} onAuth={onAuth} />
 
       <div className="flex flex-col gap-1 text-sm">
@@ -255,14 +265,14 @@ function AssignmentForm({ preset, onAuth, onClose, onSaved, dir }: { preset: Ass
 
       <fieldset className="flex flex-col gap-2 rounded-box border border-base-300 p-3">
         <legend className="px-1 text-sm font-medium">Conditions (optional)</legend>
-        <label className="flex min-h-6 items-center gap-2 text-sm">
+        <label className="flex min-h-6 max-sm:min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" className="checkbox checkbox-xs" checked={requireMfa} onChange={(e) => setRequireMfa(e.target.checked)} data-testid="assignment-mfa" />
           Only when the person signed in with multi-factor authentication
         </label>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span>Only in environments of kind:</span>
           {ENV_KINDS.map((k) => (
-            <label key={k} className="flex min-h-6 items-center gap-2">
+            <label key={k} className="flex min-h-6 max-sm:min-h-11 items-center gap-2">
               <input type="checkbox" className="checkbox checkbox-xs" checked={envs.includes(k)} onChange={(e) => setEnvs(e.target.checked ? [...envs, k] : envs.filter((x) => x !== k))} data-testid={`assignment-env-${k}`} />
               {ENV_LABEL[k]}
             </label>

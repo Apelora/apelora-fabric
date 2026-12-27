@@ -457,7 +457,7 @@ export function App() {
                       {section.items.map((v) => (
                         <li key={v.id}>
                           <a
-                            href={`#/${v.id}`} aria-current={current === v.id ? "page" : undefined} className={`px-2 ${current === v.id ? "menu-active" : ""}`}
+                            href={`#/${v.id}${v.id === "identity/policies" && waiting > 0 ? "?approvals" : ""}`} aria-current={current === v.id ? "page" : undefined} className={`px-2 ${current === v.id ? "menu-active" : ""}`}
                             onClick={() => { if (drawer) closeNav("main"); }}
                           >{v.label}{v.id === "identity/policies" && waiting > 0 && <span className="badge badge-sm badge-warning" data-testid="nav-approvals">{waiting}<span className="sr-only"> {waiting === 1 ? "request waits" : "requests wait"} for your approval</span></span>}</a>
                         </li>

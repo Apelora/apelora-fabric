@@ -6,6 +6,7 @@ import { useAppToasts } from "../../../features/applications/toast";
 import { navigate, paths } from "../../../features/router";
 import { IconPicker } from "../IconPicker";
 import { AppIcon } from "../common";
+import { designReason, mayNot } from "../DeployAction";
 import { ApplicationSecrets } from "../Secrets";
 
 export function Settings({ app, onChanged }: { app: AppView; onChanged: () => void }) {
@@ -16,6 +17,7 @@ export function Settings({ app, onChanged }: { app: AppView; onChanged: () => vo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const refused = designReason(app);
   const dirty = description !== app.description || icon !== app.icon;
   const running = app.deployment.status !== "not-deployed" && app.deployment.status !== "stopped" && app.deployment.status !== "unknown";
 
@@ -51,19 +53,19 @@ export function Settings({ app, onChanged }: { app: AppView; onChanged: () => vo
       <form className="flex max-w-xl flex-col gap-4" onSubmit={(e) => void save(e)}>
         <label className="flex flex-col gap-1 text-xs">Name<input className="input input-sm" value={app.name} readOnly aria-readonly="true" data-testid="settings-name" /><span className="text-base-content/70">The name identifies the application and cannot change.</span></label>
         <label className="flex flex-col gap-1 text-xs">Description
-          <textarea className="textarea textarea-sm h-20" value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} data-testid="settings-description" />
+          <textarea className="textarea textarea-sm h-20" value={description} maxLength={500} readOnly={!!refused} onChange={(e) => setDescription(e.target.value)} data-testid="settings-description" />
         </label>
         <div className="flex flex-col gap-1 text-xs">
           <span className="flex items-center gap-2">Icon <AppIcon icon={icon} size={24} /></span>
-          <IconPicker value={icon} onChange={setIcon} idPrefix="settings-icon" />
+          {!refused && <IconPicker value={icon} onChange={setIcon} idPrefix="settings-icon" />}
         </div>
         {error && <p role="alert" className="rounded-box border border-error/40 bg-error/5 px-3 py-2 text-xs text-error" data-testid="settings-error">{error}</p>}
-        <div className="flex gap-2">
+        {refused ? <p className="text-xs" data-testid="settings-refused">{refused}</p> : <div className="flex gap-2">
           <button type="submit" className="btn btn-sm btn-primary" disabled={!dirty || busy} data-testid="settings-save">{busy ? "Saving…" : "Save changes"}</button>
           <button type="button" className="btn btn-sm" disabled={!dirty || busy} onClick={() => { setDescription(app.description); setIcon(app.icon); }}>Discard</button>
-        </div>
+        </div>}
       </form>
-      {backend.kind === "api" && <ApplicationSecrets application={app.name} />}
+      {backend.kind === "api" && <ApplicationSecrets application={app.name} refused={mayNot(app, "secrets")} />}
       </div>
       <aside className="flex flex-col gap-4">
         <dl className="grid grid-cols-2 gap-1 rounded-box border border-base-300 p-3 text-xs">
@@ -71,7 +73,7 @@ export function Settings({ app, onChanged }: { app: AppView; onChanged: () => vo
           <dt className="text-base-content/60">Environment</dt><dd data-testid="settings-environment">{app.environment?.name ?? "—"}</dd>
           <dt className="text-base-content/60">Created</dt><dd>{new Date(app.createdAt).toLocaleDateString()}</dd>
         </dl>
-        <section className="flex flex-col gap-2 rounded-box border border-base-300 p-3">
+        {!mayNot(app, "archive") && <section className="flex flex-col gap-2 rounded-box border border-base-300 p-3">
           <h2 className="text-xs font-semibold">{app.archived ? "Archived" : "Archive"}</h2>
           {app.archived ? (
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void archive(false)} data-testid="restore-app">Restore application</button>
@@ -83,7 +85,7 @@ export function Settings({ app, onChanged }: { app: AppView; onChanged: () => vo
           ) : (
             <button type="button" className="btn btn-sm" onClick={() => setArchiving(true)} data-testid="archive-app">Archive application…</button>
           )}
-        </section>
+        </section>}
       </aside>
     </div>
   );

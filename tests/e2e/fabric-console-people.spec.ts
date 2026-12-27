@@ -36,6 +36,19 @@ test("an approver is told that a request waits, in the navigation and on the ove
   const row = page.getByTestId("approval-row").first();
   await expect(row).toContainText("on the module shop/shop-web-01");
   await expect(row).toContainText("Reason: Look at the log");
+  // The menu names approvals, and its link opens them while one waits, also from the other tab.
+  await page.goto("/#/audit");
+  await page.getByRole("navigation", { name: "Console" }).getByRole("link", { name: /^Policies & approvals/ }).click();
+  await expect(page.getByTestId("tab-approvals")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("approval-row").first()).toBeVisible();
+});
+
+test("the menu's link opens the waiting approvals from the policies tab of the same page", async ({ page }) => {
+  await stub(page, { ...base(), "GET /api/v1/approvals": items([{ id: uid(91), action: "instance.console", target: "instance:shop/shop-web-01", requester: `user:${SAM.id}`, approver: null, state: "pending", reason: null, createdAt: NOW, expiresAt: soon() }]) });
+  await page.goto("/#/identity/policies");
+  await expect(page.getByTestId("tab-policies")).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("navigation", { name: "Console" }).getByRole("link", { name: /^Policies & approvals/ }).click();
+  await expect(page.getByTestId("tab-approvals")).toHaveAttribute("aria-selected", "true");
 });
 
 test("a new administrator is led to the first environment, and not once there is one", async ({ page }) => {

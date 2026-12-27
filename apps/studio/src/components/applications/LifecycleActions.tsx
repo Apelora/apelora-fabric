@@ -80,7 +80,7 @@ export function LifecycleActions({ app, size = "xs" }: { app: AppView; size?: "x
               type="button"
               className={`btn btn-${size} btn-outline ${danger && !disabled ? "text-error" : ""}`}
               disabled={disabled}
-              aria-label={`${short.replace("…", "")} ${app.name}`}
+              aria-label={`${label.replace("…", "")} ${app.name}`}
               data-testid={`action-${kind}`}
               data-allowed={app.actions[kind]?.allowed ?? false}
               onClick={() => void choose(kind)}

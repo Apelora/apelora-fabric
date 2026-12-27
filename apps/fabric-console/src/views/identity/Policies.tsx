@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { PermissionDto, PolicyDto, WhoAmI } from "@apelora/api-client";
 
@@ -84,7 +84,16 @@ export function PoliciesView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: st
   const showPolicies = holdsPlatform(me, "access_policy.manage", "audit.read");
   const showApprovals = holds(me, "approval.request", "approval.grant");
   const tabs = TABS.filter((t) => (t.id === "policies" ? showPolicies : showApprovals));
-  const [tab, setTab] = useState<Tab>(showApprovals && window.location.hash.endsWith("?approvals") ? "approvals" : tabs[0]?.id ?? "policies");
+  const asked = (): Tab => (showApprovals && window.location.hash.endsWith("?approvals") ? "approvals" : tabs[0]?.id ?? "policies");
+  const [tab, setTab] = useState<Tab>(asked);
+  // The menu's link names the Approvals tab while requests wait: it works from this page too.
+  const follow = useRef(asked);
+  follow.current = asked;
+  useEffect(() => {
+    const onHash = () => setTab(follow.current());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   // Policies feed both tabs: the list itself and the extra actions that may be requested.
   const [policies, reloadPolicies] = useLoad<PolicyDto[]>(() => (showPolicies ? client.get("policies").then((r) => r.items) : Promise.resolve([])), onAuth);
@@ -103,8 +112,8 @@ export function PoliciesView({ me, onAuth }: { me: WhoAmI | null; onAuth: (m: st
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold">Access policies</h1>
-      <div role="tablist" aria-label="Access policies" className="tabs tabs-border" data-testid="policy-tabs">
+      <h1 className="text-lg font-semibold">Policies &amp; approvals</h1>
+      <div role="tablist" aria-label="Policies and approvals" className="tabs tabs-border" data-testid="policy-tabs">
         {tabs.map((t, i) => (
           <button key={t.id} ref={(el) => { refs.current[t.id] = el; }} type="button" role="tab" id={`tab-${t.id}`} aria-selected={active === t.id} aria-controls={`panel-${t.id}`} tabIndex={active === t.id ? 0 : -1} className={`tab text-base-content/80 ${active === t.id ? "tab-active" : ""}`} onClick={() => setTab(t.id)} onKeyDown={(e) => onKey(e, i)} data-testid={`tab-${t.id}`}>{t.label}</button>
         ))}

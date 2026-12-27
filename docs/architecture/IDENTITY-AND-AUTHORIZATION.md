@@ -303,7 +303,7 @@ Code and documents: [design](../design/tenancy-isolation.md), [ADR 0012](../adr/
 
 ## 5. User interfaces
 
-- **Fabric Console → Identity & Access.** Pages: Users; Groups; Organizations, with their projects and environments; Tenancy & quotas, showing each environment's Incus project, restrictions and limit use, and quotas with their use, with *Set quota…* and *Prepare Incus project*; Project memberships; Roles & permissions; Service identities; Access policies, with Approvals; Audit history.
+- **Fabric Console → Identity & Access.** Pages: Users; Groups; Organizations, with their projects and environments; Tenancy & quotas, showing each environment's Incus project, restrictions and limit use, and quotas with their use, with *Set quota…* and *Prepare Incus project*; Project memberships; Roles & permissions; Service identities; Policies & approvals; Audit history.
   - The assignment dialog asks the server for a preview. It shows the effective permissions and where each comes from before anything is saved.
   - Emergency access has its own warning dialog.
   - Service tokens appear once, in a copy-once dialog, and leave the page when it closes.

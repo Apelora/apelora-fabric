@@ -542,6 +542,25 @@ test.describe("applications on the control plane (stubbed API)", () => {
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   });
 
+  test("a person who may only look is told so on the Settings tab, and offered nothing that would be refused", async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } };
+    await installApi(page, sim);
+    const roles = (what: string) => ({ allowed: false, reason: `your roles do not let you ${what}` });
+    const looks = { design: roles("change this application's design"), secrets: roles("change this application's secrets"), archive: roles("archive this application") };
+    await page.route("**/api/v1/applications/web-run", async (route) => {
+      const app = appInfo(sim, "web-run");
+      await route.fulfill({ json: { application: { ...app, actions: { ...app.actions, ...looks } }, modules: [], operations: [], versions: [] } });
+    });
+    await page.route("**/api/v1/applications/web-run/secrets", (route) => route.fulfill({ json: { configured: true, items: [{ name: "db-password", version: 1, createdAt: T, updatedAt: T, updatedBy: "user:1", updatedByName: "Dina" }] } }));
+    await page.goto("/studio/applications/web-run/settings");
+    await expect(page.getByTestId("settings-refused")).toHaveText("Your roles do not let you change this application's design.");
+    await expect(page.getByTestId("secret-row")).toContainText("db-password");
+    await expect(page.getByTestId("secrets-refused")).toHaveText("Your roles do not let you change this application's secrets.");
+    await expect(page.getByTestId("settings-description")).not.toBeEditable();
+    for (const id of ["secret-replace", "secret-remove", "secret-add", "archive-app", "settings-save"]) await expect(page.getByTestId(id)).toHaveCount(0);
+    if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/settings-refused.png` });
+  });
+
   test("a restart that would interrupt clients asks again before it is sent with confirmation", async ({ page }) => {
     const sim: Sim = { ops: {}, posted: [], apps: { "web-deg": { status: "degraded", versions: 1, needsConfirm: true } } };
     await installApi(page, sim);
@@ -552,6 +571,16 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await page.getByTestId("lifecycle-confirm-disruption").click();
     await expect(page.getByTestId("lifecycle-dialog")).toHaveCount(0);
     expect(sim.posted).toEqual([{ name: "web-deg", action: "restart", confirmDisruption: false }, { name: "web-deg", action: "restart", confirmDisruption: true }]);
+  });
+
+  test("a button's spoken name starts with the words on it, in the list and on the application's page", async ({ page }) => {
+    await installApi(page, { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } });
+    for (const [path, name] of [["/studio/applications", "Shut down web-run"], ["/studio/applications/web-run", "Shut down application web-run"]] as const) {
+      await page.goto(path);
+      const button = page.getByTestId("action-shutdown").first();
+      await expect(button).toHaveAccessibleName(name);
+      expect(name).toContain((await button.innerText()).trim());
+    }
   });
 
   test("Shut down asks each guest to stop and Stop powers off at once; each asks first and sends its own action", async ({ page }) => {

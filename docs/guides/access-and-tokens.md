@@ -112,7 +112,7 @@ Use these to begin with, and for tools that need a platform-wide role. **Adminis
 - Tokens made before 11 December 2026 keep the role they had. An `auditor` token made before then is a legacy auditor, which can also read capacity. An `auditor` token made now holds the built-in Auditor role.
 - In the Console, **Create token** offers the four built-in roles, each with a line on what it may do: **Auditor**, **Application Designer**, **Application Operator** and **Fabric Administrator**. It does not offer the older roles: make a first administrator on the server's command line ([signing in, section 2](signing-in.md#2-the-first-api-token)).
 - The token list shows each token's role by name. A token that holds an older role is marked **Legacy**.
-- To make a **Fabric Administrator** token in the Console, ask for the approval first. Under **Identity & Access → Access policies → Approvals**, request `token.create_admin` on `token:fabric-admin`. Once another person approves it, choose **Fabric Administrator**, enter the approval's id in **Approval id** and choose **Create token**. Without an approval, the dialog shows the control plane's answer and creates nothing.
+- To make a **Fabric Administrator** token in the Console, ask for the approval first. Under **Identity & Access → Policies & approvals → Approvals**, request `token.create_admin` on `token:fabric-admin`. Once another person approves it, choose **Fabric Administrator**, enter the approval's id in **Approval id** and choose **Create token**. Without an approval, the dialog shows the control plane's answer and creates nothing.
 - A token never carries more than its creator holds.
 - A `fabric-administrator` or `fabric-admin` token needs another person's approval first. A token cannot present one, so only a signed-in person (with an approval) or the server's command line can make it.
 - Legacy tokens are not subject to approvals or multi-factor rules. Once people sign in through a provider, turn them off: **Identity & Access → Sign-in methods → API tokens** ([signing in, section 8](signing-in.md#8-turning-api-tokens-off)).
@@ -132,13 +132,13 @@ An access policy can add more actions (see below).
 
 ### Ask for an approval
 
-1. Open **Identity & Access → Access policies → Approvals** and choose **Request approval**. Many dialogs, such as **Terminal…**, start the request for you.
+1. Open **Identity & Access → Policies & approvals → Approvals** and choose **Request approval**. Many dialogs, such as **Terminal…**, start the request for you.
 2. Choose the **Action** and enter the **Target**, for example `evacuate:node-3`. Give a **Reason**.
 3. Choose **Request approval**. The request is listed as *Pending*. You must be allowed to do the action yourself.
 
 ### Approve or reject
 
-1. Open **Identity & Access → Access policies → Approvals**. Pending requests from other people are listed for those who may approve.
+1. Open **Identity & Access → Policies & approvals → Approvals**. Pending requests from other people are listed for those who may approve.
 2. Read who asked, for what and why. Choose **Approve** or **Reject**.
 
 Only a signed-in person can approve. Nobody can approve their own request.
@@ -151,7 +151,7 @@ A request that nobody decides ends after 24 hours. **Cancel request** withdraws 
 
 ## Access policies: multi-factor sign-in and extra approvals
 
-1. Open **Identity & Access → Access policies** and choose **Create policy**.
+1. Open **Identity & Access → Policies & approvals** and choose **Create policy**.
 2. Choose the **Kind**:
    - *Multi-factor sign-in*: tick the environment kinds, and optionally **Changes to infrastructure and security (cluster, networks, storage, hardware, sign-in, people, tokens)**, under **Require multi-factor sign-in for**.
    - *Approval*: tick the **Actions that need approval**. Only actions that Apelora asks an approval for wherever they are carried out are listed: evacuating a server (`cluster.evacuate`, also the evacuate step of a rolling upgrade), opening a terminal, a terminal as root or a remote desktop (`instance.console`, `instance.root`, `instance.desktop`, which need an approval in production anyway), and sending a volume backup out of the cluster or bringing an export back (`volume.export`, `volume.import`; see the [volumes runbook](../runbooks/volumes.md#make-exports-and-imports-need-a-second-persons-approval)). The API refuses a policy on any other action with `400 approval_not_enforceable`, since the approval would never be asked for.

@@ -154,7 +154,7 @@ function CreateTokenForm({ onClose, onCreated }: { onClose: () => void; onCreate
       {needsApproval && (
         <div className="flex flex-col gap-2 rounded-box border border-warning/50 p-3 text-sm" data-testid="token-approval">
           <p>
-            Another person must approve this token first. Under Identity &amp; Access → Access policies →{" "}
+            Another person must approve this token first. Under Identity &amp; Access → Policies &amp; approvals →{" "}
             <a className="link" href="#/identity/policies">Approvals</a>, request <code>token.create_admin</code> on <code>token:fabric-admin</code>; once it is approved, enter its id here.
           </p>
           <label className="flex flex-col gap-1">

@@ -251,7 +251,7 @@ From now on, the Console and the Studio ask for the code after your password. Th
 
 - **Lost your phone?** Type your password, choose **Lost your phone? Use a recovery code**, and type one. Each works once. Then turn two-step sign-in off and set it up again with the new phone.
 - **No phone and no codes?** Ask an administrator for **Reset password…**. That turns two-step sign-in off and gives you a new setup link.
-- **You were the only administrator?** Make an API token on the server ([section 2](#2-the-first-api-token)) and sign in with it. Turn the multi-factor policy off under **Access policies**, reset your account, set up two-step sign-in again, then turn the policy on and revoke the token.
+- **You were the only administrator?** Make an API token on the server ([section 2](#2-the-first-api-token)) and sign in with it. Turn the multi-factor policy off under **Policies & approvals**, reset your account, set up two-step sign-in again, then turn the policy on and revoke the token.
 - **To turn it off,** open **Two-step sign-in** again, type your password and a code, and choose **Turn off**. This is refused while an access policy needs multi-factor sign-in and you are the last one here who can give it.
 
 A wrong code counts like a wrong password: five in a row lock the account for 15 minutes.

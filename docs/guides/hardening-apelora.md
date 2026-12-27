@@ -543,16 +543,16 @@ Check: **Identity & Access → Project memberships** lists who holds which role 
 
 These actions always need another person's approval, with nothing to configure: deleting or powering a physical machine, erasing its disks, evacuating a server when it is not safe, confirming that a failed server is powered off, changing sensitive cluster settings, creating a Fabric Administrator token, and opening a terminal or remote desktop in a production environment ([approvals](access-and-tokens.md#approvals-a-second-person-for-risky-actions)).
 
-1. **Add evacuation to them.** In **Identity & Access → Access policies**, choose **Create policy**, kind *Approval*, tick `cluster.evacuate`, and name it, for example `approve-evacuation`.
+1. **Add evacuation to them.** In **Identity & Access → Policies & approvals**, choose **Create policy**, kind *Approval*, tick `cluster.evacuate`, and name it, for example `approve-evacuation`.
 2. **Check:** the policy is listed with *Enabled*.
 
 ### 6.3 Multi-factor rules
 
 An access policy of kind *Multi-factor sign-in* refuses an action to a person who signed in without a second factor.
 
-An installation made with `v0.1.0-alpha.25` or later already has the policy `administrators-need-a-second-factor`, which covers infrastructure and security. Skip step 2 when **Access policies** lists it with *Enabled*. An installation that was upgraded does not have it.
+An installation made with `v0.1.0-alpha.25` or later already has the policy `administrators-need-a-second-factor`, which covers infrastructure and security. Skip step 2 when **Policies & approvals** lists it with *Enabled*. An installation that was upgraded does not have it.
 
-1. **Require it for production.** In **Identity & Access → Access policies**, choose **Create policy**, kind *Multi-factor sign-in*, and tick *production* under **Require multi-factor sign-in for**.
+1. **Require it for production.** In **Identity & Access → Policies & approvals**, choose **Create policy**, kind *Multi-factor sign-in*, and tick *production* under **Require multi-factor sign-in for**.
 2. **Require it for infrastructure and security.** Unless you have that policy, tick in the same one **Changes to infrastructure and security (cluster, networks, storage, hardware, sign-in, people, tokens)**. It covers joining, evacuating and removing servers, fencing, sensitive cluster settings, quotas, networks, storage pools and physical machines, and every change to sign-in, policies, tokens, service identities, people, roles and emergency access. So a session without a second factor cannot remove the policy either. Reading the cluster, metrics and alerts is not covered: the metrics collector of section 10 keeps scraping.
 
    Personal tokens, directory sign-ins, service identities and local accounts without two-step sign-in never count as multi-factor, so they are refused the covered actions. Local accounts with two-step sign-in count until a Platform Super Admin has signed in through a provider with a second factor. Automation that must change infrastructure needs the policy without this option. Apelora refuses to save the policy (`409 mfa_unavailable`) until somebody has signed in with a second factor through a provider or uses two-step sign-in with a local account, and refuses to take the last one away while the policy is on. If nobody can give a second factor any more (the provider is down, or the one set in the environment was removed), nobody can change the policy either: use the way back in of section 5.4, since API tokens are exempt from multi-factor rules, and remove or change the policy with that token. Keep the infrastructure option on whenever you use an environment policy: without it, removing the policy does not need a second factor.

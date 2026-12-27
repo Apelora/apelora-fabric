@@ -241,6 +241,9 @@ The Linux container modules (Debian, Ubuntu, Alpine, Rocky Linux, AlmaLinux, Fed
 A service should not run as root only to read its password. Let systemd hand it a copy, which is made at each start and gone when the service stops. This unit runs a program as the user `shop`:
 
 ```ini
+[Unit]
+StartLimitIntervalSec=0
+
 [Service]
 User=shop
 RuntimeDirectory=shop
@@ -249,12 +252,13 @@ ExecStartPre=+/usr/bin/install -o shop -m 0400 /etc/apelora/secrets/db-password 
 PassEnvironment=APELORA_SERVICE_POSTGRESQL_01
 ExecStart=/usr/bin/python3 /opt/shop/shop.py
 Restart=on-failure
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-The program reads `/run/shop/db-password`. `PassEnvironment=` hands on the name of the connected database, because a service does not see the module's variables otherwise.
+The program reads `/run/shop/db-password`. `PassEnvironment=` hands on the name of the connected database, because a service does not see the module's variables otherwise. `RestartSec=2` and `StartLimitIntervalSec=0` make systemd try again every two seconds until the database answers. Without them it gives up for good after five quick attempts, for example when the whole application starts at once.
 
 To set it up, you need to be [root in the module](terminal-sessions.md#work-as-root):
 
@@ -415,7 +419,7 @@ The [module catalog](../architecture/CATALOG.md) lists every module and which on
 | *The Apelora control plane is not reachable, so this design stays design-only.* | The API is down | [The control plane or the worker is down](../runbooks/api-outage.md) |
 | *Design only* for every module | None of them has a runtime yet | Use deployable modules ([module catalog](../architecture/CATALOG.md)) |
 | *Set the secret … first: …* | A module needs a secret that has no value | Under **Secrets** in the dialog, choose **Generate** or **Enter a value…** |
-| *Apelora does not look images up in this registry…* | The registry is not on this installation's list | Enter the image with its digest (`name@sha256:…`), or ask an administrator to add the registry to `APELORA_IMAGE_REGISTRIES` |
+| *Apelora does not look images up in this registry…* | The registry is not on this installation's list. The message names the ones that are | Enter the image with its digest (`name@sha256:…`), or ask an administrator to add the registry to `APELORA_IMAGE_REGISTRIES` |
 | *The registry has no image with this name and tag that Apelora may read…* | The name or the tag is misspelt, or the image needs a sign-in | Check the spelling. For an image that needs a sign-in, add an [account for the registry](#use-an-image-that-needs-a-sign-in) |
 | *The registry refuses your organization's account…* | The password is wrong or has ended, or the account may not read this image | Check the account at the registry. Then choose **Replace…** beside it in the Fabric Console |
 | *the registry wants a sign-in, or refuses the account it was given…* in a job | The same, found when Incus asked for the image | The same. Then deploy again |

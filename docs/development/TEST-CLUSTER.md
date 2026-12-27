@@ -347,6 +347,25 @@ scripts/test-cluster/lost-server.sh rejoin --apply # only the last step, when a 
 
 The test puts the newest PostgreSQL of the catalog on `apelora-nic-2` and backs it up while clients write. The script then switches that VM off and removes the member by force. The test checks that Apelora refuses to create the module without its data, restores the backup on `apelora-nic-1`, deploys and reads every table and index. To join `apelora-nic-2` again, the script deletes everything in its `/var/lib/incus`.
 
+### Keep applications under traffic for days
+
+`soak.py` sends steady traffic to every HTTP service that the lab's applications publish, injects a failure at a fixed interval, and says what people would have noticed. It is test T10 of the [production-like tests](PRODUCTION-LIKE-TESTS.md).
+
+**You need** an installed Apelora on `apelora-incus`, applications that run and publish a service, and an API token that may deploy in `/root/module-uses/token` on that VM (another file: `SOAK_TOKEN_FILE`). The computer has to stay awake and on mains power, and must not restart for an update.
+
+```sh
+python3 scripts/test-cluster/soak.py plan      # what would run; changes nothing
+python3 scripts/test-cluster/soak.py start --apply --hours 2 --every 20 --first 10 --scale 0.2 --app web-start   # a rehearsal
+python3 scripts/test-cluster/soak.py start --apply --app web-start   # 72 hours, a failure every 6 hours
+python3 scripts/test-cluster/soak.py status    # how it is doing
+python3 scripts/test-cluster/soak.py report    # judge it, also while it runs
+python3 scripts/test-cluster/soak.py stop      # undo what is injected, stop the traffic, keep the results
+```
+
+Name with `--app` an application that has several copies of a module: it is restarted so that the worker has a job to be killed in. The failures come in turn: a server off, the worker killed during a job, PostgreSQL restarted, 200 ms of delay to the other servers, and the shared storage cut off from one server. The VM that runs Apelora is never switched off. A failure is skipped, and the report says so, while the lab has not recovered from the one before.
+
+A gap of more than four minutes in the samples means that the computer slept; such a run is void. The results stay in `~/.cache/apelora/soak/<start>`.
+
 ### A cluster with two architectures
 
 `mixed-arch.sh` makes a two-member Incus cluster of its own whose members have different processors (issue #15): `apelora-mix-arm` (Apple Virtualization, aarch64, member `mix-arm`) and `apelora-mix-x86` (QEMU, x86_64 emulated, member `mix-x86`), 4 CPUs, 6 GiB and 30 GiB each, from `incus-vm.yaml`. It never touches the test cluster, the SAN, site-b, MAAS or the NIC-layout VMs. It needs `brew install qemu lima-additional-guestagents` (the second gives Lima its x86_64 guest agent). Without `--apply` it only prints what it would do:

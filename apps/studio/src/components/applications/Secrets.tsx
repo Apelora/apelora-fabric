@@ -90,7 +90,7 @@ export function NeededSecrets({ application, needed, list, reload }: { applicati
   );
 }
 
-function SecretRow({ application, item, reload }: { application: string; item: SecretItem; reload: () => Promise<void> }) {
+function SecretRow({ application, item, fixed, reload }: { application: string; item: SecretItem; fixed: boolean; reload: () => Promise<void> }) {
   const [doing, setDoing] = useState<"replace" | "remove" | null>(null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -107,7 +107,7 @@ function SecretRow({ application, item, reload }: { application: string; item: S
     <li className="flex flex-col gap-2 px-3 py-2" data-testid="secret-row" data-secret={item.name}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="min-w-0"><span className="font-mono">{item.name}</span><span className="block text-xs text-base-content/70">Version {item.version} · set by {item.updatedByName} on {new Date(item.updatedAt).toLocaleDateString()}</span></span>
-        {doing === null ? (
+        {fixed ? null : doing === null ? (
           <span className="flex gap-2">
             <button type="button" className="btn btn-xs" aria-label={`Replace ${item.name}`} onClick={() => setDoing("replace")} data-testid="secret-replace">Replace…</button>
             <button type="button" className="btn btn-xs" aria-label={`Remove ${item.name}`} onClick={() => setDoing("remove")} data-testid="secret-remove">Remove…</button>
@@ -134,8 +134,8 @@ function SecretRow({ application, item, reload }: { application: string; item: S
   );
 }
 
-/** All secrets of an application, on its Settings tab. Shown only when the control plane has a secret store. */
-export function ApplicationSecrets({ application }: { application: string }) {
+/** All secrets of an application, on its Settings tab. Shown only when the control plane has a secret store. `refused` says why this person may only read the list. */
+export function ApplicationSecrets({ application, refused }: { application: string; refused: string | null }) {
   const { list, reload } = useSecrets(application, true);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -147,8 +147,9 @@ export function ApplicationSecrets({ application }: { application: string }) {
     <section className="flex max-w-xl flex-col gap-2 text-sm" aria-labelledby="app-secrets-title" data-testid="app-secrets">
       <h2 id="app-secrets-title" className="text-xs font-semibold">Secrets</h2>
       <p className="text-xs text-base-content/70">{list.configured ? "Passwords and keys that this application's modules read from a file when they start. Nobody can read a value again." : NOT_SET_UP}</p>
-      {list.items.length > 0 && <ul className="divide-y divide-base-300 rounded-box border border-base-300">{list.items.map((i) => <SecretRow key={i.name} application={application} item={i} reload={reload} />)}</ul>}
-      {list.configured && (adding ? (
+      {refused && list.configured && <p className="text-xs" data-testid="secrets-refused">{refused}</p>}
+      {list.items.length > 0 && <ul className="divide-y divide-base-300 rounded-box border border-base-300">{list.items.map((i) => <SecretRow key={i.name} application={application} item={i} fixed={!!refused} reload={reload} />)}</ul>}
+      {list.configured && !refused && (adding ? (
         <div className="flex flex-col gap-2 rounded-box border border-base-300 px-3 py-2">
           <label className="flex flex-col gap-1 text-xs">Name of the secret
             <input className="input input-sm font-mono" autoFocus autoComplete="off" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} aria-describedby="app-secret-hint" data-testid="secret-name" />

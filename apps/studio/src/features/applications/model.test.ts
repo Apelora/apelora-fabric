@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { DESIGN_LABEL, NEEDS_ATTENTION, RUNTIME_LABEL, environmentLabel, eventLabel, healthLine, keepEnvironment, outcomeLabel, replicaLine, type AppView, type EnvChoice } from "./model";
 
 const denied = { allowed: false };
-const actions = { design: denied, deploy: denied, migrate: denied, restart: denied, shutdown: denied, start: denied, stop: denied };
+const actions = { archive: denied, secrets: denied, design: denied, deploy: denied, migrate: denied, restart: denied, shutdown: denied, start: denied, stop: denied };
 const project = { id: "p", name: "Shop", organizationId: "o", organizationSlug: "o", slug: "shop" };
 
 function app(status: AppView["deployment"]["status"], replicas: { desired: number; healthy: number }): AppView {

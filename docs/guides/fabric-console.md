@@ -294,7 +294,7 @@ A group of pages. Each is offered when you hold one of the permissions it uses.
 | **Service identities** | Identities for automation, with tokens shown once |
 | **Sign-in methods** | Identity providers, local accounts on or off, directories, API tokens on or off |
 | **User sign-ins & tokens** | Everyone's sign-ins and personal tokens |
-| **Access policies** | Multi-factor and approval rules, and the **Approvals** waiting |
+| **Policies & approvals** | Multi-factor and approval rules, and the **Approvals** waiting |
 | **Access history** | Changes to access and refusals, from the audit trail |
 | **Sessions** | Terminal sessions open now, with **End session** |
 

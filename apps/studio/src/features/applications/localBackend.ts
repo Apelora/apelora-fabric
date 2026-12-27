@@ -75,7 +75,7 @@ function view(a: LocalApp): AppView {
       lastActivityAt: a.updatedAt,
       operation: null,
     },
-    actions: { design: { allowed: true, reason: null }, deploy: unavailable, start: unavailable, stop: unavailable, shutdown: unavailable, restart: unavailable, migrate: unavailable },
+    actions: { design: { allowed: true, reason: null }, archive: { allowed: true, reason: null }, secrets: unavailable, deploy: unavailable, start: unavailable, stop: unavailable, shutdown: unavailable, restart: unavailable, migrate: unavailable },
   };
 }
 

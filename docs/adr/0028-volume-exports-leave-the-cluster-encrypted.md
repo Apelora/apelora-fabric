@@ -331,7 +331,7 @@ Evidence (2026-12-13): MOCK VERIFIED through the real router and PostgreSQL
 `crates/persistence`), and in a real browser against a control plane on the simulated cluster
 with the deployment worker writing to a local export directory: an Application Operator's export
 and then import each answered `approval_required`, were requested in place, approved by the
-organisation's owner in Access policies → Approvals, and went ahead; the audit trail holds the
+organisation's owner in Policies & approvals → Approvals, and went ahead; the audit trail holds the
 request, the grant and the export or import with the approval's id. Not tried on Incus.
 
 ## Consequences
