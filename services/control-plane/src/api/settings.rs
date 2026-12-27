@@ -887,7 +887,7 @@ pub const SETTINGS: &[Setting] = &[
         required: "With `APELORA_SERVICE_ADDRESSES`, and to enforce connections",
         values: "An Incus network name: 1 to 63 letters, digits and `-`, starting with a letter.",
         example: "`UPLINK`",
-        wrong: "An invalid name: the control plane refuses to start. A network missing in Incus: Administration → Networks warns, and deployments fail in Incus.",
+        wrong: "An invalid name: the control plane refuses to start. A network missing in Incus: Administration → Networks warns, and deployments fail in Incus. After a change, an Incus project that Apelora did not create may not use the new network until you allow it: `409 network_not_allowed`.",
         related: &["APELORA_SERVICE_ADDRESSES"],
         ..BASE
     },

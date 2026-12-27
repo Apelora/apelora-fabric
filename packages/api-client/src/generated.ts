@@ -81,6 +81,8 @@ export type ActionState = {
 
 /** What the caller may do with the application now, each with the reason when not. */
 export type Actions = {
+  /** Archive it, or restore it from the archive. */
+  archive: ActionState;
   /** Deploy a published version. */
   deploy: ActionState;
   /** Change the draft and publish versions of it. */
@@ -89,6 +91,8 @@ export type Actions = {
   migrate: ActionState;
   /** Stop and start again in dependency order; offered when something is wrong. */
   restart: ActionState;
+  /** Set, generate, replace and remove its secrets. */
+  secrets: ActionState;
   /** Graceful: each guest is asked to shut down and given time to. */
   shutdown: ActionState;
   /** Start every instance, providers first. */

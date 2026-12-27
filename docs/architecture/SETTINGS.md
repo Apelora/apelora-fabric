@@ -641,7 +641,7 @@ The Incus network that each application's own OVN network connects through.
 - **Default:** None: applications share their project's network, and connections are not enforced
 - **Allowed values:** An Incus network name: 1 to 63 letters, digits and `-`, starting with a letter.
 - **Example:** `UPLINK`
-- **If it is wrong:** An invalid name: the control plane refuses to start. A network missing in Incus: Administration → Networks warns, and deployments fail in Incus.
+- **If it is wrong:** An invalid name: the control plane refuses to start. A network missing in Incus: Administration → Networks warns, and deployments fail in Incus. After a change, an Incus project that Apelora did not create may not use the new network until you allow it: `409 network_not_allowed`.
 - **Related:** `APELORA_SERVICE_ADDRESSES`
 
 ### `APELORA_SERVICE_ADDRESSES`

@@ -306,7 +306,11 @@ pub(super) async fn ensure_ready(
         .incus_project
         .as_deref()
         .is_some_and(|ip| state.deploy_projects.iter().any(|d| d == ip));
-    if incus_state(&chain) != TenancyIncusState::Pending || platform || state.admin.is_none() {
+    if platform || state.admin.is_none() {
+        return Ok(());
+    }
+    if incus_state(&chain) != TenancyIncusState::Pending && !networks_outdated(state, &chain).await
+    {
         return Ok(());
     }
     let r = prepare(state, p, &chain).await?;
@@ -318,6 +322,58 @@ pub(super) async fn ensure_ready(
         ));
     }
     Ok(())
+}
+
+/// Whether the project was made by Apelora for this environment, before the installation got the
+/// uplink or the service addresses it has now. A project that cannot be read is not changed.
+async fn networks_outdated(state: &AppState, chain: &db::EnvironmentChain) -> bool {
+    let env = &chain.environment;
+    let (Some(admin), Some(name)) = (state.admin.as_deref(), env.incus_project.as_deref()) else {
+        return false;
+    };
+    matches!(admin.tenancy_project(name).await, Ok(Some(p))
+        if made_for(&p.config, env.id) && t::with_networks(&p.config, &settings(state)) != p.config)
+}
+
+fn made_for(config: &BTreeMap<String, String>, environment: Uuid) -> bool {
+    config
+        .get(t::ENVIRONMENT_KEY)
+        .is_some_and(|v| *v == environment.to_string())
+}
+
+/// Why a new application network cannot be made in this Incus project, as the plan and the
+/// refusal say it; `None` when it can, when it exists, or when a deployment allows it first.
+pub(super) async fn no_network(
+    state: &AppState,
+    project: &str,
+    application: &str,
+) -> Result<Option<String>, ApiError> {
+    let s = settings(state);
+    let Some(uplink) = s.uplink.as_deref() else {
+        return Ok(None);
+    };
+    let Some(config) = state.provider.project_config(project).await? else {
+        return Ok(None);
+    };
+    let made_by_apelora = config.contains_key(t::ENVIRONMENT_KEY) && state.admin.is_some();
+    let own = config.get("features.networks").is_some_and(|v| v == "true");
+    if own && (t::uplink_allowed(&config, &s) || made_by_apelora) {
+        return Ok(None);
+    }
+    let name = apelora_domain::network::network_name(application);
+    let there = state.provider.network(project, &name).await?;
+    if there.is_some_and(|n| n.status != "Errored") {
+        return Ok(None);
+    }
+    Ok(Some(if own {
+        format!(
+            "the Incus project {project} may not use the network {uplink}, so {application} cannot get a network of its own. Whoever runs Apelora allows it (restricted.networks.uplinks)"
+        )
+    } else {
+        format!(
+            "the Incus project {project} has no networks of its own (features.networks), so {application} cannot get one. Whoever runs Apelora can turn that on while the project is empty"
+        )
+    }))
 }
 
 // ---- preparing the Incus project -------------------------------------------------------------------
@@ -451,14 +507,18 @@ async fn attempt(
     let s = settings(state);
     let incus = |e: AdapterError| format!("Incus: {e}");
     let existing = admin.tenancy_project(name).await.map_err(incus)?;
-    let ours = |c: &BTreeMap<String, String>| {
-        c.get(t::ENVIRONMENT_KEY)
-            .is_some_and(|v| *v == env.id.to_string())
-    };
     let (st, config) = match existing {
-        Some(p) if ours(&p.config) => {
+        Some(p) if made_for(&p.config, env.id) => {
             ensure_profile(state, admin, name).await?;
-            (TenancyIncusState::Created, p.config)
+            let config = t::with_networks(&p.config, &s);
+            if config != p.config {
+                admin
+                    .update_tenancy_project(name, &p.description, &config)
+                    .await
+                    .map_err(incus)?;
+                tracing::info!(environment = %env.id, project = name, uplink = ?s.uplink, "tenancy: the Incus project may use the installation's network now");
+            }
+            (TenancyIncusState::Created, config)
         }
         Some(p) => {
             if let Some(why) = foreign_project(name, &p.config, chain.incus_project_chosen) {

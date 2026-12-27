@@ -26,7 +26,7 @@
 //! member and cannot see the path from the others (issue #51). It is held at most
 //! [`REJOIN_HOLD`], and the sync retries meanwhile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -355,6 +355,7 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
     // the network hands out (the IPv6 resolver arrives with the IPv6 address).
     let mut settled = Vec::new();
     let mut extra_replicas = Vec::new();
+    let mut sets = Vec::new();
     for a in &s.modules {
         // Replicas of a module may share a customised resolv.conf. Sample different
         // modules first, then fill any remaining slots with additional replicas.
@@ -371,6 +372,7 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
         provider.ensure_acl(p, &name, app).await?;
         provider.ensure_address_set(p, &name, app).await?;
         let mut addresses = Vec::new();
+        let mut away = false;
         for replica in 1..=s.replicas.get(a).copied().unwrap_or(1).max(1) {
             let slot = inv.slot(s, a, replica);
             if slot.is_empty() {
@@ -379,6 +381,7 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
             for (instance, reachable) in &slot {
                 // One stopped on purpose has no address until someone starts it.
                 if !reachable || inv.stopped.contains(instance) {
+                    away = true;
                     continue;
                 }
                 let found = provider.instance_addresses(p, instance).await?;
@@ -386,6 +389,7 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
                 let has_v6 = found.iter().any(|x| x.contains(':'));
                 let key = format!("{p}/{instance}");
                 let complete = !found.is_empty() && (!ipv6 || has_v6);
+                away |= !complete;
                 if complete {
                     forget_ipv6_wait(&key);
                     sample(instance);
@@ -405,6 +409,23 @@ async fn apply(pool: &Pool, provider: &Provider, s: &NetworkSync) -> Result<Appl
                 }
                 addresses.extend(found);
             }
+        }
+        sets.push((name, addresses, away));
+    }
+    // An instance that is stopped, starting or on a server that does not answer comes back with
+    // the address it had. That stays in its module's set, or every connection of the module
+    // would be refused from its start until the next sync, and a program that connects as it
+    // starts would give up. An address that an instance has now is that one's alone.
+    let taken: BTreeSet<String> = sets.iter().flat_map(|(_, a, _)| a.clone()).collect();
+    let mut before = if sets.iter().any(|(_, _, away)| *away) {
+        provider.address_sets(p).await?
+    } else {
+        Vec::new()
+    };
+    for (name, mut addresses, away) in sets {
+        if away && let Some(set) = before.iter_mut().find(|b| b.name == name) {
+            set.addresses.retain(|a| !taken.contains(a));
+            addresses.append(&mut set.addresses);
         }
         addresses.sort();
         provider.set_addresses(p, &name, &addresses, app).await?;

@@ -1596,7 +1596,7 @@ async fn guard_required(
         ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "the approval header must be an approval id",
+            "this is not an approval id: copy the whole id from the approved request",
         )
     })?;
     let reason = match apelora_persistence::identity::consume_approval(
@@ -1613,7 +1613,10 @@ async fn guard_required(
             return Ok(Some(id));
         }
         Ok(Err(e)) => e.to_string(),
-        Err(apelora_persistence::StoreError::NotFound(_)) => "no such approval".to_owned(),
+        Err(apelora_persistence::StoreError::NotFound(_)) => {
+            "there is no approval with this id: copy the whole id from the approved request"
+                .to_owned()
+        }
         Err(e) => return Err(e.into()),
     };
     // A spent, someone else's or mismatched approval is a refusal: on the record.

@@ -2471,6 +2471,17 @@ impl IncusClient {
         let mut config = name_domain(application);
         config.insert("network".into(), Value::String(uplink.to_owned()));
         let body = json!({ "type": "ovn", "description": "Apelora application network", "config": config });
+        // A creation Incus refused leaves the network behind as Errored: it can be neither used
+        // nor changed, only made again. No instance can be on it.
+        let at = format!("/1.0/networks/{name}?project={project}");
+        match self.get::<wire::NetworkFull>(&at).await {
+            Ok(n) if n.status == "Errored" => {
+                self.delete_owned("/1.0/networks", project, name, application)
+                    .await?;
+            }
+            Ok(_) | Err(AdapterError::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
         self.ensure_owned("/1.0/networks", project, name, application, body)
             .await
     }

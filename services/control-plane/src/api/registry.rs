@@ -303,9 +303,24 @@ impl Registries {
                 StatusCode::BAD_REQUEST,
                 "registry_not_listed",
                 format!(
-                    "Apelora does not look images up in this registry. Type the image with its digest (name@sha256:…), or ask an administrator to add the registry to {REGISTRIES}."
+                    "Apelora does not look images up in this registry{}. Type the image with its digest (name@sha256:…), or ask an administrator to add the registry to {REGISTRIES}.",
+                    self.names()
                 ),
             )),
+        }
+    }
+
+    /// The listed registries for a refusal: ", only in quay.io and ghcr.io", or nothing.
+    fn names(&self) -> String {
+        let hosts: Vec<&str> = self
+            .listed
+            .iter()
+            .map(|r| r.split_once("://").map_or(r.as_str(), |(_, h)| h))
+            .collect();
+        match hosts.as_slice() {
+            [] => String::new(),
+            [one] => format!(", only in {one}"),
+            [first @ .., last] => format!(", only in {} and {last}", first.join(", ")),
         }
     }
 

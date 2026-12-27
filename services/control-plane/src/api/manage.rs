@@ -190,6 +190,10 @@ pub struct Actions {
     pub design: ActionState,
     /// Deploy a published version.
     pub deploy: ActionState,
+    /// Set, generate, replace and remove its secrets.
+    pub secrets: ActionState,
+    /// Archive it, or restore it from the archive.
+    pub archive: ActionState,
     /// Start every instance, providers first.
     pub start: ActionState,
     /// Immediate power-off: nothing waits for the guests to shut down.
@@ -385,7 +389,7 @@ fn action_states(
     deployed: bool,
 ) -> Lifecycle {
     if !may_operate {
-        let why = "you may not operate this application";
+        let why = "your roles do not let you operate this application";
         return Lifecycle::all(|| deny(why));
     }
     if !deployed || status == DeploymentStatus::NotDeployed {
@@ -503,6 +507,16 @@ fn build_info(
             deny(ARCHIVED)
         } else {
             ok()
+        },
+        secrets: if may("application.secret.manage") {
+            ok()
+        } else {
+            deny("your roles do not let you change this application's secrets")
+        },
+        archive: if may("application.delete") {
+            ok()
+        } else {
+            deny("your roles do not let you archive this application")
         },
         start: lifecycle.start,
         stop: lifecycle.stop,

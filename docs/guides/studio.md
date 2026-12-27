@@ -245,6 +245,7 @@ A field asked at deploy time reaches the instance as `SETUP_<FIELD>`. A module t
 The deploy review says when the installation cannot enforce what the cables say:
 
 - *connections are not enforced: the control plane has no network uplink (APELORA_NETWORK_UPLINK); instances share the project's network*
+- *this cannot be deployed: the Incus project … may not use the network …*: whoever runs Apelora allows the network in that project ([changing the uplink](servers-and-network.md#an-example-plan)). Nothing is deployed until then.
 - for a gateway: *not published: … (publishing needs enforced connections and APELORA_SERVICE_ADDRESSES)*
 
 The shared pool for **On the shared pool: restarts on another server** is set with `APELORA_SHARED_POOL`.

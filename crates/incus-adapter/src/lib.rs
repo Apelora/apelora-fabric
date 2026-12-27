@@ -3081,22 +3081,24 @@ impl Provider {
     ) -> Result<Option<std::collections::BTreeMap<String, String>>, AdapterError> {
         valid_names(&[project])?;
         match self {
-            Provider::Mock(m) => Ok(m.projects.iter().find(|p| p.name == project).map(|p| {
-                let mut c = std::collections::BTreeMap::new();
-                if p.restricted {
-                    c.insert("restricted".to_owned(), "true".to_owned());
-                    c.insert("features.networks".to_owned(), "true".to_owned());
-                    c.insert(
-                        "restricted.networks.uplinks".to_owned(),
-                        "mock-br0".to_owned(),
-                    );
-                    c.insert(
-                        "restricted.networks.subnets".to_owned(),
-                        "mock-br0:198.18.100.0/28".to_owned(),
-                    );
-                    c.insert("restricted.snapshots".to_owned(), "allow".to_owned());
-                }
-                c
+            Provider::Mock(m) => Ok(m.managed_config(project).or_else(|| {
+                m.projects.iter().find(|p| p.name == project).map(|p| {
+                    let mut c = std::collections::BTreeMap::new();
+                    if p.restricted {
+                        c.insert("restricted".to_owned(), "true".to_owned());
+                        c.insert("features.networks".to_owned(), "true".to_owned());
+                        c.insert(
+                            "restricted.networks.uplinks".to_owned(),
+                            "mock-br0,incusbr0".to_owned(),
+                        );
+                        c.insert(
+                            "restricted.networks.subnets".to_owned(),
+                            "mock-br0:198.18.100.0/28".to_owned(),
+                        );
+                        c.insert("restricted.snapshots".to_owned(), "allow".to_owned());
+                    }
+                    c
+                })
             })),
             Provider::Incus(c) => c.project_config(project).await,
         }

@@ -1030,16 +1030,17 @@ async fn operators_operate_only_their_scope_and_designers_and_strangers_cannot(p
         l.token("sub-str", "stranger"),
     );
 
-    let designs_and_deploys = |i: &Value| {
-        ["design", "deploy"].map(|a| i["actions"][a]["allowed"].as_bool().expect("an answer"))
+    let roles_let = |i: &Value| {
+        ["design", "deploy", "secrets", "archive"]
+            .map(|a| i["actions"][a]["allowed"].as_bool().expect("an answer"))
     };
     for (who, t, expected) in [
-        ("owner", &s.owner, [true, true]),
-        ("operator", &top, [false, true]),
-        ("designer", &td, [true, false]),
-        ("viewer", &tv, [false, false]),
+        ("owner", &s.owner, [true, true, true, true]),
+        ("operator", &top, [false, true, true, false]),
+        ("designer", &td, [true, false, false, false]),
+        ("viewer", &tv, [false, false, false, false]),
     ] {
-        assert_eq!(designs_and_deploys(&info(&l, t).await), expected, "{who}");
+        assert_eq!(roles_let(&info(&l, t).await), expected, "{who}");
     }
 
     // The buttons reflect the permissions the server will enforce.
@@ -1049,7 +1050,7 @@ async fn operators_operate_only_their_scope_and_designers_and_strangers_cannot(p
         assert_eq!(actions(&i), (false, false, false), "{who}");
         assert_eq!(
             i["actions"]["stop"]["reason"],
-            "you may not operate this application"
+            "your roles do not let you operate this application"
         );
         let (st, b) = operate(&l, t, "stop", true).await;
         assert_eq!(

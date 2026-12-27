@@ -4046,11 +4046,30 @@ mod tests {
         assert_eq!(backends().await, ["r2"]);
         assert!(crate::network::left_out(&synced().await), "noted");
 
-        // All of it stopped: nothing to wait for, and the service address stays.
+        // All of it stopped: nothing to wait for, and the service address stays. So do the
+        // addresses that its connections are allowed for: they come back with the start, and a
+        // program that connects as it starts must not find its connection closed until then.
+        let set = |module: &str| {
+            let mut found = mock.net().address_sets[&format!("{PROJECT}/shop-{module}")].clone();
+            found.sort();
+            found
+        };
+        let (web, db) = (set("web-01"), set("db-01"));
+        assert_eq!((web.len(), db.len()), (2, 1));
         job("instance.stop", "shop-web-01-r2").await;
+        drain(&pool, &provider).await;
+        // An address that a running instance has by now belongs to that one alone.
+        mock.net()
+            .address_sets
+            .get_mut(&format!("{PROJECT}/shop-web-01"))
+            .expect("set")
+            .extend(db.clone());
+        assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!((set("web-01"), set("db-01")), (web.clone(), db.clone()));
         job("instance.stop", "shop-db-01").await;
         drain(&pool, &provider).await;
         assert_eq!(sync().await, Outcome::Succeeded);
+        assert_eq!((set("web-01"), set("db-01")), (web, db));
 
         // A worker that has just taken over knows nothing of the stop. It leaves the network
         // alone while instances are stopped, and syncs it once they all run.

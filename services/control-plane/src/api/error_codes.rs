@@ -899,6 +899,7 @@ pub(super) const ERROR_CODES: &[(&str, Codes)] = &[
                     "confirmation_required",
                     "conflict",
                     "incus_project_exists",
+                    "network_not_allowed",
                     "not_published",
                     "operation_in_progress",
                     "plan_conflict",

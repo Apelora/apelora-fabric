@@ -155,6 +155,87 @@ async fn an_environment_gets_a_restricted_incus_project_its_deploy_identity_may_
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
 
+/// The installation got another uplink after the environment was made (found on the lab: the
+/// first deployment of a new organisation failed for good).
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_environment_made_before_the_uplink_changed_is_brought_up_to_date_by_a_deployment(
+    pool: Pool,
+) {
+    let mut l = lab(pool);
+    l.state = l
+        .state
+        .clone()
+        .with_network_uplink(Some("incusbr0".into()))
+        .with_service_range(Some("10.99.0.0/24".into()));
+    let w = world(&l).await;
+    let m = mock(&l);
+    let uplinks = |project: &str| {
+        m.tenancy().projects[project]
+            .config
+            .get("restricted.networks.uplinks")
+            .cloned()
+    };
+    assert_eq!(uplinks("acme-prod-live").as_deref(), Some("incusbr0"));
+    l.state = l
+        .state
+        .clone()
+        .with_network_uplink(Some("office".into()))
+        .with_service_range(Some("192.0.2.0/28".into()));
+    let mut body = two_modules("acme-prod-live");
+    body["connections"] = json!([]);
+    let ask = |what: &'static str, body: Value| {
+        let (l, admin) = (&l, w.admin.clone());
+        async move {
+            let path = format!("/api/v1/applications/shop/{what}");
+            l.req("POST", &path, &admin, Some(body)).await
+        }
+    };
+    // The plan has nothing to warn of: the deployment allows the network first.
+    let (s, plan) = ask("plan", body.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{plan}");
+    assert!(
+        !plan["warnings"].to_string().contains("cannot be deployed"),
+        "{plan}"
+    );
+    assert_eq!(uplinks("acme-prod-live").as_deref(), Some("incusbr0"));
+    let (s, v) = ask("deployments", body.clone()).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let project = m.tenancy().projects["acme-prod-live"].config.clone();
+    assert_eq!(project["restricted.networks.uplinks"], "incusbr0,office");
+    assert_eq!(
+        project["restricted.networks.subnets"],
+        "incusbr0:10.99.0.0/24,office:192.0.2.0/28"
+    );
+
+    // A project somebody else looks after is never changed: the refusal says what is missing.
+    m.tenancy()
+        .projects
+        .get_mut("acme-prod-live")
+        .expect("project")
+        .config
+        .insert("restricted.networks.uplinks".into(), "incusbr0".into());
+    m.tenancy()
+        .projects
+        .get_mut("acme-prod-live")
+        .expect("project")
+        .config
+        .remove(ENVIRONMENT_KEY);
+    let (_, plan) = ask("plan", body.clone()).await;
+    assert!(
+        plan["warnings"]
+            .to_string()
+            .contains("this cannot be deployed: the Incus project acme-prod-live may not use the network office"),
+        "{plan}"
+    );
+    let (s, v) = ask("deployments", body).await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("network_not_allowed")),
+        "{v}"
+    );
+    assert_eq!(uplinks("acme-prod-live").as_deref(), Some("incusbr0"));
+}
+
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn without_an_admin_identity_environments_stay_pending_and_deployments_still_work(
     pool: Pool,

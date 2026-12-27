@@ -2032,7 +2032,7 @@
             }
           },
           "409": {
-            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `archived`, `confirmation_required`, `conflict`, `incus_project_exists`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `secret_not_set`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
+            "description": "Conflicts with the current state; the error code says how. `error.code`: `already_exists`, `archived`, `confirmation_required`, `conflict`, `incus_project_exists`, `network_not_allowed`, `not_published`, `operation_in_progress`, `plan_conflict`, `project_mismatch`, `quota_exceeded`, `secret_not_set`, `sector_mismatch`, `sector_not_ready`, `sector_quota_unsupported`, `service_range_exhausted`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23947,6 +23947,8 @@
         "required": [
           "design",
           "deploy",
+          "secrets",
+          "archive",
           "start",
           "stop",
           "shutdown",
@@ -23954,6 +23956,10 @@
           "migrate"
         ],
         "properties": {
+          "archive": {
+            "$ref": "#/components/schemas/ActionState",
+            "description": "Archive it, or restore it from the archive."
+          },
           "deploy": {
             "$ref": "#/components/schemas/ActionState",
             "description": "Deploy a published version."
@@ -23969,6 +23975,10 @@
           "restart": {
             "$ref": "#/components/schemas/ActionState",
             "description": "Stop and start again in dependency order; offered when something is wrong."
+          },
+          "secrets": {
+            "$ref": "#/components/schemas/ActionState",
+            "description": "Set, generate, replace and remove its secrets."
           },
           "shutdown": {
             "$ref": "#/components/schemas/ActionState",

@@ -342,6 +342,14 @@ impl MockIncus {
         self.tenancy.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The configuration of a project made or changed through the admin identity.
+    pub(crate) fn managed_config(&self, project: &str) -> Option<BTreeMap<String, String>> {
+        self.tenancy()
+            .projects
+            .get(project)
+            .map(|p| p.config.clone())
+    }
+
     /// Like Incus, refuses an instance its project's limits do not leave room for, and
     /// counts what a created one uses.
     pub(crate) fn tenancy_admit(

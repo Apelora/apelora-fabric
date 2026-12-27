@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::network::ip_range_within;
+
 pub const GIB: i64 = 1024 * 1024 * 1024;
 pub const MIB: i64 = 1024 * 1024;
 
@@ -566,21 +568,67 @@ pub fn baseline_config(environment_id: &str, s: &ProvisionSettings) -> BTreeMap<
     .collect();
     c.insert(ENVIRONMENT_KEY.into(), environment_id.to_owned());
     match &s.uplink {
-        Some(uplink) => {
+        Some(_) => {
             c.insert("features.networks".into(), "true".into());
-            c.insert("restricted.networks.uplinks".into(), uplink.clone());
-            if let Some(range) = &s.service_range {
-                c.insert(
-                    "restricted.networks.subnets".into(),
-                    format!("{uplink}:{range}"),
-                );
-            }
+            c = with_networks(&c, s);
         }
         None => {
             c.insert("features.networks".into(), "false".into());
         }
     }
     c
+}
+
+const UPLINKS_KEY: &str = "restricted.networks.uplinks";
+const SUBNETS_KEY: &str = "restricted.networks.subnets";
+
+fn entries(config: &BTreeMap<String, String>, key: &str) -> Vec<String> {
+    let listed = config.get(key).map(String::as_str).unwrap_or_default();
+    listed
+        .split(',')
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The project's configuration with the uplink and the service addresses of these settings
+/// allowed as well. What it allowed before stays: networks made earlier still use it.
+pub fn with_networks(
+    config: &BTreeMap<String, String>,
+    s: &ProvisionSettings,
+) -> BTreeMap<String, String> {
+    let mut c = config.clone();
+    let Some(uplink) = &s.uplink else { return c };
+    let mut uplinks = entries(config, UPLINKS_KEY);
+    if !uplinks.contains(uplink) {
+        uplinks.push(uplink.clone());
+        c.insert(UPLINKS_KEY.into(), uplinks.join(","));
+    }
+    let mut subnets = entries(config, SUBNETS_KEY);
+    let before = subnets.len();
+    for part in s.service_range.iter().flat_map(|r| r.split(',')) {
+        let part = part.trim();
+        let allowed = subnets.iter().any(|e| {
+            e.split_once(':')
+                .is_some_and(|(net, range)| net == uplink && ip_range_within(part, range))
+        });
+        if !part.is_empty() && !allowed {
+            subnets.push(format!("{uplink}:{part}"));
+        }
+    }
+    if subnets.len() > before {
+        c.insert(SUBNETS_KEY.into(), subnets.join(","));
+    }
+    c
+}
+
+/// Whether Incus lets the project's networks use the uplink of these settings.
+pub fn uplink_allowed(config: &BTreeMap<String, String>, s: &ProvisionSettings) -> bool {
+    s.uplink.as_ref().is_none_or(|u| {
+        config.get("restricted").map(String::as_str) != Some("true")
+            || entries(config, UPLINKS_KEY).contains(u)
+    })
 }
 
 /// The four limit keys for an effective quota (memory and disk as `<n>GiB`).
@@ -781,6 +829,15 @@ pub fn findings(config: &BTreeMap<String, String>, s: &ProvisionSettings) -> Vec
             severity: TenancyFindingSeverity::Warning,
             key: Some("features.networks".into()),
             message: "the project uses the default project's networks: application networks (APELORA_NETWORK_UPLINK) cannot be created in it".into(),
+        });
+    } else if !uplink_allowed(config, s) {
+        out.push(TenancyFinding {
+            severity: TenancyFindingSeverity::Warning,
+            key: Some(UPLINKS_KEY.into()),
+            message: format!(
+                "the project may not use the network {}: a new application cannot get its own network in it until that is allowed",
+                s.uplink.as_deref().unwrap_or_default()
+            ),
         });
     }
     out
@@ -1099,6 +1156,44 @@ mod tests {
         assert_eq!(ovn["features.networks"], "true");
         assert_eq!(ovn["restricted.networks.uplinks"], "incusbr0");
         assert_eq!(ovn["restricted.networks.subnets"], "incusbr0:10.99.0.0/24");
+    }
+
+    #[test]
+    fn a_new_uplink_is_allowed_beside_the_old_one() {
+        let settings = |uplink: &str, range: &str| ProvisionSettings {
+            uplink: Some(uplink.into()),
+            service_range: Some(range.into()),
+        };
+        let (old, new) = (
+            settings("incusbr0", "10.99.0.0/24"),
+            settings("office", "192.0.2.0/28, fd00:1::/120"),
+        );
+        let made = baseline_config("e", &old);
+        assert!(uplink_allowed(&made, &old) && !uplink_allowed(&made, &new));
+        let keys = |c: &BTreeMap<String, String>| {
+            findings(c, &new)
+                .into_iter()
+                .filter_map(|f| f.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&made), ["restricted.networks.uplinks"]);
+
+        let now = with_networks(&made, &new);
+        assert_eq!(now["restricted.networks.uplinks"], "incusbr0,office");
+        assert_eq!(
+            now["restricted.networks.subnets"],
+            "incusbr0:10.99.0.0/24,office:192.0.2.0/28,office:fd00:1::/120"
+        );
+        assert!(uplink_allowed(&now, &new) && keys(&now).is_empty());
+        assert_eq!(with_networks(&now, &new), now, "nothing is added twice");
+        assert_eq!(with_networks(&now, &ProvisionSettings::default()), now);
+        // Everything else stays as it was.
+        let rest = |c: &BTreeMap<String, String>| {
+            let mut c = c.clone();
+            c.retain(|k, _| !k.starts_with("restricted.networks."));
+            c
+        };
+        assert_eq!(rest(&now), rest(&made));
     }
 
     #[test]

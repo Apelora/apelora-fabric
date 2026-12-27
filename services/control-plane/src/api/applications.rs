@@ -904,6 +904,9 @@ pub(super) async fn preview(
     );
     if at.sector.is_none() && state.network_uplink.is_some() && req.connections.is_some() {
         outside_the_network((&name, &req.project), &mut p, &observed);
+        if let Some(why) = super::tenancy::no_network(&state, &req.project, &name).await? {
+            p.warnings.push(format!("this cannot be deployed: {why}"));
+        }
     }
     if let Some(env) = target.environment_id.filter(|_| at.sector.is_none()) {
         p.quota =
@@ -1066,6 +1069,16 @@ pub(super) async fn deploy(
         if let Some(q) = applied.quota.as_ref().filter(|q| !q.allowed) {
             return Err(super::tenancy::refuse(q));
         }
+    }
+    if enforce
+        && !cleanup
+        && let Some(why) = super::tenancy::no_network(&state, &req.project, &name).await?
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "network_not_allowed",
+            format!("nothing was deployed: {why}"),
+        ));
     }
 
     // A pinned version must be a published one of an application that already exists: a draft

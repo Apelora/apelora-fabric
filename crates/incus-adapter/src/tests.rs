@@ -1093,6 +1093,44 @@ async fn network_objects_are_created_once_never_adopted_and_addresses_are_read()
     );
 }
 
+/// Incus keeps a network whose creation it refused as `Errored`, and answers every change to it
+/// with an error: it is removed, and so made again, when it is this application's.
+#[tokio::test]
+async fn a_network_whose_creation_failed_is_made_again() {
+    let network = |status: &str, application: &str| {
+        sync(json!({ "name": "shop", "type": "ovn", "status": status,
+            "config": { "user.apelora.managed": "true", "user.apelora.application": application } }))
+    };
+    for (status, application, expect) in [
+        ("Errored", "shop", vec!["DELETE"]),
+        ("Created", "shop", vec![]),
+        // Another worker may be making it right now.
+        ("Pending", "shop", vec![]),
+        ("Errored", "other", vec![]),
+    ] {
+        let (base, seen) = recording_server(vec![
+            (
+                "GET /1.0/networks/shop?project=apelora",
+                network(status, application),
+            ),
+            ("DELETE /1.0/networks/shop?project=apelora", sync(json!({}))),
+        ])
+        .await;
+        let done = IncusClient::plain_for_tests(&base)
+            .ensure_network("apelora", "shop", "incusbr0", "shop")
+            .await;
+        assert_eq!(done.is_ok(), application == "shop", "{status}: {done:?}");
+        let log = seen.lock().expect("log").clone();
+        let changes: Vec<&str> = log
+            .iter()
+            .filter_map(|(k, _)| k.split_once(' '))
+            .map(|(m, _)| m)
+            .filter(|m| *m != "GET")
+            .collect();
+        assert_eq!(changes, expect, "{status} of {application}");
+    }
+}
+
 /// The network's first resolvers (`user.apelora.dns.upstream`) are recorded whether or not the
 /// application has a resolver module, and stay when a resolver module is removed: every
 /// module's name lookup rules are built from them.

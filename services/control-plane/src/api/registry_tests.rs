@@ -237,6 +237,12 @@ async fn only_listed_registries_and_mirrors_are_asked() {
         .expect_err("not listed");
     assert_eq!(e.code, "registry_not_listed");
     assert!(
+        e.message
+            .contains("in this registry, only in registry.example."),
+        "{}",
+        e.message
+    );
+    assert!(
         stub.seen.lock().expect("log").is_empty(),
         "nothing was sent"
     );

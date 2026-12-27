@@ -111,6 +111,17 @@ The Incus pages use this plan in their examples. Replace it with yours.
 
 **Without the uplink**, Apelora still deploys, but it cannot enforce the connections you draw: instances then share the project's network, and the deploy dialog says so. Set `APELORA_NETWORK_UPLINK` and the service range to turn enforcement on.
 
+**Changing the uplink or the service range later** affects new applications. An application that is deployed already keeps its network and its addresses. In an environment whose Incus project Apelora created, the next deployment allows the new uplink and range beside the old ones; this needs the administrator identity. In a project that you made yourself, allow them on a member before anyone deploys:
+
+```sh
+incus project get PROJECT restricted.networks.uplinks
+incus project get PROJECT restricted.networks.subnets
+incus project set PROJECT restricted.networks.uplinks=OLD_UPLINK,NEW_UPLINK
+incus project set PROJECT restricted.networks.subnets=OLD_UPLINK:OLD_RANGE,NEW_UPLINK:NEW_RANGE
+```
+
+The first two commands show what is allowed now. Keep those entries in the new lists. Until it is done, the deploy review says *this cannot be deployed*, and nothing is changed.
+
 ## Make the uplink
 
 The uplink is an Incus network of type `physical`. On each server it has a **parent**: the bridge or the card that is plugged into the uplink network. This section prepares the parent for your layout, creates the uplink, and checks it with an application network and a service address across two servers.
