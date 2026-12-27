@@ -58,3 +58,12 @@ Four points that the decision left open. Each was found by reading the code agai
 Not decided here: a module deployed with `start: false` is still started after the move, unless it was stopped through Apelora. The job does not read the deployment record, and a person may have started such a module since.
 
 The time Incus last heard a member comes from Incus's Offline message and from the clock of the Incus member that wrote it. The detection time comes from the database's clock. Clocks that differ by more than the gap between a failure's detection and the member's return could hide a return, only for a failure that a confirmation opened before the supervisor saw it. Keep the servers' clocks synchronised.
+
+## Amendment (2026-12-27): an online member can be without a lease
+
+The decision reads a member's lease to learn that a failed member has stopped. It did not ask whether a healthy one still has its own. On the lab the storage network of one member was away for 60 to 100 s. Nothing there used the shared pool, so its watchdog had nothing to reset: sanlock gave the lease up, the member stayed Online, and nothing took the lease again. Every start on the shared pool failed on it, and recovery would still have chosen it as the place to restart a failed member's modules.
+
+1. **The probe's answer "no lease" is an answer, not an error.** An Online member that held a lease before and holds none now is recorded (`member_lock_hosts.lost_at`, migration 0056) until it has one again. A probe that fails says nothing. A record nobody refreshed for 5 minutes no longer counts.
+2. **Such a member is no target** for a module whose disks are on the shared pool, in the plan people see and in the `instance.recover` job.
+3. **People are told**: alert `member-storage-lost`, critical after 120 s. Without a fence probe the rule is Not set up.
+4. **The member takes the lease back itself**, through `scripts/ops/storage-lease.sh` and its timer, not through Apelora. Apelora's account on the members stays read-only (decision 3), and the repair works while Apelora is down. It acts only when no volume of the group is active on the member, so it cannot take away the protection of something that runs.

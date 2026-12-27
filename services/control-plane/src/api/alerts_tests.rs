@@ -40,6 +40,7 @@ async fn evaluate(pool: &Pool) {
         every: std::time::Duration::from_secs(30),
         restore_drill_record: None,
         upgrade_record: "/nonexistent/apelora-upgrade-last.json".into(),
+        fence_probe: false,
         changes_stopped: None,
     };
     let provider = Provider::Mock(apelora_incus_adapter::MockIncus::default());

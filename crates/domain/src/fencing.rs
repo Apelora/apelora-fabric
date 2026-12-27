@@ -135,24 +135,22 @@ pub fn parse_gets(text: &str) -> Result<Vec<FenceLockspace>, String> {
     Ok(out)
 }
 
-/// The lockspace of the shared pool: the configured one, or the only lvmlockd lockspace.
+/// The lockspace of the shared pool: the configured one, or the only lvmlockd lockspace. `None`
+/// when this member has not joined it: it holds no lease on the shared storage.
 pub fn pick_lockspace<'a>(
     spaces: &'a [FenceLockspace],
     configured: Option<&str>,
-) -> Result<&'a FenceLockspace, String> {
+) -> Result<Option<&'a FenceLockspace>, String> {
     match configured {
-        Some(name) => spaces
-            .iter()
-            .find(|s| s.name == name)
-            .ok_or_else(|| format!("lockspace {name} is not joined on this member")),
+        Some(name) => Ok(spaces.iter().find(|s| s.name == name)),
         None => {
             let lvm: Vec<&FenceLockspace> = spaces
                 .iter()
                 .filter(|s| s.name.starts_with("lvm_"))
                 .collect();
             match lvm.as_slice() {
-                [one] => Ok(one),
-                [] => Err("no shared volume group's lockspace is joined on this member".into()),
+                [one] => Ok(Some(one)),
+                [] => Ok(None),
                 _ => Err("several lockspaces are joined; set APELORA_FENCE_LOCKSPACE".into()),
             }
         }
@@ -667,10 +665,11 @@ mod tests {
         assert!(parse_gets("s :1:/dev/x:0").is_err());
         assert_eq!(parse_gets("").expect("empty"), vec![]);
         assert_eq!(
-            pick_lockspace(&spaces, None).map(|s| s.name.as_str()),
-            Ok("lvm_apelora-shared")
+            pick_lockspace(&spaces, None).map(|s| s.map(|s| s.name.as_str())),
+            Ok(Some("lvm_apelora-shared"))
         );
-        assert!(pick_lockspace(&spaces, Some("lvm_other")).is_err());
+        assert_eq!(pick_lockspace(&spaces, Some("lvm_other")), Ok(None));
+        assert_eq!(pick_lockspace(&[], None), Ok(None), "no lease held");
         let two = [
             spaces[0].clone(),
             FenceLockspace {

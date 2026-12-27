@@ -209,21 +209,23 @@ impl Probe {
         }
     }
 
-    /// The shared lockspace as `member`'s sanlock sees it now.
+    /// The shared lockspace as `member`'s sanlock sees it now; `None` when the member answers
+    /// but holds no lease on the shared storage.
     pub async fn observe(
         &self,
         member: &ClusterMember,
         lockspace: Option<&str>,
         now: i64,
-    ) -> Result<FenceObservation, String> {
+    ) -> Result<Option<FenceObservation>, String> {
         let text = self.read_text(member).await?;
         let spaces = parse_gets(&text)?;
-        let ls = pick_lockspace(&spaces, lockspace)?;
-        Ok(FenceObservation {
-            observed_by: member.name.clone(),
-            observed_at: now,
-            lockspace: ls.clone(),
-        })
+        Ok(
+            pick_lockspace(&spaces, lockspace)?.map(|ls| FenceObservation {
+                observed_by: member.name.clone(),
+                observed_at: now,
+                lockspace: ls.clone(),
+            }),
+        )
     }
 }
 
@@ -289,7 +291,11 @@ mod tests {
             groups: vec![],
             scheduler: "all".into(),
         };
-        let o = fixed.observe(&m, None, 5).await.expect("observe");
+        let o = fixed
+            .observe(&m, None, 5)
+            .await
+            .expect("observe")
+            .expect("joined");
         assert_eq!(
             (o.observed_by.as_str(), o.lockspace.local_host_id),
             ("m2", 2)

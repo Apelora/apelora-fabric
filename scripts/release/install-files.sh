@@ -15,6 +15,7 @@ INSTALL_FILES=(
   scripts/ops/wal-*.sh
   scripts/ops/upgrade.sh
   scripts/ops/apelora-upgrade.sh
+  scripts/ops/storage-lease.sh
   scripts/release/verify.sh
 )
 

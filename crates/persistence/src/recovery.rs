@@ -244,11 +244,38 @@ pub struct LockHostRecord {
     pub host_id: i32,
     pub generation: i64,
     pub observed_at: OffsetDateTime,
+    /// Since when the member, though Online, holds no lease on the shared storage.
+    pub lost_at: Option<OffsetDateTime>,
 }
 
 pub async fn lock_hosts(pool: &Pool) -> Result<Vec<LockHostRecord>> {
     Ok(sqlx::query_as::<_, LockHostRecord>(
-        "SELECT member, lockspace, host_id, generation, observed_at FROM member_lock_hosts ORDER BY member",
+        "SELECT member, lockspace, host_id, generation, observed_at, lost_at FROM member_lock_hosts ORDER BY member",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Records that a member which had the lease holds none now.
+pub async fn lease_lost(conn: &mut PgConnection, member: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE member_lock_hosts SET lost_at = coalesce(lost_at, now()), lost_seen_at = now()
+         WHERE member = $1",
+    )
+    .bind(member)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Members that hold no lease on the shared storage (alert `member-storage-lost`), with the
+/// seconds since that was first seen. One not looked at for five minutes is left out: it is
+/// Offline, or its probe is off.
+pub async fn leases_lost(pool: &Pool) -> Result<Vec<(String, f64)>> {
+    Ok(sqlx::query_as::<_, (String, f64)>(
+        "SELECT member, extract(epoch FROM now() - lost_at)::float8 FROM member_lock_hosts
+         WHERE lost_at IS NOT NULL AND lost_seen_at > now() - interval '5 minutes'
+         ORDER BY member",
     )
     .fetch_all(pool)
     .await?)
@@ -265,7 +292,8 @@ pub async fn learn_lock_host(
     sqlx::query(
         "INSERT INTO member_lock_hosts (member, lockspace, host_id, generation) VALUES ($1, $2, $3, $4)
          ON CONFLICT (member) DO UPDATE SET lockspace = EXCLUDED.lockspace, host_id = EXCLUDED.host_id,
-           generation = EXCLUDED.generation, observed_at = now()",
+           generation = EXCLUDED.generation, observed_at = now(),
+           lost_at = NULL, lost_seen_at = NULL",
     )
     .bind(member)
     .bind(lockspace)

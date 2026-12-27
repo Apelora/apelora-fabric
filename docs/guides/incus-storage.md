@@ -134,7 +134,56 @@ Good: `shared`, driver `lvmcluster`, state `CREATED`, and `incus storage show sh
 
 Thin provisioning is not available on clustered LVM, so every volume takes its full size up front. Snapshots of shared custom volumes and of raw block volumes are not supported by the driver.
 
-**After a reboot**, a member must log in to the SAN before Incus can use the pool. If the SAN came up after the members, log in again (step 3.1.2) and run `vgchange --lockstart "$VG"` on that member.
+### 3.5 On every member: keep the lease
+
+Each member holds a **lease** on the volume group and renews it all the time. A member that cannot reach the storage for about 80 s gives its lease up. If an instance on it was using the shared pool, the watchdog restarts the member. If none was, the member keeps running **without a lease**, and instances on the shared pool then fail to start there.
+
+LVM does not take the lease again by itself. A small timer does, once a minute. It is in the release's install files (`apelora-install-files-<version>.tar.gz`). It only acts when no volume of the group is active on the member and the storage can be read.
+
+On every member, as root, in the unpacked archive:
+
+```sh
+install -d /opt/apelora/ops
+install -m 0755 scripts/ops/storage-lease.sh /opt/apelora/ops/
+install -m 0644 infra/systemd/apelora-storage-lease.service infra/systemd/apelora-storage-lease.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now apelora-storage-lease.timer
+/opt/apelora/ops/storage-lease.sh --dry-run; echo "exit $?"
+```
+
+Good: `exit 0` and no other output, which means the member holds its lease.
+
+Before you stop the locks on purpose (`vgchange --lockstop`), stop the timer: `systemctl stop apelora-storage-lease.timer`.
+
+**After a reboot**, a member must log in to the SAN before Incus can use the pool. If the SAN came up after the members, log in again (step 3.1.2). The timer then starts the locks.
+
+### A server that lost its lease
+
+To see whether a member holds its lease, run this on it as root:
+
+```sh
+sanlock client status
+```
+
+A line that starts with `s lvm_<volume group>:` is the lease. Without that line, take it back by hand:
+
+1. Check that the storage answers: `pvs` lists the shared disk without errors.
+2. Check that nothing on this member uses the group. This must print only the group's `lvmlock` volume:
+
+   ```sh
+   dmsetup ls | grep "^${VG//-/--}-"
+   ```
+
+   If it lists more, shut down the instances that use those volumes, or restart the member. Do not go on.
+3. Drop the lost lease, then take a new one:
+
+   ```sh
+   lvmlockctl --drop "$VG"
+   vgchange --lockstart "$VG"
+   sanlock client status
+   ```
+
+`vgchange --lockstart` alone is not enough after a lost lease: it reports no error and changes nothing.
 
 ## Check that it works
 
@@ -163,5 +212,6 @@ Next: [application networks with OVN](ovn-networking.md).
 ## Before you rely on it
 
 - The lab runs all three pools: `local` is btrfs on a 20 GiB file per member, not on a disk; `backup` is `dir`; `shared` is `lvmcluster` with `sanlock` on the lab SAN's iSCSI LUN, made with these steps, and a module's root disk and volume on it moved to another member in 2.5 s without copying.
+- The timer of step 3.5 was tried on the lab with a storage network cut for 100 s: the member had its lease again about a minute after the storage was back, without a restart.
 - Steps 1 and 2 were also run as written on a fresh two-server trial whose `local` pool is btrfs on a second, empty virtual disk per server.
 - Not tried: ZFS, btrfs on a physical disk, a hardware watchdog, iSCSI with authentication, Fibre Channel and NVMe over Fabrics, and a storage array other than the lab's virtual one.

@@ -111,6 +111,19 @@ pub fn blocked_by_storage(module: &DesiredModule, pools: &[StoragePool]) -> Opti
         })
 }
 
+/// `members` without those that hold no lease on the shared storage (`lost`): nothing whose disks
+/// are there can start on them. What [`choose_target`] and [`plan_recovery`] are given.
+pub fn with_shared_storage(
+    members: &[ClusterMember],
+    lost: &[(String, f64)],
+) -> Vec<ClusterMember> {
+    members
+        .iter()
+        .filter(|m| lost.iter().all(|(name, _)| *name != m.name))
+        .cloned()
+        .collect()
+}
+
 /// The member an instance of `application`/`module` restarts on: Online, not held out of
 /// placement, the failed member's architecture; fewest instances of the same module, then
 /// fewest instances, then by name. `None` when no member qualifies.

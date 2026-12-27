@@ -221,6 +221,8 @@ jobs:
           sudo --preserve-env=DATABASE_URL env APELORA_REQUIRE_SYSTEMD=1 bash scripts/ops/test-db-units.sh
       - name: Staged upgrade plan and file rollback (scripts/ops)
         run: bash scripts/ops/test-upgrade.sh
+      - name: Taking back a lost lease on the shared storage (scripts/ops/storage-lease.sh)
+        run: bash scripts/ops/test-storage-lease.sh
       - name: One-command upgrade, its checks and every way back (scripts/ops)
         run: bash scripts/ops/test-apelora-upgrade.sh
 

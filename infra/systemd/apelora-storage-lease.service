@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# On every Incus server with the shared pool (not on the Apelora host). Pair with
+# apelora-storage-lease.timer. See docs/guides/incus-storage.md.
+[Unit]
+Description=Take back this server's lease on the shared storage
+After=lvmlockd.service sanlock.service lvmlocks.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/apelora/ops/storage-lease.sh
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectHome=true
+PrivateTmp=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native

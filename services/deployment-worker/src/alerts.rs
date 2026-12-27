@@ -46,6 +46,8 @@ pub struct Config {
     pub restore_drill_record: Option<PathBuf>,
     /// What `scripts/ops/apelora-upgrade.sh` says about its last run ([`UPGRADE_RECORD`]).
     pub upgrade_record: PathBuf,
+    /// Whether this worker reads storage leases (`APELORA_FENCE_PROBE`).
+    pub fence_probe: bool,
     /// Why this worker's plane changes nothing (ADR 0027), as [`evaluate`] found it before the pass.
     pub changes_stopped: Option<String>,
 }
@@ -80,6 +82,7 @@ pub fn config_from_env(get: impl Fn(&str) -> Option<String>) -> Result<Option<Co
         every: Duration::from_secs(every),
         restore_drill_record: record,
         upgrade_record: UPGRADE_RECORD.into(),
+        fence_probe: get("APELORA_FENCE_PROBE").is_some_and(|v| !matches!(v.trim(), "" | "off")),
         changes_stopped: None,
     }))
 }
@@ -156,6 +159,32 @@ async fn unfenced_members(pool: &Pool) -> Result<Vec<Observation>, StoreError> {
                     "member {member} failed {} s ago and is not fenced; {} wait to restart on another server",
                     secs.floor(),
                     plural(f64::from(waiting), "module", "modules")
+                ),
+            )
+        })
+        .collect())
+}
+
+async fn members_without_storage(pool: &Pool, probe: bool) -> Findings {
+    if !probe {
+        return Findings::NotConfigured(
+            "the storage leases are read through the fence probe: set APELORA_FENCE_PROBE on the worker".into(),
+        );
+    }
+    observed(leases_lost(pool).await)
+}
+
+async fn leases_lost(pool: &Pool) -> Result<Vec<Observation>, StoreError> {
+    Ok(apelora_persistence::recovery::leases_lost(pool)
+        .await?
+        .into_iter()
+        .map(|(member, secs)| {
+            Observation::new(
+                &member,
+                1.0,
+                format!(
+                    "{member} is online but lost its lease on the shared storage {} s ago; modules on shared storage cannot start there",
+                    secs.floor()
                 ),
             )
         })
@@ -590,6 +619,10 @@ pub async fn gather(
         },
     );
     out.insert("member-unfenced", observed(unfenced_members(pool).await));
+    out.insert(
+        "member-storage-lost",
+        members_without_storage(pool, cfg.fence_probe).await,
+    );
     let certs = certificates(
         provider,
         apelora_persistence::certificates::current(pool).await,
@@ -953,6 +986,7 @@ mod tests {
             every: Duration::from_secs(30),
             restore_drill_record: None,
             upgrade_record: "/nonexistent/apelora-upgrade-last.json".into(),
+            fence_probe: false,
             changes_stopped: None,
         }
     }
@@ -973,6 +1007,7 @@ mod tests {
                 every: Duration::from_secs(30),
                 restore_drill_record: None,
                 upgrade_record: UPGRADE_RECORD.into(),
+                fence_probe: false,
                 changes_stopped: None,
             }))
         );
@@ -988,11 +1023,12 @@ mod tests {
                 "APELORA_RESTORE_DRILL_RECORD",
                 "/srv/backups/restore-drill-last-verified.json",
             ),
+            ("APELORA_FENCE_PROBE", "ssh"),
         ]))
         .expect("valid")
         .expect("on");
         assert_eq!(c.every, Duration::from_secs(10));
-        assert!(c.restore_drill_record.is_some());
+        assert!(c.restore_drill_record.is_some() && c.fence_probe);
     }
 
     #[test]
@@ -1316,6 +1352,31 @@ mod tests {
             .expect("pass");
         assert_eq!(p.resolved.len(), 1);
         assert_eq!(p.sources["supervisor-actions"], "disabled");
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_server_without_its_storage_lease_is_named_and_no_probe_is_not_all_well(pool: Pool) {
+        let mut conn = pool.acquire().await.expect("connection");
+        for (id, member) in ["m-1", "m-2"].into_iter().enumerate() {
+            let id = i32::try_from(id).expect("small") + 1;
+            apelora_persistence::recovery::learn_lock_host(&mut conn, member, "lvm_vg", id, 1)
+                .await
+                .expect("learn");
+        }
+        apelora_persistence::recovery::lease_lost(&mut conn, "m-2")
+            .await
+            .expect("lost");
+        match members_without_storage(&pool, true).await {
+            Findings::Observed(o) => {
+                assert_eq!(o.len(), 1, "{o:?}");
+                assert_eq!(o[0].subject, "m-2");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            members_without_storage(&pool, false).await,
+            Findings::NotConfigured(_)
+        ));
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

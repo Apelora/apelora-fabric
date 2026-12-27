@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Enable on every Incus server with the shared pool: systemctl enable --now apelora-storage-lease.timer
+[Unit]
+Description=Check this server's lease on the shared storage every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

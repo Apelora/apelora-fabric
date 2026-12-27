@@ -257,6 +257,15 @@ pub const RULES: &[AlertRule] = &[
         "Failed servers",
         "alerts.md#a-failed-server-is-waiting-for-fencing",
     ),
+    state_rule(
+        "member-storage-lost",
+        "A server lost the shared storage",
+        "A server that is online but holds no lease on the shared storage it used before, usually after the storage network was interrupted for more than 80 s. Modules on shared storage cannot start there until the lease is taken again. Read through the fence probe.",
+        120,
+        Critical,
+        "Storage leases",
+        "alerts.md#a-server-lost-the-shared-storage",
+    ),
     AlertRule {
         comparison: AlertComparison::AtMost,
         ..rule(
@@ -558,7 +567,7 @@ mod tests {
             assert_eq!(r.check(&r.defaults()), Ok(()), "{}", r.id);
             assert!(r.threshold_min <= r.threshold && r.threshold <= r.threshold_max);
         }
-        assert_eq!(RULES.len(), 21);
+        assert_eq!(RULES.len(), 22);
         assert!(alert_rule("job-failures").is_some());
         assert!(alert_rule("nope").is_none());
     }

@@ -54,6 +54,7 @@ If the probe cannot be read, nothing restarts. That is on purpose.
 2. **If it waits because the lease is not DEAD, do not confirm the power-off yet.** The server may still be writing to the shared storage. Power it off at its BMC or at the wall first, then confirm.
 3. **Check the storage network and the SAN or iSCSI target** from the other servers.
    - If every server has lost the storage network, it is a cluster-wide storage outage. Stop deploying, leave running workloads alone, and restore the network before anything else.
+4. **When the storage is back, check that every server took its lease again.** Instances on the shared pool do not start on a server without one, and the error names `storage errors for sanlock leases`. See [a server that lost its lease](../guides/incus-storage.md#a-server-that-lost-its-lease).
 
 ## Backups stop or are old
 
@@ -96,6 +97,7 @@ Apelora's own database is backed up separately: see [back up and restore Apelora
 | A scheduled snapshot or backup failed | `backup-failed` |
 | A backup is overdue | `backup-age` |
 | A failed server is waiting for fencing | `member-unfenced` |
+| A server lost the shared storage | `member-storage-lost` |
 | Apelora's database restore is not proven | `restore-drill-age` |
 
 See [alerts](alerts.md) for each rule.

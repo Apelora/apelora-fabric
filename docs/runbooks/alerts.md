@@ -182,6 +182,24 @@ The server is Offline, and it holds modules on shared storage. Apelora restarts 
 
 See [Modules on shared storage](member-failure.md#modules-on-shared-storage).
 
+### A server lost the shared storage
+`member-storage-lost` · subject: the member.
+
+The server is online, but it no longer holds its **lease** on the shared storage: the lock it renews while it may use the shared pool. This happens when the storage network is interrupted for more than about 80 s. Instances on the shared pool cannot start on this server. Everything on its local pool keeps running. While this lasts, Apelora restarts no module with shared storage on this server.
+
+1. If the timer that takes the lease back is installed on the server, read what it says. On the server, as root:
+
+   ```sh
+   journalctl -u apelora-storage-lease.service -n 20 --no-pager
+   ```
+
+   - It cannot read the storage: repair the storage network or the SAN. The lease comes back within a minute or two after that.
+   - It names active volumes: shut down the instances that use them, or restart the server.
+2. If the timer is not installed, follow [a server that lost its lease](../guides/incus-storage.md#a-server-that-lost-its-lease).
+3. The alert resolves once the server holds its lease again.
+
+The rule needs the fence probe (`APELORA_FENCE_PROBE`), and is **Not set up** without it. It covers servers that held a lease before.
+
 ### A certificate expires soon
 `certificate-expiry` · subject: the certificate's id on the list in *Administration → System → Certificates*. For example `web` (the control plane's web certificate), `deploy` or `admin` (Apelora's Incus identities), `server` (the Incus server certificate), `sector-<name>-server`, or `ca-bundle-<fingerprint>` (an authority in the trust bundle).
 
@@ -307,6 +325,7 @@ The threshold can be changed within its bounds. Rules marked *while it lasts* ha
 | Incus cannot be reached | `incus-unreachable` | while it lasts | — | 60 s | Critical |
 | A cluster member is not online | `member-offline` | while it lasts | — | 120 s | Critical |
 | A failed server is waiting for fencing | `member-unfenced` | while it lasts | — | 300 s | Critical |
+| A server lost the shared storage | `member-storage-lost` | while it lasts | — | 120 s | Critical |
 | A certificate expires soon | `certificate-expiry` | days left fall to | 30 (1–365) | 0 s | Warning |
 | A certificate expires within a week | `certificate-expiry-urgent` | days left fall to | 7 (1–30) | 0 s | Critical |
 | A scheduled snapshot or backup failed | `backup-failed` | while it lasts | — | 0 s | Warning |

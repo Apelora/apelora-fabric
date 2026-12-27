@@ -11,7 +11,7 @@ use super::extract::Path;
 use apelora_domain::evacuation::Deployed;
 use apelora_domain::fencing::{FenceCondition, FenceEvidence, FenceView};
 use apelora_domain::plan::DesiredModule;
-use apelora_domain::recovery::{RecoveryAction, RecoveryItem, plan_recovery};
+use apelora_domain::recovery::{RecoveryAction, RecoveryItem, plan_recovery, with_shared_storage};
 use apelora_domain::{Permission, ProviderMode};
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
@@ -99,13 +99,15 @@ pub(super) async fn report(
     if offline.is_empty() {
         return Ok((Vec::new(), provider.mode()));
     }
-    let (failures, records) = match &state.auth {
+    let (failures, records, lost) = match &state.auth {
         Auth::Tokens(pool) => (
             apelora_persistence::recovery::open_failures(pool).await?,
             apelora_persistence::list_deployments(pool).await?,
+            apelora_persistence::recovery::leases_lost(pool).await?,
         ),
-        Auth::DisabledForDevelopment => (Vec::new(), Vec::new()),
+        Auth::DisabledForDevelopment => (Vec::new(), Vec::new(), Vec::new()),
     };
+    let able = with_shared_storage(&members, &lost);
     let instances = provider.instances().await?;
     let pools = provider.storage_pools().await?;
     let parsed: Vec<(String, String, Vec<DesiredModule>)> = records
@@ -128,7 +130,7 @@ pub(super) async fn report(
     for m in offline {
         let row = failures.iter().find(|f| f.member == m.name);
         let fenced = row.is_some_and(|f| f.fenced_at.is_some());
-        let mut items = plan_recovery(m, fenced, &members, &instances, &deployed, &pools);
+        let mut items = plan_recovery(m, fenced, &able, &instances, &deployed, &pools);
         // Instances already restarted elsewhere for this failure are no longer on the member:
         // list them from the decision with where they run now.
         if let Some(decided) = row

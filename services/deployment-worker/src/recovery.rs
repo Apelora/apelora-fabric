@@ -27,7 +27,9 @@ use apelora_domain::fencing::{
     power_off_refusal,
 };
 use apelora_domain::plan::DesiredModule;
-use apelora_domain::recovery::{RecoveryAction, RecoveryItem, choose_target, plan_recovery};
+use apelora_domain::recovery::{
+    RecoveryAction, RecoveryItem, choose_target, plan_recovery, with_shared_storage,
+};
 use apelora_domain::{ClusterMember, InstanceAction};
 use apelora_incus_adapter::{OperationOutcome, Provider};
 use apelora_persistence::recovery as store;
@@ -328,7 +330,22 @@ impl Recovery {
             let Ok((member, r)) = done else { continue };
             self.read_at.insert(member.clone(), t);
             match r {
-                Ok(o) => {
+                Ok(None) => {
+                    apelora_metrics::FENCE_PROBES.inc(&["ok"]);
+                    self.failing.remove(&member);
+                    self.readings.remove(&member);
+                    // Only a member that had the lease can have lost it: one that never joined
+                    // may not use the shared pool at all.
+                    if let Some(h) = known.get(&member) {
+                        let mut tx = begin_fenced(pool, lease).await?;
+                        store::lease_lost(&mut tx, &member).await?;
+                        tx.commit().await?;
+                        if h.lost_at.is_none() {
+                            tracing::warn!(%member, lockspace = %h.lockspace, "recovery: the server is online but holds no lease on the shared storage; nothing on it can start there");
+                        }
+                    }
+                }
+                Ok(Some(o)) => {
                     apelora_metrics::FENCE_PROBES.inc(&["ok"]);
                     if self.failing.remove(&member).is_some() {
                         tracing::info!(%member, "recovery: the fence probe answers again");
@@ -338,6 +355,7 @@ impl Recovery {
                             h.lockspace == k.lockspace
                                 && h.host_id == k.host_id as i32
                                 && h.generation == k.generation as i64
+                                && h.lost_at.is_none()
                         });
                         if !same {
                             let mut tx = begin_fenced(pool, lease).await?;
@@ -511,7 +529,8 @@ impl Recovery {
                 max_age_secs: READING_MAX_AGE_SECS,
             });
             let fenced = row.fenced_at.is_some() || view.fenced();
-            let plan = plan_recovery(m, fenced, &members, &instances, &deployed, &pools);
+            let able = with_shared_storage(&members, &store::leases_lost(pool).await?);
+            let plan = plan_recovery(m, fenced, &able, &instances, &deployed, &pools);
             let waiting = plan
                 .iter()
                 .filter(|i| i.action == RecoveryAction::AfterFencing)
@@ -775,11 +794,11 @@ pub async fn run(
             let Some(failed) = failed else {
                 unreachable!("checked above")
             };
-            let Some(target) =
-                choose_target(failed, &members, &instances, &r.application, &r.module)
+            let able = with_shared_storage(&members, &store::leases_lost(pool).await?);
+            let Some(target) = choose_target(failed, &able, &instances, &r.application, &r.module)
             else {
                 return Ok(Outcome::Failed(format!(
-                    "no online member with architecture {} can take {}",
+                    "no online member with architecture {} and a lease on the shared storage can take {}",
                     failed.architecture, r.name
                 )));
             };
@@ -1202,6 +1221,96 @@ mod tests {
         assert_eq!(
             located(&provider, "shop-db"),
             ("mock-member-01".into(), "Running".into())
+        );
+    }
+
+    /// Seen on the lab: the storage network was away for 80 s, the server gave up its lease and
+    /// did not take it again when the storage was back.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn an_online_member_that_lost_its_storage_lease_is_known_until_it_has_one_again(
+        pool: Pool,
+    ) {
+        let mock = mock_with_shared_pool();
+        let provider = Provider::Mock(mock.clone());
+        let readings: Readings = Arc::default();
+        let put = |member: &str, text: Result<&str, &str>| {
+            readings.lock().expect("lock").insert(
+                member.into(),
+                text.map(str::to_owned).map_err(str::to_owned),
+            );
+        };
+        set_readings(&readings, ["LIVE", "LIVE", "LIVE"]);
+        // It never had a lease: it may not use the shared pool at all.
+        put("mock-member-02", Ok(""));
+        let mut r = Recovery::new(Probe::Fixed(readings.clone()), None);
+        let members = provider.cluster_members().await.expect("members");
+        r.read_leases(&pool, None, &members, true)
+            .await
+            .expect("read");
+        assert_eq!(store::leases_lost(&pool).await.expect("lost"), vec![]);
+
+        put("mock-member-03", Ok(""));
+        // A probe that fails says nothing about the lease.
+        put("mock-member-01", Err("connection refused"));
+        r.read_leases(&pool, None, &members, true)
+            .await
+            .expect("read");
+        let lost = store::leases_lost(&pool).await.expect("lost");
+        assert_eq!(
+            lost.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(),
+            ["mock-member-03"]
+        );
+        // It keeps counting from the first time it was seen.
+        sqlx::query("UPDATE member_lock_hosts SET lost_at = lost_at - interval '1 hour'")
+            .execute(&pool)
+            .await
+            .expect("age");
+        r.read_leases(&pool, None, &members, true)
+            .await
+            .expect("read");
+        assert!(store::leases_lost(&pool).await.expect("lost")[0].1 >= 3600.0);
+
+        // Nobody looks any more (its probe is off, or it went Offline): it is not said for ever.
+        sqlx::query("UPDATE member_lock_hosts SET lost_seen_at = lost_seen_at - interval '6 min'")
+            .execute(&pool)
+            .await
+            .expect("age");
+        assert_eq!(store::leases_lost(&pool).await.expect("lost"), vec![]);
+
+        // Taken again, with the same number and generation.
+        set_readings(&readings, ["LIVE", "LIVE", "LIVE"]);
+        r.read_leases(&pool, None, &members, true)
+            .await
+            .expect("read");
+        let hosts = store::lock_hosts(&pool).await.expect("hosts");
+        assert!(hosts.iter().all(|h| h.lost_at.is_none()), "{hosts:?}");
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_module_on_shared_storage_never_restarts_on_a_member_that_lost_its_lease(pool: Pool) {
+        let mock = mock_with_shared_pool();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await;
+        let readings: Readings = Arc::default();
+        set_readings(&readings, ["LIVE", "LIVE", "LIVE"]);
+        let mut s = Supervisor::new(Duration::from_secs(3600))
+            .with_recovery(Recovery::new(Probe::Fixed(readings.clone()), None));
+        s.pass(&pool, &provider).await.expect("learn");
+        set_member(&mock, "mock-member-01", "Offline");
+        set_readings(&readings, ["DEAD", "LIVE", "LIVE"]);
+        // The member it would restart on otherwise (see the test above).
+        readings
+            .lock()
+            .expect("lock")
+            .insert("mock-member-03".into(), Ok(String::new()));
+        assert_eq!(
+            s.pass(&pool, &provider).await.expect("pass"),
+            vec!["shop-db".to_owned()]
+        );
+        drain(&pool, &provider).await;
+        assert_eq!(
+            located(&provider, "shop-db"),
+            ("mock-member-02".into(), "Running".into())
         );
     }
 
