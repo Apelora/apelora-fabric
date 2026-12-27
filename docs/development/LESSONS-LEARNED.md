@@ -180,6 +180,7 @@ Read these first. Most entries below come from one of four causes:
 - **A lab drill counted twice as many restarts in its second run** (2026-12-26, `two-databases.sh`) → it removed its programs at the end, but the machines' journals keep every earlier run. → A drill that reads a journal asks for what was logged since its own start (`journalctl --since @<seconds>`).
 - **A shared address stayed on the host whose web server was stopped** (2026-12-26) → the health check failed on both hosts from the start, so neither was better, and nothing said so. → Before testing that a check moves something, show that the check succeeds on every host.
 - **Two known traps of macOS's `openssl` cost three lab runs** (2026-12-26) → both were already in this file (SHA-1 signatures, curves written out as numbers), and it was not searched first. → Search this file for the tool's name before writing a script that uses it. The control plane's message about a pair that does not fit now names the second trap.
+- **A typing mistake used up another person's approval** (2026-12-27, found by copying a file into production as a customer would) → the approval is spent before the module is asked, so "the folder does not exist" cost one, and the next try said "not approved", which was not true. The test had checked only that a spent approval is refused. → For every single-use permission, test the slip too: what a refused action leaves behind, and whether the message tells the person what to do next.
 
 ## Incus (REAL INCUS TESTED behaviour that the documentation did not make obvious)
 
@@ -254,6 +255,7 @@ Read these first. Most entries below come from one of four causes:
 - **A successful dry run preceded a stopped instance on Incus 7.8** (2026-12-24, REAL INCUS TESTED). The dry run checked for an available target but Incus rejected the instance's volatile NIC settings in a restricted project after stopping it. Read the source member's own release and the project restrictions again before the drain. An approval can accept downtime but cannot make an incompatible move succeed.
 
 - **The default package and the available packages differ** (2026-12-24). The lab package index listed 7.7 and 7.8 together, although an earlier check had seen just one release. Inspect the full version tables for all three Incus packages. Preview the exact versions on new servers and never downgrade a cluster member.
+- **`LoadCredential=` gives a service nothing in a container on Debian 12** (Incus 7.8, systemd 252, 2026-12-27) → the service starts, `CREDENTIALS_DIRECTORY` is empty and nothing is logged. → Copy the file with `ExecStartPre=+install` into a `RuntimeDirectory=`, as the deployment guide shows. A command in a guide is run on the lab before it is published.
 
 ## Lab, shell and tooling
 

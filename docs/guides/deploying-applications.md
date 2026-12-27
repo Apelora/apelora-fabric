@@ -179,7 +179,7 @@ A program on a Linux module gets no such help: it reads the address of each modu
 | A module's volumes | Not applied to a running instance. The plan keeps the instance and says so. To apply the change, move the data to a new module |
 | More replicas | The extra replicas are created |
 | Fewer replicas | Replicas no longer in the design are removed only if you tick the box |
-| Connections | Instances created earlier stay on the network they were created on. New connections apply to new instances. The plan warns about this |
+| Connections | Added and removed cables apply to the running instances on the application's network. An instance that was made before connections were enforced stays on the project's network, where the cables do not reach it. The plan names its module |
 
 ### Rolling replacement
 

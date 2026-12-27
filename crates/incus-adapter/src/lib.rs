@@ -3728,6 +3728,7 @@ impl MockIncus {
                 built_from: spec.config.get(apelora_domain::SPEC_KEY).cloned(),
                 packages: Vec::new(),
                 evacuated_from: None,
+                networks: spec.network.iter().map(|n| n.network.clone()).collect(),
             },
             base_image: spec.source.fingerprint.clone(),
             volume_devices: Vec::new(),
@@ -4086,6 +4087,7 @@ impl Default for MockIncus {
             built_from: None,
             packages: Vec::new(),
             evacuated_from: None,
+            networks: Vec::new(),
             limits: Default::default(),
         };
         Self {

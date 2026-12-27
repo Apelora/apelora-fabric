@@ -145,7 +145,8 @@ test.describe("sessions on the Monitoring page", () => {
     await expect(dialog.getByTestId("session-open")).toBeDisabled();
     await dialog.getByTestId("approval-reason").fill("investigating a slow query");
     await dialog.getByTestId("approval-request").click();
-    await expect(dialog.getByTestId("approval-asked")).toContainText("99999999");
+    await expect(dialog.getByTestId("approval-asked")).toContainText("Once it is approved");
+    await expect(dialog.getByTestId("approval-id")).toHaveValue(/^99999999/);
     expect(r.approvals).toEqual([{ action: "instance.console", target: `instance:shop/${INSTANCES[0]}`, reason: "investigating a slow query" }]);
     await dialog.getByTestId("session-open").click();
     await expect(dialog.getByTestId("session-live")).toBeVisible();
@@ -313,7 +314,8 @@ test.describe("copying files", () => {
     expect(r.copies).toHaveLength(0);
     await dialog.getByTestId("approval-reason").fill("the log of last night");
     await page.keyboard.press("Enter");
-    await expect(dialog.getByTestId("approval-asked")).toContainText("99999999");
+    await expect(dialog.getByTestId("approval-asked")).toContainText("Once it is approved");
+    await expect(dialog.getByTestId("approval-id")).toHaveValue(/^99999999/);
     expect(r.approvals).toEqual([{ action: "instance.console", target: `instance:shop/${INSTANCES[0]}`, reason: "the log of last night" }]);
     expect(r.copies).toHaveLength(0);
     await dialog.getByTestId("files-copy").click();
@@ -322,6 +324,27 @@ test.describe("copying files", () => {
     // It is spent: the next copy needs its own.
     await expect(dialog.getByTestId("approval-id")).toHaveValue("");
     await expect(dialog.getByTestId("approval-request")).toBeVisible();
+  });
+
+  test("a slip keeps the approval, and one that is used up can be asked for again", async ({ page }) => {
+    const refuse = (code: string, message: string) => (route: Route) => route.fulfill({ status: 409, json: { error: { code, message } } });
+    const r = rig({ access: { [INSTANCES[0]!]: { allowed: true, approvalRequired: true } }, file: refuse("file_unavailable", "the folder of /opt/shop/a does not exist; the approval is still good") });
+    const dialog = await openFiles(page, r);
+    await dialog.getByTestId("files-out").check();
+    await dialog.getByTestId("files-path").fill("/opt/shop/a");
+    await dialog.getByTestId("approval-reason").fill("look at a file");
+    await dialog.getByTestId("approval-request").click();
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-error")).toContainText("the approval is still good");
+    await expect(dialog.getByTestId("approval-id")).toHaveValue("99999999-2222-4333-8444-555555555555");
+    r.file = refuse("approval_invalid", "the approval has been used already; ask for a new one");
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-approval-problem")).toContainText("used already");
+    await dialog.getByTestId("approval-again").click();
+    await expect(dialog.getByTestId("approval-id")).toHaveValue("");
+    await dialog.getByTestId("approval-request").click();
+    await expect(dialog.getByTestId("approval-asked")).toBeVisible();
+    expect(r.approvals).toHaveLength(2);
   });
 
   test("a copy can be stopped, and a refusal keeps what was entered", async ({ page }) => {

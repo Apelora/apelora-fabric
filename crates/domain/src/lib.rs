@@ -179,6 +179,10 @@ pub struct Instance {
     /// (`volatile.evacuate.origin`); restoring the member moves it back. Not part of the API.
     #[serde(skip)]
     pub evacuated_from: Option<String>,
+    /// The networks its network cards are on, with profiles applied. Read by the planner, not
+    /// part of the API.
+    #[serde(skip)]
+    pub networks: Vec<String>,
 }
 
 /// Instance config key with what an instance was built from ([`plan::spec_fingerprint`]),

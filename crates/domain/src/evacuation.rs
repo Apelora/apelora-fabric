@@ -259,6 +259,7 @@ mod tests {
             built_from: None,
             packages: Vec::new(),
             evacuated_from: None,
+            networks: Vec::new(),
             limits: Default::default(),
         }
     }

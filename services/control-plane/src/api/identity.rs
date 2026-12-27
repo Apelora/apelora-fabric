@@ -2791,7 +2791,9 @@ fn approval_error(e: apelora_auth::ApprovalError) -> ApiError {
         E::SameAsRequester => (StatusCode::FORBIDDEN, "self_approval"),
         E::ApproverNotPermitted | E::RequesterOnly => (StatusCode::FORBIDDEN, "forbidden"),
         E::Expired => (StatusCode::GONE, "approval_expired"),
-        E::NotPending | E::NotApproved | E::Mismatch => (StatusCode::CONFLICT, "approval_invalid"),
+        E::NotPending | E::Undecided | E::NotApproved | E::AlreadyUsed | E::Mismatch => {
+            (StatusCode::CONFLICT, "approval_invalid")
+        }
     };
     ApiError::new(status, code, e.to_string())
 }

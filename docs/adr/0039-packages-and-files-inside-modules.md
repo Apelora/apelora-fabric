@@ -55,3 +55,13 @@ file into a module was to paste it into a terminal. Both need a program to run i
 - Files are copied one at a time. A folder is packed first, in a terminal.
 - Windows modules have neither. The Fabric Console has no dialog for files yet.
 - The host name setting is still kept in the design only.
+
+## Amendment 1: a refused copy gives its approval back (2026-12-27)
+
+A copy that the module refuses before a byte is stored or sent (the folder does not exist, the file
+exists already, there is no such file, no permission, too large) gives its approval back. The approval
+and the audit row that says so (`approvalGivenBack`) change together, and the approval still ends 30
+minutes after it was given. A copy that broke off, or failed for another reason, has used it up.
+
+The person can then learn with one approval which paths exist. The same approval would have opened a
+terminal, which shows more. Each try is recorded, and the limit on requests holds.

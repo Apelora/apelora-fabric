@@ -25,7 +25,9 @@ fn approval_lifetimes_are_a_day_to_decide_and_half_an_hour_to_use() {
 fn people_read_these_messages_so_none_may_be_blank() {
     for e in [
         ApprovalError::NotPending,
+        ApprovalError::Undecided,
         ApprovalError::NotApproved,
+        ApprovalError::AlreadyUsed,
         ApprovalError::Expired,
         ApprovalError::SameAsRequester,
         ApprovalError::ApproverNotPermitted,

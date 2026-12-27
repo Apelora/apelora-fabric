@@ -45,7 +45,7 @@ You can copy a file into or out of a running Linux module, from the Studio. Whoe
 2. Choose the direction: **Into the module** or **Out of the module**.
 3. For a file that goes in, choose it from your computer. The dialog says how large it may be.
 4. Enter the path in the module, for example `/tmp/settings.conf`. For a file that goes in, the folder must exist.
-5. In production, ask for an [approval](#production-ask-for-approval-first) in the same dialog. Each copy uses one.
+5. In production, ask for an [approval](#production-ask-for-approval-first) in the same dialog. Each copy uses one. If the copy is refused before it starts, for example because the folder does not exist, the message ends with *the approval is still good*: correct the path and try again.
 6. Choose **Copy into the module** or **Download the file**. The dialog says what was copied, and its size.
 
 What to know:
@@ -69,7 +69,7 @@ In a production environment another person approves each terminal session before
 
 If you already have an approved request for that instance that has not been used, the dialog picks it up.
 
-In the Studio, look for *needs approval*. Enter a reason and choose **Request approval**. The Studio fills in **Approval id**. Ask a project administrator or organisation owner to approve the request. Once they confirm, choose **Open terminal** or **Open PowerShell**. If you already have approval for this instance, enter its ID in **Approval id**.
+In the Studio, look for *needs approval*. Enter a reason and choose **Request approval**. The Studio fills in **Approval id**. Ask a project administrator or organisation owner to approve the request. Once they confirm, choose **Open terminal** or **Open PowerShell**. If you already have approval for this instance, enter its ID in **Approval id**. If the approval was used or the request was rejected, choose **Ask again**.
 
 ## The Sessions page
 

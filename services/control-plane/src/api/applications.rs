@@ -414,10 +414,44 @@ fn network_warnings(
         (Some(c), None) if !c.is_empty() => plan.warnings.push(
             "connections are not enforced: the control plane has no network uplink (APELORA_NETWORK_UPLINK); instances share the project's network".into(),
         ),
-        (Some(_), Some(_)) if plan.count(PlanAction::Keep) > 0 => plan.warnings.push(
-            "kept instances stay on the network they were created on; connections apply to new instances".into(),
-        ),
         _ => {}
+    }
+}
+
+/// Kept instances made before connections were enforced: they stay on the project's network,
+/// where the design's cables do not reach them. The plan names their modules.
+fn outside_the_network(
+    (name, project): (&str, &str),
+    plan: &mut Plan,
+    observed: &[apelora_domain::Instance],
+) {
+    let network = apelora_domain::network::network_name(name);
+    let mut outside: Vec<&str> = plan
+        .items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.action,
+                PlanAction::Keep | PlanAction::Resize | PlanAction::Install | PlanAction::Rebuild
+            )
+        })
+        .filter(|i| {
+            observed.iter().any(|o| {
+                o.name == i.instance
+                    && o.project == project
+                    && !o.unreachable
+                    && !o.networks.contains(&network)
+            })
+        })
+        .map(|i| i.module.as_str())
+        .collect();
+    outside.sort_unstable();
+    outside.dedup();
+    if !outside.is_empty() {
+        plan.warnings.push(format!(
+            "connections do not reach {}: made before connections were enforced, and still on the project's network",
+            outside.join(", ")
+        ));
     }
 }
 
@@ -859,7 +893,7 @@ pub(super) async fn preview(
     resolve_volume_pools(&state, &mut req.modules).await?;
     let application = target.existing.as_ref().map(|c| c.application_id);
     resolve_secrets(&state, application, &mut req.modules).await?;
-    let (mut p, _) = current_plan(&at, &name, &req.project, &req.modules).await?;
+    let (mut p, observed) = current_plan(&at, &name, &req.project, &req.modules).await?;
     network_warnings(
         &state,
         at.sector.as_deref(),
@@ -868,6 +902,9 @@ pub(super) async fn preview(
         req.connections.as_deref(),
         &req.published,
     );
+    if at.sector.is_none() && state.network_uplink.is_some() && req.connections.is_some() {
+        outside_the_network((&name, &req.project), &mut p, &observed);
+    }
     if let Some(env) = target.environment_id.filter(|_| at.sector.is_none()) {
         p.quota =
             super::tenancy::check_deployment(&state, env, &creating(&p, &req.modules)).await?;
@@ -983,6 +1020,9 @@ pub(super) async fn deploy(
         req.connections.as_deref(),
         &req.published,
     );
+    if at.sector.is_none() && state.network_uplink.is_some() && req.connections.is_some() {
+        outside_the_network((&name, &req.project), &mut applied, &observed);
+    }
     if applied.has_conflicts() {
         let conflicts: Vec<String> = applied
             .items

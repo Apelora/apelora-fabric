@@ -1446,6 +1446,31 @@ async fn a_changed_package_list_is_installed_in_place_and_a_closed_way_out_is_sa
     assert!(!said(&plan), "{plan}");
     let reason = plan["items"][0]["reason"].as_str().expect("reason");
     assert!(reason.contains("keeps the installed htop"), "{reason}");
+
+    // Only a kept instance that is not on the application's network is out of the cables' reach.
+    let unreached = |plan: &Value| {
+        let all = plan["warnings"].as_array().expect("warnings").iter();
+        let mut all = all.filter_map(Value::as_str);
+        all.any(|w| w.starts_with("connections do not reach web-01:"))
+    };
+    assert!(!unreached(&plan), "{plan}");
+    let before = json!({ "project": "apelora", "document": {}, "modules": [module("web-01")] });
+    let (s, d) = send(
+        state.clone(),
+        "POST",
+        "/api/v1/applications/early/deployments",
+        &operator,
+        Some(before.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{d}");
+    drain(&pool, &provider).await;
+    let mut now = before;
+    now["connections"] = json!([]);
+    let path = "/api/v1/applications/early/plan";
+    let (_, plan) = send(state.clone(), "POST", path, &operator, Some(now), None).await;
+    assert!(unreached(&plan), "{plan}");
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

@@ -62,7 +62,7 @@ function Files({ target, onClose }: { target: FileTarget; onClose: () => void })
       if (stop.signal.aborted) return setDone(direction === "in" ? "Copy stopped. An unfinished file does not appear in the module." : "Copy stopped. Nothing was saved on this computer.");
       const code = e instanceof ApiRequestError ? e.code : "";
       if (code === "file_exists") fail({ field: "path", message: `${where} exists already. Choose another path, or tick Replace.` });
-      else fail({ field: code === "file_not_found" ? "path" : "form", message: messageOf(e) });
+      else fail({ field: code === "file_not_found" ? "path" : code === "approval_invalid" ? "approval" : "form", message: messageOf(e) });
     } finally {
       running.current = null;
       setBusy(false);

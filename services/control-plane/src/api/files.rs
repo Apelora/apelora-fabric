@@ -128,6 +128,8 @@ struct Copy {
     /// `in` or `out`, seen from the instance.
     direction: &'static str,
     file: GuestFile,
+    /// The approval this copy spent.
+    approval: Option<Uuid>,
     _running: Running,
 }
 
@@ -270,6 +272,7 @@ impl Copy {
             id,
             direction,
             file,
+            approval,
             _running: running,
         })
     }
@@ -340,11 +343,63 @@ impl Copy {
         }
     }
 
-    /// What the caller is told when the guest did not do it.
-    fn refusal(&self, why: &FileRefusal) -> ApiError {
+    /// Records that the guest did not do it, and what the caller is told. When it said no before
+    /// anything was copied, for example because the folder does not exist, the approval is good
+    /// for another try until it ends.
+    async fn refused(&self, bytes: u64, hash: Sha256, why: &FileRefusal) -> ApiError {
+        let reason = match why {
+            FileRefusal::Incomplete => "incomplete",
+            _ => "refused",
+        };
         // The log gets the copy's id, by which the audit trail has the path.
-        self.explain(why)
-            .with_detail(format!("copy {} was refused", self.id))
+        let mut error = self
+            .explain(why)
+            .with_detail(format!("copy {} was refused", self.id));
+        let clean = !matches!(why, FileRefusal::Incomplete | FileRefusal::Failed(_));
+        match self.approval.filter(|_| clean) {
+            Some(approval) if self.give_back(approval).await => {
+                error.message.push_str("; the approval is still good");
+            }
+            _ => {
+                self.ended(bytes, hash, Some(reason)).await;
+            }
+        }
+        error
+    }
+
+    /// Gives the approval back and records the refused copy, both or neither.
+    async fn give_back(&self, approval: Uuid) -> bool {
+        let given: Res<bool> = async {
+            let mut tx = begin(store(&self.state)?).await?;
+            let who = self.person.actor_ref();
+            if let Err(why) =
+                apelora_persistence::identity::give_back_approval_in(&mut tx, approval, &who)
+                    .await?
+            {
+                tracing::warn!(copy = %self.id, %approval, %why, "files: the approval stays spent");
+                return Ok(false);
+            }
+            audit_scoped(
+                &mut tx,
+                &self.person,
+                "file.copy",
+                &self.target,
+                "failed",
+                Some(&self.resource),
+                &json!({
+                    "copy": self.id, "direction": self.direction, "path": self.file.path,
+                    "bytes": 0, "reason": "refused", "approvalGivenBack": approval,
+                }),
+            )
+            .await?;
+            commit(tx).await?;
+            Ok(true)
+        }
+        .await;
+        given.unwrap_or_else(|e| {
+            tracing::warn!(copy = %self.id, %approval, error = %e.message, "files: the approval stays spent");
+            false
+        })
     }
 
     fn explain(&self, why: &FileRefusal) -> ApiError {
@@ -438,8 +493,7 @@ pub(super) async fn copy_out(
     let down = match copy.state.provider.read_guest_file(&copy.file, max).await {
         Ok(Ok(down)) => down,
         Ok(Err(why)) => {
-            copy.ended(0, Sha256::new(), Some("refused")).await;
-            return Err(copy.refusal(&why));
+            return Err(copy.refused(0, Sha256::new(), &why).await);
         }
         Err(e) => return Err(copy.unreachable(e).await),
     };
@@ -619,14 +673,7 @@ async fn take_in(
                 sha256,
             });
         }
-        Ok(Err(why)) => (
-            if why == FileRefusal::Incomplete {
-                "incomplete"
-            } else {
-                "refused"
-            },
-            copy.refusal(&why),
-        ),
+        Ok(Err(why)) => return Err(copy.refused(bytes, hash, &why).await),
         Err(reason) => (
             reason,
             ApiError::new(

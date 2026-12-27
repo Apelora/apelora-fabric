@@ -236,7 +236,7 @@ A deployment that would go over a quota is refused when it is planned, before an
 | Token lifetime | 1 to 365 days. Automation and API tokens default to 90 |
 | Personal token rotation overlap | Now, 10 minutes, 1 hour or 1 day |
 | A pending approval request | Ends after 24 hours |
-| An approved request | Valid 30 minutes, used once |
+| An approved request | Valid 30 minutes, used once. A file copy that is refused before it starts does not use it up |
 | Waiting requests per person | At most 20 |
 | Emergency access | 5 to 240 minutes |
 | Turning legacy tokens off | **Identity & Access → Sign-in methods**, or `APELORA_LEGACY_TOKENS=disabled` |

@@ -159,7 +159,7 @@ pub const PERMISSIONS: &[PermissionDef] = &[
     t(
         "instance.console",
         App,
-        "Open a terminal or PowerShell session in a running module of the application",
+        "Open a terminal or PowerShell session in a running module of the application, or copy a file into or out of it",
     ),
     t(
         "instance.desktop",

@@ -29,7 +29,8 @@ export function ApprovalFields({ target, approval, onApproval, then, busy }: { t
     <fieldset className="flex flex-col gap-2 rounded-box border border-warning/50 bg-warning/10 p-3" data-testid="session-approval">
       <legend className="px-1 text-xs font-medium">Another person must approve this first</legend>
       <p className="text-xs">{target.app} runs in a production environment. Ask an administrator or owner of its project or organization to approve the request, then {then} with the approval.</p>
-      {asked === null ? (
+      {/* An id that was asked for here and is still in the field; without it, one can ask again. */}
+      {asked === null || asked !== approval ? (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <label className="form-control flex-1 text-xs">
             <span className="mb-1 block">Why do you need access?</span>
@@ -39,7 +40,10 @@ export function ApprovalFields({ target, approval, onApproval, then, busy }: { t
           <button type="button" className="btn btn-sm" disabled={busy || asking || reason.trim().length < 3} onClick={() => void ask()} data-testid="approval-request">Request approval</button>
         </div>
       ) : (
-        <p className="text-xs" role="status" data-testid="approval-asked">Requested. Approval id <span className="font-mono">{asked}</span>. Once it is approved, {then}.</p>
+        <div className="flex items-end justify-between gap-2">
+          <p className="text-xs" role="status" data-testid="approval-asked">Requested. Once it is approved, {then}.</p>
+          <button type="button" className="btn btn-sm btn-ghost shrink-0" disabled={busy} onClick={() => { setAsked(null); onApproval(""); }} data-testid="approval-again">Ask again</button>
+        </div>
       )}
       <label className="form-control text-xs">
         <span className="mb-1 block">Approval id</span>

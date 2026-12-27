@@ -33,7 +33,11 @@ pub struct Approval {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalError {
     NotPending,
+    /// Nobody has decided yet.
+    Undecided,
+    /// Rejected or withdrawn.
     NotApproved,
+    AlreadyUsed,
     Expired,
     SameAsRequester,
     ApproverNotPermitted,
@@ -45,7 +49,9 @@ impl std::fmt::Display for ApprovalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             ApprovalError::NotPending => "the request has already been decided",
-            ApprovalError::NotApproved => "the request is not approved",
+            ApprovalError::Undecided => "nobody has approved the request yet",
+            ApprovalError::NotApproved => "the request was rejected or withdrawn; ask again",
+            ApprovalError::AlreadyUsed => "the approval has been used already; ask for a new one",
             ApprovalError::Expired => "the request has expired",
             ApprovalError::SameAsRequester => {
                 "a request must be approved by someone other than the requester"
@@ -127,8 +133,13 @@ impl Approval {
         who: &str,
         now: i64,
     ) -> Result<Approval, ApprovalError> {
-        if self.state != ApprovalState::Approved {
-            return Err(ApprovalError::NotApproved);
+        match self.state {
+            ApprovalState::Approved => {}
+            ApprovalState::Pending => return Err(ApprovalError::Undecided),
+            ApprovalState::Consumed => return Err(ApprovalError::AlreadyUsed),
+            ApprovalState::Rejected | ApprovalState::Cancelled => {
+                return Err(ApprovalError::NotApproved);
+            }
         }
         if now >= self.expires_at {
             return Err(ApprovalError::Expired);
@@ -141,6 +152,21 @@ impl Approval {
         }
         Ok(Approval {
             state: ApprovalState::Consumed,
+            ..self.clone()
+        })
+    }
+
+    /// Gives a spent approval back to the person who spent it, because the action was refused
+    /// before anything happened. Its end does not move.
+    pub fn give_back(&self, who: &str) -> Result<Approval, ApprovalError> {
+        if self.state != ApprovalState::Consumed {
+            return Err(ApprovalError::NotApproved);
+        }
+        if who != self.requester {
+            return Err(ApprovalError::RequesterOnly);
+        }
+        Ok(Approval {
+            state: ApprovalState::Approved,
             ..self.clone()
         })
     }
@@ -202,7 +228,7 @@ mod tests {
         assert_eq!(used.state, ApprovalState::Consumed);
         assert_eq!(
             used.consume("hardware.delete", "machine:rack1-07", "user:a", NOW + 2),
-            Err(ApprovalError::NotApproved),
+            Err(ApprovalError::AlreadyUsed),
             "single use"
         );
     }
@@ -228,6 +254,25 @@ mod tests {
     }
 
     #[test]
+    fn a_spent_approval_goes_back_only_to_its_spender_and_ends_when_it_would_have() {
+        let ok = pending()
+            .decide("user:b", true, true, NOW)
+            .expect("approved");
+        assert_eq!(ok.give_back("user:a"), Err(ApprovalError::NotApproved));
+        let used = ok
+            .consume("hardware.delete", "machine:rack1-07", "user:a", NOW)
+            .expect("used");
+        assert_eq!(used.give_back("user:b"), Err(ApprovalError::RequesterOnly));
+        let again = used.give_back("user:a").expect("given back");
+        assert_eq!(again, ok);
+        let late = NOW + APPROVAL_TTL_SECS;
+        assert_eq!(
+            again.consume("hardware.delete", "machine:rack1-07", "user:a", late),
+            Err(ApprovalError::Expired)
+        );
+    }
+
+    #[test]
     fn rejected_pending_and_cancelled_requests_cannot_be_used() {
         let rejected = pending()
             .decide("user:b", true, false, NOW)
@@ -239,7 +284,7 @@ mod tests {
         );
         assert_eq!(
             pending().consume("hardware.delete", "machine:rack1-07", "user:a", NOW),
-            Err(ApprovalError::NotApproved)
+            Err(ApprovalError::Undecided)
         );
         assert_eq!(
             pending().cancel("user:b"),

@@ -345,6 +345,45 @@ async fn copies_count_with_sessions_and_a_refusal_keeps_the_approval(pool: Pool)
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_slip_gives_the_approval_back_and_a_copy_spends_it(pool: Pool) {
+    let r = rig(pool).await;
+    let approval = r.approval(&r.bob, WEB).await;
+    let copy = async |method: &str, path: &str| {
+        let size = (method == "PUT").then_some(1);
+        let body = Body::from(if size.is_some() { "x" } else { "" });
+        let at = url(WEB, &format!("path={path}"));
+        let state = r.l.state.clone();
+        let (s, _, b) = send(state, method, &at, &r.bob, Some(&approval), size, body).await;
+        let said = value(b)["error"]["message"].clone();
+        (s, said.as_str().unwrap_or_default().to_owned())
+    };
+    // The folder is not there, the user may not write, there is no such file: nothing happened.
+    for (method, path) in [
+        ("PUT", "/opt/shop/a"),
+        ("PUT", "/etc/a"),
+        ("GET", "/tmp/none"),
+    ] {
+        let (s, said) = copy(method, path).await;
+        assert!(s.is_client_error(), "{path}: {s}");
+        assert!(said.ends_with("; the approval is still good"), "{said}");
+    }
+    assert_eq!(copy("PUT", "/tmp/a").await.0, StatusCode::OK);
+    let (s, said) = copy("PUT", "/tmp/b").await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(
+        said,
+        "the approval has been used already; ask for a new one"
+    );
+    assert!(r.file("/tmp/b").is_none());
+    // Each try is on the record, and says that it gave the approval back.
+    let tries = r.copies(4).await;
+    let back = tries
+        .iter()
+        .filter(|t| t["approvalGivenBack"] == json!(approval));
+    assert_eq!((back.count(), tries.len()), (3, 4), "{tries:?}");
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn a_stopped_instance_takes_no_file(pool: Pool) {
     let r = rig(pool).await;
     let stop = Some(json!({ "action": "stop", "confirmDisruption": true }));

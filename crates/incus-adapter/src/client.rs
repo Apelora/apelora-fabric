@@ -3448,6 +3448,13 @@ impl IncusClient {
                             .map(String::as_str),
                     ),
                     evacuated_from: config.get("volatile.evacuate.origin").cloned(),
+                    networks: i
+                        .expanded_devices
+                        .unwrap_or_default()
+                        .values()
+                        .filter(|d| d.get("type").is_some_and(|t| t == "nic"))
+                        .filter_map(|d| d.get("network").cloned())
+                        .collect(),
                     kind: match i.kind.as_str() {
                         "container" => InstanceKind::Container,
                         "virtual-machine" => InstanceKind::VirtualMachine,

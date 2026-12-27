@@ -75,6 +75,7 @@ pub(crate) struct Instance {
     pub config: Option<BTreeMap<String, String>>,
     #[serde(default = "known_config")]
     pub expanded_config: Option<BTreeMap<String, String>>,
+    pub expanded_devices: Option<BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 fn known_config() -> Option<BTreeMap<String, String>> {

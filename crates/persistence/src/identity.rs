@@ -1665,6 +1665,37 @@ pub async fn consume_approval_in(
     }
 }
 
+/// Gives a spent approval back to `who`, who spent it, because the action was refused before
+/// anything happened. Part of the caller's transaction, with the audit row that says so.
+pub async fn give_back_approval_in(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    who: &str,
+) -> Result<std::result::Result<(), apelora_auth::ApprovalError>> {
+    let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+    let Some(row) = sqlx::query_as::<_, ApprovalRow>(&format!(
+        "SELECT {APPROVAL_COLS} FROM approvals WHERE id = $1 FOR UPDATE"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Err(StoreError::NotFound(format!("approval {id}")));
+    };
+    match domain(&row).give_back(who) {
+        Err(e) => Ok(Err(e)),
+        Ok(next) => {
+            sqlx::query("UPDATE approvals SET state = $2, consumed_at = NULL WHERE id = $1")
+                .bind(id)
+                .bind(state_name(next.state))
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(Ok(()))
+        }
+    }
+}
+
 // ---- audit ----------------------------------------------------------------------------------
 
 /// One audit record. `scope` names the organization, project and application involved so the

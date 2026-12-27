@@ -328,7 +328,8 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             <p className="text-base-content/70">What deploying <strong className="font-mono">{appName}</strong> to <strong>{project}</strong>{sectorShown && <> in sector <strong data-testid="deploy-review-sector">{sector}</strong></>} changes. Nothing has changed yet.</p>
             <PlanTable nameOf={nameOf} plan={step.plan} removeMissing={removeMissing} />
             <NetworkRules plan={compileNetwork(current(), appName, lookupClass)} enforced={!step.plan.warnings.some((w) => w.includes("not enforced"))} published={published()} />
-            {step.plan.warnings.map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{named(w)}</p>)}
+            {/* The box below asks about the stop itself, so the plan's sentence for API callers is left out. */}
+            {step.plan.warnings.filter((w) => !w.includes("confirmDisruption")).map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{named(w)}</p>)}
             {step.plan.items.some((i) => i.action === "remove") && (
               <label className="flex min-h-6 items-center gap-2">
                 <input type="checkbox" className="checkbox checkbox-sm" checked={removeMissing} onChange={(e) => setRemoveMissing(e.target.checked)} data-testid="deploy-remove-missing" />
