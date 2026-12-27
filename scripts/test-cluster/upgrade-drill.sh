@@ -13,8 +13,8 @@
 #   upgrade-drill.sh run    # do it
 #
 #   DRILL_PHASES="apelora"          # default. Or "command", or "incus", or two: "command incus"
-#   DRILL_FROM=v0.1.0-alpha.30      # the release the apelora phase starts from
-#   DRILL_TO=v0.1.0-alpha.31        # the release it upgrades to
+#   DRILL_FROM=v0.1.0-alpha.31      # the release the apelora phase starts from
+#   DRILL_TO=v0.1.0-alpha.32        # the release it upgrades to
 #   DRILL_KEEP=1                    # leave the applications and the traffic running afterwards
 #   DRILL_OCI_SERVER=… DRILL_NGINX=…  # the NGINX image from another registry (as in demo.sh)
 #
@@ -37,8 +37,8 @@ set -euo pipefail
 
 mode=${1:-plan}
 PHASES=${DRILL_PHASES:-apelora}
-FROM=${DRILL_FROM:-v0.1.0-alpha.30}
-TO=${DRILL_TO:-v0.1.0-alpha.31}
+FROM=${DRILL_FROM:-v0.1.0-alpha.31}
+TO=${DRILL_TO:-v0.1.0-alpha.32}
 KEEP=${DRILL_KEEP:-0}
 ARCH=${APELORA_INSTALL_ARCH:-aarch64}
 VM=${APELORA_INSTALL_VM:-apelora-incus}
