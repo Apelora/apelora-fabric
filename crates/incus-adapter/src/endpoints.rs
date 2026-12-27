@@ -3,12 +3,14 @@
 //!
 //! Every member of an Incus cluster serves the whole API, so Apelora keeps a list: the
 //! addresses given in the settings, in their order, then the members' addresses read from
-//! Incus's member list. Requests go to the address in use. When it makes no connection, or a
+//! Incus's member list, without this machine's own when a loopback address already leads
+//! there. Requests go to the address in use. When it makes no connection, or a
 //! read gets no answer, the request is tried at the next address, and the one that answers is
 //! used from then on. An HTTP answer, an error included, never moves the client: Incus answered.
 //! Each address is reached with the same identity and verified with the same trust (the pinned
 //! cluster certificate, which every member presents, or the authority bundle).
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -46,6 +48,25 @@ pub(crate) fn address_of(url: &str) -> Result<String, AdapterError> {
         .ok_or_else(|| AdapterError::InvalidConfig("Incus URL has no host".into()))?;
     let port = u.port_or_known_default().unwrap_or(8443);
     Ok(format!("{host}:{port}"))
+}
+
+/// Whether a member's address leads to the Incus on this machine that a loopback address in the
+/// list already reaches. Trying it after the loopback address would wait for the same server twice.
+fn this_server(known: &[String], address: &str, ours: impl Fn(IpAddr) -> bool) -> bool {
+    let parsed = |a: &str| a.parse::<SocketAddr>().ok();
+    let Some(new) = parsed(address) else {
+        return false;
+    };
+    known
+        .iter()
+        .filter_map(|k| parsed(k))
+        .any(|k| k.ip().is_loopback() && k.port() == new.port())
+        && ours(new.ip())
+}
+
+/// Whether this machine has the address: only then can a socket be bound to it.
+fn is_ours(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind((ip, 0)).is_ok()
 }
 
 /// The addresses of one connection (deploy, admin or a sector's), shared by its clones.
@@ -236,6 +257,9 @@ impl Endpoints {
     pub(crate) fn learn(&self, urls: impl IntoIterator<Item = String>) {
         let mut added = Vec::new();
         for url in urls {
+            if address_of(&url).is_ok_and(|a| this_server(&self.addresses(), &a, is_ours)) {
+                continue;
+            }
             match self.add(&url) {
                 Ok(true) => added.push(address_of(&url).unwrap_or_default()),
                 Ok(false) => {}
@@ -254,5 +278,38 @@ impl Endpoints {
             );
             self.publish();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_machines_own_address_is_not_a_second_server() {
+        let mine: IpAddr = "192.0.2.1".parse().expect("an address");
+        let same = |known: &[&str], address: &str| {
+            let known: Vec<String> = known.iter().map(|k| (*k).to_owned()).collect();
+            this_server(&known, address, |ip| ip == mine)
+        };
+        assert!(same(&["127.0.0.1:8443"], "192.0.2.1:8443"));
+        assert!(same(&["192.0.2.2:8443", "[::1]:8443"], "192.0.2.1:8443"));
+        assert!(
+            !same(&["127.0.0.1:8443"], "192.0.2.2:8443"),
+            "another server"
+        );
+        assert!(!same(&["127.0.0.1:18443"], "192.0.2.1:8443"), "a tunnel");
+        assert!(
+            !same(&["192.0.2.2:8443"], "192.0.2.1:8443"),
+            "no loopback address in use"
+        );
+        assert!(!same(&["127.0.0.1:8443"], "node-1.example.internal:8443"));
+    }
+
+    #[test]
+    fn a_machine_knows_its_own_addresses() {
+        assert!(is_ours("127.0.0.1".parse().expect("an address")));
+        // Reserved for documentation: no machine has it.
+        assert!(!is_ours("192.0.2.1".parse().expect("an address")));
     }
 }

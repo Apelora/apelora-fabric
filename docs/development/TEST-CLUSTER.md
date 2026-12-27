@@ -362,7 +362,7 @@ python3 scripts/test-cluster/soak.py report    # judge it, also while it runs
 python3 scripts/test-cluster/soak.py stop      # undo what is injected, stop the traffic, keep the results
 ```
 
-Name with `--app` an application that has several copies of a module: it is restarted so that the worker has a job to be killed in. The failures come in turn: a server off, the worker killed during a job, PostgreSQL restarted, 200 ms of delay to the other servers, and the shared storage cut off from one server. The VM that runs Apelora is never switched off. A failure is skipped, and the report says so, while the lab has not recovered from the one before.
+Name with `--app` an application that may be away for a moment: it is shut down and started again, so that the worker has a job to be killed in. Before the run begins, the script checks that its own requests get answers from every service. The failures come in turn: a server off, the worker killed during a job, PostgreSQL restarted, 200 ms of delay to the other servers, and the shared storage cut off from one server. The VM that runs Apelora is never switched off. A failure is skipped, and the report says so, while the lab has not recovered from the one before.
 
 A gap of more than four minutes in the samples means that the computer slept; such a run is void. The results stay in `~/.cache/apelora/soak/<start>`.
 

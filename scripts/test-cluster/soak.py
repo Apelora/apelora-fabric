@@ -70,7 +70,7 @@ def ask(n, t):
         began = time.time()
         try:
             c = http.client.HTTPConnection(t["address"], t["port"], timeout=SLOT * 0.95)
-            c.request("GET", "/", headers={"Host": t["name"]})
+            c.request("GET", "/")
             r = c.getresponse()
             r.read()
             code = r.status
@@ -126,7 +126,7 @@ def on(vm, script, *args, timeout=60, check=True, stdin=None):
     done = subprocess.run(cmd, input=script if stdin is None else stdin, text=True,
                           capture_output=True, timeout=timeout)
     if check and done.returncode:
-        raise RuntimeError(f"{vm}: {done.stderr.strip()[-400:] or done.returncode}")
+        raise RuntimeError(f"{vm}: {(done.stderr.strip() or done.stdout.strip())[-400:] or done.returncode}")
     return done.stdout
 
 
@@ -231,8 +231,21 @@ class Run:
         self.hold("member-off")
         subprocess.run(["limactl", "start", "--tty=false", vm], check=True, capture_output=True, timeout=600)
 
+    def operate(self, action):
+        path = f"/applications/{self.options['app']}/operations"
+        return f"{path}/{api('POST', path, {'action': action, 'confirmDisruption': True})['operation']['id']}"
+
     def worker_killed(self, _vm):
-        api("POST", f"/applications/{self.options['app']}/operations", {"action": "restart", "confirmDisruption": True})
+        # Apelora does not restart what runs normally, so the application is shut down first.
+        path = self.operate("shutdown")
+        for _ in range(60):
+            state = api("GET", path)["state"]
+            if state not in ("pending", "running"):
+                break
+            time.sleep(5)
+        if state != "succeeded":
+            raise RuntimeError(f"the shutdown of {self.options['app']}: {state}")
+        self.operate("start")
         out = on(PLANE, r"""for _ in $(seq 300); do
           kind=$(runuser -u postgres -- psql -d apelora -XAtc "select kind from jobs where status = 'running' and kind <> 'application.operation' limit 1")
           [ -z "$kind" ] || { kill -9 "$(systemctl show -p MainPID --value apelora-deployment-worker)"; echo "$kind"; exit 0; }
@@ -345,6 +358,18 @@ def probes_on(found):
            json.dumps(found), PROBE, UNIT)
 
 
+def unanswered(found, seconds=20):
+    """The services whose requests, as the test itself sends them, get no answer from any member."""
+    time.sleep(seconds)
+    good = set()
+    for vm in MEMBERS:
+        for line in on(vm, "cat /var/lib/apelora-soak/requests.log").splitlines():
+            part = line.split()
+            if len(part) == 4 and part[2].isdigit() and 200 <= int(part[2]) < 400:
+                good.add(int(part[1]))
+    return [t["name"] for n, t in enumerate(found) if n not in good]
+
+
 def probes_off():
     for vm in MEMBERS:
         try:
@@ -411,7 +436,8 @@ def report(folder):
         if e["event"] == "inject":
             windows.append({**e, "end": None, "over": None, "result": "running"})
         elif e["event"] in ("ended", "recovered", "not-recovered") and windows:
-            windows[-1].update({"over": e["at"], "result": e["event"], "why": e.get("why") or e.get("error")})
+            # What went wrong with the injection stays, whatever came after it.
+            windows[-1].update({"over": e["at"], "result": e["event"], "why": windows[-1].get("why") or e.get("error") or e.get("why")})
             windows[-1]["took"] = e.get("seconds")
             if e["event"] == "ended":
                 windows[-1]["end"] = e["at"]
@@ -550,7 +576,7 @@ def main():
     print(f"{count} failures, the first after {o.first:g} minutes, then every {o.every:g}:")
     for k in kinds:
         print(f"  {k}" + (f" for {MINUTES[k] * o.scale:g} minutes" if k in MINUTES else "")
-              + (f", during a restart of {app}" if k == "worker-killed" else ""))
+              + (f", while {app} starts again" if k == "worker-killed" else ""))
     if o.command == "plan" or not o.apply:
         print("nothing was changed; `start --apply` starts it")
         return
@@ -571,6 +597,12 @@ def main():
         folder.rmdir()
         sys.exit(f"the cluster is not whole: {wrong or 'no shared storage'}")
     probes_on(found)
+    silent = unanswered(found)
+    if silent:
+        probes_off()
+        (folder / "options.json").unlink()
+        folder.rmdir()
+        sys.exit("the test's own requests get no answer from: " + ", ".join(silent))
     keep = ["caffeinate", "-dimsu"] if sys.platform == "darwin" else []
     with open(folder / "controller.log", "w") as log:
         child = subprocess.Popen([*keep, sys.executable, os.path.abspath(__file__), "_run", str(folder)],

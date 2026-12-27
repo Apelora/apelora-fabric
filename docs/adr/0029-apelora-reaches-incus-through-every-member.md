@@ -36,7 +36,9 @@ What the design has to respect:
    a network Apelora must not reach. Both sources are used because each covers what the other
    cannot. The list works at start, when the member that would be asked for the others is already
    down, and when the cluster addresses are not reachable from Apelora. The member list covers
-   members added later, without a change of settings.
+   members added later, without a change of settings. When a configured loopback address already
+   leads to the Incus on this machine, that member's own address is left out: a request that got
+   no answer there would only wait for the same server a second time.
 3. **One identity and one trust for every address.** Each address gets its own HTTP client, built
    from the same client certificate and the same trust. With a pinned certificate this works
    because the members of an Incus cluster all serve the one *cluster certificate*
