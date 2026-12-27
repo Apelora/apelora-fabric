@@ -107,9 +107,9 @@ Later refusals are logged at debug, so a flood of requests does not flood the lo
 | What you see | Why | What to do |
 |---|---|---|
 | `limit="public"` | One address called the public routes (`/health`, `/sign-in`, the OpenAPI document, the terminal websocket) or sent requests without a token too often. A load balancer probing `/health` every 2 s uses 30 a minute. | Probe less often, or raise `APELORA_RATE_LIMIT_PUBLIC_*`. |
-| `limit="failed-sign-in"` | Tokens from this address were refused repeatedly. Until the bucket refills, every request with a token from that address is refused before the token is checked. | Look for the `credential refused` lines before it. The settings are `APELORA_RATE_LIMIT_FAILED_AUTH_*`. |
+| `limit="failed-sign-in"` | Different tokens from this address were refused repeatedly. The same refused token counts once a minute, so one page left open does not cause this. Until the bucket refills, every request with a token from that address is refused before the token is checked. | Look for the `credential refused` lines before it. The settings are `APELORA_RATE_LIMIT_FAILED_AUTH_*`. |
 | `limit="writes"` with `actor=user:…`, `service:…` or `token:…` | One caller sent many changes, typically a script in a loop. | Slow the caller down, or raise `APELORA_RATE_LIMIT_WRITES_*`. |
-| Every browser is limited at once | The control plane sits behind a proxy and sees only the proxy's address. The start-up warning `APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES` says so too. | Set `APELORA_TRUSTED_PROXIES` to the proxy's address. |
+| Every browser is limited at once | The control plane sits behind a proxy on another host and sees only the proxy's address. The start-up warning `APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES` says so too. | Set `APELORA_TRUSTED_PROXIES` to the proxy's address. |
 
 Refused password sign-ins have a limit of their own per address: ten at once, then one every six seconds. Correct ones do not count. Its line is `WARN sign-in: attempts limited for this address`.
 
@@ -434,7 +434,7 @@ How long logs are kept is your choice: Apelora writes to standard output and kee
 | `APELORA_RATE_LIMIT_FAILED_AUTH_PER_MIN`, `APELORA_RATE_LIMIT_FAILED_AUTH_BURST` | 10 a minute, 20 saved up | Refused credentials, per client address |
 | `APELORA_RATE_LIMIT_WRITES_PER_MIN`, `APELORA_RATE_LIMIT_WRITES_BURST` | 600 a minute, 200 saved up | Changes, per signed-in caller |
 | `APELORA_RATE_LIMIT_MAX_CLIENTS` | 10000 | Buckets kept per limit |
-| `APELORA_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed |
+| `APELORA_TRUSTED_PROXIES` | this host itself | Proxies whose `X-Forwarded-For` is believed |
 
 All settings are listed in the [settings reference](../architecture/SETTINGS.md).
 

@@ -6,6 +6,7 @@ import { whatRuns } from "../../features/catalog/runs";
 import { followed, useNewestBuild } from "../../features/catalog/newerBuild";
 import { appliedSettings, budgetIssues, compileNetwork, effectiveValue, type ApplicationAssembly, type ModuleClass, deploymentModules, publishedPorts, serviceEnvName, usedCustomClasses, validateProperty, withSetup, type NetworkPlan, type PublishedPort } from "@apelora/assembly-model";
 
+import { useBackend } from "../../features/applications/backend";
 import { useStudioApi } from "../../features/editor/context";
 import { client, messageOf, writeToken } from "../../features/deploy/api";
 import { useLive } from "../../features/deploy/live";
@@ -105,6 +106,8 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
       setSector(choices?.current ?? "");
       setStep({ kind: "configure" });
     } catch (e) {
+      // A session that ended is asked for on top of the page (`ConnectDialog`); this goes on after it.
+      if (useBackend.getState().ended) return;
       if (e instanceof ApiRequestError && e.unauthenticated) setStep({ kind: "sign-in", message: e.message });
       else setStep({ kind: "not-allowed", message: messageOf(e) });
     }
@@ -123,6 +126,17 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
     if (!open && d.open) d.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the dialog opens
   }, [open]);
+
+  const ended = useBackend((s) => s.ended);
+  const waited = useRef(false);
+  useEffect(() => {
+    const back = waited.current && !ended;
+    waited.current = ended;
+    if (!open || !back) return;
+    if (step.kind === "connecting") void connect();
+    else setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the session ends and is back
+  }, [ended]);
 
   const desired = () => split.deployable.map((d) => ({ module: d.module, spec: d.spec, replicas: d.replicas, availability: d.availability, internet: d.internet, guestOs: d.guestOs, readiness: d.readiness, ...(d.dnsResolver ? { dnsResolver: true } : {}) }));
   /** The design's connections between modules that are deployed (rules for the server). */

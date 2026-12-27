@@ -433,7 +433,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
 | `APELORA_IMAGE_CHECK_HOURS` | No | `24` | How often the control plane asks the registries whether deployed images of your own have a [newer build](deploying-applications.md#take-a-newer-image). Hours, 1 to 720. `0` turns it off. |
 | `APELORA_LOG_FORMAT` | No | `text` | `json` for structured logs. |
 | `APELORA_TLS_CERT`, `APELORA_TLS_KEY` | Only without the web server | none | HTTPS served by the control plane itself. |
-| `APELORA_BEHIND_PROXY`, `APELORA_TRUSTED_PROXIES` | Only when the web server is on another host | `0`, none | Declares the TLS-terminating proxy, and which proxy's `X-Forwarded-For` to believe for rate limits. |
+| `APELORA_BEHIND_PROXY`, `APELORA_TRUSTED_PROXIES` | Only when the web server is on another host | `0`, this host itself | Declares the TLS-terminating proxy, and which proxy's `X-Forwarded-For` to believe for rate limits. A web server on this host is believed without a setting. |
 
 Every other setting, with its default, is in the [settings reference](../architecture/SETTINGS.md); `apelora-control-plane settings` prints the same list. Sign-in with an identity provider is set up later in the Console ([signing in](signing-in.md)).
 

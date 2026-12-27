@@ -10,7 +10,7 @@ export type Load<T> = { kind: "loading" } | { kind: "error"; message: string } |
  * (runtime status changes under you), and reloads when the backend switches.
  */
 export function useLoad<T>(fetcher: (b: AppBackend) => Promise<T>, deps: unknown[], intervalMs = 0): [Load<T>, () => void] {
-  const { backend, status } = useBackend();
+  const { backend, status, ended } = useBackend();
   const [state, setState] = useState<Load<T>>({ kind: "loading" });
   const seq = useRef(0);
   const run = useCallback(
@@ -26,14 +26,14 @@ export function useLoad<T>(fetcher: (b: AppBackend) => Promise<T>, deps: unknown
     [backend, ...deps],
   );
   useEffect(() => {
-    if (status !== "ready") return;
+    if (status !== "ready" || ended) return;
     run(false);
     if (!intervalMs) return;
     const t = setInterval(() => { if (document.visibilityState === "visible") run(true); }, intervalMs);
     // Invalidates answers still in flight; the counter itself is what is read later, so the current value is wanted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { clearInterval(t); seq.current++; };
-  }, [run, status, intervalMs]);
+  }, [run, status, ended, intervalMs]);
   return [state, () => run(true)];
 }
 

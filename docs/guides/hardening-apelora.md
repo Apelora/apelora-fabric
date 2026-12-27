@@ -324,7 +324,7 @@ The control plane refuses to serve plain HTTP on any address other than loopback
 
    Good: `APELORA_API_ADDR=127.0.0.1:8080`, and `127.0.0.1:8080` in the listener list of section 1.2.
 
-2. **If the proxy runs on another host**, the control plane must listen on a reachable address. Then set `APELORA_BEHIND_PROXY=1` and `APELORA_TRUSTED_PROXIES` to the proxy's address in `control-plane.env`, and let only the proxy reach that port in the host firewall. Without `APELORA_TRUSTED_PROXIES`, every client shares the proxy's rate limits. To serve TLS from the control plane itself instead, see [certificates and names](certificates-and-names.md#install-a-certificate-in-the-control-plane).
+2. **If the proxy runs on another host**, the control plane must listen on a reachable address. Then set `APELORA_BEHIND_PROXY=1` and `APELORA_TRUSTED_PROXIES` to the proxy's address in `control-plane.env`, and let only the proxy reach that port in the host firewall. Without `APELORA_TRUSTED_PROXIES`, every client shares the proxy's rate limits: one of them can stop everybody from signing in. To serve TLS from the control plane itself instead, see [certificates and names](certificates-and-names.md#install-a-certificate-in-the-control-plane).
 
 ### 3.3 PostgreSQL
 
@@ -840,7 +840,7 @@ The settings this page changes, in the file where they belong. Every setting is 
 | Setting | Hardened value | Default | File |
 |---|---|---|---|
 | [`APELORA_API_ADDR`](../architecture/SETTINGS.md#apelora_api_addr) | `127.0.0.1:8080` with the proxy on the same host | `127.0.0.1:8080` | `control-plane.env` |
-| [`APELORA_BEHIND_PROXY`](../architecture/SETTINGS.md#apelora_behind_proxy), [`APELORA_TRUSTED_PROXIES`](../architecture/SETTINGS.md#apelora_trusted_proxies) | Only with the proxy on another host: `1` and the proxy's address | `0`, none | `control-plane.env` |
+| [`APELORA_BEHIND_PROXY`](../architecture/SETTINGS.md#apelora_behind_proxy), [`APELORA_TRUSTED_PROXIES`](../architecture/SETTINGS.md#apelora_trusted_proxies) | Only with the proxy on another host: `1` and the proxy's address | `0`, this host itself | `control-plane.env` |
 | [`APELORA_DATABASE_ALLOW_PLAINTEXT`](../architecture/SETTINGS.md#apelora_database_allow_plaintext) | not set | `0` | none |
 | [`APELORA_DATABASE_MIGRATE_ON_START`](../architecture/SETTINGS.md#apelora_database_migrate_on_start) | `0` | `1` | `apelora.env` |
 | [`APELORA_DATABASE_SERVICE_ROLE`](../architecture/SETTINGS.md#apelora_database_service_role) | the services' role | none | `migrate.env` |

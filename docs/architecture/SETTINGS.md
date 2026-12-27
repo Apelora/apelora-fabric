@@ -374,8 +374,8 @@ The proxies whose `X-Forwarded-For` header is believed. The client address found
 
 - **Read by:** control plane
 - **Required:** No
-- **Default:** None: the connection's address is the client
-- **Allowed values:** Addresses or CIDR ranges, IPv4 or IPv6, separated by commas.
+- **Default:** This host itself (`127.0.0.0/8`, `::1`), where the web server usually runs. A list replaces it
+- **Allowed values:** Addresses or CIDR ranges, IPv4 or IPv6, separated by commas. Empty: no proxy is believed.
 - **Example:** `10.0.0.5,10.0.1.0/24`
 - **If it is wrong:** An entry that is not an address or range: the control plane refuses to start.
 - **Related:** `APELORA_BEHIND_PROXY`

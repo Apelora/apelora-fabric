@@ -30,6 +30,14 @@ two different things:
    Every ten minutes a process deletes the rows that are full again.
 6. When an attempt to sign in cannot be counted, it is refused. A refused credential that cannot be
    counted for all is counted in the process, with a warning.
+7. **The same refused token again is not another guess** (amended 2026-12-27). Each process counts it
+   at most once a minute for its address. A page left open and a script with an expired token
+   repeat themselves; before, either of them shut out everybody else at the same address.
+8. **A proxy on the control plane's own host is believed without a setting** (amended 2026-12-27).
+   That is the installation the guides describe. Before, all its browsers were one address,
+   so one visitor could use up the allowance of all. Who can connect from that host can claim any
+   address, and so avoid the limits per address; the lock of an account after five wrong passwords
+   holds all the same. `APELORA_TRUSTED_PROXIES` replaces this default; empty believes nobody.
 
 ## Alternatives
 

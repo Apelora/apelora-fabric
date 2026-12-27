@@ -9,7 +9,17 @@ const TOKEN_KEY = "apelora.apiToken";
 export const readToken = (): string | null => { try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; } };
 export const writeToken = (t: string | null) => { try { if (t) sessionStorage.setItem(TOKEN_KEY, t); else sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage unavailable */ } };
 
-export const client = createClient({ token: readToken });
+let onEnd: (message: string) => void = () => undefined;
+/** Calls `f` when the control plane no longer accepts the token this tab uses, whichever request
+ * found out. A counter that hides its errors would otherwise go on asking with that token, and the
+ * control plane counts each refusal against everybody at the same network address. */
+export const whenSessionEnds = (f: (message: string) => void) => { onEnd = f; };
+
+export const client = createClient({
+  token: readToken,
+  // An answer to a request sent before a new sign-in says nothing about the new token.
+  onRefused: (t, message) => { if (t === readToken()) onEnd(message); },
+});
 
 /** `code` is the API's stable error code, when the failure came from the API. */
 export type Load<T> = { kind: "loading" } | { kind: "ok"; data: T } | { kind: "error"; message: string; code?: string };

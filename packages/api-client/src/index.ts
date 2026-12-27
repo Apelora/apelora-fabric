@@ -29,6 +29,10 @@ export type ClientOptions = {
   baseUrl?: string;
   /** Returns the API token to send, if any. Read on every request. */
   token?: () => string | null;
+  /** The API did not accept the token of a request: the session behind it has ended. */
+  onRefused?: (token: string, message: string) => void;
+  /** While true, a request that needs a token and has none fails here and is not sent. */
+  signedOut?: () => boolean;
   fetch?: typeof globalThis.fetch;
 };
 
@@ -60,7 +64,7 @@ export function queryString(query: Query | undefined): string {
 /** Operations that need no path parameters and no body. */
 type Simple = { [K in Operation]: [keyof Params<K>] extends [never] ? ([Bodies[K]] extends [never] ? K : never) : never }[Operation];
 
-export function createClient({ baseUrl = "", token, fetch: doFetch = globalThis.fetch.bind(globalThis) }: ClientOptions = {}) {
+export function createClient({ baseUrl = "", token, onRefused, signedOut, fetch: doFetch = globalThis.fetch.bind(globalThis) }: ClientOptions = {}) {
   async function request<K extends Operation>(op: K, options: RequestOptions<K>): Promise<Responses[K]> {
     const { method, path, public: open } = operations[op];
     const params = (options.params ?? {}) as Record<string, string>;
@@ -70,6 +74,7 @@ export function createClient({ baseUrl = "", token, fetch: doFetch = globalThis.
       return encodeURIComponent(value);
     });
     const t = open ? null : (token?.() ?? null);
+    if (!open && !t && signedOut?.()) throw new ApiRequestError(401, "unauthenticated", "Your session has ended. Sign in again.");
     const headers: Record<string, string> = { accept: "application/json" };
     if (t) headers.authorization = `Bearer ${t}`;
     if (options.idempotencyKey) headers["idempotency-key"] = options.idempotencyKey;
@@ -93,6 +98,7 @@ export function createClient({ baseUrl = "", token, fetch: doFetch = globalThis.
     const body = (await res.json().catch(() => null)) as Responses[K] | ErrorBody | null;
     if (!res.ok || body === null) {
       const err = (body as ErrorBody | null)?.error;
+      if (t && res.status === 401 && (err?.code === "unauthenticated" || err?.code === "invalid_token")) onRefused?.(t, err.message);
       throw new ApiRequestError(res.status, err?.code ?? "http_error", err?.message ?? `HTTP ${res.status}`);
     }
     return body as Responses[K];

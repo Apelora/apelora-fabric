@@ -4,6 +4,7 @@ import { ApiRequestError, startOidcSignIn, type SignInOptions } from "@apelora/a
 
 import { useBackend } from "../../features/applications/backend";
 import { client, messageOf } from "../../features/deploy/api";
+import { navigate, paths } from "../../features/router";
 import { useModal } from "../chrome/useModal";
 
 type Provider = SignInOptions["providers"][number];
@@ -11,14 +12,16 @@ type Provider = SignInOptions["providers"][number];
 /**
  * Connects the Studio to a control plane: with the organization's identity provider when the
  * control plane offers one, with a username and password for a local account or a directory, or
- * with an access token. The token is kept only for this browser tab.
+ * with an access token. The token is kept only for this browser tab. When the session ended under an
+ * open page, it asks for a new sign-in and leaves the page as it is.
  */
 export function ConnectDialog({ onClose }: { onClose: () => void }) {
-  const { connect, backend, who, signedOut, disconnect } = useBackend();
+  const { connect, backend, who, signedOut, ended, disconnect } = useBackend();
+  const signedIn = backend.kind === "api" && !ended;
   const [options, setOptions] = useState<SignInOptions | null>(null);
   const [showToken, setShowToken] = useState(false);
   const [token, setToken] = useState("");
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(ended ? (who ?? "") : "");
   const [password, setPassword] = useState("");
   /** The code asked for after the password, for an account with two-step sign-in; null: not asked. */
   const [code, setCode] = useState<string | null>(null);
@@ -31,12 +34,12 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
   const userInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
 
-  const modal = useModal(onClose);
+  const modal = useModal(onClose, { escape: !ended });
   useEffect(() => {
-    if (backend.kind === "api") return;
+    if (signedIn) return;
     // Without the options a token still works: the control plane decides.
     client.get("sign_in_options").then(setOptions, () => setOptions({ providers: [], apiTokens: true, localAccounts: false, directories: [] }));
-  }, [backend.kind]);
+  }, [signedIn]);
   useEffect(() => { if (showToken) tokenInput.current?.focus(); }, [showToken]);
 
   const providers = options?.providers ?? [];
@@ -89,8 +92,8 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
   return (
     <dialog {...modal} className="modal modal-open" aria-labelledby="connect-title" data-testid="connect-dialog">
       <div className="modal-box flex max-w-md flex-col gap-3">
-        <h3 id="connect-title" className="text-base font-semibold">{backend.kind === "api" ? "Your account" : signedOut ? "Sign in to Apelora" : "Connect to a control plane"}</h3>
-        {backend.kind === "api" ? (
+        <h3 id="connect-title" className="text-base font-semibold">{signedIn ? "Your account" : ended ? "Your session has ended" : signedOut ? "Sign in to Apelora" : "Connect to a control plane"}</h3>
+        {signedIn ? (
           <>
             <p className="text-sm text-base-content/80">Signed in as <strong>{who}</strong>. Applications, drafts and status come from this Apelora installation.</p>
             <div className="modal-action mt-0">
@@ -100,7 +103,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <>
-            <p className="text-sm text-base-content/80">{signedOut ? "Until you sign in, applications are kept in this browser only and cannot be deployed." : "Without a control plane, applications are kept in this browser and cannot be started or stopped."}</p>
+            <p className="text-sm text-base-content/80">{ended ? (providers.length ? "Sign in again. You come back to this page." : "Sign in again. This page stays as you left it.") : signedOut ? "Until you sign in, applications are kept in this browser only and cannot be deployed." : "Without a control plane, applications are kept in this browser and cannot be started or stopped."}</p>
             {!options && <div className="skeleton h-8 w-48" data-testid="connect-loading" />}
             {providers.length > 0 && (
               <div className="flex flex-wrap gap-2" role="group" aria-label="Sign in with your organization">
@@ -131,11 +134,11 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
                 )}
                 <label className="flex flex-col gap-1 text-sm">
                   <span>Username</span>
-                  <input ref={userInput} type="text" name="username" className="input input-sm w-full" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} data-testid="connect-username" autoFocus={providers.length === 0} />
+                  <input ref={userInput} type="text" name="username" className="input input-sm w-full" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} data-testid="connect-username" autoFocus={providers.length === 0 && !ended} />
                 </label>
                 <label className="flex flex-col gap-1 text-sm">
                   <span>Password</span>
-                  <input ref={passwordInput} type="password" name="password" className="input input-sm w-full" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="connect-password" />
+                  <input ref={passwordInput} type="password" name="password" className="input input-sm w-full" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="connect-password" autoFocus={ended && providers.length === 0} />
                 </label>
                 {code !== null && (
                   <label className="flex flex-col gap-1 text-sm">
@@ -144,14 +147,14 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
                     <span className="text-xs text-base-content/60">Or one of your recovery codes.</span>
                   </label>
                 )}
-                <button type="submit" className={`btn btn-sm self-end ${providers.length === 0 ? "btn-primary" : "btn-outline"}`} disabled={busy} aria-busy={busy || undefined} data-testid="connect-password-submit">
+                <button type="submit" className={`btn btn-sm self-end max-sm:min-h-11 ${providers.length === 0 ? "btn-primary" : "btn-outline"}`} disabled={busy} aria-busy={busy || undefined} data-testid="connect-password-submit">
                   {busy && <span className="loading loading-spinner loading-xs" aria-hidden="true" />}
                   Sign in
                 </button>
               </form>
             )}
             {!tokenFirst && options?.apiTokens && !showToken && (
-              <button type="button" className="link link-hover self-start text-sm text-base-content/70" onClick={() => setShowToken(true)} data-testid="connect-use-token">Use an access token instead</button>
+              <button type="button" className="link link-hover self-start text-sm max-sm:min-h-11 text-base-content/70" onClick={() => setShowToken(true)} data-testid="connect-use-token">Use an access token instead</button>
             )}
             {tokenOpen && (
               <form id="connect-token-form" className="flex flex-col gap-1 text-sm" noValidate onSubmit={(e) => void submitToken(e)}>
@@ -164,15 +167,17 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
             )}
             {error && <p role="alert" className="text-sm text-error" data-testid="connect-error">{error}</p>}
             <div className="modal-action mt-0">
-              <button type="button" className="btn btn-sm" onClick={onClose}>Cancel</button>
+              {ended
+                ? <button type="button" className="btn btn-sm max-sm:min-h-11" onClick={() => { disconnect(); navigate(paths.applications()); }} data-testid="connect-stay-out">Stay signed out</button>
+                : <button type="button" className="btn btn-sm max-sm:min-h-11" onClick={onClose}>Cancel</button>}
               {tokenOpen && (
-                <button type="submit" form="connect-token-form" className={`btn btn-sm ${tokenFirst ? "btn-primary" : "btn-outline"}`} disabled={busy} data-testid="connect-submit">{busy ? "Connecting…" : "Connect"}</button>
+                <button type="submit" form="connect-token-form" className={`btn btn-sm ${tokenFirst ? "btn-primary" : "btn-outline"}`} disabled={busy} data-testid="connect-submit">{busy ? "Connecting…" : ended ? "Sign in" : "Connect"}</button>
               )}
             </div>
           </>
         )}
       </div>
-      <div className="modal-backdrop" onClick={onClose} />
+      <div className="modal-backdrop" onClick={ended ? undefined : onClose} />
     </dialog>
   );
 }

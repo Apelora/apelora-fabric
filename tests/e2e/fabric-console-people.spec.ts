@@ -43,6 +43,27 @@ test("an approver is told that a request waits, in the navigation and on the ove
   await expect(page.getByTestId("approval-row").first()).toBeVisible();
 });
 
+test("a session that ends on a page that only counts approvals asks to sign in, and stops asking", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => sessionStorage.setItem("apelora.apiToken", "apu_x"));
+  await stub(page, { ...base(whoami(["application.view", "approval.request", "approval.grant"], { platform: [] })), "GET /api/v1/approvals": items([]) });
+  let ended = false;
+  let refusals = 0;
+  await page.route("**/api/v1/**", (r) => {
+    if (!ended || /\/(health|sign-in)$/.test(new URL(r.request().url()).pathname)) return r.fallback();
+    refusals += 1;
+    return r.fulfill({ status: 401, json: { error: { code: "unauthenticated", message: "the session has ended" } } });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "What you can use" })).toBeVisible();
+  ended = true;
+  await page.clock.runFor(61_000);
+  await expect(page.getByText("Your session ended. Sign in again.")).toBeVisible();
+  const first = refusals;
+  await page.clock.runFor(300_000);
+  expect(refusals).toBe(first);
+});
+
 test("the menu's link opens the waiting approvals from the policies tab of the same page", async ({ page }) => {
   await stub(page, { ...base(), "GET /api/v1/approvals": items([{ id: uid(91), action: "instance.console", target: "instance:shop/shop-web-01", requester: `user:${SAM.id}`, approver: null, state: "pending", reason: null, createdAt: NOW, expiresAt: soon() }]) });
   await page.goto("/#/identity/policies");

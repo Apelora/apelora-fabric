@@ -15,6 +15,22 @@ describe("api client", () => {
     expect(headers[1]?.authorization).toBeUndefined();
   });
 
+  it("says when a token is refused, and sends nothing that needs one while signed out", async () => {
+    let token: string | null = "apu_x";
+    const refused: string[] = [];
+    const codes = ["invalid_credentials", "unauthenticated"];
+    const fetch = vi.fn(async () => json(401, { error: { code: codes.shift(), message: "no" } }));
+    const api = createClient({ token: () => token, fetch, onRefused: (t, message) => { refused.push(`${t}: ${message}`); token = null; }, signedOut: () => refused.length > 0 });
+    await expect(api.get("instances")).rejects.toThrow("no");
+    expect(refused).toEqual([]);
+    await expect(api.get("instances")).rejects.toThrow("no");
+    expect(refused).toEqual(["apu_x: no"]);
+    await expect(api.get("instances")).rejects.toMatchObject({ status: 401, code: "unauthenticated" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await expect(api.get("health")).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it("sends an approval and an idempotency key only when given", async () => {
     const fetch = vi.fn(async () => json(201, {}));
     const api = createClient({ token: () => "t", fetch });

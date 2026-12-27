@@ -8,7 +8,9 @@
 //!   sign-in is required, every request without a bearer token takes one token;
 //! - **failed sign-in**, per client address: every refused credential (a 401 to a request that
 //!   carried a bearer token) takes one; while it is empty, requests with a bearer token from that
-//!   address are refused before the token is even looked at, so guessing tokens is slow;
+//!   address are refused before the token is even looked at, so guessing tokens is slow. The same
+//!   token again within a minute takes nothing: a page left open or a script with an expired token
+//!   guesses nothing, and must not shut out everybody else at its address;
 //! - **writes**, per signed-in caller: every authenticated `POST`/`PUT`/`PATCH`/`DELETE` takes one
 //!   (a looser limit that keeps a runaway script from flooding the job queue and the audit log).
 //!
@@ -17,7 +19,8 @@
 //! logged at warn, later ones at debug, so a flood cannot flood the log.
 //!
 //! **Client address.** The peer address of the connection, unless that peer is a declared
-//! trusted proxy (`APELORA_TRUSTED_PROXIES`, CIDR list): then the right-most address in
+//! trusted proxy (`APELORA_TRUSTED_PROXIES`, CIDR list; without it, this host itself, where the
+//! web server of a usual installation runs): then the right-most address in
 //! `X-Forwarded-For` that is not itself a trusted proxy. IPv6 clients are grouped by their /64,
 //! since one host usually holds a whole /64. Without connection information (only in tests that
 //! call the router directly) nothing is limited per address.
@@ -33,8 +36,8 @@
 //! refuses a credential of that address itself, so a request with a good token costs nothing more.
 
 use std::collections::HashMap;
-use std::hash::Hash;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::hash::{BuildHasher, Hash, RandomState};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -131,12 +134,19 @@ impl Default for RateLimitConfig {
                 burst: 200,
             },
             max_clients: 10_000,
-            trusted_proxies: Vec::new(),
+            trusted_proxies: Cidr::LOOPBACK.to_vec(),
         }
     }
 }
 
 impl RateLimitConfig {
+    /// No proxy on another host is believed.
+    pub fn trusts_only_this_host(&self) -> bool {
+        self.trusted_proxies
+            .iter()
+            .all(|c| Cidr::LOOPBACK.contains(c))
+    }
+
     pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let mut c = Self::default();
         let num = |key: &str, max: u64| -> Result<Option<u64>, String> {
@@ -196,6 +206,18 @@ pub struct Cidr {
 }
 
 impl Cidr {
+    /// This host itself.
+    const LOOPBACK: [Self; 2] = [
+        Self {
+            net: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 0)),
+            prefix: 8,
+        },
+        Self {
+            net: IpAddr::V6(Ipv6Addr::LOCALHOST),
+            prefix: 128,
+        },
+    ];
+
     pub fn parse(s: &str) -> Option<Self> {
         let (addr, prefix) = match s.split_once('/') {
             Some((a, p)) => (a, Some(p)),
@@ -406,6 +428,9 @@ pub struct Limiter {
     trusted: Vec<Cidr>,
     public: Buckets<IpAddr>,
     failed_auth: Buckets<IpAddr>,
+    /// Refused tokens by address, as keyed hashes: the same one again is not another guess.
+    repeats: Buckets<(IpAddr, u64)>,
+    hasher: RandomState,
     writes: Buckets<String>,
     lookups: Buckets<String>,
 }
@@ -415,6 +440,12 @@ pub struct Limiter {
 const LOOKUPS: Rate = Rate {
     per_minute: 30,
     burst: 10,
+};
+
+/// How often the same refused token counts against its address.
+const REPEATS: Rate = Rate {
+    per_minute: 1,
+    burst: 1,
 };
 
 impl Default for Limiter {
@@ -429,6 +460,8 @@ impl Limiter {
             trusted: c.trusted_proxies,
             public: Buckets::new(c.public, c.max_clients),
             failed_auth: Buckets::new(c.failed_auth, c.max_clients),
+            repeats: Buckets::new(REPEATS, c.max_clients),
+            hasher: RandomState::new(),
             writes: Buckets::new(c.writes, c.max_clients),
             lookups: Buckets::new(LOOKUPS, c.max_clients),
         }
@@ -551,8 +584,15 @@ pub async fn per_address(State(state): State<AppState>, req: Request, next: Next
         let limit = if public { "public" } else { "failed-sign-in" };
         return refused(limit, retry_after, first, Who::Client(&ip.to_string()));
     }
+    let token = bearer.then(|| {
+        let sent = req.headers().get(header::AUTHORIZATION);
+        limits.hasher.hash_one(sent.map(HeaderValue::as_bytes))
+    });
     let res = next.run(req).await;
-    if bearer && res.status() == StatusCode::UNAUTHORIZED {
+    if let Some(token) = token
+        && res.status() == StatusCode::UNAUTHORIZED
+        && limits.repeats.ask(&(key, token), Instant::now(), true) == Verdict::Allowed
+    {
         limits.failed_auth.ask(&key, Instant::now(), true);
         if let Auth::Tokens(pool) = &state.auth {
             limits.count_refused_credential(pool, key).await;

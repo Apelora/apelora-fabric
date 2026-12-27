@@ -296,6 +296,52 @@ async fn behind_a_trusted_proxy_each_forwarded_client_has_its_own_bucket() {
     assert_eq!(s, 200, "another client behind the same proxy");
 }
 
+/// The installation the guides describe: NGINX on the same host, nothing set. Without this, one
+/// visitor's failed sign-ins and one stale page counted against everybody.
+#[tokio::test]
+async fn a_web_server_on_this_host_is_believed_without_a_setting() {
+    let state = dev().with_rate_limits(limits((60, 2), (10, 5), (600, 200)));
+    for (peer, client, expected) in [
+        ("127.0.0.1:4000", "203.0.113.1", StatusCode::OK),
+        ("127.0.0.1:4001", "203.0.113.1", StatusCode::OK),
+        (
+            "127.0.0.1:4002",
+            "203.0.113.1",
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        ("127.0.0.1:4003", "203.0.113.2", StatusCode::OK),
+        ("[::1]:4000", "203.0.113.2", StatusCode::OK),
+        ("[::1]:4001", "203.0.113.2", StatusCode::TOO_MANY_REQUESTS),
+    ] {
+        let forwarded = [("x-forwarded-for", client)];
+        let (s, _, _) = send(&state, "GET", "/api/v1/health", peer, &forwarded).await;
+        assert_eq!(s, expected, "{client} through {peer}");
+    }
+}
+
+/// A page left open, or a script with an expired token, sends the same token again and again.
+/// That guesses nothing, so it does not shut out the others at its address.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn the_same_dead_token_again_is_not_another_guess(pool: Pool) {
+    let state = AppState::new(
+        Provider::Mock(MockIncus::default()),
+        Auth::Tokens(pool.clone()),
+    )
+    .with_rate_limits(limits((600, 200), (1, 3), (600, 200)));
+    let (good, _) = apelora_persistence::create_token(&pool, "ops", "auditor", None)
+        .await
+        .expect("token");
+    let dead = [("authorization", "Bearer apu_ended")];
+    for _ in 0..20 {
+        let (s, _, _) = send(&state, "GET", "/api/v1/whoami", "203.0.113.7:1", &dead).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+    let bearer = format!("Bearer {good}");
+    let good = [("authorization", bearer.as_str())];
+    let (s, _, _) = send(&state, "GET", "/api/v1/whoami", "203.0.113.7:2", &good).await;
+    assert_eq!(s, StatusCode::OK, "somebody else at the same address");
+}
+
 #[tokio::test]
 async fn image_lookups_are_limited_per_caller_though_they_only_read() {
     let state = dev().with_rate_limits(limits((600, 200), (10, 5), (0, 0)));
@@ -365,7 +411,8 @@ async fn refused_credentials_lock_out_further_guesses_from_that_address(pool: Po
         .await
         .expect("token");
     let guess = [("authorization", "Bearer apl_0000")];
-    for _ in 0..3 {
+    for other in ["Bearer apl_0001", "Bearer apl_0002", "Bearer apl_0000"] {
+        let guess = [("authorization", other)];
         let (s, _, _) = send(&state, "GET", "/api/v1/whoami", "203.0.113.7:1", &guess).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED);
     }
@@ -481,7 +528,8 @@ async fn refused_credentials_count_over_all_processes(pool: apelora_persistence:
     };
     let processes = [process(), process(), process()];
     let guess = async |n: usize, from: &str| {
-        let token = [("authorization", "Bearer apl_guess")];
+        let guessed = format!("Bearer apl_guess{n}");
+        let token = [("authorization", guessed.as_str())];
         let state = &processes[n % 3];
         send(state, "GET", "/api/v1/instances", from, &token)
             .await

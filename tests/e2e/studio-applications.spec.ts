@@ -373,6 +373,78 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
   });
 
+  /** The stubbed control plane ends the session when told to, and takes a password for a new one. */
+  async function endingSession(page: Page) {
+    const s = { ended: false, refused: 0, saved: [] as unknown[] };
+    await page.route("**/api/**", async (route) => {
+      const req = route.request();
+      const p = new URL(req.url()).pathname.replace("/api/v1", "");
+      if (p === "/sign-in") return route.fulfill({ json: { providers: [], apiTokens: true, localAccounts: true, directories: [] } });
+      if (p === "/sign-in/password") return route.fulfill({ json: { token: `apu_${"e".repeat(64)}`, expiresAt: T, name: "alex" } });
+      const old = req.headers()["authorization"] !== `Bearer apu_${"e".repeat(64)}`;
+      if (s.ended && old && p !== "/health") {
+        s.refused++;
+        return route.fulfill({ status: 401, json: { error: { code: "unauthenticated", message: "the session has ended" } } });
+      }
+      if (/\/draft$/.test(p) && req.method() === "PUT") { s.saved.push(req.postDataJSON()); return route.fulfill({ json: { version: 2, updatedAt: T, updatedBy: "alex", validationErrors: [] } }); }
+      return route.fallback();
+    });
+    return s;
+  }
+
+  test("a session that ends under an open page asks for a new sign-in once, and the page goes on", async ({ page }) => {
+    await installApi(page, { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } });
+    const s = await endingSession(page);
+    await page.goto("/studio/applications/web-run/overview");
+    await expect(page.getByTestId("workspace-name")).toHaveText("web-run");
+    s.ended = true;
+    const dialog = page.getByRole("dialog", { name: "Your session has ended" });
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog).toContainText("This page stays as you left it.");
+    await expect(dialog.getByTestId("connect-username")).toHaveValue("alex");
+    await expect(dialog.getByTestId("connect-password")).toBeFocused();
+    // Escape does not hide that nobody is signed in, and the page behind asks nothing more.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    const before = s.refused;
+    await page.waitForTimeout(6000);
+    expect(s.refused).toBe(before);
+    await dialog.getByTestId("connect-password").fill("a password");
+    await dialog.getByTestId("connect-password").press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("workspace-name")).toHaveText("web-run");
+    await expect(page.getByTestId("source-chip")).toContainText("alex");
+  });
+
+  test("a design that is open when the session ends keeps its changes and saves them after signing in", async ({ page }) => {
+    await installApi(page, { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } });
+    const s = await endingSession(page);
+    await page.goto("/studio/applications/web-run/designer");
+    await expect(page.getByTestId("save-state")).toHaveText(/All changes saved/);
+    s.ended = true;
+    await page.evaluate(() => { const st = (window as unknown as { __studio: { getState: () => { addFromCatalog: (c: string, at: { x: number; y: number }) => void } } }).__studio.getState(); st.addFromCatalog("nginx", { x: 80, y: 80 }); });
+    const dialog = page.getByRole("dialog", { name: "Your session has ended" });
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    expect(s.saved).toHaveLength(0);
+    await dialog.getByTestId("connect-password").fill("a password");
+    await dialog.getByTestId("connect-password-submit").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("module-node")).toHaveCount(1);
+    await expect.poll(() => s.saved.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect(page.getByTestId("save-state")).toHaveText(/All changes saved/);
+  });
+
+  test("somebody who stays signed out after the session ended gets the list, and no old page", async ({ page }) => {
+    await installApi(page, { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } });
+    const s = await endingSession(page);
+    await page.goto("/studio/applications/web-run/overview");
+    await expect(page.getByTestId("workspace-name")).toHaveText("web-run");
+    s.ended = true;
+    await page.getByTestId("connect-stay-out").click({ timeout: 15_000 });
+    await expect(page).toHaveURL(/\/studio\/applications$/);
+    await expect(page.getByTestId("source-chip")).toHaveText("Sign in");
+  });
+
   test("a control plane on Incus has no mock label", async ({ page }) => {
     await installApi(page, { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } });
     await page.goto("/studio/applications");

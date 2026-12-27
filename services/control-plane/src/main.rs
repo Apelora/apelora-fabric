@@ -126,7 +126,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     };
     let tls = web.as_ref().map(|w| w.acceptor()).transpose()?;
     let rate_limits = api::rate_limit::RateLimitConfig::from_env(|k| std::env::var(k).ok())?;
-    if listening == serve::Listening::BehindProxy && rate_limits.trusted_proxies.is_empty() {
+    if listening == serve::Listening::BehindProxy && rate_limits.trusts_only_this_host() {
         tracing::warn!(
             "APELORA_BEHIND_PROXY is set without APELORA_TRUSTED_PROXIES: every client shares the proxy's address in the per-address rate limits"
         );

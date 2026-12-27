@@ -553,9 +553,12 @@ test.describe("deploying from the Studio", () => {
     expired = true;
     await page.locator("[data-testid=app-card][data-app=commerce-stack]").getByTestId("action-deploy").click();
     await page.getByTestId("deploy-version-continue").click();
-    await expect(page.getByTestId("deploy-sign-in")).toContainText("an API token is required");
-    await page.getByTestId("deploy-token").fill(good);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    // Asked once, on top of the review, which then goes on by itself.
+    const again = page.getByRole("dialog", { name: "Your session has ended" });
+    await expect(page.getByTestId("deploy-sign-in")).toHaveCount(0);
+    await again.getByLabel("Access token").fill(good);
+    await again.getByRole("button", { name: "Sign in" }).click();
+    await expect(again).toHaveCount(0);
     await expect(page.getByTestId("deploy-preview")).toBeVisible();
     expect(await page.evaluate(() => [sessionStorage.getItem("apelora.apiToken"), localStorage.getItem("apelora.apiToken")])).toEqual([good, null]);
   });

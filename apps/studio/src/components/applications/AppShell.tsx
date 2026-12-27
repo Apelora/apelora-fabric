@@ -26,7 +26,7 @@ function Toasts() {
 /** The frame around the Applications pages: product header, where the data lives, theme. */
 export function AppShell({ route, children, bare = false }: { route: Route; children: React.ReactNode; bare?: boolean }) {
   const [theme, setTheme] = useTheme();
-  const { backend, status, reason, who, signedOut, provider, detect } = useBackend();
+  const { backend, status, reason, who, signedOut, ended, provider, detect } = useBackend();
   const [connect, setConnect] = useState(false);
   useEffect(() => { if (status === "detecting") void detect(); }, [status, detect]);
   const link = (href: string, label: string, active: boolean) => (
@@ -55,7 +55,7 @@ export function AppShell({ route, children, bare = false }: { route: Route; chil
         </div>
       </header>
       <div className="min-h-0 flex-1">{children}</div>
-      {connect && <ConnectDialog onClose={() => setConnect(false)} />}
+      {connect && !ended && <ConnectDialog onClose={() => setConnect(false)} />}
       <LifecycleDialogs />
       <Toasts />
     </div>

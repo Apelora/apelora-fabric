@@ -1,9 +1,9 @@
 import { completeOidcSignIn } from "@apelora/api-client";
 import { create } from "zustand";
 
-import { client, messageOf, readToken, writeToken } from "../deploy/api";
+import { client, messageOf, readToken, whenSessionEnds, writeToken } from "../deploy/api";
 import { log } from "../../log";
-import { navigate } from "../router";
+import { navigate, paths } from "../router";
 import { createApiBackend } from "./apiBackend";
 import { createLocalBackend } from "./localBackend";
 import type { AppBackend } from "./model";
@@ -16,6 +16,8 @@ interface BackendState {
   who: string | null;
   /** A control plane answers, but nobody is signed in to it here: signing in is what is missing. */
   signedOut: boolean;
+  /** The session ended while a page was open: the page stays, and signing in again goes on with it. */
+  ended: boolean;
   /** Where the control plane's inventory comes from (`mock` or `incus`), once signed in; null when unknown. */
   provider: string | null;
   /** Whether this person may create applications somewhere; the server decides each request. */
@@ -46,6 +48,7 @@ export const useBackend = create<BackendState>((set, get) => ({
   reason: null,
   who: null,
   signedOut: false,
+  ended: false,
   provider: null,
   mayCreate: true,
   detect: async () => {
@@ -62,6 +65,7 @@ export const useBackend = create<BackendState>((set, get) => ({
         return;
       }
     }
+    if (get().ended && !readToken()) return;
     if (!readToken()) {
       let reachable = true;
       try { await client.get("health"); } catch { reachable = false; }
@@ -71,15 +75,18 @@ export const useBackend = create<BackendState>((set, get) => ({
     const token = readToken();
     try {
       const me = await client.get("whoami");
+      // Somebody else signed in: what is open belongs to the person before.
+      if (get().ended && get().who !== me.name) { window.location.assign(paths.applications()); return; }
       // The pages say "Mock · …" while the control plane shows mock data; an older one that does not answer leaves it unknown.
       const provider = await client.get("health").then((h) => h.provider, () => null);
       // An answer without a list of rights says nothing about them: the server decides then.
       const rights = (me.capabilities as string[] | undefined) ?? [];
-      set({ status: "ready", backend: api, who: me.name, signedOut: false, reason: null, provider, mayCreate: !rights.length || rights.includes("application.create") });
+      set({ status: "ready", backend: api, who: me.name, signedOut: false, ended: false, reason: null, provider, mayCreate: !rights.length || rights.includes("application.create") });
     } catch (e) {
       const unauth = e instanceof Error && "status" in e && (e as { status: number }).status === 401;
       if (unauth) writeToken(null);
       else log("error", "control plane unreachable", { message: messageOf(e) });
+      if (get().ended) { writeToken(null); set({ reason: messageOf(e) }); return; }
       set({
         status: "ready", backend: local, mayCreate: true, who: null, signedOut: unauth,
         reason: unauth
@@ -91,7 +98,7 @@ export const useBackend = create<BackendState>((set, get) => ({
   connect: async (token) => {
     writeToken(token.trim());
     await get().detect();
-    if (get().backend.kind !== "api") {
+    if (get().backend.kind !== "api" || get().ended) {
       writeToken(null);
       throw new Error(get().reason ?? "Could not sign in.");
     }
@@ -101,6 +108,11 @@ export const useBackend = create<BackendState>((set, get) => ({
     // here); other credentials are untouched there. The tab forgets the token either way.
     void client.request("sign_out", {}).catch(() => undefined);
     writeToken(null);
-    set({ backend: local, mayCreate: true, who: null, signedOut: true, reason: "Signed out.", status: "ready" });
+    set({ backend: local, mayCreate: true, who: null, signedOut: true, ended: false, reason: "Signed out.", status: "ready" });
   },
 }));
+
+whenSessionEnds(() => {
+  const { backend, status, ended } = useBackend.getState();
+  if (backend.kind === "api" && status === "ready" && !ended) useBackend.setState({ ended: true });
+});

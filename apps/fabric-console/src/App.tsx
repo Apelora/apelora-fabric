@@ -5,7 +5,7 @@ import { plural } from "@apelora/assembly-model";
 
 import { DocsLink, MOCK_LABEL, MockData, Section, SectionHeader, StatusRow, TableFrame } from "./components/ui";
 import { DOCS } from "./lib/docs";
-import { client, messageOf, readToken, useLoad, writeToken, type Load } from "./lib/api";
+import { client, messageOf, readToken, useLoad, whenSessionEnds, writeToken, type Load } from "./lib/api";
 import { useMedia } from "./lib/media";
 import { AdministrationView } from "./views/Administration";
 import { AlertsAtAGlance, AlertsView } from "./views/Alerts";
@@ -239,6 +239,7 @@ export function App() {
     fromProvider.current = false;
     providerError.current = null;
   }, []);
+  useEffect(() => whenSessionEnds(onAuth), [onAuth]);
 
   // After two-step sign-in was turned on or off: what this person may do has changed. The notice
   // that offered it may be gone, and with it the button that would get the focus back.

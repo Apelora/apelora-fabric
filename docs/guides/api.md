@@ -548,7 +548,7 @@ A policy may name only actions that every route carrying them out asks an approv
 
 | You see | Why | What to do |
 |---|---|---|
-| `401 unauthenticated` | No token, or one that is unknown, expired, revoked or disabled | Check the variable; make a new token. Repeated refusals from one address are slowed down (`429`) |
+| `401 unauthenticated` | No token, or one that is unknown, expired, revoked or disabled | Check the variable; make a new token. Different refused tokens from one address are slowed down (`429`) |
 | `401 invalid_token` | An identity provider's token that failed verification | Get a fresh token from the provider ([signing in](signing-in.md)) |
 | `403 forbidden` | The caller lacks the permission named in the message, at that scope | `GET /api/v1/whoami` shows what you hold. Ask for a role there |
 | `403 people_only` | A route only a signed-in person may use | Use a personal token, or sign in |
