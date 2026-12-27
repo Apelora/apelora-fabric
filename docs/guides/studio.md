@@ -93,7 +93,7 @@ To open a module's Properties, double-click it. You can also right-click it and 
 **Availability** appears on modules that can be deployed. What it offers depends on the kind of module:
 
 - A *stateless* module shows **Replicas**: from 1 to 9 interchangeable copies. The window says *Stateless: replicas run on different cluster members, and a lost one is recreated automatically.*
-- A *singleton* or *stateful* module runs as one instance. The window says *A lost instance is reported, not recreated automatically.*
+- A *singleton* or *stateful* module runs as one instance. The window says *A lost instance is reported, not recreated automatically.* With its data on the shared pool (see **Volumes** below), it says that the module restarts on another server if its server fails.
 - A virtual machine module has **Keep running when moved (live migration)**. With it, the machine moves to another server with a pause of under a second. It cannot be combined with volumes on its server's own disks.
 
 **Volumes** appear on singleton and stateful modules. A volume is a disk for the module's data that outlives its instance.

@@ -159,7 +159,7 @@ function VolumesSection({ appId, cls, volumes }: { appId: string; cls: ModuleCla
             </select>
           </label>
         )}
-        {shared && <p className="mb-2 text-xs text-base-content/60" data-testid="volume-shared-note">If its server fails, this module restarts on another server with its data; this needs a shared storage pool in the cluster, or the deployment is refused. <DocsLink href={DOCS.sharedPools}>About shared pools</DocsLink></p>}
+        {shared && <p className="mb-2 text-xs text-base-content/60" data-testid="volume-shared-note">This needs a shared storage pool in the cluster. Without one, the deployment is refused. <DocsLink href={DOCS.sharedPools}>About shared pools</DocsLink></p>}
         {volumes.length === 0 ? <p className="text-xs text-base-content/60">None. Add one for data that must survive restarts and redeployments.</p> : (
           <ul className="flex flex-col gap-2">
             {volumes.map((v, i) => (
@@ -324,7 +324,7 @@ function ModuleBody({ id, tab }: { id: string; tab: "general" | "config" | "port
             </div>
           ) : (
             <p className="text-xs text-base-content/60" data-testid="availability">
-              {availabilityOf(cls) === "stateful" ? "Stateful" : "Singleton"}: runs as one instance. A lost instance is reported, not recreated automatically.
+              {availabilityOf(cls) === "stateful" ? "Stateful" : "Singleton"}: runs as one instance. {restartsElsewhere(volumesOf(cls, app)) ? "If its server fails, it restarts on another one with its data. An instance lost in another way is reported, not recreated." : "A lost instance is reported, not recreated automatically."}
             </p>
           )}
           {cls.runtime.kind === "incus-vm" && (

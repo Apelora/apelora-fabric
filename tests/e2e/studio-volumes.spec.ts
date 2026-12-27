@@ -117,10 +117,12 @@ test("a module's volumes can live on the shared pool, all of them or none, and t
   const choose = page.getByTestId("volume-class");
   await expect(choose).toHaveValue("data-local");
   await expect(page.getByTestId("volume-shared-note")).toHaveCount(0);
+  await expect(page.getByTestId("availability")).toContainText("A lost instance is reported, not recreated automatically.");
 
   // One choice for the whole module: both volumes move together, and a new one follows.
   await choose.selectOption("data-replicated");
-  await expect(page.getByTestId("volume-shared-note")).toContainText("restarts on another server");
+  // The two sections say the same (seen on the lab: "not recreated" above "restarts on another server").
+  await expect(page.getByTestId("availability")).toContainText("If its server fails, it restarts on another one with its data.");
   // What the cluster needs, in words, with the page that explains it (Better Design review item 13).
   await expect(page.getByTestId("volume-shared-note")).toContainText("needs a shared storage pool in the cluster");
   await expect(page.getByTestId("volume-shared-note")).not.toContainText("APELORA_");
