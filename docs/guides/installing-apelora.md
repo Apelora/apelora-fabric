@@ -54,7 +54,7 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 | `CERT_NAME` | `srv1` | The name inside `cluster.crt` (same page). |
 | `PROJECT` | `apelora` | The Incus project you created for Apelora. |
 | `UPLINK` | `uplink` | The OVN uplink network ([OVN](ovn-networking.md#8-the-uplink-network)); `incusbr0` on a trial bridge. |
-| `SERVICE_RANGE` | `10.0.30.0/28` | The service-address range routed to the uplink (same page). |
+| `SERVICE_RANGE` | `10.0.20.160/28` | The range of service addresses on the uplink (same page). |
 | `STUDIO_HOST` | `studio.example.internal` | The Studio's DNS name. |
 | `CONSOLE_HOST` | `console.example.internal` | The Console's DNS name. |
 | `DB_HOST` | `127.0.0.1` | Where PostgreSQL listens: the host itself, recommended. On another server, the name on its certificate, for example `db.example.internal`. |
@@ -354,7 +354,7 @@ systemd reads the files as root before it starts a service. So they belong to `r
    ```sh
    DB_HOST=${DB_HOST:-127.0.0.1} DB_NAME=${DB_NAME:-apelora} DB_OWNER=${DB_OWNER:-apelora} DB_USER=${DB_USER:-apelora_service}
    INCUS_URL=https://10.0.10.11:8443,https://10.0.10.12:8443,https://10.0.10.13:8443
-   PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.30.0/28
+   PROJECT=apelora UPLINK=uplink SERVICE_RANGE=10.0.20.160/28
    umask 077
    cat >/etc/apelora/apelora.env <<EOF
    # Read by both services

@@ -33,6 +33,9 @@ describe("templates that deploy", () => {
     }
     const app = deploymentModules(TEMPLATES.find((t) => t.id === "linux-app")!.build(), lookupClass, "apelora").deployable;
     expect(app.find((d) => d.spec.config?.["environment.NGINX_UPSTREAMS"])!.spec.config!["environment.NGINX_UPSTREAMS"]).toMatch(/:8080$/);
+    expect(app.find((d) => d.spec.packages || d.spec.source.alias.startsWith("debian"))?.spec.secrets, "its program can sign in to the database").toEqual([{ secret: "db-password", file: "db-password", uid: 0, gid: 0 }]);
+    const site = deploymentModules(TEMPLATES.find((t) => t.id === "website")!.build(), lookupClass, "apelora").deployable;
+    expect(site.map((d) => [d.name, d.replicas]).sort(), "no server is the only way in").toEqual([["balancer", 2], ["web", 2]]);
   });
 });
 

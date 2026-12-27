@@ -76,7 +76,7 @@ test.describe("deploying from the Studio", () => {
     await expect.poll(() => page.evaluate(() => localStorage.getItem("apelora.studio.v1") ?? "")).toContain("replicas");
     await openDeploy(page);
     const dialog = page.getByTestId("deploy-dialog");
-    await expect(dialog.getByTestId("deploy-app")).toHaveValue("commerce-stack");
+    await expect(dialog.getByTestId("deploy-app")).toHaveText("commerce-stack");
     await expect(dialog.getByTestId("deploy-deployable")).toHaveCount(3);
     await expect(dialog.getByTestId("deploy-design-only")).toHaveCount(3);
     await expect(dialog.getByTestId("deploy-network-module"), "a gateway does its work without an instance").toContainText("Opens the ports it is cabled to");
@@ -383,7 +383,7 @@ test.describe("deploying from the Studio", () => {
     await open(page);
     await (await catalogTile(page, "debian")).dragTo(page.getByTestId("canvas"), { targetPosition: { x: 300, y: 560 } });
     await openProps(page, "debian-01", "config");
-    await page.locator("[data-testid=cfg-group][data-group=System] summary").click();
+    // So few settings are all in view: nothing to open first.
     const list = page.getByTestId("cfg-packages");
     await list.fill("htop;reboot");
     await list.press("Enter");
@@ -392,7 +392,7 @@ test.describe("deploying from the Studio", () => {
     await list.press("Enter");
     await expect(page.getByTestId("cfg-error")).toHaveCount(0);
     // Only the host name is still kept in the design.
-    await expect(page.getByTestId("cfg-applied-summary")).toContainText("2 of 3 settings change the running module");
+    await expect(page.getByTestId("cfg-applied-summary")).toContainText("3 of 4 settings change the running module");
     await expect(page.getByTestId("cfg-packages-offline")).toContainText("Set it to Web and DNS on the General tab.");
     await page.getByTestId("props-tab-general").click();
     await page.getByTestId("internet-access").selectOption("web");
@@ -410,11 +410,48 @@ test.describe("deploying from the Studio", () => {
     expect(planBody!.modules.find((m) => m.module === "debian-01")).toMatchObject({ internet: "web", spec: { packages: ["htop", "curl"] } });
   });
 
+  test("a secret a Linux module names is asked for, and the change reads as a restart under the name people gave", async ({ page }) => {
+    let sent: { modules: { module: string; spec: { secrets?: unknown } }[] } | null = null;
+    const update = { ...item("debian-01", "rebuild", "its secrets are not up to date (Running). It is stopped, given the current ones and started again; its disk, volumes and address are kept"), outdated: ["secrets"] };
+    await stub(page, {
+      "GET /api/v1/health": () => ({ json: health }),
+      "GET /api/v1/whoami": () => ({ json: operator }),
+      "GET /api/v1/applications/commerce-stack/secrets": () => ({ json: { configured: true, items: [secret("db-password", 1), secret("api-key", 1)] } }),
+      "POST /api/v1/applications/commerce-stack/plan": (req) => { sent = req.postDataJSON(); return { json: { items: [update], warnings: ["single points of failure: debian-01 runs as one instance"] } }; },
+    });
+    await open(page);
+    await (await catalogTile(page, "debian")).dragTo(page.getByTestId("canvas"), { targetPosition: { x: 300, y: 560 } });
+    await openProps(page, "debian-01", "config");
+    const names = page.getByTestId("cfg-secrets");
+    await names.fill("Hunter2!");
+    await names.press("Enter");
+    await expect(page.getByTestId("cfg-error")).toContainText("Never enter the secret itself");
+    await expect(page.getByTestId("cfg-error")).not.toContainText("Hunter2");
+    await names.fill("api-key");
+    await names.press("Enter");
+    await expect(page.getByTestId("cfg-error")).toHaveCount(0);
+    await page.getByTestId("props-tab-general").click();
+    await page.getByTestId("instance-name").fill("shop");
+    await page.getByTestId("instance-name").press("Enter");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("apelora.studio.v1") ?? "")).toContain('shop\\"');
+    await openDeploy(page);
+    await expect(page.getByTestId("deploy-secret").filter({ hasText: "api-key" })).toContainText("for shop");
+    await page.getByTestId("deploy-preview").click();
+    const row = page.getByTestId("plan-row");
+    await expect(row.locator("td").first()).toHaveText("shop");
+    await expect(row).toContainText("Update and restart");
+    await expect(row).toContainText("its disk, volumes and address are kept");
+    await expect(page.getByTestId("deploy-dialog")).toContainText("single points of failure: shop runs as one instance");
+    await expect(page.getByTestId("deploy-dialog")).toContainText("Stop shop while it is updated");
+    expect(sent!.modules.find((m) => m.module === "debian-01")!.spec.secrets).toEqual([{ secret: "api-key", file: "api-key", uid: 0, gid: 0 }]);
+  });
+
   test("an outdated stateless replica is replaced by a rolling update the dialog follows to the end", async ({ page }) => {
     let polls = 0;
     const op = (state: string, stepsDone: number) => ({ id: "o1", application: "commerce-stack", kind: "update", state, requestedBy: "alex", confirmedDisruption: false,
       createdAt: now, startedAt: now, finishedAt: state === "running" ? null : now, error: null, stepsDone, stepsTotal: 8, phases: [] });
-    const replace = { ...item("nginx-01", "replace", "runs another image (Running): a new replica with the design's replaces it, healthy before this one is removed"), outdated: ["image"] };
+    const replace = { ...item("nginx-01", "replace", "its image is not up to date (Running): a new replica with the design's replaces it, healthy before this one is removed"), outdated: ["image"] };
     await stub(page, {
       "GET /api/v1/health": () => ({ json: health }),
       "GET /api/v1/whoami": () => ({ json: operator }),
@@ -442,7 +479,7 @@ test.describe("deploying from the Studio", () => {
 
   test("rebuilding a stateful module needs its downtime confirmed, and the confirmation is sent", async ({ page }) => {
     let sent: Record<string, unknown> | null = null;
-    const rebuild = { ...item("nginx-02", "rebuild", "runs another image (Running): stopped, rebuilt from the design's image with its settings and started again; its volumes and address are kept, the module is down meanwhile"), outdated: ["image"] };
+    const rebuild = { ...item("nginx-02", "rebuild", "its image is not up to date (Running). It is stopped, rebuilt from the design's image and started again; its volumes and address are kept, everything else on its disk is replaced"), outdated: ["image"] };
     const plan = { items: [item("nginx-01", "keep", "already deployed (Running)"), rebuild], warnings: ["commerce-stack-nginx-02 is stopped while rebuilt with the design's image and settings; data on volumes is kept. Deploying needs confirmDisruption"] };
     await stub(page, {
       "GET /api/v1/health": () => ({ json: health }),

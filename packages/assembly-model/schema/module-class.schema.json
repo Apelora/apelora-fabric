@@ -236,6 +236,11 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 48
+            },
+            "secretNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
             }
           },
           "required": [

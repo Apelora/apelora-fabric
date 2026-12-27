@@ -57,10 +57,10 @@ Each page starts with the variables it uses, set to the example values below. Re
 | `UPLINK_PARENT` | `br-uplink` | On each server, the bridge or unused card that carries the uplink. |
 | `UPLINK_GATEWAY` | `10.0.20.1/24` | The uplink network's router, with its prefix length. |
 | `ROUTER_RANGE` | `10.0.20.100-10.0.20.149` | Free addresses inside the uplink subnet, one per application. |
-| `SERVICE_RANGE` | `10.0.30.0/28` | A range your router sends to the uplink, for service addresses. |
+| `SERVICE_RANGE` | `10.0.20.160/28` | More free addresses inside the uplink subnet, for service addresses. |
 | `PROJECT` | `apelora` | The Incus project Apelora deploys into. |
 
-The examples use private addresses: `10.0.10.0/24` for management, `10.0.20.0/24` for the uplink, and `10.0.30.0/28` for service addresses. [Servers and network](servers-and-network.md#ip-addresses) explains how to choose each range.
+The examples use private addresses: `10.0.10.0/24` for management, `10.0.20.0/24` for the uplink, and `10.0.20.160/28` inside it for service addresses. [Servers and network](servers-and-network.md#ip-addresses) explains how to choose each range.
 
 ## 1. Choose the operating system
 

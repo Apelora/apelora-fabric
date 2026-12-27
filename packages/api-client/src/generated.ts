@@ -2906,6 +2906,8 @@ export type ModuleDetail = {
   instances: InstanceDetail[];
   /** The module's id in the design, for example `web-01`. */
   module: string;
+  /** The name it has in the deployed design; its id when it has none. */
+  name: string;
   /** How many instances the design asks for (1 to 9). */
   replicas: number;
 };
@@ -3156,7 +3158,7 @@ export type NetSettings = {
 
 /** The uplink network, as Incus reports it (read with the administrator identity). */
 export type NetUplink = {
-  /** Its IPv4 address and prefix; absent when it has none. */
+  /** Its IPv4 address and prefix: a bridge's own, a physical network's gateway; absent when it has none. */
   ipv4Address?: string | null;
   /** `ipv4.routes`: IPv4 ranges routed to the uplink (IPv4 service addresses must be in one). */
   ipv4Routes: string[];
@@ -3631,7 +3633,7 @@ export type PlanItem = {
   instance: string;
   /** The module in the design (for `remove`: the label of the instance being removed). */
   module: string;
-  /** What the running instance was built from that the design now asks differently: `image`, `settings` or `storage`. A stateless replica is replaced (`replace`); a singleton or stateful module is kept as it is (updating those is not built yet). */
+  /** What the running instance was built from that the design now asks differently: `image`, `settings`, `secrets` or `storage`. A stateless replica is replaced (`replace`); a singleton or stateful module is stopped, changed and started again (`rebuild`). A change of its storage is not applied. */
   outdated?: string[];
   /** For `install`, and a `resize` that also installs: the packages the instance lacks. */
   packages?: string[];

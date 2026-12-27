@@ -293,9 +293,7 @@ test.describe("configuration forms", () => {
     // picking the default again removes the override
     await page.getByTestId("cfg-version").selectOption("17");
     expect(await cfg(page, "postgresql-01")).toBeUndefined();
-    // int with range validation (the Limits and Access groups start collapsed)
-    await page.locator("[data-testid=cfg-group][data-group=Limits] summary").click();
-    await page.locator("[data-testid=cfg-group][data-group=Access] summary").click();
+    // int with range validation (with so few settings every group starts open)
     await page.getByTestId("cfg-max-connections").fill("5");
     await page.getByTestId("cfg-max-connections").press("Enter");
     await expect(field(page, "max-connections").getByTestId("cfg-error")).toContainText("at least 10");

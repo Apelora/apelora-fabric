@@ -7,7 +7,7 @@ The reasons are in [tenancy isolation](../design/tenancy-isolation.md) (the proj
 ```sh
 PROJECT=apelora              # the project; Apelora's APELORA_DEPLOY_PROJECTS names it
 UPLINK=uplink                # from the OVN page (incusbr0 on a trial bridge)
-SERVICE_RANGE=10.0.30.0/28   # from the OVN page
+SERVICE_RANGE=10.0.20.160/28 # from the OVN page
 ```
 
 ## 1. Create the project

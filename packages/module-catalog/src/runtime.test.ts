@@ -229,6 +229,26 @@ describe("runtimes", () => {
     expect(appliedSettings(get("debian")).has("hostname")).toBe(false);
   });
 
+  it("Linux containers get the secrets their setting lists as files root reads; a virtual machine has no such setting", () => {
+    const linux = ["debian", "ubuntu", "alpine", "rocky", "almalinux", "fedora", "opensuse"];
+    expect(MODULE_CLASSES.filter((c) => c.properties?.some((p) => p.id === "secrets")).map((c) => c.id).sort()).toEqual([...linux].sort());
+    for (const id of linux) {
+      expect(appliedSettings(get(id)).has("secrets"), id).toBe(true);
+      expect(instanceRequestFor(get(id), { config: { secrets: " db-password  api.key db-password" } }, target), id)
+        .toMatchObject({ ok: true, request: { secrets: [{ secret: "db-password", file: "db-password", uid: 0, gid: 0 }, { secret: "api.key", file: "api.key", uid: 0, gid: 0 }] } });
+      const none = instanceRequestFor(get(id), {}, target);
+      expect(none.ok && "secrets" in none.request, id).toBe(false);
+    }
+    // What was typed may be the secret itself: the refusal does not repeat it.
+    const typed = instanceRequestFor(get("debian"), { config: { secrets: "Hunter2!" } }, target);
+    expect(typed).toMatchObject({ ok: false, error: expect.stringContaining("not a list of names") });
+    expect(JSON.stringify(typed)).not.toContain("Hunter2");
+    const many = Array.from({ length: 17 }, (_, i) => `s${i}`).join(" ");
+    expect(instanceRequestFor(get("debian"), { config: { secrets: many } }, target)).toMatchObject({ ok: false, error: expect.stringContaining("too many") });
+    const broken = { ...get("debian"), properties: get("debian").properties!.filter((p) => p.id !== "secrets") };
+    expect(runtimeProblems(broken)).toEqual(["debian: the secrets need a text setting named secrets"]);
+  });
+
   it("refuses what is not a package name, in the design and in the request", () => {
     for (const packages of ["htop,curl", "-y", "--allow", "htop;reboot", "$(id)", "../x", "vim-", "htop=1", "a".repeat(101)]) {
       expect(instanceRequestFor(get("debian"), { config: { packages } }, target), packages).toMatchObject({ ok: false, error: expect.stringContaining("is not a package name") });

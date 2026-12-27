@@ -588,13 +588,11 @@ pub async fn application_services(pool: &PgPool, application: &str) -> Result<Ve
     .await?)
 }
 
-/// How many service addresses are held, by every application.
-pub async fn service_addresses_held(pool: &PgPool) -> Result<i64> {
-    Ok(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM service_addresses")
-            .fetch_one(pool)
-            .await?,
-    )
+/// The service addresses held, by every application, also those of an earlier range.
+pub async fn service_addresses_held(pool: &PgPool) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT address FROM service_addresses")
+        .fetch_all(pool)
+        .await?)
 }
 
 /// Frees the service addresses of the application's modules not in `keep`.

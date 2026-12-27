@@ -109,6 +109,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   debian: {
     kind: "incus-system-container",
     packages: "packages",
+    secretNames: "secrets",
     imageBy: {
       property: "version",
       images: {
@@ -121,6 +122,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   ubuntu: {
     kind: "incus-system-container",
     packages: "packages",
+    secretNames: "secrets",
     imageBy: {
       property: "version",
       images: {
@@ -134,6 +136,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   alpine: {
     kind: "incus-system-container",
     packages: "packages",
+    secretNames: "secrets",
     imageBy: {
       property: "version",
       images: {
@@ -149,6 +152,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   rocky: {
     kind: "incus-system-container",
     packages: "packages",
+    secretNames: "secrets",
     imageBy: {
       property: "version",
       images: {
@@ -162,6 +166,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   almalinux: {
     kind: "incus-system-container",
     packages: "packages",
+    secretNames: "secrets",
     imageBy: {
       property: "version",
       images: {
@@ -175,6 +180,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   fedora: {
     kind: "incus-system-container",
     packages: "packages",
+    secretNames: "secrets",
     imageBy: {
       property: "version",
       images: {
@@ -188,6 +194,7 @@ export const RUNTIMES: Readonly<Record<string, Runtime>> = {
   opensuse: {
     kind: "incus-system-container",
     packages: "packages",
+    secretNames: "secrets",
     imageBy: {
       property: "version",
       images: {

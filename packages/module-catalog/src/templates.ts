@@ -1,4 +1,4 @@
-import { addModule, addPort, connect, createEmptyAssembly, renameModule, setInternet, setReplicas, tagPort, updatePort, tidyLayout, type ApplicationAssembly } from "@apelora/assembly-model";
+import { addModule, addPort, connect, createEmptyAssembly, renameModule, setInternet, setConfig, setReplicas, tagPort, updatePort, tidyLayout, type ApplicationAssembly } from "@apelora/assembly-model";
 import { lookupClass } from "./classes";
 
 export interface Template {
@@ -57,13 +57,13 @@ export const TEMPLATES: readonly Template[] = [
   {
     id: "website",
     title: "Website behind a load balancer",
-    summary: "An NGINX balancer with a public address shares requests between two web servers, on different servers when it can.",
+    summary: "Two NGINX balancers behind one public address share requests between two web servers. Each pair runs on different servers when it can.",
     tags: ["Web", "Load balancing", "Public address"],
     build: () => {
       const a = blueprint("website",
         [["gw", "gateway", "edge"], ["lb", "nginx", "balancer"], ["web", "nginx", "web"]],
         [["gw", "lan", "lb", "http"], ["lb", "upstream", "web", "http"]]);
-      return setReplicas(a, byName(a, "web"), 2);
+      return setReplicas(setReplicas(a, byName(a, "balancer"), 2), byName(a, "web"), 2);
     },
   },
   {
@@ -81,7 +81,7 @@ export const TEMPLATES: readonly Template[] = [
   {
     id: "linux-app",
     title: "Your own app on Linux, with a database",
-    summary: "A Debian server for your program on port 8080, behind NGINX with a public address, with PostgreSQL and Valkey cabled to it.",
+    summary: "A Debian server for your program on port 8080, behind NGINX with a public address, with PostgreSQL and Valkey cabled to it. The database password is a file in it.",
     tags: ["Linux", "PostgreSQL", "Cache"],
     build: () => {
       let a = blueprint("linux-app",
@@ -101,7 +101,7 @@ export const TEMPLATES: readonly Template[] = [
       cable("proxy", "upstream", "app", port("input", { type: "http", name: "http", number: 8080 }));
       cable("app", port("output", { type: "postgres", name: "db" }), "database", "postgres");
       cable("app", port("output", { type: "redis", name: "cache" }), "cache", "in");
-      return tidyLayout(setInternet(a, id("app"), "web"));
+      return tidyLayout(setConfig(setInternet(a, id("app"), "web"), id("app"), "secrets", "db-password"));
     },
   },
   {

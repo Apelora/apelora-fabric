@@ -82,3 +82,17 @@ What shapes the design:
   never opens one now, so this can come later without changing the API.
 - **An outside secret manager from the start.** Every installation would need one more system. It stays
   possible behind the same API (review item C5).
+
+## Amendment 1: secrets for programs people install
+
+The first version gave secrets only to catalog images that read them. A Linux module has no such
+image: its program is put there by its owner, and it could not sign in to a database whose password
+was generated, because nobody can read that password.
+
+1. **A Linux container class has a setting that lists names** (`runtime.secretNames` names it). Each
+   name becomes a file of the same name in `/etc/apelora/secrets`, owned by root, mode 0400.
+2. **The value typed there is never repeated** in an error: somebody may have typed the secret.
+3. **A change of the list restarts the module and keeps its disk**, by the same steps as a new value.
+   Writing the files while it runs was not chosen: a program that read the old value goes on with it,
+   and one rule for every module is easier to know.
+4. **Virtual machines still have none** (decision 9).

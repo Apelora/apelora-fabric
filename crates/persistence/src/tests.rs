@@ -63,6 +63,34 @@ async fn revisions_are_numbered_and_concurrent_saves_never_collide(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn modules_are_named_as_people_named_them_in_that_revision(pool: PgPool) {
+    let app = create_application(&pool, "shop").await.expect("app");
+    let modules = |name: &str| json!({ "spec": { "modules": [{ "id": "nginx-01", "name": name }, { "id": "debian-01" }, "odd"] } });
+    for document in [
+        modules("balancer"),
+        modules("web"),
+        json!({ "spec": { "modules": 3 } }),
+        json!("odd"),
+    ] {
+        add_revision(&pool, app.id, &document, "tester")
+            .await
+            .expect("revision");
+    }
+    let mut named = Vec::new();
+    for revision in 1..=4 {
+        let names = crate::lifecycle::module_names(&pool, app.id, revision)
+            .await
+            .expect("names");
+        assert!(names.len() <= 1, "{names:?}");
+        named.push(names.get("nginx-01").cloned());
+    }
+    assert_eq!(
+        named,
+        [Some("balancer".into()), Some("web".into()), None, None]
+    );
+}
+
+#[sqlx::test(migrator = "crate::MIGRATOR")]
 async fn duplicate_application_names_conflict_and_unknown_apps_are_not_found(pool: PgPool) {
     create_application(&pool, "shop").await.expect("app");
     assert!(matches!(

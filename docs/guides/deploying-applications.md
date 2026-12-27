@@ -89,7 +89,7 @@ The control plane compares the version with what exists now. Each row shows a mo
 
 Read the rest of the review too:
 
-- **Warnings.** For example *single points of failure: nginx-01 runs as one instance*, or *published to outside clients: …; the network outside must route the service addresses to the application's network*.
+- **Warnings.** For example *single points of failure: nginx-01 runs as one instance*, or *published to outside clients: …; they open once your network can reach the service addresses*.
 - **Connections in this design.** It lists the rule each cable becomes, the address variable each consumer receives, and what is reachable from outside through a gateway ([cables and what they become](studio.md#cables-and-what-they-become)). If the installation does not enforce connections, the text says so.
 - **Quota use after this deployment.** It appears when the application's organisation, project or environment has a quota. Over quota, nothing is deployed: *Over quota: nothing is deployed. Remove modules, or ask for a larger quota.*
 - **A box to tick for a rebuild.** It says *Stop … while it is rebuilt. Its clients lose service meanwhile; data on volumes is kept.* The deploy button stays disabled until you tick it.
@@ -129,11 +129,9 @@ The recent events are what happened to the application: creation, saves, version
 
 A gateway cabled to a module gives that module a public address: a *service address* that stays the same when replicas are replaced. The application's **Overview** tab lists it under **Addresses**, and so does the gateway's **Properties** window. For a web port it is a link.
 
-The address works from another computer once your network knows the way to it. The service addresses come from a range the administrator set aside, `APELORA_SERVICE_ADDRESSES` ([installing Apelora](installing-apelora.md)):
-
-1. Ask the person who runs the network to route that range to the uplink network of the Incus servers.
+1. Open the address. When the range of service addresses is inside the uplink's own network, as [the network guide](ovn-networking.md#8-the-uplink-network) recommends, it works from every computer that reaches that network.
 2. Point a DNS name at the address, if people should use a name.
-3. Open the address. If nothing answers, check the route first: the module's own status is on the **Monitoring** tab.
+3. If nothing answers, look at the module's status on the **Monitoring** tab. If it runs, ask the person who runs the network whether the address needs a route. The **Networks** page of the Fabric Console says which range is in use and whether it does.
 
 When an installation has no range of service addresses, the plan says *not published*, and the application is reachable from inside only.
 
@@ -238,6 +236,26 @@ A secret is a password or a key that a module needs, such as the first password 
 - A module gets it as a file that only its own program can read, before it starts for the first time.
 - Somebody with a root terminal in the module can read that file.
 
+The Linux container modules (Debian, Ubuntu, Alpine, Rocky Linux, AlmaLinux, Fedora and openSUSE) take any secret of the application. List the names in the setting **Secrets**, for example `db-password`. Each becomes the file `/etc/apelora/secrets/<name>`, which only root can read. A virtual machine cannot have secrets yet.
+
+A service should not run as root only to read its password. Let systemd hand it a copy, which is made at each start and gone when the service stops. This unit runs a program as the user `shop`, made with `useradd --system shop`:
+
+```ini
+[Service]
+User=shop
+RuntimeDirectory=shop
+RuntimeDirectoryMode=0700
+ExecStartPre=+/usr/bin/install -o shop -m 0400 /etc/apelora/secrets/db-password /run/shop/
+PassEnvironment=APELORA_SERVICE_POSTGRESQL_01
+ExecStart=/usr/bin/python3 /opt/shop/shop.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The program reads `/run/shop/db-password`. `PassEnvironment=` hands on the name of the connected database, because a service does not see the module's variables otherwise. Do not use `LoadCredential=`: in a container on Debian 12 the service starts without the file.
+
 To see an application's secrets, open the application and choose the **Settings** tab. Each secret shows its version, who set it and when.
 
 - **Add a secret…** sets one before the first deployment.
@@ -252,7 +270,7 @@ The module makes one database, named by its **Database name** setting, and the u
 
 1. Draw a cable from the module that uses the database to the **sql** input of the PostgreSQL module.
 2. In that module, connect to port 5432 at the address in its variable `APELORA_SERVICE_<PROVIDER>` ([names and addresses](studio.md#names-and-addresses)).
-3. Sign in as `postgres`. A program that has to know the password needs a value you entered yourself.
+3. Sign in as `postgres`. On a Linux module, name the same secret in its setting **Secrets**: the program reads the password from `/etc/apelora/secrets/db-password`, also when it was generated. The starter *Linux app* is set up like that.
 
 The data is on a volume of its own, 10 GiB unless you change it. Two limits:
 
@@ -425,8 +443,9 @@ Roles and scopes are explained in [access, roles and security](../architecture/A
 | **Keep · outdated** | It exists, but differs from the design in something deploying does not change: its volumes. A warning says so |
 | **Resize** | Its CPU or memory limits differ. They are changed in place, without stopping it |
 | **Install packages** | The design lists packages that the running instance does not have yet. They are installed in place ([extra packages](studio.md#extra-packages)) |
-| **Replace** | A stateless replica runs another image or other settings. A new replica starts beside it, and the old one is removed once the new one is healthy |
-| **Rebuild** | A single-instance or stateful module runs another image or other settings. It is stopped, rebuilt with the design's image and settings, and started again. Its name, server, address and volumes are kept. An instance whose creation stopped halfway is also shown as **Rebuild**: it is given its missing volumes or secrets, then started |
+| **Replace** | A stateless replica runs another image, or other settings or secrets. A new replica starts beside it, and the old one is removed once the new one is healthy |
+| **Update and restart** | A single-instance or stateful module runs with other settings or secrets. It is stopped, given the design's, and started again. Everything on its disk and volumes is kept. An instance whose creation stopped halfway is shown like this too: it is given its missing volumes or secrets, then started |
+| **Rebuild** | A single-instance or stateful module runs another image. It is stopped, rebuilt from the design's image, and started again. Its name, server, address and volumes are kept. Everything else on its disk is replaced, also programs and files that people put there. |
 | **Left running** / **Remove** | The instance is no longer in the design. It is left running unless you tick *Also delete the instances no longer in the design* |
 | **Conflict** | The name is taken by an instance this application did not create. Nothing can be deployed while any conflict remains |
 

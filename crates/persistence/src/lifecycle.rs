@@ -297,6 +297,26 @@ pub async fn version_document(
     Ok(row.map(|r| (r.get("document"), r.get("published"))))
 }
 
+/// The names people gave the modules of a stored design, by module id.
+pub async fn module_names(
+    pool: &PgPool,
+    application_id: Uuid,
+    revision: i32,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT m->>'id', m->>'name' FROM application_revisions r,
+           jsonb_array_elements(CASE jsonb_typeof(r.document->'spec'->'modules')
+             WHEN 'array' THEN r.document->'spec'->'modules' ELSE '[]' END) m
+         WHERE r.application_id = $1 AND r.revision = $2
+           AND m->>'id' IS NOT NULL AND m->>'name' IS NOT NULL",
+    )
+    .bind(application_id)
+    .bind(revision)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// Releases the current draft as the next immutable, published version. Publishing the same
 /// draft version twice is refused, so a version number always means one distinct design.
 pub async fn publish_draft(

@@ -697,7 +697,21 @@ async fn application_networks_show_the_compiled_rules_next_to_incus_and_flag_dri
         (Some("incusbr0"), Some("198.18.100.0/28"))
     );
     assert_eq!(set["serviceAddressesTotal"], json!(14));
-    assert!(set["serviceAddressesUsed"].as_i64().unwrap_or(0) >= 1);
+    let used = set["serviceAddressesUsed"].as_i64().unwrap_or(0);
+    assert!(used >= 1);
+    // An application deployed before the range changed keeps its address; it takes none of this one.
+    let pool = deploy::store(&l.state).expect("a database");
+    sqlx::query(
+        "INSERT INTO service_addresses (address, application_id, project, module)
+         SELECT '203.0.113.9', application_id, project, 'old-01' FROM service_addresses LIMIT 1",
+    )
+    .execute(pool)
+    .await
+    .expect("an address of an earlier range");
+    let (_, set) = l
+        .req("GET", "/api/v1/networks/settings", &s.w.admin, None)
+        .await;
+    assert_eq!(set["serviceAddressesUsed"], json!(used), "{set}");
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

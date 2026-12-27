@@ -283,6 +283,9 @@ const imageBy = <T extends z.ZodType>(image: T) =>
 /** The text setting (a property id) that lists extra packages, installed in the running module with its own package manager (ADR 0039). */
 const packages = z.string().min(1).max(48).optional();
 
+/** The text setting that lists secrets of the application by name: each arrives as `/etc/apelora/secrets/<name>`, which only root in the module reads (ADR 0033). */
+const secretNames = z.string().min(1).max(48).optional();
+
 /**
  * How a class runs on Incus. Exactly one of `image` and `imageBy` is set (checked by
  * `runtimeProblems`). A class without a runtime is design-only: it cannot be deployed.
@@ -305,7 +308,7 @@ export type GuestOs = (typeof GUEST_OS)[number];
 const volumes = volumeList.optional();
 
 export const RuntimeSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("incus-system-container"), image: SystemImageSchema.optional(), imageBy: imageBy(SystemImageSchema).optional(), availability, volumes, readiness: ReadinessSchema.optional(), packages }),
+  z.object({ kind: z.literal("incus-system-container"), image: SystemImageSchema.optional(), imageBy: imageBy(SystemImageSchema).optional(), availability, volumes, readiness: ReadinessSchema.optional(), packages, secretNames }),
   z.object({ kind: z.literal("incus-vm"), image: SystemImageSchema.optional(), imageBy: imageBy(SystemImageSchema).optional(), availability, guestOs: z.enum(GUEST_OS).optional(), volumes, readiness: ReadinessSchema.optional(), packages }),
   z.object({ kind: z.literal("incus-oci-container"), image: OciImageSchema.optional(), imageBy: imageBy(OciImageSchema).optional(), availability, volumes, readiness: ReadinessSchema.optional(), command, script, environment, secrets: secretFiles }),
 ]);

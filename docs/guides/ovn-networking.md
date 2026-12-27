@@ -296,10 +296,15 @@ Each application network has an OVN router. The router takes one address on the 
 |---|---|---|
 | `UPLINK_GATEWAY` | `10.0.20.1/24` | The router of the network the uplink cards are on, with its prefix length. On a server attached to it, `ip -4 route show default` shows the router. |
 | `ROUTER_RANGE` | `10.0.20.100-10.0.20.149` | Free addresses **inside** that subnet, used by nothing else (keep them out of your DHCP server's range). Each application's router takes one: plan one per application, plus spares. |
-| `SERVICE_RANGE` | `10.0.30.0/28` | A separate range for **service addresses**: one per module that others connect to, on an OVN load balancer. IPv4 from /16 to /30 (a /28 gives 14 addresses). It must not overlap the uplink subnet or anything else you use. |
+| `SERVICE_RANGE` | `10.0.20.160/28` | Addresses for **service addresses**: one per module that others connect to, on an OVN load balancer. IPv4 from /16 to /30. A /28 gives 14 addresses, a /25 gives 126. Take free addresses **inside** the same subnet, apart from the router, the router range and your DHCP server's range. |
 | `UPLINK_DNS` | `10.0.10.53` | The resolver instances use for names outside their application. `resolvectl status` on a server shows its own. |
 
-Inside the cluster, consumers reach service addresses through OVN: nothing to route. To reach a service address **from outside** (publishing), your router must send it to the uplink address of the application network's router: the OVN router does not answer address resolution (ARP) for it. That address is the application network's `volatile.network.ipv4.address`, which `incus network get <network> volatile.network.ipv4.address --project apelora` shows. One route per published address, for example `ip route add 10.0.30.5/32 via 10.0.20.101`, is what the lab did by hand. Incus can also announce these addresses with BGP; *not tried with Apelora*.
+Inside the cluster, consumers reach service addresses through OVN: nothing to route. What it takes to reach one **from outside** depends on where the range is:
+
+- **Inside the uplink's subnet** (recommended): nothing. The application's OVN router answers address resolution (ARP) for its service addresses, so they open like any other machine on that network.
+- **A range of its own**, for example `10.0.30.0/28`: your router must send each published address to the uplink address of that application's router. The OVN router does not answer ARP for these addresses. `incus network get <network> volatile.network.ipv4.address --project apelora` shows the router's address, and the route is, for example, `ip route add 10.0.30.5/32 via 10.0.20.101`. Every new application needs another route. Incus can also announce these addresses with BGP; *not tried with Apelora*.
+
+An application keeps the uplink and the addresses it was first deployed with. If you change the range later, deployed applications stay where they are, and new ones use the new range.
 
 ### 8a. A physical uplink (real servers)
 
@@ -332,7 +337,7 @@ UPLINK=uplink
 UPLINK_PARENT=br-uplink
 UPLINK_GATEWAY=10.0.20.1/24
 ROUTER_RANGE=10.0.20.100-10.0.20.149
-SERVICE_RANGE=10.0.30.0/28
+SERVICE_RANGE=10.0.20.160/28
 UPLINK_DNS=10.0.10.53
 
 for m in $(incus cluster list -f csv -c n); do

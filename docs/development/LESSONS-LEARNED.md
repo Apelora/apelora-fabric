@@ -417,6 +417,9 @@ Read these first. Most entries below come from one of four causes:
 
 - **A copy of a catalog module said it had a newer build** (2026-12-26) → the check used the shown version as the registry's tag, and they differ (`3.16.0` and `v3.16.0`). → `tag` is stored only by a lookup, and only `tag` is asked about; `version` is for people.
 
+- **People could build the Linux starter, and their program could not sign in to its own database** (2026-12-27, found by using the starter as a customer would) → the database's password was generated, nobody can read it, and only catalog images could receive a secret. Every part had passed its own tests. → Test a starter to the last step a person wants (their program answers), with the accounts they would have, not to "every module is healthy".
+- **The network guide forbade the layout that works best** (2026-12-27) → it said the service range must not overlap the uplink's subnet, so every published address needed a route of its own. OVN answers ARP for load balancer addresses inside that subnet, and they open without any route. → Try the opposite of a restriction before writing it down, on a network shaped like a real one: the lab's bridge per server had hidden this.
+
 ## Documentation
 
 - **A fresh-machine walk of the install pages found seven gaps that every earlier check had passed** (2026-12-10) → the pages had been run in pieces by scripts that carried their own variables, never top to bottom in one new shell. Step 5 used `DB_HOST`, which no step set, so the services stopped with `Database(Configuration(EmptyHost))` while the page's own checks passed; trial certificates were made for the example names one step before the reader chose their own. → Walk a page in a new shell on a new machine before calling it done; every block that writes a file sets or names each variable it uses, and each check catches an empty value.

@@ -205,7 +205,10 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
   };
 
   const changes = (plan: Plan) => plan.items.filter((i) => i.action === "create" || i.action === "resize" || i.action === "install" || i.action === "replace" || i.action === "rebuild" || (i.action === "remove" && removeMissing)).length;
-  const rebuilt = (plan: Plan) => plan.items.filter((i) => i.action === "rebuild").map((i) => i.module);
+  const rebuilt = (plan: Plan) => plan.items.filter((i) => i.action === "rebuild").map((i) => nameOf(i.module));
+  // The server speaks of modules by id; people know them by the names they gave.
+  const nameOf = (module: string) => assembly?.spec.modules.find((m) => m.id === module)?.name ?? module;
+  const named = (text: string) => text.replace(/[a-z0-9]+(?:-[a-z0-9]+)*-\d+/g, nameOf);
   const conflicts = (plan: Plan) => plan.items.some((i) => i.action === "conflict");
   const overQuota = (plan: Plan) => plan.quota?.allowed === false;
   const sectorShown = !!sectors && (sectors.items.length > 1 || sectors.items.some((i) => i.name === sector && !i.home));
@@ -254,17 +257,11 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
         {step.kind === "configure" && (
           <form className="flex flex-col gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); void preview(); }}>
             <div className="flex flex-wrap gap-3">
-              <label className="flex flex-col gap-1">
-                <span>Application name</span>
-                <input className="input input-sm w-60 font-mono" value={appName} readOnly aria-invalid={!!nameError} aria-describedby="deploy-app-hint" data-testid="deploy-app" />
-                <span id="deploy-app-hint" className={`text-xs ${nameError ? "text-error" : "text-base-content/60"}`}>{nameError ?? "Instances are named <application>-<module>."}</span>
-              </label>
-              <label className="flex flex-col gap-1">
-                <span>Project</span>
-                <select className="select select-sm w-40" value={project} disabled data-testid="deploy-project">
-                  <option value={target.project}>{target.project}</option>
-                </select>
-              </label>
+              <p className="basis-full text-base-content/70">
+                Runs in project <strong className="font-medium text-base-content" data-testid="deploy-project">{project}</strong>. {nameError
+                  ? <span role="alert" className="text-error" data-testid="deploy-app">{appName}: {nameError}</span>
+                  : <>Instances are named <span className="font-mono text-xs" data-testid="deploy-app">{appName}</span>, the module and a number.</>}
+              </p>
               {sectorShown && sectors && (
                 <label className="flex flex-col gap-1">
                   <span>Sector</span>
@@ -286,6 +283,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
                       <span>{f.moduleName} · {f.prop.label}</span>
                       <input className={`input input-sm w-full ${f.prop.type === "secret" ? "font-mono" : ""}`} autoComplete="off" spellCheck={false} data-testid={`deploy-setup-${f.moduleId}-${f.prop.id}`} value={shown}
                         onChange={(e) => setSetup((s) => ({ ...s, [f.moduleId]: { ...s[f.moduleId], [f.prop.id]: e.target.value } }))} />
+                      {f.prop.description && <span className="text-xs text-base-content/70">{f.prop.description}</span>}
                     </label>
                   );
                 })}
@@ -328,9 +326,9 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
         {step.kind === "review" && (
           <div className="flex flex-col gap-3 text-sm">
             <p className="text-base-content/70">What deploying <strong className="font-mono">{appName}</strong> to <strong>{project}</strong>{sectorShown && <> in sector <strong data-testid="deploy-review-sector">{sector}</strong></>} changes. Nothing has changed yet.</p>
-            <PlanTable plan={step.plan} removeMissing={removeMissing} />
+            <PlanTable nameOf={nameOf} plan={step.plan} removeMissing={removeMissing} />
             <NetworkRules plan={compileNetwork(current(), appName, lookupClass)} enforced={!step.plan.warnings.some((w) => w.includes("not enforced"))} published={published()} />
-            {step.plan.warnings.map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{w}</p>)}
+            {step.plan.warnings.map((w) => <p key={w} className="flex items-start gap-2" role="note"><span className="status status-warning mt-2 shrink-0" aria-hidden="true" />{named(w)}</p>)}
             {step.plan.items.some((i) => i.action === "remove") && (
               <label className="flex min-h-6 items-center gap-2">
                 <input type="checkbox" className="checkbox checkbox-sm" checked={removeMissing} onChange={(e) => setRemoveMissing(e.target.checked)} data-testid="deploy-remove-missing" />
@@ -340,7 +338,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
             {rebuilt(step.plan).length > 0 && (
               <label className="flex min-h-6 items-start gap-2">
                 <input type="checkbox" className="checkbox checkbox-sm mt-1" checked={confirmDisruption} onChange={(e) => setConfirmDisruption(e.target.checked)} data-testid="deploy-confirm-disruption" />
-                <span>Stop {rebuilt(step.plan).join(", ")} while {rebuilt(step.plan).length === 1 ? "it is" : "they are"} rebuilt. {rebuilt(step.plan).length === 1 ? "Its" : "Their"} clients lose service meanwhile; data on volumes is kept.</span>
+                <span>Stop {rebuilt(step.plan).join(", ")} while {rebuilt(step.plan).length === 1 ? "it is" : "they are"} {step.plan.items.some((i) => i.action === "rebuild" && !restartsOnly(i)) ? "rebuilt" : "updated"}. {rebuilt(step.plan).length === 1 ? "Its" : "Their"} clients lose service meanwhile; data on volumes is kept.</span>
               </label>
             )}
             {step.plan.quota && <QuotaReview quota={step.plan.quota} />}
@@ -358,7 +356,7 @@ export function DeployDialog({ open, onClose, target, onDone }: { open: boolean;
         {step.kind === "applying" && (
           <div className="flex flex-col gap-3 text-sm" data-testid="deploy-progress">
             <p className="text-base-content/70">Revision {step.revision} saved. The canvas shows each module's state while this design is open.</p>
-            {step.update && <UpdateProgress op={step.update} replaced={step.plan.items.filter((i) => i.action === "replace").length} rebuilt={step.plan.items.filter((i) => i.action === "rebuild").length} />}
+            {step.update && <UpdateProgress op={step.update} replaced={step.plan.items.filter((i) => i.action === "replace").length} rebuilt={step.plan.items.filter((i) => i.action === "rebuild").length} newDisk={step.plan.items.some((i) => i.action === "rebuild" && !restartsOnly(i))} />}
             {step.jobs.length === 0 && !step.update ? <p>Nothing to change.</p> : step.jobs.length > 0 && (
               <ul className="divide-y divide-base-300 rounded-box border border-base-300">
                 {step.jobs.map((j) => (
@@ -416,18 +414,22 @@ function NetworkRules({ plan, enforced, published }: { plan: NetworkPlan; enforc
   );
 }
 
+/** Another image makes a new disk; other settings or secrets only need a restart. */
+const restartsOnly = (i: Plan["items"][number]) => i.action === "rebuild" && !!i.outdated?.length && !i.outdated.includes("image");
+const label = (i: Plan["items"][number]) => (restartsOnly(i) ? "Update and restart" : ACTION[i.action].label);
+
 /** An outdated instance that deploying keeps as it is (a replaced one is the change itself). */
 const kept = (i: Plan["items"][number]) => !!i.outdated?.length && i.action !== "replace" && i.action !== "rebuild";
 
 /** An update's progress: replaced replicas (create, healthy, drain, remove) and rebuilt instances, one at a time. */
-function UpdateProgress({ op, replaced, rebuilt }: { op: OperationDto; replaced: number; rebuilt: number }) {
+function UpdateProgress({ op, replaced, rebuilt, newDisk }: { op: OperationDto; replaced: number; rebuilt: number; newDisk: boolean }) {
   const total = replaced + rebuilt;
   const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  const what = [replaced && `${s(replaced, "replica", "replicas")} replaced, each healthy before the one it replaced was removed`, rebuilt && `${s(rebuilt, "instance", "instances")} rebuilt`].filter(Boolean).join("; ");
+  const what = [replaced && `${s(replaced, "replica", "replicas")} replaced, each healthy before the one it replaced was removed`, rebuilt && `${s(rebuilt, "instance", "instances")} ${newDisk ? "rebuilt" : "updated and restarted"}`].filter(Boolean).join("; ");
   const text = op.state === "succeeded" ? `${what.charAt(0).toUpperCase()}${what.slice(1)}.`
     : op.state === "failed" ? `Update stopped: ${op.error ?? "see the application's operations"}`
     : op.state === "cancelled" ? "Update cancelled; what was not updated yet keeps running."
-    : rebuilt && !replaced ? `Rebuilding ${s(rebuilt, "instance", "instances")} one at a time.`
+    : rebuilt && !replaced ? `${newDisk ? "Rebuilding" : "Updating and restarting"} ${s(rebuilt, "instance", "instances")} one at a time.`
     : `Updating ${s(total, "instance", "instances")} one at a time: ${op.stepsDone} of ${op.stepsTotal} steps done.`;
   return (
     <p className={op.state === "failed" ? "text-error" : "text-base-content/70"} role={op.state === "failed" ? "alert" : undefined} data-testid="deploy-update" data-state={op.state}>
@@ -437,18 +439,18 @@ function UpdateProgress({ op, replaced, rebuilt }: { op: OperationDto; replaced:
   );
 }
 
-function PlanTable({ plan, removeMissing }: { plan: Plan; removeMissing: boolean }) {
+function PlanTable({ plan, removeMissing, nameOf }: { plan: Plan; removeMissing: boolean; nameOf: (module: string) => string }) {
   return (
     <div className="scroll-cue max-h-64 overflow-auto rounded-box border border-base-300">
       <table className="table table-sm">
         <thead><tr><th>Module</th><th>Instance</th><th>Change</th><th>Why</th></tr></thead>
         <tbody>
           {plan.items.map((i) => (
-            <tr key={i.instance} data-testid="plan-row" data-action={i.action} data-outdated={i.outdated?.join(" ") || undefined}>
-              <td>{i.module}</td>
+            <tr key={i.instance} className="align-top" data-testid="plan-row" data-action={i.action} data-outdated={i.outdated?.join(" ") || undefined}>
+              <td className="font-medium">{nameOf(i.module)}</td>
               <td className="font-mono text-xs">{i.instance}</td>
-              <td className="whitespace-nowrap"><span className={`status ${kept(i) ? "status-warning" : ACTION[i.action].tone} mr-2`} aria-hidden="true" />{i.action === "remove" && !removeMissing ? "Left running" : ACTION[i.action].label}{kept(i) ? " · outdated" : ""}</td>
-              <td className="text-base-content/70">{i.reason}</td>
+              <td className="whitespace-nowrap"><span className={`status ${kept(i) ? "status-warning" : ACTION[i.action].tone} mr-2`} aria-hidden="true" />{i.action === "remove" && !removeMissing ? "Left running" : label(i)}{kept(i) ? " · outdated" : ""}</td>
+              <td className="min-w-56 text-base-content/70">{i.reason}</td>
             </tr>
           ))}
         </tbody>

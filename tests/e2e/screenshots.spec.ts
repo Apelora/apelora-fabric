@@ -39,7 +39,6 @@ for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
     await page.screenshot({ path: out("12-context-menu-canvas") });
     await page.keyboard.press("Escape");
     await openProps(page, "postgresql-01", "config");
-    await page.locator("[data-testid=cfg-group][data-group=Limits] summary").click();
     await page.getByTestId("cfg-max-connections").fill("5");
     await page.getByTestId("cfg-max-connections").press("Enter");
     await page.screenshot({ path: out("13-configuration-form") });

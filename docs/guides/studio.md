@@ -138,6 +138,10 @@ The Linux modules have the field **Extra packages**: Linux base, Debian, Ubuntu,
 
 You can add a name later. The next deployment installs it while the module keeps running. If you take a name out, the package stays installed: remove it yourself in a terminal, as root.
 
+#### Secrets for your own programs
+
+The Linux container modules also have the field **Secrets**. Name the application's secrets that programs in the module need, with spaces between them, for example `db-password`. Each arrives as a file in `/etc/apelora/secrets`, which root can read ([secrets](deploying-applications.md#secrets)). When you add a name to a module that runs, the next deployment restarts it. Its disk is kept.
+
 ### Ports and Issues
 
 **Ports** lists the inputs and outputs with their name, link tag, protocol, *multi* and *required*. Here you add, reorder and delete ports.

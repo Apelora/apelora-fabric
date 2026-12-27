@@ -125,13 +125,13 @@ Web servers (4) · Language runtimes (5) · Linux systems (8)
 | Module | Inputs (left) | Outputs (right) | vCPU / MiB | Metrics | Settings |
 |---|---|---|---|---|---|
 | **Linux base** (`linux-base`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default | Hostname, Extra packages |
-| **Debian** (`debian`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages |
-| **Ubuntu** (`ubuntu`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages |
-| **Alpine Linux** (`alpine`) | `net` network (1) | — | 1 / 256 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages |
-| **Rocky Linux** (`rocky`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname, Extra packages |
-| **AlmaLinux** (`almalinux`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname, Extra packages |
-| **Fedora** (`fedora`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default, **unverified** | Version, Hostname, Extra packages |
-| **openSUSE** (`opensuse`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default, **unverified** | Version, Hostname, Extra packages |
+| **Debian** (`debian`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages, Secrets |
+| **Ubuntu** (`ubuntu`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages, Secrets |
+| **Alpine Linux** (`alpine`) | `net` network (1) | — | 1 / 256 | agent (optional) · 9100 `/metrics`, off by default | Version, Hostname, Extra packages, Secrets |
+| **Rocky Linux** (`rocky`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname, Extra packages, Secrets |
+| **AlmaLinux** (`almalinux`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default | Version, Hostname, Extra packages, Secrets |
+| **Fedora** (`fedora`) | `net` network (1) | — | 1 / 512 | agent (optional) · 44322 `/metrics`, off by default, **unverified** | Version, Hostname, Extra packages, Secrets |
+| **openSUSE** (`opensuse`) | `net` network (1) | — | 1 / 512 | agent (optional) · 9100 `/metrics`, off by default, **unverified** | Version, Hostname, Extra packages, Secrets |
 
 ## Data
 

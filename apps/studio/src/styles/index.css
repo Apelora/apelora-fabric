@@ -244,6 +244,8 @@ body[data-menu="open"] .apl-port-tip { display: none; }
 .react-flow__edge .apl-cable { transition: stroke-width var(--apl-dur-fast) ease; }
 .apl-link-label { animation: apl-fade var(--apl-dur-slow) ease; }
 .apl-catalog-grid { animation: apl-drop var(--apl-dur-fast) var(--apl-ease); }
+.apl-details-arrow { transition: transform var(--apl-dur-fast) ease; }
+.apl-details[open] > summary .apl-details-arrow { transform: rotate(90deg); }
 .apl-details[open] > div { animation: apl-drop var(--apl-dur-fast) var(--apl-ease); }
 [data-testid="diagnostics"], [data-testid="inspector-module"], [data-testid="inspector-connection"], [data-testid="inspector-assembly"] { animation: apl-fade var(--apl-dur-fast) ease; }
 

@@ -358,7 +358,7 @@ fn network_warnings(
                 names.join(", ")
             ),
             (Some(_), Some(_), Some(_), None) => format!(
-                "published to outside clients: {}; the network outside must route the service addresses to the application's network",
+                "published to outside clients: {}; they open once your network can reach the service addresses",
                 names.join(", ")
             ),
             _ => format!(
@@ -1008,7 +1008,7 @@ pub(super) async fn deploy(
             StatusCode::CONFLICT,
             "confirmation_required",
             format!(
-                "nothing was deployed: {} {} stopped while rebuilt with the design's image and settings, so {} clients lose service meanwhile. Data on volumes is kept. Deploy again with confirmDisruption",
+                "nothing was deployed: {} {} stopped while updated to the design, so {} clients lose service meanwhile. Data on volumes is kept. Deploy again with confirmDisruption",
                 rebuilt.join(", "),
                 if rebuilt.len() == 1 { "is" } else { "are each" },
                 if rebuilt.len() == 1 { "its" } else { "their" },

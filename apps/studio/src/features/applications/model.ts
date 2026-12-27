@@ -9,6 +9,10 @@ export type AppView = Omit<ApplicationInfo, "deployment"> & {
   deployment: Omit<ApplicationInfo["deployment"], "source"> & { source: "mock" | "incus" | "none" };
 };
 export type AppDetailView = Omit<ApplicationDetail, "application"> & { application: AppView };
+
+/** The name people gave a module; its id when the control plane does not say (an older one). */
+export const moduleName = (detail: Pick<AppDetailView, "modules">, module: string): string =>
+  (detail.modules.find((m) => m.module === module)?.name as string | undefined) ?? module;
 export type { AuditItem, DraftDto, OperationDto, VersionInfo };
 
 export type DeploymentStatus = ApplicationInfo["deployment"]["status"];

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { useBackend } from "../../../features/applications/backend";
 import { KIND_ACTION, KIND_LABEL, filesOf, unavailableReason, useSessions } from "../../../features/sessions/sessions";
-import { eventLabel, outcomeLabel, type AppDetailView, type AuditItem } from "../../../features/applications/model";
+import { eventLabel, moduleName, outcomeLabel, type AppDetailView, type AuditItem } from "../../../features/applications/model";
 import { ScrollTable, timeAgo } from "../common";
 
 export function Monitoring({ detail }: { detail: AppDetailView }) {
@@ -40,7 +40,7 @@ export function Monitoring({ detail }: { detail: AppDetailView }) {
                 const files = access && instance ? filesOf(name, access, instance) : null;
                 return (
                   <tr key={r.instance} className={r.unhealthy ? "bg-warning/10" : ""} data-testid="replica-row" data-unhealthy={r.unhealthy}>
-                    <td>{r.module}</td><td className="font-mono text-xs">{r.instance}</td><td>{r.status}</td><td>{r.location || "—"}</td><td>{r.unhealthy ? "Unhealthy" : "Healthy"}</td>
+                    <td>{moduleName(detail, r.module)}</td><td className="font-mono text-xs">{r.instance}</td><td>{r.status}</td><td>{r.location || "—"}</td><td>{r.unhealthy ? "Unhealthy" : "Healthy"}</td>
                     {backend.kind === "api" && (
                       <td>
                         <div className="flex flex-wrap gap-1">

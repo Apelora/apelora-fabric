@@ -185,9 +185,9 @@ pub enum PlanAction {
     /// which): a new replica is created beside it with the design's, and this one is removed
     /// once the new one is healthy, one replica at a time. Stateless modules only.
     Replace,
-    /// A singleton or stateful instance runs another image or settings than the design asks
-    /// for: it is stopped, rebuilt from the design's image with its settings (its name, member,
-    /// address and volumes are kept) and started again. Its module is down meanwhile, so
+    /// A singleton or stateful instance runs another image, settings or secrets than the design
+    /// asks for: it is stopped, given the design's and started again. Its name, member, address
+    /// and volumes are kept, and its disk too unless the image is another (`outdated`). Its module is down meanwhile, so
     /// deploying asks for `confirmDisruption`.
     Rebuild,
     /// The application's instance is no longer in the design.
@@ -216,8 +216,9 @@ pub struct PlanItem {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<LimitChange>,
     /// What the running instance was built from that the design now asks differently:
-    /// `image`, `settings` or `storage`. A stateless replica is replaced (`replace`); a singleton
-    /// or stateful module is kept as it is (updating those is not built yet).
+    /// `image`, `settings`, `secrets` or `storage`. A stateless replica is replaced (`replace`);
+    /// a singleton or stateful module is stopped, changed and started again (`rebuild`). A
+    /// change of its storage is not applied.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outdated: Vec<String>,
     /// For `install`, and a `resize` that also installs: the packages the instance lacks.
@@ -645,6 +646,7 @@ pub fn plan(
                     .map(|b| outdated_parts(b, &fingerprint))
                     .unwrap_or_default();
                 let what = outdated.join(" and ");
+                let are = if what == "image" { "is" } else { "are" };
                 let rebuilt = !outdated.is_empty()
                     && d.availability != Availability::Stateless
                     && !outdated.iter().any(|p| p == "storage");
@@ -660,12 +662,15 @@ pub fn plan(
                         ..base
                     }
                 } else if rebuilt {
+                    // Only another image makes a new disk; the rest needs a restart.
+                    let does = if outdated.iter().any(|p| p == "image") {
+                        "rebuilt from the design's image and started again; its volumes and address are kept, everything else on its disk is replaced"
+                    } else {
+                        "given the current ones and started again; its disk, volumes and address are kept"
+                    };
                     PlanItem {
                         action: PlanAction::Rebuild,
-                        reason: format!(
-                            "runs another {what} ({}): stopped, rebuilt from the design's image with its settings and started again; its volumes and address are kept, the module is down meanwhile",
-                            i.status
-                        ),
+                        reason: format!("its {what} {are} not up to date ({}). It is stopped, {does}", i.status),
                         outdated,
                         ..base
                     }
@@ -673,7 +678,7 @@ pub fn plan(
                     PlanItem {
                         action: PlanAction::Replace,
                         reason: format!(
-                            "{role}runs another {what} ({}): a new replica with the design's replaces it, healthy before this one is removed",
+                            "{role}its {what} {are} not up to date ({}): a new replica with the design's replaces it, healthy before this one is removed",
                             i.status
                         ),
                         outdated,
@@ -780,17 +785,30 @@ pub fn plan(
             if single.len() == 1 { "s" } else { "" }
         ));
     }
-    let rebuilt: Vec<&str> = items
-        .iter()
-        .filter(|i| i.action == PlanAction::Rebuild)
-        .map(|i| i.instance.as_str())
-        .collect();
-    if !rebuilt.is_empty() {
-        warnings.push(format!(
-            "{} {} stopped while rebuilt with the design's image and settings; data on volumes is kept. Deploying needs confirmDisruption",
-            rebuilt.join(", "),
-            if rebuilt.len() == 1 { "is" } else { "are each" },
-        ));
+    // Only another image takes the disk along.
+    for (new_image, what) in [
+        (
+            true,
+            "rebuilt with the design's image and settings; data on volumes is kept",
+        ),
+        (
+            false,
+            "given what changed in the design; the disk and volumes are kept",
+        ),
+    ] {
+        let stopped: Vec<&str> = items
+            .iter()
+            .filter(|i| i.action == PlanAction::Rebuild)
+            .filter(|i| i.outdated.iter().any(|p| p == "image") == new_image)
+            .map(|i| i.instance.as_str())
+            .collect();
+        if !stopped.is_empty() {
+            warnings.push(format!(
+                "{} {} stopped while {what}. Deploying needs confirmDisruption",
+                stopped.join(", "),
+                if stopped.len() == 1 { "is" } else { "are each" },
+            ));
+        }
     }
     let outdated: Vec<&str> = items
         .iter()
@@ -930,7 +948,7 @@ mod tests {
         assert!(
             p.items[0]
                 .reason
-                .starts_with("runs another image and settings (Running): a new replica"),
+                .starts_with("its image and settings are not up to date (Running): a new replica"),
             "{}",
             p.items[0].reason
         );
@@ -958,6 +976,44 @@ mod tests {
         assert!(
             p.warnings.iter().any(|w| w.starts_with(
                 "shop-web-01 is stopped while rebuilt with the design's image and settings"
+            )),
+            "{:?}",
+            p.warnings
+        );
+
+        // A secret named in the design later: a restart, which keeps the disk, and it says so.
+        let mut named = desired("tools-01");
+        let mut tools = observed(
+            "shop-tools-01",
+            "apelora",
+            true,
+            Some(("shop", "tools-01", 1)),
+        );
+        tools.built_from = Some(spec_fingerprint(&named.spec));
+        named.spec.secrets = vec![crate::secrets::SecretFile {
+            secret: "db-password".into(),
+            file: "db-password".into(),
+            uid: 0,
+            gid: 0,
+            version: None,
+        }];
+        let p = item(&named, &tools);
+        assert_eq!(
+            (p.items[0].action, p.items[0].outdated.clone()),
+            (PlanAction::Rebuild, vec!["secrets".to_owned()])
+        );
+        assert!(
+            p.items[0].reason.starts_with(
+                "its secrets are not up to date (Running). It is stopped, given the current ones"
+            ) && p.items[0]
+                .reason
+                .contains("its disk, volumes and address are kept"),
+            "{}",
+            p.items[0].reason
+        );
+        assert!(
+            p.warnings.iter().any(|w| w.starts_with(
+                "shop-tools-01 is stopped while given what changed in the design; the disk and volumes are kept"
             )),
             "{:?}",
             p.warnings

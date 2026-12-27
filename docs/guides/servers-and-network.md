@@ -6,7 +6,7 @@ This page says what the servers need, how many network cards to give them, and w
 
 - **One network card is enough to start**, for a lab or a small evaluation: everything shares it. For anything you depend on, use **two or more**. One carries management and cluster traffic; another carries the networks your applications use to reach the outside. Details in [network layouts](#network-layouts).
 - **Use static IPv4 addresses**, private or public, on a network where every server reaches every other server within **10 ms**.
-- **Plan two address ranges** besides the servers' own: a range the application networks' routers take on the uplink, and a routed range for service addresses. The networks inside applications are private, and Incus chooses them. See [IP addresses](#ip-addresses).
+- **Plan two address ranges** besides the servers' own: a range the application networks' routers take on the uplink, and free addresses in it for service addresses. The networks inside applications are private, and Incus chooses them. See [IP addresses](#ip-addresses).
 
 ## The servers
 
@@ -92,7 +92,7 @@ Bonding, VLANs and jumbo frames are yours to set up on the servers before Incus 
 | **Cluster address** | The same address, or a separate one if you give the cluster its own network (`cluster.https_address`) | Members reach each other on it. |
 | **Uplink: DHCP and gateway** | The uplink network's own subnet and gateway | Whatever your network already gives the servers' neighbours. |
 | **Uplink: addresses for application routers** | A range inside the uplink's subnet, not used by anything else (`ipv4.ovn.ranges`) | Each application network has an OVN router that takes one address from this range. Plan one per application. |
-| **Service addresses** | An **IPv4** range **routed to the uplink**, for example a /28 (`ipv4.routes`; `APELORA_SERVICE_ADDRESSES`), or an **IPv6** range `/112`–`/126` (`ipv6.routes`) | A module that others connect to gets one address from this range, on an OVN load balancer. Consumers use that address while replicas come and go. Each module gets one address, in one family. An IPv6 `/64` cannot be enumerated, so the range must be `/112` or longer; IPv6 has no broadcast, so the last address is usable. Your network must route the range to the uplink: the OVN router does not answer ARP or neighbour discovery for it. A design that includes the resolver module also answers the service names; without it, OVN's DNS answers instance names only. The address in the environment stays the contract. Use addresses that are yours. |
+| **Service addresses** | Free **IPv4** addresses **inside the uplink's subnet**, for example a /28 (`ipv4.routes`; `APELORA_SERVICE_ADDRESSES`), or an **IPv6** range `/112`–`/126` (`ipv6.routes`) | A module that others connect to gets one address from this range, on an OVN load balancer. Consumers use that address while replicas come and go. Each module gets one address, in one family. An IPv6 `/64` cannot be enumerated, so the range must be `/112` or longer; IPv6 has no broadcast, so the last address is usable. IPv4 addresses inside the uplink's subnet open without a route. For a range elsewhere, and for IPv6, your network must route each published address to its application's router ([how](ovn-networking.md#8-the-uplink-network)). A design that includes the resolver module also answers the service names; without it, OVN's DNS answers instance names only. The address in the environment stays the contract. Use addresses that are yours. |
 | **Application networks** | Private addresses that Incus picks for each application's own network: an IPv4 subnet, and an IPv6 subnet of its own even when the uplink has no IPv6 | They are not routed outside, and you do not plan them. Connections are enforced over both IPv4 and IPv6. |
 | **Instance addresses** | Private, from the application network, IPv4 and IPv6 | Modules receive their providers' service addresses and names as settings (`APELORA_SERVICE_*`, `APELORA_SERVICE_NAME_*`). OVN's DNS answers instance names. The resolver module, when the design includes it, answers the service names and forwards the rest. |
 
@@ -105,7 +105,7 @@ The Incus pages use this plan in their examples. Replace it with yours.
 | Management network | `10.0.10.0/24`, router `10.0.10.1` | The servers (`10.0.10.11`, `.12`, `.13`, …), the Apelora host (`10.0.10.5`), DNS (`10.0.10.53`) |
 | Uplink network | `10.0.20.0/24`, router `10.0.20.1` | The second card of each server, through a bridge |
 | Addresses for application routers | `10.0.20.100-10.0.20.149` | Inside the uplink subnet, outside its DHCP range: one per application |
-| Service addresses | `10.0.30.0/28` | 14 usable addresses, one per module that others connect to. For outside access, the router `10.0.20.1` sends each published address to its application's router on the uplink ([how](ovn-networking.md#8-the-uplink-network)) |
+| Service addresses | `10.0.20.160/28` | Inside the uplink subnet, outside its DHCP range and the router range: 14 usable addresses, one per module that others connect to. Machines on the uplink network open them directly, and others through the router `10.0.20.1` |
 
 **Public or private?** Both work for the servers. People and other systems connect to the addresses of the service range, so those follow your own rules: private addresses behind your firewall, or public addresses that you route to the uplink. Apelora does not do network address translation for you.
 
@@ -214,7 +214,7 @@ UPLINK=uplink
 UPLINK_PARENT=br0
 UPLINK_GATEWAY=10.0.10.1/24            # the servers' router, with its prefix length
 ROUTER_RANGE=10.0.10.100-10.0.10.149   # free addresses in the servers' subnet, outside any DHCP range
-SERVICE_RANGE=10.0.30.0/28             # routed to this network by your router
+SERVICE_RANGE=10.0.10.160/28           # more free addresses in the same subnet
 UPLINK_DNS=10.0.10.53
 ```
 
@@ -316,7 +316,7 @@ All three use the same uplink settings. Only `UPLINK_PARENT` differs. Card one i
 
    Good: the parent is `UP` and has no address. With the bridge, `bridge link` shows `eno2 … master br-uplink state forwarding`. With the VLAN it shows `uplink20@eno2 … master br-uplink state forwarding`.
 
-The uplink values for this layout come from the uplink network: `UPLINK_GATEWAY=10.0.20.1/24`, `ROUTER_RANGE=10.0.20.100-10.0.20.149`, `SERVICE_RANGE=10.0.30.0/28` and `UPLINK_DNS=10.0.10.53`, as in [the example plan](#an-example-plan).
+The uplink values for this layout come from the uplink network: `UPLINK_GATEWAY=10.0.20.1/24`, `ROUTER_RANGE=10.0.20.100-10.0.20.149`, `SERVICE_RANGE=10.0.20.160/28` and `UPLINK_DNS=10.0.10.53`, as in [the example plan](#an-example-plan).
 
 ### Create the uplink
 
@@ -354,7 +354,7 @@ This makes a throwaway application network, two web servers on different members
    ```sh
    SRV_A=srv1
    SRV_B=srv2
-   CHECK_ADDRESS=10.0.30.1
+   CHECK_ADDRESS=10.0.20.161
    ```
 
 2. **Create the network and three containers.**
@@ -398,7 +398,15 @@ This makes a throwaway application network, two web servers on different members
    ```
 
    Good: both names, for example `10 uplink-check-1` and `10 uplink-check-2`. One of them answers from the other member.
-6. **Reach it from the uplink network.** On a machine on the uplink network, send the service address to the network's router, ask, and remove the route. With one card, every server is such a machine. With two cards, use a machine on the uplink network, such as its router.
+6. **Reach it from the uplink network.** With one card, every server is on that network. With two cards, use another machine on it, such as its router.
+
+   ```sh
+   curl -s "http://$CHECK_ADDRESS/"
+   ```
+
+   Good: a container's name. With one card, run it on every server: the answer comes whichever server holds the router.
+
+   When the service range is **not** inside the uplink's subnet, send the address to the network's router first, and remove the route afterwards:
 
    ```sh
    ROUTER=$(incus network get uplink-check volatile.network.ipv4.address)   # on a member
@@ -406,8 +414,6 @@ This makes a throwaway application network, two web servers on different members
    curl -s "http://$CHECK_ADDRESS/"
    ip route del "$CHECK_ADDRESS/32" via "$ROUTER"
    ```
-
-   Good: a container's name. With one card, run it on every server: the answer comes whichever server holds the router.
 7. **Delete the check.**
 
    ```sh
@@ -425,7 +431,7 @@ This makes a throwaway application network, two web servers on different members
 | After a restart, the card has its old address again | cloud-init wrote its own network file at boot | Do step 2 of [a bridge on the single card](#a-bridge-on-the-single-card), and remove `/etc/netplan/50-cloud-init.yaml`. |
 | `Invalid uplink network "uplink": Network not found` when setting the project | The uplink does not exist yet | Create the uplink first, then set the project. |
 | A backend stays `tcp/80: unknown` | The health check was turned on when the load balancer was created, before its backends were added (seen once on the lab) | Turn it off and on: `healthcheck=false`, then `healthcheck=true`. For its own service addresses, Apelora does this itself when a backend stays `unknown` for 15 seconds. |
-| The service address does not answer from the uplink network | Nothing routes it to the application network's router | Add the route of step 6 on that machine, or on the uplink network's router. |
+| The service address does not answer from the uplink network | It is not inside the uplink's subnet, and nothing routes it to the application network's router. Or another machine uses the same address | Add the route of step 6 on that machine, or on the uplink network's router. Keep the service range out of your DHCP server's range. |
 
 ### Details
 
@@ -476,6 +482,7 @@ Next: [install Incus on each server](install-incus.md).
 - **Two cards, with card two or a bridge on it as the uplink's parent:** both worked the same way on the same two virtual machines with a second virtual card on a second switch. This layout has not been tried on physical servers, so it stays a recommendation.
 - **Two cards, with a bridge on a tagged VLAN of card two as the uplink's parent:** worked the same way on the same two virtual machines (Incus 7.7), with the router on one server and the uplink's gateway behind the other. The frames between the servers carried the VLAN's tag. The switch was a virtual one: try your own switch's trunk ports.
 - These checks used Incus commands that create the objects Apelora creates (an application network on the uplink and a load balancer from the service range, in a project restricted to both). Deploying through Apelora on these layouts, a separate storage network, a one-card server on a VLAN, bonds, jumbo frames, an IPv6 uplink, the three-database OVN cluster with TLS, and `/etc/network/interfaces` have not been tried with them.
+- **Service addresses inside the uplink's subnet:** tried through Apelora on the four lab virtual machines, with a physical uplink on a network they share. The published address opened from every server without a route, and an address that is not published did not. Physical switches have not been tried.
 - IPv6 addresses and DNS names for the servers themselves have not been tried. IPv6 inside application networks and for service addresses works.
 - **Servers of two architectures:** tried on lab virtual machines, one ARM64 and one x86-64 whose processor was emulated, in one Incus 7.7 cluster. Everything in [servers of two architectures](#servers-of-two-architectures) was seen there: placement, the refused moves and evacuation, the admission warning, the capacity figures, and the release archives of both architectures running the control plane and the worker on their own server. A pin named for the other architecture was refused with nothing created, for a build Incus had and for one only the image server knew; the x86-64 server was switched off for that test. Deleting an instance a refused job had created has been tried in automated tests only. Emulation made the x86-64 server slow, and Incus once reported it not Online for a few seconds while it unpacked an image; Apelora waited and created the instance. Two servers are not a production cluster. Physical servers of both architectures, more than one server of each, and virtual machines on the x86-64 server have not been tried.
 - Shared storage has been tried with an iSCSI target only. Fencing through a BMC has been tried against test servers only, not real hardware.

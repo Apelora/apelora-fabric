@@ -10,6 +10,7 @@
 //! uses (`SyncRequest::intended_acls`), so the page never shows rules Apelora would not write.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 
 use apelora_auth::Resource;
 use apelora_domain::network::{
@@ -61,7 +62,8 @@ pub struct NetUplink {
     pub kind: String,
     /// Its status as Incus reports it.
     pub status: String,
-    /// Its IPv4 address and prefix; absent when it has none.
+    /// Its IPv4 address and prefix: a bridge's own, a physical network's gateway; absent when it
+    /// has none.
     pub ipv4_address: Option<String>,
     /// `ipv4.routes`: IPv4 ranges routed to the uplink (IPv4 service addresses must be in one).
     pub ipv4_routes: Vec<String>,
@@ -143,6 +145,55 @@ fn range_routed_to_uplink(range: &str, ipv4: &[String], ipv6: &[String]) -> bool
     any
 }
 
+/// Whether `entry` (an address, `a-b` or `a/len`) holds `address`.
+fn holds(entry: &str, address: IpAddr) -> bool {
+    match entry.split_once('-') {
+        Some((a, b)) => matches!((a.trim().parse::<IpAddr>(), b.trim().parse::<IpAddr>()),
+            (Ok(a), Ok(b)) if a.is_ipv4() == address.is_ipv4() && a <= address && address <= b),
+        None if entry.contains('/') => ip_range_within(
+            &format!("{address}/{}", if address.is_ipv4() { 32 } else { 128 }),
+            entry,
+        ),
+        None => entry.trim().parse() == Ok(address),
+    }
+}
+
+/// What it means that service addresses lie in the uplink's own subnet: machines there open them
+/// without a route, so nothing else may use them. Nothing for a range elsewhere.
+fn range_on_uplink(range: &BTreeSet<IpAddr>, up: &NetUplink, dhcp: &[String]) -> Vec<NetFinding> {
+    let Some(subnet) = &up.ipv4_address else {
+        return Vec::new();
+    };
+    let inside: Vec<IpAddr> = range
+        .iter()
+        .copied()
+        .filter(|a| holds(subnet, *a))
+        .collect();
+    if inside.is_empty() {
+        return Vec::new();
+    }
+    let router = subnet.split('/').next().unwrap_or_default().to_owned();
+    let taken: Vec<String> = [
+        ("the uplink's own address", std::slice::from_ref(&router)),
+        ("the addresses of application routers (ipv4.ovn.ranges)", up.ovn_ranges.as_slice()),
+        ("the addresses it gives out with DHCP (ipv4.dhcp.ranges)", dhcp),
+    ]
+    .into_iter()
+    .filter(|(_, entries)| entries.iter().any(|e| inside.iter().any(|a| holds(e, *a))))
+    .map(|(what, _)| format!("Service range and uplink {}: the range contains {what}; two machines would answer for one address", up.name))
+    .collect();
+    if taken.is_empty() {
+        return vec![NetFinding {
+            severity: "info".into(),
+            message: format!(
+                "Service addresses are in the network of uplink {} itself: machines there open them without a route. Keep them out of your DHCP server's range",
+                up.name
+            ),
+        }];
+    }
+    taken.into_iter().map(warn).collect()
+}
+
 fn range_in_project_subnets(range: &str, uplink: &str, subnets: &[String]) -> bool {
     let mut any = false;
     for part in range_parts(range) {
@@ -173,12 +224,25 @@ pub(super) async fn settings(
     let service_range = state.service_range.as_deref().map(str::to_owned);
     let used = match &state.auth {
         super::Auth::Tokens(pool) => apelora_persistence::service_addresses_held(pool).await?,
-        super::Auth::DisabledForDevelopment => 0,
+        super::Auth::DisabledForDevelopment => Vec::new(),
     };
-    let total = service_range
+    let offered: Option<BTreeSet<IpAddr>> = service_range
         .as_deref()
         .and_then(|r| service_addresses(r).ok())
+        .map(|a| a.into_iter().collect());
+    let total = offered
+        .as_ref()
         .map(|a| u32::try_from(a.len()).unwrap_or(u32::MAX));
+    // Applications deployed before the range changed keep their addresses of the earlier one.
+    let used = used
+        .iter()
+        .filter(|a| {
+            offered
+                .as_ref()
+                .is_none_or(|o| a.parse().is_ok_and(|a| o.contains(&a)))
+        })
+        .count();
+    let used = i64::try_from(used).unwrap_or(i64::MAX);
     let mut findings = Vec::new();
     let mut projects = Vec::new();
     // Apelora's projects: the configured deploy projects and every environment's.
@@ -224,6 +288,7 @@ pub(super) async fn settings(
         }
         projects.push(limits);
     }
+    let mut dhcp = Vec::new();
     let (uplink_observed, uplink_note) = match (&uplink, &state.admin) {
         (None, _) => (None, None),
         (Some(_), None) => (
@@ -231,9 +296,18 @@ pub(super) async fn settings(
             Some("The deploy identity cannot read the uplink (it belongs to the default project); configure the administrator identity to show its routes and ranges.".to_owned()),
         ),
         (Some(u), Some(admin)) => match admin.network("default", u).await {
-            Ok(Some(n)) => (
+            Ok(Some(n)) => {
+                let address = n.config.get("ipv4.address").or(n.config.get("ipv4.gateway"));
+                // Only a bridge hands out addresses itself; without ranges, all of its subnet.
+                if n.kind == "bridge" && n.config.get("ipv4.dhcp").is_none_or(|v| v != "false") {
+                    dhcp = list(&n.config, "ipv4.dhcp.ranges");
+                    if dhcp.is_empty() {
+                        dhcp.extend(address.cloned());
+                    }
+                }
+                (
                 Some(NetUplink {
-                    ipv4_address: n.config.get("ipv4.address").cloned(),
+                    ipv4_address: address.cloned(),
                     ipv4_routes: list(&n.config, "ipv4.routes"),
                     ipv6_routes: list(&n.config, "ipv6.routes"),
                     ovn_ranges: list(&n.config, "ipv4.ovn.ranges"),
@@ -242,7 +316,8 @@ pub(super) async fn settings(
                     status: n.status,
                 }),
                 None,
-            ),
+            )
+            }
             Ok(None) => {
                 findings.push(warn(format!(
                     "Uplink {u} does not exist in Incus's default project"
@@ -259,6 +334,9 @@ pub(super) async fn settings(
             "Service range {r} is not routed to uplink {} (ipv4.routes / ipv6.routes): outside clients cannot reach service addresses",
             up.name
         )));
+    }
+    if let (Some(range), Some(up)) = (&offered, &uplink_observed) {
+        findings.extend(range_on_uplink(range, up, &dhcp));
     }
     if uplink.is_none() {
         findings.push(NetFinding {
@@ -768,4 +846,54 @@ pub(super) async fn applications(
         incus_error,
         items,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_range_in_the_uplinks_own_network_needs_no_route_and_nobody_elses_addresses() {
+        let of = |range: &str, subnet: Option<&str>, routers: &[&str], dhcp: &[&str]| {
+            let up = NetUplink {
+                name: "uplink".into(),
+                kind: "physical".into(),
+                status: "Created".into(),
+                ipv4_address: subnet.map(str::to_owned),
+                ipv4_routes: vec![range.into()],
+                ipv6_routes: Vec::new(),
+                ovn_ranges: routers.iter().map(|r| (*r).to_owned()).collect(),
+            };
+            let range = service_addresses(range)
+                .expect("a range")
+                .into_iter()
+                .collect();
+            let dhcp: Vec<String> = dhcp.iter().map(|r| (*r).to_owned()).collect();
+            range_on_uplink(&range, &up, &dhcp)
+                .into_iter()
+                .map(|f| (f.severity, f.message))
+                .collect::<Vec<_>>()
+        };
+        let lan = Some("10.77.0.1/24");
+        let routers = ["10.77.0.100-10.77.0.149"];
+        let fine = of("10.77.0.160/28", lan, &routers, &["10.77.0.2-10.77.0.99"]);
+        assert_eq!(fine.len(), 1);
+        assert_eq!(fine[0].0, "info");
+        assert!(fine[0].1.contains("without a route"), "{}", fine[0].1);
+        for (range, dhcp, taken) in [
+            ("10.77.0.0/28", &[][..], "the uplink's own address"),
+            ("10.77.0.144/28", &[], "ipv4.ovn.ranges"),
+            ("10.77.0.160/28", &["10.77.0.1/24"], "ipv4.dhcp.ranges"),
+            ("10.77.0.160/28", &["10.77.0.165"], "ipv4.dhcp.ranges"),
+        ] {
+            let found = of(range, lan, &routers, dhcp);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].0, "warn");
+            assert!(found[0].1.contains(taken), "{}", found[0].1);
+        }
+        // Elsewhere, or on an uplink Incus reports no network of: nothing to say here.
+        assert!(of("198.18.100.0/28", lan, &routers, &["10.77.0.1/24"]).is_empty());
+        assert!(of("10.77.0.160/28", None, &routers, &[]).is_empty());
+        assert!(of("fd42::/124", lan, &routers, &["10.77.0.1/24"]).is_empty());
+    }
 }

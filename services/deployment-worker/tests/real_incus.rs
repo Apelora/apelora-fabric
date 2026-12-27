@@ -455,7 +455,7 @@ async fn a_secret_follows_its_instance_through_a_rebuild_and_leaves_with_the_des
     assert!(has("3.25", &two).await, "written again with the new image");
     assert!(!has("3.25", &one).await);
 
-    // The image cannot be had: the instance keeps its disk and its file, and starts as it was.
+    // The image cannot be had: it is fetched before anything stops, so the instance goes on running.
     let missing = spec(&name, "alpine/does-not-exist", Some(&v2));
     apelora_persistence::enqueue_job(&pool, "instance.rebuild", None, &missing, None)
         .await
@@ -468,19 +468,30 @@ async fn a_secret_follows_its_instance_through_a_rebuild_and_leaves_with_the_des
         .await
         .expect("no other attempt");
     let s = status(&provider, &project, &name).await.expect("exists");
-    assert_eq!(s.status, "Stopped", "stopped for the rebuild that failed");
-    let target = json!({ "project": project, "name": name });
-    converge(&pool, &provider, "instance.start", &target).await;
+    assert_eq!(
+        s.status, "Running",
+        "never stopped for an image it cannot have"
+    );
     assert!(has("3.25", &two).await, "as it was");
 
     // A new value alone, though somebody made a directory beside the file.
-    let mess = ["mkdir", "-p", "/etc/apelora/secrets/a/b"].map(str::to_owned);
+    // What people put on its disk stays.
+    let mess = [
+        "mkdir",
+        "-p",
+        "/etc/apelora/secrets/a/b",
+        "/opt/people-put-this",
+    ]
+    .map(str::to_owned);
     let made = provider.run_probe(&project, &name, &mess, 0, 10).await;
     assert_eq!(made.expect("make it").exit, Some(0));
     let (v3, three) = generated_secret(&pool, app, &secret).await;
     let third = spec(&name, "alpine/3.25", Some(&v3));
     converge(&pool, &provider, "instance.rebuild", &third).await;
     assert!(has("3.25", &three).await, "the new value");
+    let kept = ["test", "-d", "/opt/people-put-this"].map(str::to_owned);
+    let kept = provider.run_probe(&project, &name, &kept, 0, 10).await;
+    assert_eq!(kept.expect("look").exit, Some(0), "the disk is kept");
 
     let dropped = spec(&name, "alpine/3.25", None);
     converge(&pool, &provider, "instance.rebuild", &dropped).await;

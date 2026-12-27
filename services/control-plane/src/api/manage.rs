@@ -719,6 +719,8 @@ pub struct InstanceDetail {
 pub struct ModuleDetail {
     /// The module's id in the design, for example `web-01`.
     pub module: String,
+    /// The name it has in the deployed design; its id when it has none.
+    pub name: String,
     /// How many instances the design asks for (1 to 9).
     pub replicas: u8,
     /// `stateless` (interchangeable replicas), `singleton` or `stateful`.
@@ -799,6 +801,10 @@ pub(super) async fn detail(
         .map(|(_, t)| t);
     let dep = pick_deployment(&row, &deployments);
     let health = apelora_persistence::application_health(pool, &row.name).await?;
+    let mut names = match &dep {
+        Some(d) => db::module_names(pool, row.id, d.revision).await?,
+        None => Default::default(),
+    };
     let modules = match (&dep, &obs.instances) {
         (Some(d), instances) => desired_of(d)
             .into_iter()
@@ -823,6 +829,7 @@ pub(super) async fn detail(
                                 .any(|h| h.instance == i.name && h.health == "unhealthy"),
                     })
                     .collect(),
+                name: names.remove(&a.module).unwrap_or_else(|| a.module.clone()),
                 module: a.module,
                 replicas: a.replicas,
                 availability: a.availability,

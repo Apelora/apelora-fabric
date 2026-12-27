@@ -31916,6 +31916,7 @@
         "description": "A module of the deployed version, with the instances it runs as.",
         "required": [
           "module",
+          "name",
           "replicas",
           "availability",
           "instances"
@@ -31935,6 +31936,10 @@
           "module": {
             "type": "string",
             "description": "The module's id in the design, for example `web-01`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name it has in the deployed design; its id when it has none."
           },
           "replicas": {
             "type": "integer",
@@ -32668,7 +32673,7 @@
               "string",
               "null"
             ],
-            "description": "Its IPv4 address and prefix; absent when it has none."
+            "description": "Its IPv4 address and prefix: a bridge's own, a physical network's gateway; absent when it\nhas none."
           },
           "ipv4Routes": {
             "type": "array",
@@ -33935,7 +33940,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What the running instance was built from that the design now asks differently:\n`image`, `settings` or `storage`. A stateless replica is replaced (`replace`); a singleton\nor stateful module is kept as it is (updating those is not built yet)."
+            "description": "What the running instance was built from that the design now asks differently:\n`image`, `settings`, `secrets` or `storage`. A stateless replica is replaced (`replace`);\na singleton or stateful module is stopped, changed and started again (`rebuild`). A\nchange of its storage is not applied."
           },
           "packages": {
             "type": "array",

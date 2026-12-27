@@ -1,5 +1,5 @@
 import { trimHyphens } from "./ops";
-import { effectiveValue, packageNames, packagesSetting, settingProblem, validateProperty } from "./config";
+import { effectiveValue, listedNames, packageNames, packagesSetting, secretsSetting, settingProblem, validateProperty } from "./config";
 import { SECRET_NAME } from "./schema";
 import { DEFAULT_PORTS, compileNetwork, listensOn, serviceEnvName } from "./network";
 import type { ModuleClass, ModuleInstance, ApplicationAssembly, Port, Property, Availability, GuestOs, InternetAccess, OciImage, Resources, Readiness, Runtime, SystemImage, Volume, VolumeClass } from "./schema";
@@ -66,6 +66,8 @@ function settingProblems(cls: ModuleClass): string[] {
   const prop = (id: string) => cls.properties?.find((p) => p.id === id);
   const listed = packagesSetting(cls);
   if (listed !== undefined && prop(listed)?.type !== "string") return [`${cls.id}: the packages need a text setting named ${listed}`];
+  const named = secretsSetting(cls);
+  if (named !== undefined && prop(named)?.type !== "string") return [`${cls.id}: the secrets need a text setting named ${named}`];
   if (rt?.kind !== "incus-oci-container") return [];
   const out: string[] = [];
   for (const word of rt.command ?? []) {
@@ -114,6 +116,8 @@ export function appliedSettings(cls: ModuleClass | undefined): Set<string> {
   if (rt.imageBy) out.add(rt.imageBy.property);
   const listed = packagesSetting(cls);
   if (listed !== undefined) out.add(listed);
+  const named = secretsSetting(cls);
+  if (named !== undefined) out.add(named);
   if (rt.kind === "incus-oci-container") {
     for (const text of [...(rt.command ?? []), ...Object.values(rt.environment ?? {})]) for (const ph of placeholders(text)) out.add(ph.id);
     for (const id of Object.keys(rt.secrets ?? {})) out.add(id);
@@ -166,6 +170,12 @@ function settingsConfig(cls: ModuleClass, config: ModuleInstance["config"], wiri
 /** The secret files of a module, by the names its settings give, or why it cannot have them. */
 function secretsOf(cls: ModuleClass, config: ModuleInstance["config"]): { ok: true; secrets: NonNullable<InstanceRequest["secrets"]> } | { ok: false; error: string } {
   const rt = cls.runtime;
+  const list = cls.properties?.find((p) => p.id === secretsSetting(cls));
+  if (list) {
+    const value = effectiveValue(list, config);
+    const problem = settingProblem(cls, list, value);
+    return problem ? { ok: false, error: `${cls.displayName}: ${problem.message} ${problem.hint}` } : { ok: true, secrets: listedNames(value).map((name) => ({ secret: name, file: name, uid: 0, gid: 0 })) };
+  }
   const out: NonNullable<InstanceRequest["secrets"]> = [];
   for (const [id, s] of Object.entries((rt?.kind === "incus-oci-container" && rt.secrets) || {})) {
     const p = cls.properties?.find((x) => x.id === id);

@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { appliedSettings, effectiveValue, packageNames, packagesSetting, settingProblem, setupVariable, validateProperty, type ModuleClass, type ModuleInstance, type ConfigValue, type Property } from "@apelora/assembly-model";
 import { lookupClass } from "@apelora/module-catalog";
+import { IconChevron } from "../icons";
 import { useStudioApi } from "../../features/editor/context";
 
 /**
@@ -13,6 +14,9 @@ function notApplied(prop: Property, deployable: boolean, applied: Set<string>): 
     ? `Reaches the module as ${setupVariable(prop)}; its image does not read it yet.`
     : "Kept in the design: not applied to the running module yet.";
 }
+
+/** With this few settings nothing is folded away: people miss what a closed group holds. */
+const FEW = 8;
 
 /** The packages the module lists cannot be downloaded, because it has no way out. */
 const cutOff = (app: ModuleInstance, cls: ModuleClass, prop: Property) =>
@@ -82,8 +86,8 @@ export function ConfigForm({ app }: { app: ModuleInstance }) {
       {deployable && <p className="mb-2 text-xs text-base-content/70" data-testid="cfg-applied-summary">{changing === 0 ? "None of these settings changes the running module yet." : changing === props.length ? `${changing === 1 ? "This setting changes" : `All ${changing} settings change`} the running module.` : `${changing} of ${props.length} ${props.length === 1 ? "setting changes" : "settings change"} the running module; the others are kept in the design.`}</p>}
       <div className="flex flex-col gap-2">
         {[...groups].map(([name, list], i) => (
-          <details key={name} open={i === 0 || list.some((p) => app.config?.[p.id] !== undefined || validateProperty(p, effectiveValue(p, app.config)) !== null)} className="apl-details rounded-box border border-base-300" data-testid="cfg-group" data-group={name}>
-            <summary className="flex cursor-pointer select-none items-center justify-between px-2 py-1 text-xs font-medium">{name}<span className="text-base-content/70">{list.length}</span></summary>
+          <details key={name} open={i === 0 || props.length <= FEW || list.some((p) => app.config?.[p.id] !== undefined || validateProperty(p, effectiveValue(p, app.config)) !== null)} className="apl-details rounded-box border border-base-300" data-testid="cfg-group" data-group={name}>
+            <summary className="flex cursor-pointer select-none items-center justify-between px-2 py-1 text-xs font-medium">{name}<span className="flex items-center gap-1.5 text-base-content/70">{list.length}<span className="apl-details-arrow inline-flex" aria-hidden="true"><IconChevron size={12} /></span></span></summary>
             <div className="flex flex-col gap-3 border-t border-base-300 p-2">{list.map((p) => <Field key={p.id} app={app} cls={cls!} prop={p} note={notApplied(p, deployable, applied)} />)}</div>
           </details>
         ))}
