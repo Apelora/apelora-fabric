@@ -423,6 +423,23 @@ pub(super) const POLICY_APPROVALS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "instance.root",
+        &[
+            (
+                "POST",
+                "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
+            ),
+            (
+                "GET",
+                "/api/v1/applications/{name}/instances/{instance}/file",
+            ),
+            (
+                "PUT",
+                "/api/v1/applications/{name}/instances/{instance}/file",
+            ),
+        ],
+    ),
+    (
         "instance.desktop",
         &[(
             "POST",
@@ -468,6 +485,12 @@ pub(super) const POLICY_APPROVAL_EXEMPT: &[(&str, &str, &str, &str)] = &[
         "DELETE",
         "/api/v1/remote-sessions/{id}",
         "instance.console",
+        "ends a session; opens none",
+    ),
+    (
+        "DELETE",
+        "/api/v1/remote-sessions/{id}",
+        "instance.root",
         "ends a session; opens none",
     ),
     (
@@ -551,18 +574,18 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
     (
         "POST",
         "/api/v1/applications/{name}/instances/{instance}/remote-sessions",
-        &["instance.console", "instance.desktop"],
+        &["instance.console", "instance.root", "instance.desktop"],
     ),
     // A file copied by the person's own hand, as the user their terminal has (ADR 0039).
     (
         "GET",
         "/api/v1/applications/{name}/instances/{instance}/file",
-        &["instance.console"],
+        &["instance.console", "instance.root"],
     ),
     (
         "PUT",
         "/api/v1/applications/{name}/instances/{instance}/file",
-        &["instance.console"],
+        &["instance.console", "instance.root"],
     ),
     // The handlers show a person their own sessions, and those of applications they operate.
     (
@@ -570,6 +593,7 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
         "/api/v1/remote-sessions",
         &[
             "instance.console",
+            "instance.root",
             "instance.desktop",
             "application.operate",
         ],
@@ -579,6 +603,7 @@ pub(super) const GATES: &[(&str, &str, &[&str])] = &[
         "/api/v1/remote-sessions/{id}",
         &[
             "instance.console",
+            "instance.root",
             "instance.desktop",
             "application.operate",
         ],
@@ -1726,6 +1751,7 @@ mod tests {
         // Interactive access stays out of reach, as for every API token.
         for b in TOKEN_BUILTINS {
             assert!(!TokenRole::Builtin(b).permits("instance.console"));
+            assert!(!TokenRole::Builtin(b).permits("instance.root"));
         }
     }
 
@@ -1832,7 +1858,7 @@ mod tests {
         assert!(!may(Role::Operator, "cluster.manage") && may(Role::FabricAdmin, "cluster.manage"));
         assert!(!may(Role::StudioDesigner, "approval.grant"));
         // Interactive access is never reachable through a legacy token, whatever its role.
-        for p in ["instance.console", "instance.desktop"] {
+        for p in ["instance.console", "instance.root", "instance.desktop"] {
             assert!(legacy_requirement(p).is_none(), "{p}");
             assert!(!may(Role::FabricAdmin, p), "{p}");
         }

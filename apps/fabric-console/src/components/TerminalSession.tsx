@@ -21,7 +21,7 @@ type Access =
   | { kind: "ok"; kinds: KindAccess[]; idleSecs: number; maxSecs: number; mock: boolean };
 
 /** What the dialog offers first: a terminal for Linux modules, PowerShell for Windows ones. */
-const PREFERRED: Kind[] = ["terminal", "valkey-cli", "psql", "mysql", "powershell", "rdp"];
+const PREFERRED: Kind[] = ["terminal", "root-terminal", "valkey-cli", "psql", "mysql", "powershell", "rdp"];
 
 const APPROVAL: Record<string, { tone: Tone; label: string }> = {
   pending: { tone: "warn", label: "Waiting for approval" },

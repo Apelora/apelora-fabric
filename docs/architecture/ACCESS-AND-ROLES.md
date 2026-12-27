@@ -30,7 +30,7 @@ flowchart LR
   subgraph R["Roles — who"]
     A["Platform Super Admin,<br/>Fabric Administrator,<br/>Hardware Operator"]
     T["Organization Owner,<br/>Project Administrator"]
-    O["Application Operator,<br/>Instance Access"]
+    O["Application Operator,<br/>Instance Access,<br/>Instance Administrator"]
     D["Application Designer"]
     U["Auditor"]
     V["Viewer, Metrics Reader"]
@@ -90,7 +90,7 @@ How to read it:
 
 ### 2.1 Roles
 
-Eleven roles are predefined, and administrators can define custom roles from the same permissions.
+Twelve roles are predefined, and administrators can define custom roles from the same permissions.
 
 | Role | Purpose | Cannot |
 |---|---|---|
@@ -102,6 +102,7 @@ Eleven roles are predefined, and administrators can define custom roles from the
 | Application Designer | Designs applications and previews plans | Deploy |
 | Application Operator | Deploys designs and starts, stops and recovers applications | Open terminal sessions |
 | Instance Access | Opens terminal, PowerShell or remote-desktop sessions on running modules | Change or operate anything else |
+| Instance Administrator | Everything Instance Access allows, and a terminal and file copies as root in Linux modules, which also read the module's secrets | Change or operate anything else |
 | Viewer | Reads what the scope contains: applications and their health | Read the audit log; change anything |
 | Auditor | Reads what the scope contains, plus its audit trail | Change anything |
 | Metrics Reader | Scrapes the control plane's metrics | Anything else |

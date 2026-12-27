@@ -1,5 +1,5 @@
 import { ApiRequestError, type AccessList, type CopiedFile, type InstanceAccess, type KindAccess, type SessionTicket } from "@apelora/api-client";
-import { KIND_ACTION as actions, KIND_LABEL, approvalTarget, endedBecause, openSocket, permissionOf } from "@apelora/terminal";
+import { KIND_ACTION as actions, KIND_LABEL, ROOT_HINT, approvalTarget, endedBecause, openSocket, permissionOf } from "@apelora/terminal";
 import { formatBytes } from "@apelora/assembly-model";
 import { create } from "zustand";
 
@@ -8,7 +8,7 @@ import { client, messageOf } from "../deploy/api";
 export type Kind = KindAccess["kind"];
 
 // The protocol (labels, socket, reasons) is shared with the Fabric Console.
-export { KIND_LABEL, endedBecause, openSocket };
+export { KIND_LABEL, ROOT_HINT, endedBecause, openSocket };
 export const KIND_ACTION = { ...actions, rdp: KIND_LABEL.rdp };
 
 /** One instance of an application, and what an approval for it has to allow. */
@@ -26,8 +26,10 @@ export interface Target extends Place {
 
 /** The instance to copy files into or out of. A copy has the rights of a terminal, so `kind` is one. */
 export interface FileTarget extends Place {
-  kind: "terminal";
+  kind: "terminal" | "root-terminal";
   approvalRequired: boolean;
+  /** The person may also copy as root; `approvalRequired` is for that. */
+  root?: { approvalRequired: boolean };
   /** The most bytes the control plane copies. */
   maxBytes: number;
   mock: boolean;
@@ -101,8 +103,9 @@ export function filesOf(app: string, access: AccessList, i: InstanceAccess): { t
   const k = kindOf(i, "terminal");
   if (!k || !(access.fileMaxBytes > 0)) return null;
   const reason = unavailableReason(i, k);
+  const root = kindOf(i, "root-terminal");
   return {
-    target: { app, instance: i.instance, kind: "terminal", approvalRequired: k.approvalRequired, maxBytes: access.fileMaxBytes, mock: access.provider === "mock" },
+    target: { app, instance: i.instance, kind: "terminal", approvalRequired: k.approvalRequired, maxBytes: access.fileMaxBytes, mock: access.provider === "mock", ...(root?.allowed ? { root: { approvalRequired: root.approvalRequired } } : {}) },
     ...(reason ? { reason } : {}),
   };
 }
@@ -123,12 +126,13 @@ export function pathProblem(path: string): string | null {
 }
 
 const at = (t: Place) => ({ name: t.app, instance: t.instance });
+const asRoot = (t: Place) => t.kind === "root-terminal" || undefined;
 
 export const copyIn = (t: Place, path: string, file: Blob, replace: boolean, approvalId?: string, signal?: AbortSignal): Promise<CopiedFile> =>
-  client.request("copy_file_in", { params: at(t), query: { path, replace: replace || undefined }, body: file, approvalId, signal });
+  client.request("copy_file_in", { params: at(t), query: { path, replace: replace || undefined, asRoot: asRoot(t) }, body: file, approvalId, signal });
 
 export const copyOut = (t: Place, path: string, approvalId?: string, signal?: AbortSignal): Promise<Blob> =>
-  client.request("copy_file_out", { params: at(t), query: { path }, approvalId, signal });
+  client.request("copy_file_out", { params: at(t), query: { path, asRoot: asRoot(t) }, approvalId, signal });
 
 export interface Opened {
   ticket: SessionTicket;

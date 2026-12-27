@@ -440,42 +440,59 @@ exec cat "$1""#;
 
 /// Writes standard input to file `$1`: under another name first, renamed when all `$2` bytes are
 /// there, so a copy that breaks off leaves the file as it was. `$3`: `replace` or `new`. `$4`:
-/// makes the other name, which `-C` never lets an existing file or link take. Until then only the
-/// session's user can read it; a replaced file keeps its permissions and a new one gets 0644.
+/// makes the other name, which `-C` never lets an existing file or link take. `$5`: the user it
+/// runs as. Until the rename only that user can read it; a replaced file keeps its permissions,
+/// and its owner when root copies, and a new one gets 0644.
+///
+/// Whoever may write to the folder can put a link in the place of any name in it, at any moment.
+/// So the folder is entered once, and the new file is only touched through its open descriptor:
+/// by name, root would hand its owner and permissions to the file a link leads to.
 /// What is at `$1` is looked at again at the end, because an upload takes a while: `ln` never
 /// takes the name of something that is there, and `mv -T` never moves into a folder.
-const WRITE_FILE: &str = r#"d=${1%/*}/
-[ -d "$1" ] && exit 21
-[ -d "$d" ] || exit 22
-{ [ -w "$d" ] && [ -x "$d" ]; } || exit 23
-if [ -e "$1" ] || [ -L "$1" ]; then
+const WRITE_FILE: &str = r#"[ -d "$1" ] && exit 21
+[ -d "${1%/*}/" ] || exit 22
+cd -P "${1%/*}/" 2>/dev/null || exit 23
+f=./${1##*/}
+{ [ -w . ] && [ -x . ]; } || exit 23
+if [ -e "$f" ] || [ -L "$f" ]; then
 [ "$3" = replace ] || exit 24
-[ -f "$1" ] || exit 21
-[ -w "$1" ] || exit 23
+[ -f "$f" ] || exit 21
+[ -w "$f" ] || exit 23
 fi
-t="$d.apelora-copy-$4"
+t=./.apelora-copy-$4
 umask 077
+trap 'exit 23' EXIT
 set -C
-: > "$t" || exit 23
+exec 3> "$t" || exit 23
 set +C
 trap 'rm -f "$t"' EXIT
 trap 'exit 25' HUP INT TERM
-cat > "$t" || exit 1
-n=$(wc -c < "$t") || exit 1
+p=/proc/self/fd/3
+if ! [ -e "$p" ]; then
+[ "$5" -ne 0 ] || { echo "/proc is not there" >&2; exit 1; }
+p=$t
+fi
+[ -f "$p" ] || exit 23
+cat >&3 || exit 1
+n=$(wc -c < "$p") || exit 1
 [ "$n" -eq "$2" ] || exit 25
 m=644
-if [ -e "$1" ]; then
-m=$(stat -L -c %a "$1" 2>/dev/null) || { m=600; if [ -x "$1" ]; then m=755; fi; }
+if [ -e "$f" ]; then
+if [ "$5" -eq 0 ]; then
+o=$(stat -L -c %u:%g "$f") && chown "$o" "$p" || exit 1
 fi
-chmod "$(printf %o $((0$m & 0777)))" "$t" || exit 1
-[ -d "$1" ] && exit 21
+m=$(stat -L -c %a "$f" 2>/dev/null) || { m=600; if [ -x "$f" ]; then m=755; fi; }
+fi
+chmod "$(printf %o $((0$m & 0777)))" "$p" || exit 1
+[ -d "$f" ] && exit 21
 if [ "$3" != replace ]; then
-ln "$t" "$1" 2>/dev/null && exit 0
-if [ -e "$1" ] || [ -L "$1" ]; then exit 24; fi
+ln "$t" "$f" 2>/dev/null && exit 0
+if [ -e "$f" ] || [ -L "$f" ]; then exit 24; fi
 fi
-mv -fT "$t" "$1" 2>/dev/null && exit 0
-[ -d "$1" ] && exit 21
-mv -f "$t" "$1""#;
+e=$(mv -fT "$t" "$f" 2>&1) && exit 0
+[ -d "$f" ] && exit 21
+[ "$5" -ne 0 ] || { echo "$e" >&2; exit 1; }
+mv -f "$t" "$f""#;
 
 /// Whether `path` may be asked for: absolute, naming something, and without control characters.
 pub fn valid_path(path: &str) -> bool {
@@ -612,6 +629,7 @@ impl IncusClient {
             size.to_string(),
             if replace { "replace" } else { "new" }.to_owned(),
             suffix.to_owned(),
+            file.uid.to_string(),
         ];
         let run = self
             .run_program(&file.request(WRITE_FILE, &more), COPY_STALL)
@@ -741,7 +759,7 @@ pub struct MockGuests {
     pub install_failures: BTreeMap<String, PackageFailure>,
 }
 
-/// Folders every mock instance has. Only the first two can be written to.
+/// Folders every mock instance has. Only root can write to more than the first two.
 const MOCK_FOLDERS: [&str; 5] = ["/tmp", "/var/tmp", "/", "/etc", "/root"];
 
 impl MockIncus {
@@ -803,7 +821,7 @@ impl MockIncus {
         if MOCK_FOLDERS.contains(&file.path.as_str()) {
             return Ok(Err(FileRefusal::NotAFile));
         }
-        if file.path.starts_with("/root/") {
+        if file.uid != 0 && file.path.starts_with("/root/") {
             return Ok(Err(FileRefusal::Denied));
         }
         let key = (format!("{}/{}", file.project, file.name), file.path.clone());
@@ -845,7 +863,7 @@ impl MockIncus {
             Some(FileRefusal::NotAFile)
         } else if !MOCK_FOLDERS.contains(&folder) {
             Some(FileRefusal::NoFolder)
-        } else if !MOCK_FOLDERS[..2].contains(&folder) {
+        } else if file.uid != 0 && !MOCK_FOLDERS[..2].contains(&folder) {
             Some(FileRefusal::Denied)
         } else if !replace && self.guests().files.contains_key(&key) {
             Some(FileRefusal::Exists)

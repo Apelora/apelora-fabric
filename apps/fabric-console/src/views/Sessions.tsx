@@ -124,7 +124,7 @@ const OUTCOME: Record<string, { tone: Tone; label: string }> = {
 function facts(item: AuditItem): string[] {
   const d = item.detail as Record<string, unknown>;
   const out: string[] = [];
-  if (typeof d.kind === "string" && d.kind !== "terminal") out.push(d.kind === "powershell" ? "PowerShell" : d.kind);
+  if (typeof d.kind === "string" && d.kind !== "terminal") out.push(KIND_LABEL[d.kind as keyof typeof KIND_LABEL] ?? d.kind);
   if (typeof d.reason === "string") out.push(`reason: ${d.reason}`);
   if (typeof d.seconds === "number") out.push(`lasted ${shortDuration(d.seconds)}`);
   if (typeof d.approval === "string") out.push(`approval ${d.approval.slice(0, 8)}`);
@@ -223,7 +223,7 @@ export function SessionsView({ me, onAuth }: { me: WhoAmI; onAuth: (m: string) =
         <Heading level={1}>Sessions</Heading>
         <p className="text-sm text-base-content/70">Terminals open now: yours, and those on applications you operate. What people type or see is never recorded.</p>
       </div>
-      <ActiveSessions canOpen={holds(me, "instance.console", "instance.desktop")} onAuth={onAuth} />
+      <ActiveSessions canOpen={holds(me, "instance.console", "instance.root", "instance.desktop")} onAuth={onAuth} />
       {holds(me, "audit.read")
         ? <SessionHistory me={me} onAuth={onAuth} />
         : <p className="text-sm text-base-content/70" data-testid="sessions-history-off">Past sessions are in the audit trail, which needs the audit.read permission.</p>}

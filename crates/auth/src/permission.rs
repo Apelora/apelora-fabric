@@ -161,6 +161,12 @@ pub const PERMISSIONS: &[PermissionDef] = &[
         App,
         "Open a terminal or PowerShell session in a running module of the application, or copy a file into or out of it",
     ),
+    // Apart from `instance.console`: root reads the module's secrets and changes everything in it.
+    t(
+        "instance.root",
+        App,
+        "Open a terminal as root in a running Linux module of the application, or copy a file into or out of it as root",
+    ),
     t(
         "instance.desktop",
         App,
@@ -370,7 +376,10 @@ pub fn changes_infrastructure(id: &str) -> bool {
 /// system, so they are never open to service identities or legacy tokens, and in production
 /// they need a second person's approval.
 pub fn is_interactive_access(id: &str) -> bool {
-    matches!(id, "instance.console" | "instance.desktop")
+    matches!(
+        id,
+        "instance.console" | "instance.root" | "instance.desktop"
+    )
 }
 
 /// [`needs_approval`] for a resource in an environment of the given kind. An environment whose
@@ -464,7 +473,7 @@ mod tests {
     #[test]
     fn interactive_access_needs_approval_only_in_production() {
         use crate::scope::EnvKind;
-        for id in ["instance.console", "instance.desktop"] {
+        for id in ["instance.console", "instance.root", "instance.desktop"] {
             assert!(!needs_approval(id));
             assert!(needs_approval_in(id, Some(EnvKind::Production)), "{id}");
             assert!(!needs_approval_in(id, Some(EnvKind::Staging)), "{id}");

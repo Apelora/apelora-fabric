@@ -995,6 +995,52 @@ async fn what_appears_at_the_path_during_a_copy_is_not_replaced_or_followed() {
     }
 }
 
+/// Whoever may write to the folder may also rename a link over the copy's temporary file. By name,
+/// a copy as root would then hand its owner and permissions to the file the link leads to.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_link_in_the_place_of_the_temporary_file_changes_nothing_elsewhere() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("swapped");
+    let other = Folder::new("swapped-other");
+    let (p, _) = running_programs(&dir).await;
+    // As long as the copy, so that a count of its bytes by name would not notice either.
+    let victim = other.0.join("shadow");
+    std::fs::write(&victim, b"password").unwrap();
+    std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(dir.0.join("app.conf"), b"old").unwrap();
+    std::fs::set_permissions(
+        dir.0.join("app.conf"),
+        std::fs::Permissions::from_mode(0o666),
+    )
+    .unwrap();
+    let mut up = p
+        .write_guest_file(&file(dir.path("app.conf")), 8, true, "a1b2c3")
+        .await
+        .expect("started");
+    assert!(up.send(b"half".to_vec()).await);
+    let temporary = dir.0.join(".apelora-copy-a1b2c3");
+    // Swapped only once the first bytes are in it: the copy has opened it by then.
+    for _ in 0..200 {
+        if std::fs::metadata(&temporary).is_ok_and(|m| m.len() == 4) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::metadata(&temporary).unwrap().len(), 4);
+    std::os::unix::fs::symlink(&victim, dir.0.join("link")).unwrap();
+    std::fs::rename(dir.0.join("link"), &temporary).unwrap();
+    assert!(up.send(b"half".to_vec()).await);
+    let _ = up.finish().await;
+    assert_eq!(std::fs::read(&victim).unwrap(), b"password");
+    let mode = std::fs::metadata(&victim).unwrap().permissions().mode();
+    assert_eq!(
+        mode & 0o777,
+        0o600,
+        "the file the link leads to is as it was"
+    );
+}
+
 #[tokio::test]
 async fn a_dropped_copy_stops_and_cleans_up() {
     let dir = Folder::new("dropped");

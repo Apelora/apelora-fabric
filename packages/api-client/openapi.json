@@ -2445,7 +2445,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Copies a file out of a running Linux module, read as the user a terminal session runs as. Needs\n`instance.console` on the application; in production also an approval (`Apelora-Approval:\n<id>`) of `instance.console` on `instance:<application>/<instance>`. Not for personal tokens.\nAn answer that ends before `Content-Length` bytes is incomplete.",
+        "summary": "Copies a file out of a running Linux module, read as the user a terminal session runs as. Needs\n`instance.console` on the application; in production also an approval (`Apelora-Approval:\n<id>`) of `instance.console` on `instance:<application>/<instance>`; with `asRoot`, both are\nfor `instance.root`. Not for personal tokens.\nAn answer that ends before `Content-Length` bytes is incomplete.",
         "operationId": "copy_file_out",
         "parameters": [
           {
@@ -2473,6 +2473,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "asRoot",
+            "in": "query",
+            "description": "Read it as the module's root user, which needs `instance.root`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2593,7 +2602,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Copies a file into a running Linux module, written as the user a terminal session runs as. The\nbody is the file; `Content-Length` is needed. The file appears, or changes, only once all of\nit has arrived. Needs `instance.console` on the application; in production also an approval\n(`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. Not\nfor personal tokens.",
+        "summary": "Copies a file into a running Linux module, written as the user a terminal session runs as. The\nbody is the file; `Content-Length` is needed. The file appears, or changes, only once all of\nit has arrived. Needs `instance.console` on the application; in production also an approval\n(`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`; with\n`asRoot`, both are for `instance.root`. Not for personal tokens.",
         "operationId": "copy_file_in",
         "parameters": [
           {
@@ -2627,6 +2636,15 @@
             "name": "replace",
             "in": "query",
             "description": "Replace a file that is there already; without it such a copy is refused.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "asRoot",
+            "in": "query",
+            "description": "Write it as the module's root user, which needs `instance.root`. A new file belongs to\nroot; a replaced one keeps its owner.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -2763,7 +2781,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Opens a session: checks the caller, the instance and the approval rule, and answers with a\nsingle-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell) or\n`instance.desktop` (RDP) on the application; in production also an approval\n(`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`.",
+        "summary": "Opens a session: checks the caller, the instance and the approval rule, and answers with a\nsingle-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell),\n`instance.root` (terminal as root) or `instance.desktop` (RDP) on the application; in\nproduction also an approval (`Apelora-Approval: <id>`) of that permission on\n`instance:<application>/<instance>`.",
         "operationId": "open_remote_session",
         "parameters": [
           {
@@ -36635,6 +36653,7 @@
         "description": "What a person can open on a module.",
         "enum": [
           "terminal",
+          "root-terminal",
           "valkey-cli",
           "psql",
           "mysql",

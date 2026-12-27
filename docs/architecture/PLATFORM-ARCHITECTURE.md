@@ -309,7 +309,7 @@ Network rules:
 
 [Access and roles](ACCESS-AND-ROLES.md) and [ADR 0005](../adr/0005-access-model.md) describe roles, scopes, the request path and good practice for every layer. [Identity and authorization](IDENTITY-AND-AUTHORIZATION.md) is the detailed reference. The main points:
 
-- **Roles bound to scopes.** Eleven predefined roles, such as Fabric Administrator, Application Operator, Application Designer and Auditor, plus custom roles. Each is assigned at a scope: the platform, an organisation, a project or an application. The server authorises every endpoint. Designers cannot change physical infrastructure.
+- **Roles bound to scopes.** Twelve predefined roles, such as Fabric Administrator, Application Operator, Application Designer and Auditor, plus custom roles. Each is assigned at a scope: the platform, an organisation, a project or an application. The server authorises every endpoint. Designers cannot change physical infrastructure.
 - **Incus over mutual TLS.** The connection verifies the server and runs on a management network. Client certificates and BMC credentials stay in the back end's secret store. They never reach the browser, logs or the repository.
 - **Restricted Incus projects** hold the tenants' instances. Containers are unprivileged. Tenants get no nesting, raw configuration, host mounts or devices. Images are pinned by digest.
 - **Destructive or risky actions** need a confirmation and are audited: deleting, removing a member, changing storage or networks, enabling healing, powering off.

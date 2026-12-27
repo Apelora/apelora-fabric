@@ -1334,7 +1334,7 @@ Turns every kind of session off or on: terminal, PowerShell and remote desktop.
 
 ### `APELORA_CONSOLE_UID`
 
-The user a Linux terminal session runs as inside the instance.
+The user a Linux terminal session runs as inside the instance. A terminal as root, which needs a permission of its own (`instance.root`), always runs as user 0.
 
 - **Read by:** control plane
 - **Required:** No

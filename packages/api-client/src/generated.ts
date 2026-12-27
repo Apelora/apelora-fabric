@@ -4577,7 +4577,7 @@ export type SessionInfo = {
 };
 
 /** What a person can open on a module. */
-export type SessionKind = "terminal" | "valkey-cli" | "psql" | "mysql" | "powershell" | "rdp";
+export type SessionKind = "terminal" | "root-terminal" | "valkey-cli" | "psql" | "mysql" | "powershell" | "rdp";
 
 /** Open sessions the caller may see: their own, and those on applications they operate. */
 export type SessionList = {
@@ -5568,11 +5568,11 @@ export type Responses = {
   save_application_draft: DraftDto;
   /** What happened to the application, newest first. Needs `application.view`. A caller who also holds `audit.read` on the application gets its audit rows as the audit log holds them: creation, saves, versions, deployments, operations, sessions and refusals, with their `detail`. Anyone else gets only its lifecycle actions (`application.*`) that were carried out or failed, with an empty `detail`: no refusals, no other actions and nothing of what was sent. */
   application_events: AuditList;
-  /** Copies a file out of a running Linux module, read as the user a terminal session runs as. Needs `instance.console` on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. Not for personal tokens. An answer that ends before `Content-Length` bytes is incomplete. */
+  /** Copies a file out of a running Linux module, read as the user a terminal session runs as. Needs `instance.console` on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`; with `asRoot`, both are for `instance.root`. Not for personal tokens. An answer that ends before `Content-Length` bytes is incomplete. */
   copy_file_out: Blob;
-  /** Copies a file into a running Linux module, written as the user a terminal session runs as. The body is the file; `Content-Length` is needed. The file appears, or changes, only once all of it has arrived. Needs `instance.console` on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. Not for personal tokens. */
+  /** Copies a file into a running Linux module, written as the user a terminal session runs as. The body is the file; `Content-Length` is needed. The file appears, or changes, only once all of it has arrived. Needs `instance.console` on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`; with `asRoot`, both are for `instance.root`. Not for personal tokens. */
   copy_file_in: CopiedFile;
-  /** Opens a session: checks the caller, the instance and the approval rule, and answers with a single-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell) or `instance.desktop` (RDP) on the application; in production also an approval (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. */
+  /** Opens a session: checks the caller, the instance and the approval rule, and answers with a single-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell), `instance.root` (terminal as root) or `instance.desktop` (RDP) on the application; in production also an approval (`Apelora-Approval: <id>`) of that permission on `instance:<application>/<instance>`. */
   open_remote_session: SessionTicket;
   /** Dry run of migrating the application to another server: for each instance whether it keeps running, what is copied and what blocks it. Changes nothing. Needs `application.operate`. */
   preview_application_migration: MigrationPreview;

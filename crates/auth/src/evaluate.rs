@@ -385,11 +385,13 @@ impl Engine {
             || self.policies.extra_approval.contains(permission_id)
     }
 
-    /// [`Engine::needs_approval`] for a particular resource: interactive access to an
-    /// module in a production environment always does.
+    /// [`Engine::needs_approval`] for a particular resource: interactive access to a module in a
+    /// production environment always does. A policy on terminals holds for those as root too.
     pub fn needs_approval_on(&self, permission_id: &str, res: &Resource) -> bool {
+        let extra = &self.policies.extra_approval;
         crate::permission::needs_approval_in(permission_id, res.environment)
-            || self.policies.extra_approval.contains(permission_id)
+            || extra.contains(permission_id)
+            || (permission_id == "instance.root" && extra.contains("instance.console"))
     }
 }
 
@@ -890,6 +892,7 @@ mod tests {
             "group.manage",
             "user.manage",
             "instance.console",
+            "instance.root",
             "instance.desktop",
         ] {
             assert!(!e.check(&svc, p, &Resource::platform(), NOW).allowed, "{p}");
@@ -1028,13 +1031,14 @@ mod tests {
     fn terminal_and_desktop_sessions_need_instance_access_or_a_project_or_organization_admin() {
         let w = world();
         let mine = w.portal_res();
-        for (b, may) in [
-            (Builtin::InstanceAccess, true),
-            (Builtin::ApplicationOperator, false),
-            (Builtin::ProjectAdministrator, true),
-            (Builtin::ApplicationDesigner, false),
-            (Builtin::Viewer, false),
-            (Builtin::Auditor, false),
+        for (b, may, root) in [
+            (Builtin::InstanceAccess, true, false),
+            (Builtin::InstanceAdministrator, true, true),
+            (Builtin::ApplicationOperator, false, false),
+            (Builtin::ProjectAdministrator, true, true),
+            (Builtin::ApplicationDesigner, false, false),
+            (Builtin::Viewer, false, false),
+            (Builtin::Auditor, false, false),
         ] {
             let e = engine(vec![assign(
                 1,
@@ -1042,7 +1046,11 @@ mod tests {
                 b,
                 Scope::Project { id: w.acme_prod },
             )]);
-            for perm in ["instance.console", "instance.desktop"] {
+            for (perm, may) in [
+                ("instance.console", may),
+                ("instance.desktop", may),
+                ("instance.root", root),
+            ] {
                 assert_eq!(
                     e.check(&user(1), perm, &mine, NOW).allowed,
                     may,
@@ -1070,5 +1078,8 @@ mod tests {
             .extra_approval
             .insert("instance.console".into());
         assert!(strict.needs_approval_on("instance.console", &dev));
+        assert!(!e.needs_approval_on("instance.root", &dev));
+        assert!(strict.needs_approval_on("instance.root", &dev));
+        assert!(!strict.needs_approval_on("instance.desktop", &dev));
     }
 }

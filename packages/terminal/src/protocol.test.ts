@@ -16,6 +16,7 @@ describe("session protocol", () => {
   it("names the approval the control plane expects", () => {
     expect(approvalTarget("shop", "shop-web-01")).toBe("instance:shop/shop-web-01");
     expect(permissionOf("terminal")).toBe("instance.console");
+    expect(permissionOf("root-terminal")).toBe("instance.root");
     expect(permissionOf("powershell")).toBe("instance.console");
     expect(permissionOf("rdp")).toBe("instance.desktop");
   });

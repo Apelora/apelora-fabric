@@ -2936,7 +2936,7 @@ pub(super) async fn request_approval(
 
 /// Is an approval of `action` asked for and decided on the application its target names, rather
 /// than on the platform? Every tenant permission is: those a policy can name are the sessions
-/// into a module (`instance.console`, `instance.desktop`) and a volume backup's export and an
+/// into a module (`instance.console`, `instance.root`, `instance.desktop`) and a volume backup's export and an
 /// export's import (`volume.export`, `volume.import`).
 fn on_application(action: &str) -> bool {
     apelora_auth::permission(action).is_some_and(|d| d.class == apelora_auth::Class::Tenant)

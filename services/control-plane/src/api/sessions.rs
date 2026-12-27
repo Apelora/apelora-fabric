@@ -5,8 +5,8 @@
 //! - **Brokered.** The browser talks only to this API. The API opens the session to the
 //!   instance through the Incus adapter; no Incus address, certificate or secret reaches the
 //!   browser, and the instance never gets a route to Incus.
-//! - **Authorised on the exact instance.** `instance.console` on the instance's application,
-//!   for a signed-in *person* (service identities and legacy tokens never hold it). An instance
+//! - **Authorised on the exact instance.** `instance.console` on the instance's application
+//!   (`instance.root` for a terminal as the module's root user), for a signed-in *person* (service identities and legacy tokens never hold it). An instance
 //!   the caller cannot see, or that is not Apelora's, answers 404. Production needs another
 //!   person's approval, spent when the ticket is issued.
 //! - **Short-lived single-use tickets.** `POST …/remote-sessions` issues a ticket (60 s, bound to the
@@ -133,7 +133,34 @@ impl Default for ConsoleSettings {
     }
 }
 
+/// Whom a session runs as inside a Linux module, and where.
+pub(super) struct GuestUser {
+    pub(super) uid: u32,
+    pub(super) gid: u32,
+    pub(super) cwd: String,
+    home: String,
+}
+
 impl ConsoleSettings {
+    /// Root for a terminal as root, the configured user for every other kind.
+    pub(super) fn user_for(&self, kind: SessionKind) -> GuestUser {
+        if kind == SessionKind::RootTerminal {
+            return GuestUser {
+                uid: 0,
+                gid: 0,
+                // Every image has it, and only root can put a file there.
+                cwd: "/".into(),
+                home: "/root".into(),
+            };
+        }
+        GuestUser {
+            uid: self.uid,
+            gid: self.gid,
+            cwd: self.cwd.clone(),
+            home: self.cwd.clone(),
+        }
+    }
+
     pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let mut s = Self::default();
         let num = |key: &str, min: u64, max: u64| -> Result<Option<u64>, String> {
@@ -891,12 +918,11 @@ pub(super) async fn linux_program(
     if tokio::time::Instant::now() >= deadline {
         return Err("cannot verify the program on this instance right now");
     }
-    let check = state
-        .provider
-        .console_program(i, kind, state.console.uid, state.console.gid);
+    let user = state.console.user_for(kind);
+    let check = state.provider.console_program(i, kind, user.uid, user.gid);
     match tokio::time::timeout_at(deadline, check).await {
         Ok(Ok(Some(path))) => Ok(path),
-        Ok(Ok(None)) if kind == SessionKind::Terminal => {
+        Ok(Ok(None)) if kind.is_shell() => {
             Err("no supported shell is executable by the session user")
         }
         Ok(Ok(None)) => Err("the client is missing or the session user cannot run it"),
@@ -915,6 +941,12 @@ async fn access_for(
     let facts = facts_of(&i, state);
     let mut kinds = Vec::new();
     for &kind in SessionKind::offered_for(os) {
+        // Offered only to who may be root, and only where that differs from the terminal.
+        if kind == SessionKind::RootTerminal
+            && (state.console.uid == 0 || permission_problem(p, kind, res).is_some())
+        {
+            continue;
+        }
         let mut problem = if !state.console.enabled {
             Some("interactive sessions are turned off on this control plane".to_owned())
         } else {
@@ -929,7 +961,7 @@ async fn access_for(
             }
             // Keep the reason for an unavailable shell. Optional clients are listed only
             // when found, so a caller without console permission learns no guest inventory.
-            if kind != SessionKind::Terminal && problem.is_some() {
+            if !kind.is_shell() && problem.is_some() {
                 continue;
             }
         }
@@ -994,9 +1026,10 @@ fn origin_of(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Opens a session: checks the caller, the instance and the approval rule, and answers with a
-/// single-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell) or
-/// `instance.desktop` (RDP) on the application; in production also an approval
-/// (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`.
+/// single-use ticket for the websocket. Needs `instance.console` (terminal, PowerShell),
+/// `instance.root` (terminal as root) or `instance.desktop` (RDP) on the application; in
+/// production also an approval (`Apelora-Approval: <id>`) of that permission on
+/// `instance:<application>/<instance>`.
 #[utoipa::path(post, path = "/api/v1/applications/{name}/instances/{instance}/remote-sessions", tag = "sessions", operation_id = "open_remote_session",
     params(("name" = String, Path, description = "Application name"), ("instance" = String, Path, description = "Instance name")),
     request_body = NewSession,
@@ -1431,7 +1464,10 @@ pub(super) async fn connect(
                 &approval_target(&ticket.application, &ticket.instance),
                 "denied",
                 Some(&ticket.resource),
-                &json!({ "reason": "origin differs from the one the ticket was issued to" }),
+                &json!({
+                    "session": ticket.id, "kind": ticket.kind.as_str(),
+                    "reason": "origin differs from the one the ticket was issued to",
+                }),
             )
             .await,
         );
@@ -1610,7 +1646,10 @@ async fn serve(
                     &target,
                     "denied",
                     Some(&ticket.resource),
-                    &json!({ "session": ticket.id, "reason": reason, "source": source }),
+                    &json!({
+                        "session": ticket.id, "kind": ticket.kind.as_str(),
+                        "reason": reason, "source": source,
+                    }),
                 )
                 .await,
             );
@@ -1624,15 +1663,16 @@ async fn serve(
     // A remote desktop carries the RDP byte stream between the person's client and the guest:
     // no terminal, no environment, nothing in it that Apelora reads.
     let interactive = ticket.kind.interactive();
+    let user = cfg.user_for(ticket.kind);
     let req = ShellRequest {
         project: ticket.project.clone(),
         name: ticket.instance.clone(),
         command,
-        uid: linux.then_some(cfg.uid),
-        gid: linux.then_some(cfg.gid),
-        cwd: linux.then(|| cfg.cwd.clone()),
+        uid: linux.then_some(user.uid),
+        gid: linux.then_some(user.gid),
+        cwd: linux.then_some(user.cwd),
         env: if linux {
-            linux_env(&cfg.cwd)
+            linux_env(&user.home)
         } else if interactive {
             [("TERM".to_owned(), "xterm-256color".to_owned())].into()
         } else {
@@ -1687,7 +1727,7 @@ async fn serve(
         Some(&ticket.resource),
         &json!({
             "session": ticket.id, "kind": ticket.kind.as_str(), "approval": ticket.approval,
-            "source": source, "module": ticket.module, "runsAs": linux.then_some(cfg.uid),
+            "source": source, "module": ticket.module, "runsAs": linux.then_some(user.uid),
             "program": ticket.program,
             "provider": state.provider.mode(),
         }),
@@ -1799,7 +1839,7 @@ async fn serve(
             "success",
             Some(&ticket.resource),
             &json!({
-                "session": ticket.id, "reason": reason,
+                "session": ticket.id, "kind": ticket.kind.as_str(), "reason": reason,
                 "seconds": started.elapsed().as_secs(), "bytesIn": bytes_in, "bytesOut": bytes_out,
             }),
         )

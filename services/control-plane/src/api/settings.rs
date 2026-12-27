@@ -1556,7 +1556,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "APELORA_CONSOLE_UID",
         group: Sessions,
         default: Some("1000"),
-        what: "The user a Linux terminal session runs as inside the instance.",
+        what: "The user a Linux terminal session runs as inside the instance. A terminal as root, which needs a permission of its own (`instance.root`), always runs as user 0.",
         values: "A user id from 0 to 4000000000.",
         example: "`1001`",
         wrong: "Outside the range: the control plane refuses to start. `0` runs sessions as root, with a warning.",

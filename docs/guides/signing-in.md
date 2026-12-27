@@ -82,6 +82,7 @@ Roles decide what someone may see and do. The screens offer only what your role 
 | Application Designer | Create and edit application designs and preview plans. Not deploy | Project, application |
 | Application Operator | Deploy approved designs; start, stop and recover applications | Project, application |
 | Instance Access | Open a terminal, PowerShell or remote desktop session on running modules, and read the scope. Production sessions need another person's approval | Project, application |
+| Instance Administrator | Everything Instance Access allows, and a terminal and file copies [as root](terminal-sessions.md#work-as-root) in Linux modules. Root reads the module's secrets | Project, application |
 | Viewer | Read what the scope contains | Any |
 | Auditor | Read what the scope contains and its audit trail; change nothing | Any |
 | Metrics Reader | Read the control plane's metrics and nothing else; for the service identity of your metrics collector | Platform |

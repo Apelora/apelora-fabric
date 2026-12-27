@@ -173,7 +173,7 @@ A program on a Linux module gets no such help: it reads the address of each modu
 |---|---|
 | CPU or memory | The instance is resized in place (**Resize**). Disk size is separate: grow a volume in the Fabric Console ([volumes](../runbooks/volumes.md)) |
 | **Extra packages**, a name added | It is installed while the module runs (**Install packages**) |
-| **Extra packages**, a name taken out | Nothing. The package stays, and the plan says so. Remove it in a terminal, as root |
+| **Extra packages**, a name taken out | Nothing. The package stays, and the plan says so. Remove it in a [terminal as root](terminal-sessions.md#work-as-root) |
 | Image or settings of a stateless module | Its replicas are replaced one at a time (**Replace**). See [rolling replacement](#rolling-replacement) |
 | Image or settings of a single-instance or stateful module | It is rebuilt in place after you confirm (**Rebuild**). Its clients lose service while it is rebuilt. From `v0.1.0-alpha.27`, a new image is downloaded before that, while the module still runs |
 | A module's volumes | Not applied to a running instance. The plan keeps the instance and says so. To apply the change, move the data to a new module |
@@ -238,7 +238,7 @@ A secret is a password or a key that a module needs, such as the first password 
 
 The Linux container modules (Debian, Ubuntu, Alpine, Rocky Linux, AlmaLinux, Fedora and openSUSE) take any secret of the application. List the names in the setting **Secrets**, for example `db-password`. Each becomes the file `/etc/apelora/secrets/<name>`, which only root can read. A virtual machine cannot have secrets yet.
 
-A service should not run as root only to read its password. Let systemd hand it a copy, which is made at each start and gone when the service stops. This unit runs a program as the user `shop`, made with `useradd --system shop`:
+A service should not run as root only to read its password. Let systemd hand it a copy, which is made at each start and gone when the service stops. This unit runs a program as the user `shop`:
 
 ```ini
 [Service]
@@ -254,7 +254,30 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-The program reads `/run/shop/db-password`. `PassEnvironment=` hands on the name of the connected database, because a service does not see the module's variables otherwise. Do not use `LoadCredential=`: in a container on Debian 12 the service starts without the file.
+The program reads `/run/shop/db-password`. `PassEnvironment=` hands on the name of the connected database, because a service does not see the module's variables otherwise.
+
+To set it up, you need to be [root in the module](terminal-sessions.md#work-as-root):
+
+1. In the application's **Monitoring** tab, choose **Open terminal as root** beside the instance, and make the user and the folder:
+
+   ```sh
+   useradd --system shop
+   mkdir -p /opt/shop
+   ```
+
+2. Choose **Copy a file**, tick **Copy as root**, and copy the program to `/opt/shop/shop.py` and the unit to `/etc/systemd/system/shop.service`.
+3. In a terminal as root, start the service, now and at each start of the module:
+
+   ```sh
+   systemctl enable --now shop
+   systemctl is-active shop
+   ```
+
+   The last command answers `active`. If it does not, `journalctl -u shop` says why.
+
+In production, each terminal and each copy needs an approval.
+
+Do not use `LoadCredential=`: in a container on Debian 12 the service starts without the file.
 
 To see an application's secrets, open the application and choose the **Settings** tab. Each secret shows its version, who set it and when.
 

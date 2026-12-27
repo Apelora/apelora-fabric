@@ -74,7 +74,8 @@ impl ShellRequest {
         {
             return bad("invalid project or instance name");
         }
-        if self.command.is_empty() || self.command.iter().any(|c| c.is_empty() || c.len() > 1024) {
+        // 4096: the scripts for a file copy are one argument each.
+        if self.command.is_empty() || self.command.iter().any(|c| c.is_empty() || c.len() > 4096) {
             return bad("a session needs a command");
         }
         if self.interactive
@@ -92,13 +93,15 @@ impl ShellRequest {
 #[derive(Debug)]
 pub struct MockShell {
     instance: String,
+    uid: u32,
     line: Vec<u8>,
 }
 
 impl MockShell {
-    pub fn new(instance: &str) -> Self {
+    pub fn new(instance: &str, uid: u32) -> Self {
         Self {
             instance: instance.to_owned(),
+            uid,
             line: Vec::new(),
         }
     }
@@ -129,7 +132,9 @@ impl MockShell {
                         "hostname" => {
                             out.extend_from_slice(format!("{}\r\n", self.instance).as_bytes())
                         }
-                        "id" => out.extend_from_slice(b"uid=1000 gid=1000 (mock)\r\n"),
+                        "id" => out.extend_from_slice(
+                            format!("uid={0} gid={0} (mock)\r\n", self.uid).as_bytes(),
+                        ),
                         other => out.extend_from_slice(
                             format!(
                                 "{}: command not found (mock shell)\r\n",
@@ -207,7 +212,7 @@ impl MockIncus {
                         output: out_rx,
                     });
                 }
-                let mut shell = MockShell::new(&req.name);
+                let mut shell = MockShell::new(&req.name, req.uid.unwrap_or(0));
                 tokio::spawn(async move {
                     if out_tx.send(shell.banner()).await.is_err() {
                         return;
@@ -829,7 +834,7 @@ mod tests {
 
     #[test]
     fn the_mock_shell_runs_a_few_commands_and_ends_on_exit() {
-        let mut sh = MockShell::new("web-01");
+        let mut sh = MockShell::new("web-01", 1000);
         assert!(String::from_utf8_lossy(&sh.banner()).contains("MOCK"));
         let (out, done) = sh.feed(b"hostname\r");
         assert!(!done);
@@ -838,7 +843,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&out).contains("command not found"));
         let (_, done) = sh.feed(b"exit\r");
         assert!(done);
-        let mut sh = MockShell::new("web-01");
+        let mut sh = MockShell::new("web-01", 1000);
         assert!(
             sh.feed(&[0x04]).1,
             "Ctrl-D on an empty line ends the session"

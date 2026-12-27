@@ -7,18 +7,23 @@ import type { SessionKind, SessionTicket } from "@apelora/api-client";
 
 export type Kind = SessionKind;
 
-export const KIND_LABEL: Record<Kind, string> = { terminal: "Terminal", "valkey-cli": "Valkey CLI", psql: "PostgreSQL (psql)", mysql: "MySQL client", powershell: "PowerShell", rdp: "Remote desktop" };
-export const KIND_ACTION: Record<Kind, string> = { terminal: "Open terminal", "valkey-cli": "Open Valkey CLI", psql: "Open psql", mysql: "Open MySQL client", powershell: "Open PowerShell", rdp: "Connect with RDP" };
+export const KIND_LABEL: Record<Kind, string> = { terminal: "Terminal", "root-terminal": "Terminal as root", "valkey-cli": "Valkey CLI", psql: "PostgreSQL (psql)", mysql: "MySQL client", powershell: "PowerShell", rdp: "Remote desktop" };
+export const KIND_ACTION: Record<Kind, string> = { terminal: "Open terminal", "root-terminal": "Open terminal as root", "valkey-cli": "Open Valkey CLI", psql: "Open psql", mysql: "Open MySQL client", powershell: "Open PowerShell", rdp: "Connect with RDP" };
 
-/** A detected client can still need a login or a running local service. */
+/** What root can do, said wherever a person chooses to be it. */
+export const ROOT_HINT = "Root can change everything in this module and read its secrets.";
+
+/** What is worth knowing before a session: a detected client can still need a login or a running local service. */
 export function clientHint(kind: Kind): string | undefined {
+  if (kind === "root-terminal") return ROOT_HINT;
   if (kind === "valkey-cli") return "Valkey CLI connects to this instance on port 6379.";
   if (kind === "psql" || kind === "mysql") return "The client connects to the local database and asks for a password.";
   return undefined;
 }
 
 /** The permission a kind of session needs; also the action of its approval request. */
-export const permissionOf = (kind: Kind): "instance.console" | "instance.desktop" => (kind === "rdp" ? "instance.desktop" : "instance.console");
+export const permissionOf = (kind: Kind): "instance.console" | "instance.root" | "instance.desktop" =>
+  kind === "rdp" ? "instance.desktop" : kind === "root-terminal" ? "instance.root" : "instance.console";
 
 /** What an approval for a session on one instance is requested for (`instance:<application>/<instance>`). */
 export const approvalTarget = (application: string, instance: string) => `instance:${application}/${instance}`;

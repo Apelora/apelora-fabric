@@ -144,13 +144,17 @@ impl Rig {
 
     /// Requests approval as `who`, has carol grant it, returns the approval id.
     pub(super) async fn approval(&self, who: &str, instance: &str) -> String {
+        self.approval_of("instance.console", who, instance).await
+    }
+
+    pub(super) async fn approval_of(&self, action: &str, who: &str, instance: &str) -> String {
         let (s, a) = self
             .l
             .req(
                 "POST",
                 "/api/v1/approvals",
                 who,
-                Some(json!({ "action": "instance.console", "target": format!("instance:shop/{instance}"), "reason": "investigating a slow query" })),
+                Some(json!({ "action": action, "target": format!("instance:shop/{instance}"), "reason": "investigating a slow query" })),
             )
             .await;
         assert_eq!(s, StatusCode::CREATED, "{a}");
@@ -166,6 +170,16 @@ impl Rig {
             .await;
         assert_eq!(s, StatusCode::OK, "{b}");
         id
+    }
+
+    /// A person who may be root in the project's modules.
+    pub(super) async fn rosa(&self) -> String {
+        let id = self.l.user("sub-rosa", "rosa").await;
+        let scope = json!({ "type": "project", "id": self.s.w.acme_prod });
+        let role = "instance-administrator";
+        let (s, b) = self.l.grant(&self.s.w.admin, id, role, scope).await;
+        assert_eq!(s, StatusCode::CREATED, "{b}");
+        self.l.token("sub-rosa", "rosa")
     }
 
     /// A ticket for bob on `instance`, after the approval production requires.
@@ -630,6 +644,84 @@ async fn a_ticket_opens_the_labelled_mock_shell_once_and_the_session_is_audited_
             "the ticket is never stored: {text}"
         );
     }
+}
+
+/// Root is a permission and an approval of its own: neither the ones for a terminal nor an
+/// approval for a terminal open it.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_terminal_as_root_needs_its_own_permission_and_approval(pool: Pool) {
+    let r = rig(pool).await;
+    let rosa = r.rosa().await;
+    let kinds = async |state: AppState, token: &str| -> Vec<Value> {
+        let at = "/api/v1/applications/shop/access";
+        let (_, a) = call(state, "GET", at, token, None, &[]).await;
+        a["items"][0]["kinds"].as_array().unwrap().clone()
+    };
+    let state = r.l.state.clone();
+    assert_eq!(kinds(state.clone(), &r.bob).await.len(), 1, "not offered");
+    let offered = kinds(state.clone(), &rosa).await;
+    assert_eq!(
+        offered[1],
+        json!({ "kind": "root-terminal", "allowed": true, "approvalRequired": true })
+    );
+    // Where every terminal is root's already, there is nothing else to offer.
+    let all_root = state.clone().with_console(ConsoleSettings {
+        uid: 0,
+        ..ConsoleSettings::default()
+    });
+    assert_eq!(kinds(all_root, &rosa).await.len(), 1);
+
+    let open = async |token: &str, approval: &str| {
+        let at = format!("/api/v1/applications/shop/instances/{WEB}/remote-sessions");
+        let body = Some(json!({ "kind": "root-terminal" }));
+        let approval = [("apelora-approval", approval)];
+        call(state.clone(), "POST", &at, token, body, &approval).await
+    };
+    let of_terminal = r.approval(&r.bob, WEB).await;
+    let (s, b) = open(&r.bob, &of_terminal).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+    assert!(b.to_string().contains("instance.root"), "{b}");
+    let of_terminal = r.approval(&rosa, WEB).await;
+    let (s, b) = open(&rosa, &of_terminal).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert_eq!(b["error"]["code"], json!("approval_invalid"));
+
+    let of_root = r.approval_of("instance.root", &rosa, WEB).await;
+    let (s, t) = open(&rosa, &of_root).await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    let addr = serve(state.clone()).await;
+    let mut ws = connect_ws(addr, &protocols(&t), None).await.unwrap();
+    read_until(&mut ws, "$ ").await;
+    ws.send(Message::Binary(b"id\r".to_vec().into()))
+        .await
+        .unwrap();
+    read_until(&mut ws, "uid=0 gid=0").await;
+    let opened = r.audit("session.open").await;
+    assert_eq!(opened[0]["kind"], json!("root-terminal"));
+    assert_eq!(opened[0]["runsAs"], json!(0));
+    drop(ws);
+    for _ in 0..100 {
+        if !r.audit("session.close").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        r.audit("session.close").await[0]["kind"],
+        json!("root-terminal")
+    );
+    // A ticket used from another page is refused, and that row says what it was for, too.
+    let of_root = r.approval_of("instance.root", &rosa, WEB).await;
+    let (_, t) = open(&rosa, &of_root).await;
+    let page = format!("http://{addr}");
+    let elsewhere = connect_ws(addr, &protocols(&t), Some(&page)).await;
+    assert_eq!(elsewhere.as_ref().err().and_then(status_of), Some(403));
+    let denied = r.audit("session.denied").await;
+    let of_ticket = denied.iter().find(|d| d["session"].is_string());
+    assert!(
+        of_ticket.is_some_and(|d| d["kind"] == json!("root-terminal")),
+        "{denied:?}"
+    );
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
@@ -1408,7 +1500,7 @@ async fn windows_modules_offer_powershell_only_when_turned_on_and_never_a_deskto
             .iter()
             .map(|k| k.0.as_str())
             .collect::<Vec<_>>(),
-        vec!["terminal"]
+        vec!["terminal", "root-terminal"]
     );
 
     // Turned on: PowerShell becomes available (production: with approval); RDP stays unavailable.

@@ -136,7 +136,7 @@ The Linux modules have the field **Extra packages**: Linux base, Debian, Ubuntu,
 2. On the **General** tab, set **Internet access** to **Web and DNS**. Without it the packages cannot be downloaded, and the field says so.
 3. Publish and deploy.
 
-You can add a name later. The next deployment installs it while the module keeps running. If you take a name out, the package stays installed: remove it yourself in a terminal, as root.
+You can add a name later. The next deployment installs it while the module keeps running. If you take a name out, the package stays installed: remove it yourself in a [terminal as root](terminal-sessions.md#work-as-root).
 
 #### Secrets for your own programs
 

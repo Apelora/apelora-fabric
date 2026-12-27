@@ -44,6 +44,11 @@ describe("session menu", () => {
     expect(copy).toMatchObject({ label: "Copy a file…", hint: "shop-web-01 · needs approval", disabled: false });
     copy?.run?.();
     expect(useSessions.getState().files).toEqual({ app: "shop", instance: "shop-web-01", kind: "terminal", approvalRequired: true, maxBytes: 1024, mock: true });
+    const root = { kind: "root-terminal", allowed: true, approvalRequired: true } as const;
+    const [, asRoot, both] = show([{ ...linux, kinds: [...linux.kinds, root] }]);
+    expect(asRoot).toMatchObject({ label: "Open terminal as root…", disabled: false });
+    both?.run?.();
+    expect(useSessions.getState().files).toMatchObject({ kind: "terminal", root: { approvalRequired: true } });
     const stopped = show([{ ...linux, status: "Stopped" }])[1];
     expect(stopped).toMatchObject({ disabled: true, hint: "shop-web-01 · The instance is not running." });
     expect(stopped?.run).toBeUndefined();

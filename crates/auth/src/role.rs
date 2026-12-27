@@ -22,13 +22,14 @@ pub enum Builtin {
     ApplicationDesigner,
     ApplicationOperator,
     InstanceAccess,
+    InstanceAdministrator,
     Viewer,
     Auditor,
     MetricsReader,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 11] = [
+    pub const ALL: [Builtin; 12] = [
         Builtin::PlatformSuperAdmin,
         Builtin::FabricAdministrator,
         Builtin::HardwareOperator,
@@ -37,6 +38,7 @@ impl Builtin {
         Builtin::ApplicationDesigner,
         Builtin::ApplicationOperator,
         Builtin::InstanceAccess,
+        Builtin::InstanceAdministrator,
         Builtin::Viewer,
         Builtin::Auditor,
         Builtin::MetricsReader,
@@ -52,6 +54,7 @@ impl Builtin {
             Builtin::ApplicationDesigner => "application-designer",
             Builtin::ApplicationOperator => "application-operator",
             Builtin::InstanceAccess => "instance-access",
+            Builtin::InstanceAdministrator => "instance-administrator",
             Builtin::Viewer => "viewer",
             Builtin::Auditor => "auditor",
             Builtin::MetricsReader => "metrics-reader",
@@ -72,6 +75,7 @@ impl Builtin {
             Builtin::ApplicationDesigner => "Application Designer",
             Builtin::ApplicationOperator => "Application Operator",
             Builtin::InstanceAccess => "Instance Access",
+            Builtin::InstanceAdministrator => "Instance Administrator",
             Builtin::Viewer => "Viewer",
             Builtin::Auditor => "Auditor",
             Builtin::MetricsReader => "Metrics Reader",
@@ -104,6 +108,9 @@ impl Builtin {
             Builtin::InstanceAccess => {
                 "Opens a terminal, PowerShell or remote desktop session on running modules, and reads the scope. Cannot change or operate anything else; production sessions need another person's approval."
             }
+            Builtin::InstanceAdministrator => {
+                "Everything Instance Access allows, and a terminal and file copies as root in Linux modules, to install and set up programs. Root also reads the module's secrets; production sessions need another person's approval."
+            }
             Builtin::Viewer => "Reads what the scope contains.",
             Builtin::Auditor => {
                 "Reads what the scope contains, plus its audit trail, changing nothing."
@@ -126,7 +133,7 @@ impl Builtin {
             Builtin::ProjectAdministrator => &[Project],
             Builtin::ApplicationDesigner => &[Project, Application],
             Builtin::ApplicationOperator => &[Project, Application],
-            Builtin::InstanceAccess => &[Project, Application],
+            Builtin::InstanceAccess | Builtin::InstanceAdministrator => &[Project, Application],
             Builtin::Viewer => &[Platform, Organization, Project, Application],
             Builtin::Auditor => &[Platform, Organization, Project, Application],
         }
@@ -207,6 +214,11 @@ impl Builtin {
                 "instance.desktop",
                 "approval.request",
             ],
+            Builtin::InstanceAdministrator => {
+                let mut all = Builtin::InstanceAccess.permissions();
+                all.insert("instance.root");
+                return all;
+            }
             Builtin::Viewer => vec![
                 "organization.view",
                 "project.view",

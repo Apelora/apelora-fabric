@@ -35,7 +35,7 @@ const no = (reason: string) => ({ allowed: false, reason });
 
 interface Rig {
   /** What the person may do with each instance's terminal. */
-  access: Record<string, { allowed: boolean; reason?: string; approvalRequired?: boolean }>;
+  access: Record<string, { allowed: boolean; reason?: string; approvalRequired?: boolean; root?: boolean }>;
   posted: { path: string; body: { kind: string; cols: number; rows: number }; approval: string | null }[];
   approvals: Record<string, unknown>[];
   sockets: { url: string }[];
@@ -71,7 +71,7 @@ async function install(page: Page, rig: Rig) {
     if (p === "/applications/shop/access") {
       return json({ observed: true, provider: "incus", idleSecs: 900, maxSecs: 3600, fileMaxBytes: 1024 * 1024, items: INSTANCES.map((i) => {
         const a = rig.access[i] ?? { allowed: true };
-        return { instance: i, module: MODULE, guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: a.allowed, reason: a.allowed ? undefined : (a.reason ?? "you do not have instance.console on this application"), approvalRequired: !!a.approvalRequired }] };
+        return { instance: i, module: MODULE, guestOs: "linux", status: "Running", kinds: [{ kind: "terminal", allowed: a.allowed, reason: a.allowed ? undefined : (a.reason ?? "you do not have instance.console on this application"), approvalRequired: !!a.approvalRequired }, ...(a.root ? [{ kind: "root-terminal", allowed: true, approvalRequired: !!a.approvalRequired }] : [])] };
       }) });
     }
     const open = /^\/applications\/shop\/instances\/([^/]+)\/remote-sessions$/.exec(p);
@@ -324,6 +324,38 @@ test.describe("copying files", () => {
     // It is spent: the next copy needs its own.
     await expect(dialog.getByTestId("approval-id")).toHaveValue("");
     await expect(dialog.getByTestId("approval-request")).toBeVisible();
+  });
+
+  test("who may be root chooses it for a copy, with an approval of its own", async ({ page }) => {
+    const r = rig({ access: { [INSTANCES[0]!]: { allowed: true, approvalRequired: true, root: true } } });
+    const dialog = await openFiles(page, r);
+    await dialog.getByTestId("files-file").setInputFiles(settings);
+    await dialog.getByTestId("files-path").fill("/etc/settings.conf");
+    await dialog.getByTestId("approval-id").fill("of-a-terminal");
+    await dialog.getByTestId("files-root").check();
+    await expect(dialog).toContainText("read its secrets");
+    await expect(dialog.getByTestId("approval-id")).toHaveValue("");
+    await dialog.getByTestId("approval-reason").fill("set the program up");
+    await dialog.getByTestId("approval-request").click();
+    await expect(dialog.getByTestId("approval-asked")).toBeVisible();
+    await dialog.getByTestId("files-copy").click();
+    await expect(dialog.getByTestId("files-done")).toBeVisible();
+    expect(r.approvals.map((a) => a.action)).toEqual(["instance.root"]);
+    expect(r.copies.map((c) => c.query)).toEqual(["?path=%2Fetc%2Fsettings.conf&asRoot=true"]);
+  });
+
+  test("a terminal as root is opened under its own name", async ({ page }) => {
+    const r = rig({ access: { [INSTANCES[0]!]: { allowed: true, root: true } } });
+    await install(page, r);
+    await page.goto("/studio/applications/shop/monitoring");
+    await page.getByTestId("replica-row").first().getByTestId("open-root-terminal").click();
+    const dialog = page.getByTestId("session-dialog");
+    await expect(dialog).toContainText("Terminal as root");
+    await expect(dialog.getByTestId("session-prepare")).toContainText("Root can change everything");
+    await dialog.getByTestId("session-open").click();
+    await expect(dialog.getByTestId("session-live")).toBeVisible();
+    expect(r.posted.map((p) => p.body.kind)).toEqual(["root-terminal"]);
+    await expect(page.getByTestId("replica-row").nth(1).getByTestId("open-root-terminal")).toHaveCount(0);
   });
 
   test("a slip keeps the approval, and one that is used up can be asked for again", async ({ page }) => {

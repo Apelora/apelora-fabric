@@ -384,6 +384,47 @@ async fn a_slip_gives_the_approval_back_and_a_copy_spends_it(pool: Pool) {
 }
 
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn a_copy_as_root_needs_its_own_permission_and_approval(pool: Pool) {
+    let r = rig(pool).await;
+    let rosa = r.rosa().await;
+    let copy = async |method: &str, token: &str, approval: &str, query: &str| {
+        let size = (method == "PUT").then_some(1);
+        let body = Body::from(if size.is_some() { "x" } else { "" });
+        let (state, at) = (r.l.state.clone(), url(WEB, query));
+        send(state, method, &at, token, Some(approval), size, body)
+            .await
+            .0
+    };
+    let as_root = "path=/etc/shop.conf&asRoot=true";
+    let terminal = r.approval(&r.bob, WEB).await;
+    let s = copy("PUT", &r.bob, &terminal, as_root).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let terminal = r.approval(&rosa, WEB).await;
+    let s = copy("PUT", &rosa, &terminal, as_root).await;
+    assert_eq!(s, StatusCode::CONFLICT, "an approval for a terminal");
+    let s = copy("PUT", &rosa, &terminal, "path=/etc/shop.conf").await;
+    assert_eq!(s, StatusCode::CONFLICT, "only root may write there");
+    assert!(r.file("/etc/shop.conf").is_none());
+    for method in ["PUT", "GET"] {
+        let root = r.approval_of("instance.root", &rosa, WEB).await;
+        assert_eq!(copy(method, &rosa, &root, as_root).await, StatusCode::OK);
+    }
+    assert_eq!(r.file("/etc/shop.conf").as_deref(), Some(&b"x"[..]));
+    let ran: Vec<Value> = r.audit("file.request").await;
+    let ran: Vec<&Value> = ran.iter().map(|d| &d["runsAs"]).collect();
+    assert_eq!(ran, [&json!(1000), &json!(0), &json!(0)]);
+    // The refused one gave its approval back; every row says on its own who it ran as.
+    let mut ended: Vec<i64> = r
+        .audit("file.copy")
+        .await
+        .iter()
+        .map(|d| d["runsAs"].as_i64().unwrap())
+        .collect();
+    ended.sort_unstable();
+    assert_eq!(ended, [0, 0, 1000]);
+}
+
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn a_stopped_instance_takes_no_file(pool: Pool) {
     let r = rig(pool).await;
     let stop = Some(json!({ "action": "stop", "confirmDisruption": true }));

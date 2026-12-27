@@ -39,6 +39,8 @@ pub const RDP_RELAY: [&str; 6] = [
 pub enum SessionKind {
     /// A shell in a Linux module, through the Incus exec channel.
     Terminal,
+    /// The same shell as the module's root user, under a permission of its own.
+    RootTerminal,
     /// Local clients, each started directly even on images without a shell.
     ValkeyCli,
     Psql,
@@ -50,8 +52,9 @@ pub enum SessionKind {
 }
 
 impl SessionKind {
-    pub const ALL: [SessionKind; 6] = [
+    pub const ALL: [SessionKind; 7] = [
         SessionKind::Terminal,
+        SessionKind::RootTerminal,
         SessionKind::ValkeyCli,
         SessionKind::Psql,
         SessionKind::Mysql,
@@ -62,6 +65,7 @@ impl SessionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             SessionKind::Terminal => "terminal",
+            SessionKind::RootTerminal => "root-terminal",
             SessionKind::ValkeyCli => "valkey-cli",
             SessionKind::Psql => "psql",
             SessionKind::Mysql => "mysql",
@@ -82,15 +86,21 @@ impl SessionKind {
             | SessionKind::Psql
             | SessionKind::Mysql
             | SessionKind::Powershell => "instance.console",
+            SessionKind::RootTerminal => "instance.root",
             SessionKind::Rdp => "instance.desktop",
         }
+    }
+
+    /// A shell that every Linux module is expected to have, unlike the optional clients.
+    pub fn is_shell(self) -> bool {
+        matches!(self, SessionKind::Terminal | SessionKind::RootTerminal)
     }
 
     /// The programs a Linux session of this kind may run, the preferred one first; empty for the
     /// kinds of a Windows module.
     pub fn programs(self) -> &'static [&'static str] {
         match self {
-            SessionKind::Terminal => &[
+            SessionKind::Terminal | SessionKind::RootTerminal => &[
                 "/bin/sh",
                 "/usr/bin/sh",
                 "/bin/bash",
@@ -109,6 +119,7 @@ impl SessionKind {
         match os {
             GuestOs::Linux => &[
                 SessionKind::Terminal,
+                SessionKind::RootTerminal,
                 SessionKind::ValkeyCli,
                 SessionKind::Psql,
                 SessionKind::Mysql,
@@ -121,7 +132,7 @@ impl SessionKind {
     /// remote desktop: the relay to the guest's RDP port, [`RDP_RELAY`]).
     pub fn command(self) -> Option<&'static [&'static str]> {
         match self {
-            SessionKind::Terminal => Some(&["/bin/sh"]),
+            SessionKind::Terminal | SessionKind::RootTerminal => Some(&["/bin/sh"]),
             SessionKind::ValkeyCli => Some(&["/usr/local/bin/valkey-cli", "-h", "127.0.0.1"]),
             SessionKind::Psql => Some(&["/usr/bin/psql", "-X", "-h", "127.0.0.1", "-W"]),
             SessionKind::Mysql => Some(&[
@@ -210,6 +221,7 @@ mod tests {
             SessionKind::offered_for(GuestOs::Linux),
             &[
                 SessionKind::Terminal,
+                SessionKind::RootTerminal,
                 SessionKind::ValkeyCli,
                 SessionKind::Psql,
                 SessionKind::Mysql
@@ -227,6 +239,7 @@ mod tests {
             assert_eq!(SessionKind::parse(k.as_str()), Some(k));
         }
         assert_eq!(SessionKind::Terminal.permission(), "instance.console");
+        assert_eq!(SessionKind::RootTerminal.permission(), "instance.root");
         assert_eq!(SessionKind::Powershell.permission(), "instance.console");
         assert_eq!(SessionKind::Rdp.permission(), "instance.desktop");
         assert!(!SessionKind::Rdp.interactive());

@@ -28,7 +28,7 @@ impl Provider {
             return Ok(None);
         };
         let Provider::Incus(client) = self else {
-            return Ok((kind == SessionKind::Terminal).then_some(*program));
+            return Ok(kind.is_shell().then_some(*program));
         };
         for path in programs {
             if client

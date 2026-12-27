@@ -2,7 +2,7 @@
 
 Open a terminal into a running module from the Fabric Console or the Studio, copy a file into or out of it, get approval in production, and see or end open sessions. You need to be signed in with permission to open terminals.
 
-That permission is called `instance.console`. The **Instance Access** role includes it, and so do the project administrator and organisation owner roles. Automation identities and API tokens never get a session: only a signed-in person does. The full rules are in [Identity and authorization, section 7](../architecture/IDENTITY-AND-AUTHORIZATION.md#7-interactive-access-to-modules-terminal-powershell).
+That permission is called `instance.console`. The **Instance Access** role includes it, and so do the project administrator and organisation owner roles. A [terminal as root](#work-as-root) needs another one. Automation identities and API tokens never get a session: only a signed-in person does. The full rules are in [Identity and authorization, section 7](../architecture/IDENTITY-AND-AUTHORIZATION.md#7-interactive-access-to-modules-terminal-powershell).
 
 ## Open a terminal
 
@@ -37,6 +37,23 @@ Each Linux replica can have different programs. Apelora checks the files and the
 
 An installed client does not guarantee a running service or a database account. The SQL clients use their default user and database settings. If you need a different user, open a shell and specify the user in the client. Enter passwords only at a trusted password prompt.
 
+## Work as root
+
+A terminal runs as an ordinary user, who cannot install a program or read the module's secrets. To set up a program in a Linux module, open a terminal as root.
+
+**Before you start:** you need the permission `instance.root`. The **Instance Administrator** role has it, together with everything Instance Access allows. Project administrators and organisation owners have it too.
+
+1. Right-click the module on the **Designer** tab and choose **Open terminal as root…**. The **Monitoring** tab has the same button beside each replica. In the Fabric Console, choose **Terminal as root** in the terminal dialog.
+2. In production, ask for an [approval](#production-ask-for-approval-first). It is for root: an approval for an ordinary terminal does not open it.
+3. Choose **Open terminal as root**. Type `id` and press Enter: the answer starts with `uid=0(root)`.
+
+To copy a file as root, tick **Copy as root** in the [Copy a file](#copy-a-file) dialog. A new file then belongs to root, and a file that replaces another keeps its owner.
+
+- Root can read the module's secrets. Give the role only to people who may know them.
+- Every user of the module can read a new file that you copy as root. If it holds a password, change that in a terminal as root: `chmod 600 <file>`.
+- What you change stays on the module's disk, also after a restart. A rebuild starts from the image again, so keep a note of what you did.
+- If you do not see the entry, you do not have the permission, or every terminal runs as root already (`APELORA_CONSOLE_UID=0`).
+
 ## Copy a file
 
 You can copy a file into or out of a running Linux module, from the Studio. Whoever may open a terminal in the module may copy files.
@@ -50,16 +67,16 @@ You can copy a file into or out of a running Linux module, from the Studio. Whoe
 
 What to know:
 
-- A copy has the rights of a terminal session, not of root. The default user can write to `/tmp`, but not to `/etc`. Copy the file to `/tmp`, then move it in a terminal if that user may use `sudo`.
+- A copy has the rights of an ordinary terminal session. The default user can write to `/tmp`, but not to `/etc`. If you may [work as root](#work-as-root), tick **Copy as root** to write anywhere.
 - A file that is there already is replaced only if you tick **Replace a file that is there already**.
 - The new file appears only when all of it has arrived. If you choose **Stop** or the connection breaks, the module keeps what it had.
-- The new file belongs to the session's user, with mode 0644. A file that replaces another keeps its permissions.
+- The new file belongs to the session's user, or to root with **Copy as root**, with mode 0644. A file that replaces another keeps its permissions.
 - You can copy three files at once by default, as many as you can have sessions open.
 - To copy a folder, pack it into one file first, for example with `tar`.
 
 ## Production: ask for approval first
 
-In a production environment another person approves each terminal session before you open it. An approval works once, within 30 minutes, for that one instance. It covers a shell and every application client on that instance, whichever one the request was made for, so approve it as you would approve a shell.
+In a production environment another person approves each terminal session before you open it. An approval works once, within 30 minutes, for that one instance. It covers a shell and every application client on that instance, whichever one the request was made for, so approve it as you would approve a shell. A terminal or a copy as root needs an approval of its own (`instance.root`).
 
 1. In the Fabric Console, open the terminal dialog. It shows **Approval needed**.
 2. Type why you need access in **Why do you need access?**, then choose **Request approval**. The dialog shows *Waiting for approval*.
@@ -73,7 +90,7 @@ In the Studio, look for *needs approval*. Enter a reason and choose **Request ap
 
 ## The Sessions page
 
-Identity & Access → **Sessions** shows who is inside which instance now, and lets you end a session. The page is offered to people who may open terminals (`instance.console`) or remote desktops (`instance.desktop`), or who may operate an application (`application.operate`), anywhere.
+Identity & Access → **Sessions** shows who is inside which instance now, and lets you end a session. The page is offered to people who may open terminals (`instance.console`, `instance.root`) or remote desktops (`instance.desktop`), or who may operate an application (`application.operate`), anywhere.
 
 - **Open now** lists your own sessions and those on applications you operate: who, which instance, when it started, when they last typed, and how long it has left. The time left is the idle limit unless they type, or the absolute limit. The list refreshes every 10 seconds.
 - **End session** closes a session at once, after you confirm. The person sees *Ended by an administrator or from the sessions list.* You may end your own sessions, and any session on an application you may operate.
@@ -82,7 +99,7 @@ Identity & Access → **Sessions** shows who is inside which instance now, and l
 ## How it is protected
 
 - You open a session only through Apelora. The browser never connects to the server the instance runs on.
-- Linux shells and clients run as user 1000 and group 1000 by default. Check which permissions these IDs have in your image.
+- Linux shells and clients run as user 1000 and group 1000 by default. Check which permissions these IDs have in your image. Only a [terminal as root](#work-as-root) runs as user 0, and the audit trail says so (`runsAs`).
 - A session reads no start-up file and keeps no history. Its home directory is its working directory (`/tmp` by default), which other programs in the instance can write, so the shell and the clients are started without key-binding files and with their history turned off.
 - Asking for sessions is limited to 10 requests a minute for each person. A request refused because the program is missing counts too.
 - A session ends after 15 minutes without typing, and after 60 minutes in any case.
@@ -115,7 +132,7 @@ When remote desktop is available, the Studio shows *Open the desktop tunnel from
 | What | Default | Setting |
 |---|---|---|
 | Terminal sessions on or off | on | `APELORA_CONSOLE_ACCESS` (`disabled` turns them off) |
-| User and group for Linux sessions | 1000 and 1000 | `APELORA_CONSOLE_UID`, `APELORA_CONSOLE_GID` |
+| User and group for Linux sessions, other than as root | 1000 and 1000 | `APELORA_CONSOLE_UID`, `APELORA_CONSOLE_GID` |
 | No typing for this long ends a session | 900 s (15 min), 30 s to 1 day | `APELORA_CONSOLE_IDLE_SECS` |
 | Absolute limit of a session | 3600 s (60 min), 60 s to 8 h | `APELORA_CONSOLE_MAX_SECS` |
 | Sessions and unused tickets per person | 3, 1 to 20 | `APELORA_CONSOLE_MAX_SESSIONS` |
@@ -129,7 +146,7 @@ When remote desktop is available, the Studio shows *Open the desktop tunnel from
 
 **API.** A session starts with a single-use ticket from `POST /api/v1/applications/{name}/instances/{instance}/remote-sessions`, then a websocket to `/api/v1/remote-sessions/connect`. The Studio and the Console use the same two requests.
 
-A file goes in with `PUT` and comes out with `GET` on `/api/v1/applications/{name}/instances/{instance}/file?path=…`. The body is the file itself. `PUT` needs a `Content-Length`, and takes `replace=true`. In the audit trail, look for `file.request`, `file.copy` and `file.denied`.
+A file goes in with `PUT` and comes out with `GET` on `/api/v1/applications/{name}/instances/{instance}/file?path=…`. The body is the file itself. `PUT` needs a `Content-Length`, and takes `replace=true`. With `asRoot=true` either one runs as root. A terminal as root is the session kind `root-terminal`. In the audit trail, look for `file.request`, `file.copy` and `file.denied`.
 
 **Browser origins.** The websocket accepts a page only from the control plane's own host name, or from an origin listed in `APELORA_ALLOWED_ORIGINS`. There is no wildcard.
 
@@ -169,7 +186,8 @@ A file goes in with `PUT` and comes out with `GET` on `/api/v1/applications/{nam
 | *Not available: Its cluster member cannot be reached.* | The server the instance runs on is offline | See [a server fails](../runbooks/member-failure.md) |
 | *you already have the most sessions allowed; close one first* | You have 3 sessions or unused tickets open | End one on the Sessions page |
 | There is no **Copy a file** button | Copying is turned off, the module runs Windows, or you may not open a terminal there | Ask an administrator about `APELORA_CONSOLE_FILE_MAX_MIB`, or for the Instance Access role |
-| A copy is refused for the file or its folder | The session's user may not read the file or write to the folder | Use `/tmp`, or change the rights in a terminal |
+| A copy is refused for the file or its folder | The session's user may not read the file or write to the folder | Use `/tmp`, or tick **Copy as root** |
+| There is no **Open terminal as root…** | You do not have `instance.root` on that application | Ask for the Instance Administrator role on its project or application |
 | *… exists already* | A file has that path | Choose another path, or tick **Replace a file that is there already** |
 | A large file is refused with `413` by the web server | The proxy's files are from an earlier release, which limit every request to 4 MB | Install the current `api-proxy.conf` ([install Apelora, step 7](installing-apelora.md#7-serve-the-studio-and-the-console)) |
 | *Not available: The remote desktop gateway is not set up on this control plane.* | Remote desktop is off | Ask an administrator to set `APELORA_RDP_GATEWAY=enabled` |

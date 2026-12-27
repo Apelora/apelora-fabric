@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { messageOf } from "../../features/deploy/api";
-import { ApiRequestError, copyIn, copyOut, fileName, fileSize, pathProblem, useSessions, type FileTarget } from "../../features/sessions/sessions";
+import { ApiRequestError, ROOT_HINT, copyIn, copyOut, fileName, fileSize, pathProblem, useSessions, type FileTarget } from "../../features/sessions/sessions";
 import { saveBlob } from "../../features/export/file";
 import { useModal } from "../chrome/useModal";
 import { ApprovalFields } from "./ApprovalFields";
@@ -9,7 +9,9 @@ import { ApprovalFields } from "./ApprovalFields";
 type Direction = "in" | "out";
 type Problem = { field: "file" | "path" | "approval" | "form"; message: string };
 
-function Files({ target, onClose }: { target: FileTarget; onClose: () => void }) {
+function Files({ target: chosen, onClose }: { target: FileTarget; onClose: () => void }) {
+  const [root, setRoot] = useState(false);
+  const target: FileTarget = root && chosen.root ? { ...chosen, ...chosen.root, kind: "root-terminal" } : chosen;
   const [direction, setDirection] = useState<Direction>("in");
   const [file, setFile] = useState<File | null>(null);
   const [path, setPath] = useState("");
@@ -111,6 +113,14 @@ function Files({ target, onClose }: { target: FileTarget; onClose: () => void })
             </label>
           )}
         </div>
+
+        {chosen.root && (
+          <label className="flex min-h-6 max-sm:min-h-11 items-start gap-2 text-xs">
+            {/* An approval is for one of the two: the other needs its own. */}
+            <input type="checkbox" className="checkbox checkbox-xs" checked={root} disabled={busy} onChange={(e) => { edit(); setRoot(e.target.checked); setApproval(""); setRound((n) => n + 1); }} data-testid="files-root" />
+            <span>Copy as root<span className="block text-base-content/70">{ROOT_HINT}</span></span>
+          </label>
+        )}
 
         <p className="text-xs text-base-content/70">A copy has the same rights as a terminal in this module. Apelora records who copied which file, never what is in it.</p>
 

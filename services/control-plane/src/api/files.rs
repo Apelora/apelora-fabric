@@ -90,6 +90,18 @@ impl Drop for Running {
 pub struct FileQuery {
     /// Absolute path of the file inside the instance.
     pub path: String,
+    /// Read it as the module's root user, which needs `instance.root`.
+    #[serde(default)]
+    pub as_root: bool,
+}
+
+/// The session a copy has the rights of.
+fn kind_of(as_root: bool) -> SessionKind {
+    if as_root {
+        SessionKind::RootTerminal
+    } else {
+        SessionKind::Terminal
+    }
 }
 
 /// Where the file goes in the instance.
@@ -101,6 +113,10 @@ pub struct FileTarget {
     /// Replace a file that is there already; without it such a copy is refused.
     #[serde(default)]
     pub replace: bool,
+    /// Write it as the module's root user, which needs `instance.root`. A new file belongs to
+    /// root; a replaced one keeps its owner.
+    #[serde(default)]
+    pub as_root: bool,
 }
 
 /// A file that was copied into an instance.
@@ -127,6 +143,7 @@ struct Copy {
     id: Uuid,
     /// `in` or `out`, seen from the instance.
     direction: &'static str,
+    kind: SessionKind,
     file: GuestFile,
     /// The approval this copy spent.
     approval: Option<Uuid>,
@@ -141,6 +158,7 @@ impl Copy {
         (name, instance): (String, String),
         path: String,
         direction: &'static str,
+        kind: SessionKind,
     ) -> Res<Self> {
         enabled(&state)?;
         if state.console.file_max == 0 {
@@ -171,7 +189,7 @@ impl Copy {
                     &target,
                     "denied",
                     Some(&resource),
-                    &json!({ "reason": reason, "direction": direction, "path": path }),
+                    &json!({ "reason": reason, "direction": direction, "path": path, "kind": kind.as_str() }),
                 )
                 .await,
             );
@@ -194,7 +212,6 @@ impl Copy {
                 "files are copied into and out of Linux modules only",
             ));
         }
-        let kind = SessionKind::Terminal;
         if let Some(problem) = permission_problem(&p, kind, &resource) {
             deny(&problem).await;
             return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", problem));
@@ -239,6 +256,7 @@ impl Copy {
                     return Err(e);
                 }
             };
+        let user = state.console.user_for(kind);
         // A copy that cannot be recorded does not begin.
         let id = Uuid::new_v4();
         let mut tx = begin(pool).await?;
@@ -251,7 +269,7 @@ impl Copy {
             Some(&resource),
             &json!({
                 "copy": id, "direction": direction, "path": path, "approval": approval,
-                "runsAs": state.console.uid, "provider": state.provider.mode(),
+                "runsAs": user.uid, "provider": state.provider.mode(),
             }),
         )
         .await?;
@@ -260,8 +278,8 @@ impl Copy {
             project: inst.project,
             name: instance,
             shell: shell.to_owned(),
-            uid: state.console.uid,
-            gid: state.console.gid,
+            uid: user.uid,
+            gid: user.gid,
             path,
         };
         Ok(Self {
@@ -271,6 +289,7 @@ impl Copy {
             target,
             id,
             direction,
+            kind,
             file,
             approval,
             _running: running,
@@ -283,7 +302,7 @@ impl Copy {
         if let Ok(pool) = store(&self.state) {
             let mut detail = json!({
                 "copy": self.id, "direction": self.direction, "path": self.file.path,
-                "bytes": bytes, "sha256": sha256,
+                "bytes": bytes, "sha256": sha256, "runsAs": self.file.uid,
             });
             if let Some(reason) = reason {
                 detail["reason"] = json!(reason);
@@ -321,7 +340,7 @@ impl Copy {
                 return "max-duration";
             }
             tokio::time::sleep_until(look).await;
-            let permission = SessionKind::Terminal.permission();
+            let permission = self.kind.permission();
             match still_allowed(
                 &self.state,
                 self.id,
@@ -389,6 +408,7 @@ impl Copy {
                 &json!({
                     "copy": self.id, "direction": self.direction, "path": self.file.path,
                     "bytes": 0, "reason": "refused", "approvalGivenBack": approval,
+                    "runsAs": self.file.uid,
                 }),
             )
             .await?;
@@ -474,7 +494,8 @@ impl Copy {
 
 /// Copies a file out of a running Linux module, read as the user a terminal session runs as. Needs
 /// `instance.console` on the application; in production also an approval (`Apelora-Approval:
-/// <id>`) of `instance.console` on `instance:<application>/<instance>`. Not for personal tokens.
+/// <id>`) of `instance.console` on `instance:<application>/<instance>`; with `asRoot`, both are
+/// for `instance.root`. Not for personal tokens.
 /// An answer that ends before `Content-Length` bytes is incomplete.
 #[utoipa::path(get, path = "/api/v1/applications/{name}/instances/{instance}/file", tag = "sessions", operation_id = "copy_file_out",
     params(("name" = String, Path, description = "Application name"), ("instance" = String, Path, description = "Instance name"), FileQuery),
@@ -489,7 +510,7 @@ pub(super) async fn copy_out(
     headers: HeaderMap,
 ) -> Res<Response> {
     let max = state.console.file_max;
-    let copy = Copy::begin(state, p, &headers, at, q.path, "out").await?;
+    let copy = Copy::begin(state, p, &headers, at, q.path, "out", kind_of(q.as_root)).await?;
     let down = match copy.state.provider.read_guest_file(&copy.file, max).await {
         Ok(Ok(down)) => down,
         Ok(Err(why)) => {
@@ -567,8 +588,8 @@ async fn send_out(
 /// Copies a file into a running Linux module, written as the user a terminal session runs as. The
 /// body is the file; `Content-Length` is needed. The file appears, or changes, only once all of
 /// it has arrived. Needs `instance.console` on the application; in production also an approval
-/// (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`. Not
-/// for personal tokens.
+/// (`Apelora-Approval: <id>`) of `instance.console` on `instance:<application>/<instance>`; with
+/// `asRoot`, both are for `instance.root`. Not for personal tokens.
 #[utoipa::path(put, path = "/api/v1/applications/{name}/instances/{instance}/file", tag = "sessions", operation_id = "copy_file_in",
     params(("name" = String, Path, description = "Application name"), ("instance" = String, Path, description = "Instance name"), FileTarget),
     request_body(content = String, content_type = "application/octet-stream", description = "The file's content"),
@@ -595,7 +616,7 @@ pub(super) async fn copy_in(
             format!("the file has {size} bytes; at most {max} may be copied"),
         ));
     }
-    let copy = Copy::begin(state, p, &headers, at, q.path, "in").await?;
+    let copy = Copy::begin(state, p, &headers, at, q.path, "in", kind_of(q.as_root)).await?;
     let suffix = Uuid::new_v4().simple().to_string();
     let up = match copy
         .state
