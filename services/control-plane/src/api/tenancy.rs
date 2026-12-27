@@ -915,7 +915,7 @@ async fn visible(
         None => Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "forbidden",
-            format!("you may not do this ({perm})"),
+            super::authz::may_not(perm),
         )),
     }
 }
@@ -1100,7 +1100,7 @@ pub(super) async fn prepare_project(
             ApiError::new(
                 StatusCode::FORBIDDEN,
                 "forbidden",
-                "you may not do this (environment.manage)",
+                super::authz::may_not("environment.manage"),
             )
         });
     };

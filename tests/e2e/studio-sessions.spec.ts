@@ -332,7 +332,10 @@ test.describe("copying files", () => {
     await expect(dialog.getByTestId("files-copy")).toBeDisabled();
     await dialog.getByRole("button", { name: "Stop" }).click();
     await expect(dialog.getByTestId("files-copy")).toBeEnabled();
-    await expect(dialog.getByTestId("files-done")).toHaveCount(0);
+    await expect(dialog.getByTestId("files-done")).toHaveText("Copy stopped. An unfinished file does not appear in the module.");
+    // A small checkbox keeps its corners: a round one reads as a radio button.
+    const box = await dialog.getByTestId("files-replace").evaluate((e) => ({ radius: parseFloat(getComputedStyle(e).borderTopLeftRadius), size: e.getBoundingClientRect().width }));
+    expect(box.radius).toBeLessThanOrEqual(box.size / 4);
     r.file = (route) => route.fulfill({ status: 409, json: { error: { code: "file_unavailable", message: "the terminal's user may not write there" } } });
     await dialog.getByTestId("files-copy").click();
     await expect(dialog.getByTestId("files-error")).toContainText("may not write there");

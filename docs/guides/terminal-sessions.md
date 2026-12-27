@@ -183,5 +183,5 @@ A file goes in with `PUT` and comes out with `GET` on `/api/v1/applications/{nam
 - A local account has opened a Debian shell and Valkey CLI through the Studio on the Incus test cluster.
 - The SQL clients have been checked with simulated instances only. No session has used sign-in through a live identity provider.
 - PowerShell and remote desktop remain untested on Windows guests.
-- Copying files has been checked with simulated instances only.
+- Copying files has been used through the Studio on a real test cluster: into two Linux containers and a virtual machine, out of one, replaced, stopped halfway, with files of up to 60 MiB. The approval for a copy in production has been checked with simulated instances only.
 - Open a session on a test application before you rely on it.

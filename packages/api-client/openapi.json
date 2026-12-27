@@ -27934,7 +27934,8 @@
           "incusProjectConfig",
           "incusProvisioned",
           "incusState",
-          "incusDetail"
+          "incusDetail",
+          "mayCreateApplications"
         ],
         "properties": {
           "id": {
@@ -27974,6 +27975,10 @@
           "kind": {
             "$ref": "#/components/schemas/EnvKind",
             "description": "`production`, `staging`, `development` or `other`. Policies and role conditions can name a\nkind."
+          },
+          "mayCreateApplications": {
+            "type": "boolean",
+            "description": "Whether the caller may create applications here (`application.create`), for the UI: the\nserver decides each request. True also when only a multi-factor sign-in is missing."
           },
           "name": {
             "type": "string",

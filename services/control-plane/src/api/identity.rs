@@ -262,6 +262,9 @@ pub struct EnvironmentDto {
     pub incus_state: apelora_domain::tenancy::TenancyIncusState,
     /// Why it is still pending, or what preparing it found.
     pub incus_detail: String,
+    /// Whether the caller may create applications here (`application.create`), for the UI: the
+    /// server decides each request. True also when only a multi-factor sign-in is missing.
+    pub may_create_applications: bool,
 }
 /// The environments of a project.
 #[derive(Serialize, ToSchema)]
@@ -961,18 +964,31 @@ pub(super) fn hide_missing(p: &Principal, e: ApiError, perm: &str, res: &Resourc
         return ApiError::new(
             StatusCode::FORBIDDEN,
             "forbidden",
-            format!("you may not do this ({perm})"),
+            super::authz::may_not(perm),
         );
     }
     e
 }
 
-fn env_dto(state: &AppState, e: db::EnvironmentRow) -> EnvironmentDto {
+fn env_dto(
+    state: &AppState,
+    p: &Principal,
+    project: &Resource,
+    e: db::EnvironmentRow,
+) -> EnvironmentDto {
     use apelora_domain::tenancy::{TenancyIncusState, baseline_config, restrictions};
     let kind = EnvKind::parse(&e.kind).unwrap_or(EnvKind::Other);
     let incus_state =
         TenancyIncusState::parse(&e.incus_state).unwrap_or(TenancyIncusState::Pending);
     let incus_detail = super::tenancy::detail_of(state, &e);
+    let here = Resource {
+        environment: Some(kind),
+        ..project.clone()
+    };
+    let may_create_applications = match allow(p, "application.create", &here) {
+        Ok(()) => true,
+        Err(e) => e.code() == "mfa_required",
+    };
     EnvironmentDto {
         incus_project_config: restrictions(&baseline_config(
             &e.id.to_string(),
@@ -987,6 +1003,7 @@ fn env_dto(state: &AppState, e: db::EnvironmentRow) -> EnvironmentDto {
         incus_provisioned: incus_state != TenancyIncusState::Pending,
         incus_state,
         incus_detail,
+        may_create_applications,
     }
 }
 
@@ -1018,7 +1035,7 @@ pub(super) async fn environments(
         items: db::list_environments(pool, project)
             .await?
             .into_iter()
-            .map(|e| env_dto(&state, e))
+            .map(|e| env_dto(&state, &p, &res, e))
             .collect(),
     }))
 }
@@ -1027,7 +1044,7 @@ fn forbidden_view(perm: &str) -> ApiError {
     ApiError::new(
         StatusCode::FORBIDDEN,
         "forbidden",
-        format!("you may not do this ({perm})"),
+        super::authz::may_not(perm),
     )
 }
 
@@ -1116,7 +1133,7 @@ pub(super) async fn create_environment(
     } else {
         env
     };
-    Ok((StatusCode::CREATED, Json(env_dto(&state, env))))
+    Ok((StatusCode::CREATED, Json(env_dto(&state, &p, &res, env))))
 }
 
 // ---- users and groups -------------------------------------------------------------------------

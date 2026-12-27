@@ -31,6 +31,9 @@
 
 html, body, #root { height: 100%; }
 
+/* The theme's radius for selectors makes a 16 px checkbox round, like a radio button. */
+.checkbox { border-radius: 4px; }
+
 /* A list that scrolls inside a box says so: its scrollbar stays visible (also where the system hides
    scrollbars until you scroll) and keeps its room, so a row cut at the edge reads as "more below". */
 /* daisyUI sets scrollbar-color on the root, and an inherited scrollbar-color turns Chromium's

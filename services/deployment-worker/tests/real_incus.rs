@@ -1739,6 +1739,106 @@ async fn a_running_container_is_resized_in_place_and_answers_readiness_commands(
     assert_eq!(status(&provider, &project, &name).await, None);
 }
 
+/// Files go in and out byte for byte, and every refusal keeps its own reason. A refusal comes from
+/// a program that ends at once: on the lab (2026-12-27) each was reported as "cannot reach the
+/// Incus server", because Incus had ended the operation before the last channel was connected.
+#[ignore = "needs a disposable Incus: scripts/test-cluster/up.sh"]
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn files_are_copied_and_refusals_say_why(pool: Pool) {
+    use apelora_incus_adapter::{FileRefusal, GuestFile, PackageFailure};
+    use std::time::Duration;
+    let provider = real_incus();
+    let project = project();
+    let name = unique("apl-files");
+    let spec = json!({ "project": project, "name": name, "kind": "container", "start": true,
+        "source": { "protocol": "simplestreams", "server": "https://images.linuxcontainers.org", "alias": "alpine/3.22" } });
+    converge(&pool, &provider, "instance.create", &spec).await;
+    assert_eq!(exec_when_ready(&provider, &project, &name, "true").await, 0);
+    let at = |path: &str| GuestFile {
+        project: project.clone(),
+        name: name.clone(),
+        shell: "/bin/sh".into(),
+        uid: 1000,
+        gid: 1000,
+        path: path.into(),
+    };
+    let write = |path: &'static str, content: Vec<u8>, replace: bool| {
+        let (provider, file) = (provider.clone(), at(path));
+        async move {
+            let size = content.len() as u64;
+            let mut up = provider
+                .write_guest_file(&file, size, replace, "a1b2c3")
+                .await
+                .expect("started");
+            for piece in content.chunks(32 * 1024) {
+                if !up.send(piece.to_vec()).await {
+                    break;
+                }
+            }
+            up.finish().await
+        }
+    };
+    let read = |path: &'static str| {
+        let (provider, file) = (provider.clone(), at(path));
+        async move {
+            let mut down = provider
+                .read_guest_file(&file, 64 << 20)
+                .await
+                .expect("started")?;
+            let mut out = Vec::new();
+            while let Some(b) = down.chunk().await {
+                out.extend_from_slice(&b);
+            }
+            Ok::<_, FileRefusal>(out)
+        }
+    };
+    let content: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+    assert_eq!(write("/tmp/a b.bin", content.clone(), false).await, Ok(()));
+    assert_eq!(read("/tmp/a b.bin").await, Ok(content));
+
+    // Several times each: which of the two ends first is a race.
+    for _ in 0..5 {
+        for (path, why) in [
+            ("/tmp/a b.bin", FileRefusal::Exists),
+            ("/etc/new.conf", FileRefusal::Denied),
+            ("/no/such/folder", FileRefusal::NoFolder),
+        ] {
+            assert_eq!(write(path, b"x".to_vec(), false).await, Err(why), "{path}");
+        }
+        for (path, why) in [
+            ("/etc/shadow", FileRefusal::Denied),
+            ("/tmp/none", FileRefusal::NotFound),
+            ("/etc", FileRefusal::NotAFile),
+        ] {
+            assert_eq!(read(path).await, Err(why), "{path}");
+        }
+        let unknown = provider
+            .install_packages(
+                &project,
+                &name,
+                &["no-such-package-apelora".into()],
+                Duration::from_secs(20),
+                Duration::from_secs(120),
+            )
+            .await
+            .expect("answered");
+        match unknown {
+            // `Failed` while a package server does not answer: worth another attempt.
+            Err(PackageFailure::Final(why) | PackageFailure::Failed(why)) => {
+                assert!(why.contains("no-such-package-apelora"), "{why}");
+            }
+            other => panic!("refused by the package manager: {other:?}"),
+        }
+    }
+    converge(
+        &pool,
+        &provider,
+        "instance.delete",
+        &json!({ "project": project, "name": name }),
+    )
+    .await;
+}
+
 /// The restore a person starts in the Console, through the same jobs: back up, change the data,
 /// stop the instance, `volume.restore` (a safety backup first), start and read the data back.
 #[ignore = "needs a disposable Incus with a backup pool: scripts/test-cluster/backup-pool.sh"]

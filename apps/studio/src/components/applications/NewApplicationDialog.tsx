@@ -87,7 +87,7 @@ export function NewApplicationDialog({ onClose, imported }: { onClose: () => voi
               {envs === null && <option>Loading…</option>}
               {envs?.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
-            {envs && envs.length === 0 && <span className="text-xs text-error" data-testid="new-app-no-env">{envError ?? "You have no environment you may create applications in. An administrator can create one under Identity & Access."}</span>}
+            {envs && envs.length === 0 && <span className="text-xs text-error" data-testid="new-app-no-env">{envError ?? "You have no environment you may create applications in. Under Identity & Access, an administrator can give you the Application Designer role or create an environment."}</span>}
           </label>
         </div>
         <label className="flex flex-col gap-1 text-sm">

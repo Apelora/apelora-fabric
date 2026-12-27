@@ -624,6 +624,22 @@ async fn organisation_owners_run_their_own_tree_and_nothing_in_another_organisat
             .collect::<Vec<_>>(),
         ["alice"]
     );
+    // An environment says whether the caller may create applications in it, so that a form is
+    // not filled in for nothing. An operator deploys and operates, but does not create.
+    let oscar = l.user("sub-oscar", "oscar").await;
+    l.grant(
+        &w.admin,
+        oscar,
+        "application-operator",
+        json!({ "type": "project", "id": w.acme_prod }),
+    )
+    .await;
+    for (who, may) in [(&ta, true), (&l.token("sub-oscar", "oscar"), false)] {
+        let path = format!("/api/v1/identity/projects/{}/environments", w.acme_prod);
+        let (s, envs) = l.req("GET", &path, who, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(envs["items"][0]["mayCreateApplications"], json!(may));
+    }
     // Assignments are scoped the same way.
     let (_, asg) = l
         .req("GET", "/api/v1/identity/assignments", &tb, None)

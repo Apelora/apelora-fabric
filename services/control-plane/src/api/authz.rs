@@ -89,6 +89,22 @@ fn count_denial(permission: &str) {
     apelora_metrics::AUTHZ_DENIALS.inc(&[label]);
 }
 
+/// The words of a refusal: what the person may not do, then the permission an administrator looks
+/// for. Every refusal uses them, so that a missing object and a hidden one read the same.
+pub(super) fn may_not(permission: &str) -> String {
+    let what = apelora_auth::permission(permission).map_or("", |d| d.description);
+    let what = what.split(" (").next().unwrap_or_default();
+    let mut letters = what.chars();
+    match letters.next() {
+        Some(first) => format!(
+            "you may not do this: {}{} ({permission})",
+            first.to_lowercase(),
+            letters.as_str()
+        ),
+        None => format!("you may not do this ({permission})"),
+    }
+}
+
 pub(super) fn forbidden(permission: &str, mfa: bool) -> ApiError {
     count_denial(permission);
     if mfa {
@@ -98,11 +114,7 @@ pub(super) fn forbidden(permission: &str, mfa: bool) -> ApiError {
             format!("{permission} needs a sign-in with multi-factor authentication"),
         )
     } else {
-        ApiError::new(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            format!("you may not do this ({permission})"),
-        )
+        ApiError::new(StatusCode::FORBIDDEN, "forbidden", may_not(permission))
     }
 }
 
@@ -1627,6 +1639,20 @@ mod tests {
     /// A token named by a built-in role key holds exactly that role's permissions: no more (not
     /// the older role of the same family) and no fewer (every permission of these roles is one
     /// an API token may hold, so nothing is silently dropped).
+    #[test]
+    fn a_refusal_says_in_words_what_the_person_may_not_do() {
+        assert_eq!(
+            may_not("application.create"),
+            "you may not do this: create an application (application.create)"
+        );
+        // A note in the description is for the role editor, not for a refusal.
+        assert_eq!(
+            may_not("role.assign"),
+            "you may not do this: grant and revoke roles in the scope (role.assign)"
+        );
+        assert_eq!(may_not("no.such"), "you may not do this (no.such)");
+    }
+
     #[test]
     fn a_built_in_token_holds_exactly_its_role() {
         for b in TOKEN_BUILTINS {

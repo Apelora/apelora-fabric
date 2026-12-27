@@ -29,7 +29,8 @@ export function createApiBackend(): AppBackend {
         const out: EnvChoice[] = [];
         for (const p of projects.items) {
           const envs = await client.request("environments", { params: { projectId: p.id } });
-          for (const e of envs.items) out.push({ id: e.id, label: `${p.organizationSlug} / ${p.name} · ${e.name}`, project: p.name, organization: p.organizationSlug, kind: e.kind });
+          // A control plane before v0.1.0-alpha.29 does not say; it refuses the request instead.
+          for (const e of envs.items) if (e.mayCreateApplications !== false) out.push({ id: e.id, label: `${p.organizationSlug} / ${p.name} · ${e.name}`, project: p.name, organization: p.organizationSlug, kind: e.kind });
         }
         return out;
       }),

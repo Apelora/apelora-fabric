@@ -68,7 +68,9 @@ export function ApplicationsPage() {
   const signedOut = useBackend((s) => s.signedOut);
   // Until the control plane answers (or is found missing), where an application would be kept is not known yet.
   const detecting = useBackend((s) => s.status === "detecting");
-  const waitReason = detecting ? "Still looking for the control plane. Applications can be created once it is known where they are kept." : undefined;
+  const mayCreate = useBackend((s) => s.mayCreate);
+  const noCreate = detecting ? "Still looking for the control plane. Applications can be created once it is known where they are kept."
+    : mayCreate ? undefined : "You may not create applications. An administrator can give you the Application Designer role.";
   useEffect(() => { if (bump) reload(); }, [bump]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => savePrefs(prefs), [prefs]);
   const set = (p: Partial<Prefs>) => setPrefs((c) => ({ ...c, ...p }));
@@ -91,10 +93,11 @@ export function ApplicationsPage() {
     <PageShell data-testid="applications-page">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="text-2xl font-semibold">Applications</h1>
-        <div className="flex items-center gap-2">
-          <span title={waitReason}><button type="button" className="btn btn-sm" disabled={detecting} onClick={() => file.current?.click()} data-testid="import-application"><IconUpload size={14} />Import</button></span>
-          <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-application-input" onChange={(e) => { const f = e.target.files?.[0]; if (f && !detecting) void doImport(f); e.target.value = ""; }} />
-          <span title={waitReason}><button type="button" className="btn btn-sm btn-primary" disabled={detecting} onClick={() => setCreating(true)} data-testid="new-application"><IconPlus size={14} />New application</button></span>
+        <div className="flex flex-wrap items-center gap-2">
+          {!mayCreate && <p className="max-w-80 text-xs text-base-content/70" data-testid="no-create-reason">{noCreate}</p>}
+          <span title={noCreate}><button type="button" className="btn btn-sm" disabled={!!noCreate} onClick={() => file.current?.click()} data-testid="import-application"><IconUpload size={14} />Import</button></span>
+          <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-application-input" onChange={(e) => { const f = e.target.files?.[0]; if (f && !noCreate) void doImport(f); e.target.value = ""; }} />
+          <span title={noCreate}><button type="button" className="btn btn-sm btn-primary" disabled={!!noCreate} onClick={() => setCreating(true)} data-testid="new-application"><IconPlus size={14} />New application</button></span>
         </div>
       </div>
 
@@ -133,7 +136,7 @@ export function ApplicationsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60">
           <span data-testid="result-count" aria-live="polite">{list.kind === "ready" ? `${filtered.length} of ${items.length} applications` : ""}</span>
           <div className="flex items-center gap-3">
-            <label className="flex min-h-6 items-center gap-2"><input type="checkbox" className="checkbox checkbox-xs" checked={archived} onChange={(e) => setArchived(e.target.checked)} data-testid="show-archived" />Show archived</label>
+            <label className="flex min-h-6 max-sm:min-h-11 items-center gap-2"><input type="checkbox" className="checkbox checkbox-xs" checked={archived} onChange={(e) => setArchived(e.target.checked)} data-testid="show-archived" />Show archived</label>
             <label className="flex items-center gap-2">Sort
               <select className="select select-xs" value={prefs.sort} onChange={(e) => set({ sort: e.target.value as SortKey })} aria-label="Sort by" data-testid="sort-by"><option value="name">Name</option><option value="status">Status</option><option value="updated">Last update</option></select>
             </label>
@@ -145,8 +148,8 @@ export function ApplicationsPage() {
       {list.kind === "loading" && <Skeleton />}
       {list.kind === "error" && <ErrorState message={list.message} onRetry={reload} />}
       {list.kind === "ready" && items.length === 0 && (
-        <Empty title="No applications yet" action={<button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>New application</button>}>
-          Create one from a blank canvas or a template. Each application has its own saved canvas, versions and deployments.
+        <Empty title="No applications yet" action={!noCreate && <button type="button" className="btn btn-sm" onClick={() => setCreating(true)}>New application</button>}>
+          {mayCreate ? "Create one from a blank canvas or a template. Each application has its own saved canvas, versions and deployments." : "Applications that you may see appear here."}
         </Empty>
       )}
       {list.kind === "ready" && items.length > 0 && filtered.length === 0 && (

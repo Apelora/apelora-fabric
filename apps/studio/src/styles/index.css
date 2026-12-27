@@ -64,6 +64,9 @@
 }
 
 html, body, #root { height: 100%; }
+
+/* The theme's radius for selectors makes a 16 px checkbox round, like a radio button. */
+.checkbox { border-radius: 4px; }
 body { overflow: hidden; }
 
 /* A list that scrolls inside a box says so: its scrollbar stays visible (also where the system hides

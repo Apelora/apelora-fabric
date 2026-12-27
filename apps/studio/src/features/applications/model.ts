@@ -60,6 +60,7 @@ export interface AppBackend {
   readonly label: string;
   list(includeArchived?: boolean): Promise<ListResult>;
   get(name: string): Promise<AppDetailView>;
+  /** Where this person may create applications. */
   environments(): Promise<EnvChoice[]>;
   create(input: NewApplicationInput): Promise<AppView>;
   update(name: string, patch: { description?: string; icon?: string }): Promise<AppView>;

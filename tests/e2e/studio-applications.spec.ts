@@ -660,6 +660,33 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await expect(page.getByTestId("deploy-version")).toBeDisabled();
   });
 
+  // Found on the lab (2026-12-27): an operator filled in the whole form and was refused at the end.
+  test("someone who may not create applications is told so before filling in a form", async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], apps: {} };
+    await installApi(page, sim);
+    let capabilities = ["application.view", "application.operate"];
+    await page.route("**/api/v1/whoami", (route) => route.fulfill({ json: { name: "dina", permissions: [], deployProjects: [], capabilities, platformPermissions: [] } }));
+    await page.route("**/api/v1/identity/projects**", (route) => {
+      const env = (id: string, name: string, mayCreateApplications: boolean) => ({ id, name, slug: id, kind: "other", projectId: "p", mayCreateApplications });
+      return route.fulfill({ json: { items: new URL(route.request().url()).pathname.endsWith("/environments") ? [env("live", "Live", false), env("test", "Test", true)] : [{ id: "p", name: "Shop", slug: "shop", organizationId: "o", organizationSlug: "acme" }] } });
+    });
+    await page.goto("/studio/applications");
+    await expect(page.getByTestId("source-chip")).toHaveAttribute("data-source", "api");
+    for (const id of ["new-application", "import-application"]) {
+      await expect(page.getByTestId(id)).toBeDisabled();
+      await expect(page.getByTestId(id).locator("xpath=..")).toHaveAttribute("title", /You may not create applications/);
+    }
+    await expect(page.getByTestId("no-create-reason")).toContainText("An administrator can give you the Application Designer role");
+    await expect(page.getByText("Applications that you may see appear here.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "New application" })).toHaveCount(1);
+
+    // With the right in one environment, only that one is offered.
+    capabilities = [...capabilities, "application.create"];
+    await page.reload();
+    await page.getByTestId("new-application").click();
+    await expect(page.getByTestId("new-app-env").locator("option")).toHaveText(["acme / Shop · Test"]);
+  });
+
   // Found on a loaded lab workstation (2026-12-11, ui-e2e.sh step 4): until whoami answered, the page
   // worked on this browser's storage, so New application created the application in the browser or
   // kept the browser-only environment id "local" after the control plane's list arrived.

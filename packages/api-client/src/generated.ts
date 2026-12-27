@@ -1492,6 +1492,8 @@ export type EnvironmentDto = {
   incusState: TenancyIncusState;
   /** `production`, `staging`, `development` or `other`. Policies and role conditions can name a kind. */
   kind: EnvKind;
+  /** Whether the caller may create applications here (`application.create`), for the UI: the server decides each request. True also when only a multi-factor sign-in is missing. */
+  mayCreateApplications: boolean;
   /** The environment's display name. */
   name: string;
   /** The id of the Apelora project it belongs to. */

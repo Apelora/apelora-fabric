@@ -27,7 +27,9 @@ You see the Designer open on an empty canvas. The breadcrumb says *Applications 
 
 If **New application** is greyed out, the chip still says **Looking for the control plane…**: wait until it says **Control plane · *your name***. The Studio creates nothing until it knows where the application will be kept.
 
-If **Where it lives** is empty, you have no environment you may create applications in. Ask an administrator.
+If the page says **You may not create applications**, your role lets you see or operate applications but not create them. Ask an administrator for the Application Designer role.
+
+**Where it lives** lists only the environments you may create applications in. If it is empty, ask an administrator.
 
 ## 3. Add NGINX
 
