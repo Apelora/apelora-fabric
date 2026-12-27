@@ -88,3 +88,47 @@ async fn schema_changes_at_start_are_not_limited_and_the_limit_stays_on(pool: Pg
     ));
     assert_eq!(show_limit(&services).await, "1s");
 }
+
+/// A caller that goes away (a closed browser tab, a stopped job) drops its future wherever it
+/// waits. Dropped between BEGIN and its answer, the connection went back with the transaction
+/// open: the next caller's changes were answered as saved, and nobody else ever saw them.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn a_begin_nobody_waits_for_never_swallows_the_next_callers_changes(pool: PgPool) {
+    let one = PoolSettings {
+        max_connections: 1,
+        statement_timeout: None,
+    };
+    let services = open_with(options_of(&pool), &one).await.expect("open");
+    for round in 0..5 {
+        let mut c = services.acquire().await.expect("connection");
+        {
+            let mut begin = std::pin::pin!(sqlx::Connection::begin(&mut *c));
+            // Asked once, BEGIN is on its way; then nobody waits for the answer.
+            std::future::poll_fn(|cx| {
+                assert!(begin.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }
+        drop(c);
+        let name = format!("kept-{round}");
+        create_application(&services, &name).await.expect("saved");
+        let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM applications WHERE name = $1")
+            .bind(&name)
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(seen, 1, "round {round}: saved for everybody");
+    }
+    // Only such a connection is closed: ordinary use, a dropped transaction included, keeps it.
+    let backend = async || -> i32 {
+        sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&services)
+            .await
+            .expect("pid")
+    };
+    let first = backend().await;
+    drop(services.begin().await.expect("begin"));
+    create_application(&services, "after").await.expect("saved");
+    assert_eq!(backend().await, first);
+}

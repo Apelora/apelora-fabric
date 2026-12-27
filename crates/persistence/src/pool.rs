@@ -22,7 +22,8 @@
 
 use std::time::Duration;
 
-use sqlx::postgres::PgConnectOptions;
+use sqlx::PgConnection;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 /// The most connections one process opens to PostgreSQL.
 pub const MAX_CONNECTIONS: &str = "APELORA_DATABASE_MAX_CONNECTIONS";
@@ -40,6 +41,32 @@ pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 /// synchronous standby is lost, commits wait for it, and without this reading would stop as well.
 pub(crate) const DO_NOT_WAIT: &str =
     "(SELECT set_config('synchronous_commit', 'off', true)) IS NOT NULL";
+
+/// Options for every pool the services open. A connection that comes back with a transaction
+/// still open is closed, never handed out again: a caller that goes away between BEGIN and its
+/// answer leaves one that sqlx 0.8 does not know of, and the next caller's changes would run
+/// inside it, answered as saved and never committed.
+pub(crate) fn guarded() -> PgPoolOptions {
+    PgPoolOptions::new()
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .after_release(|c, _| Box::pin(no_open_transaction(c)))
+}
+
+/// Outside a transaction a statement starts its own, at the same moment. In one that failed the
+/// question itself fails, and the pool closes the connection as well.
+async fn no_open_transaction(c: &mut PgConnection) -> sqlx::Result<bool> {
+    // Plain text, not a prepared statement: one message, so both times are the same.
+    let row =
+        sqlx::Executor::fetch_one(c, "SELECT transaction_timestamp() = statement_timestamp()")
+            .await?;
+    if sqlx::Row::try_get::<bool, _>(&row, 0)? {
+        return Ok(true);
+    }
+    // The pool logs the error and closes the connection.
+    Err(sqlx::Error::Protocol(
+        "the connection came back with a transaction open".into(),
+    ))
+}
 
 /// The connection pool of one process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

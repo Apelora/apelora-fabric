@@ -15,7 +15,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use sqlx::Row as _;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::postgres::PgConnectOptions;
 
 use crate::pool::PoolSettings;
 use crate::{Pool, Result};
@@ -38,9 +38,8 @@ impl Standby {
     /// for the standby, so what a read writes (when a credential was used, who exported the
     /// audit trail) cannot fill it with waiting connections.
     pub fn new(options: PgConnectOptions, settings: &PoolSettings) -> Arc<Self> {
-        let reserve = PgPoolOptions::new()
+        let reserve = crate::pool::guarded()
             .max_connections(RESERVE)
-            .acquire_timeout(crate::pool::ACQUIRE_TIMEOUT)
             // Not a startup parameter: `reset_val` keeps telling what the pool's sessions use.
             .after_connect(|c, _| {
                 Box::pin(async move {

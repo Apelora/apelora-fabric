@@ -2203,10 +2203,11 @@ async fn evacuating_takes_the_members_replicas_out_of_their_service_addresses_fi
         .expect("instance")
         .location;
     // Stands in for the worker: every sync the evacuation asks for succeeds.
+    let (stop, stopped) = tokio::sync::watch::channel(false);
     let worker = {
         let pool = pool.clone();
         tokio::spawn(async move {
-            loop {
+            while !*stopped.borrow() {
                 if let Some(job) = apelora_persistence::claim_job(&pool, "test-worker", 30)
                     .await
                     .expect("claim")
@@ -2263,7 +2264,8 @@ async fn evacuating_takes_the_members_replicas_out_of_their_service_addresses_fi
     assert_eq!(status, StatusCode::ACCEPTED, "{restored}");
     assert!(active_drains(&pool).await.expect("drains").is_empty());
     // Without a worker the wait ends at its bound, says so, and the evacuation goes ahead.
-    worker.abort();
+    stop.send(true).expect("the worker listens");
+    worker.await.expect("the worker stops between two jobs");
     let state = state.with_drain_wait(std::time::Duration::from_secs(1));
     let (status, started) = send(
         state.clone(),

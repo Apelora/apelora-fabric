@@ -5,7 +5,7 @@
 //! Incus keeps its own database; nothing here mirrors or edits it.
 
 use serde_json::Value;
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::postgres::PgPool;
 use sqlx::{FromRow, Row};
 use uuid::Uuid;
 
@@ -169,9 +169,8 @@ pub async fn open_with(
     options: sqlx::postgres::PgConnectOptions,
     settings: &pool::PoolSettings,
 ) -> Result<PgPool> {
-    Ok(PgPoolOptions::new()
+    Ok(pool::guarded()
         .max_connections(settings.max_connections)
-        .acquire_timeout(pool::ACQUIRE_TIMEOUT)
         .connect_with(settings.connect_options(options))
         .await?)
 }
