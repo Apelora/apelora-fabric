@@ -535,7 +535,7 @@ pub fn plan_restore(s: &RestoreSubject<'_>) -> RestorePlan {
     }
     if !running.is_empty() {
         blocked.push(format!(
-            "stop {} first: a volume is never overwritten under a running instance",
+            "shut down the application first: {} is running, and a volume is never overwritten under a running instance",
             running.join(", ")
         ));
     }
@@ -687,7 +687,7 @@ mod tests {
         let running = vec![("shop-db-01".to_owned(), true)];
         let p = plan_restore(&subject(&running, &[]));
         assert_eq!(p.running, vec!["shop-db-01".to_owned()]);
-        assert!(p.blocked[0].starts_with("stop shop-db-01 first"));
+        assert!(p.blocked[0].starts_with("shut down the application first: shop-db-01 is running"));
 
         let mut s = subject(&stopped, &[]);
         s.safety_pool = None;

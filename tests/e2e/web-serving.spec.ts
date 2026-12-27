@@ -133,6 +133,21 @@ test.describe("built applications under the serving policy", () => {
     }
   });
 
+  // The build merges and rewrites style rules, so a theme that is right in development can lose here.
+  test("the built applications wear Apelora's own colours in every theme they offer", { tag: "@smoke" }, async ({ page }) => {
+    const colour = (theme: string, name: string) => page.evaluate(([t, n]) => {
+      document.documentElement.setAttribute("data-theme", t!);
+      return getComputedStyle(document.documentElement).getPropertyValue(n!).replace(/([ (])0\./g, "$1.").trim();
+    }, [theme, name]);
+    await page.route("**/api/**", (r) => r.abort());
+    for (const app of ["console", "studio"] as const) {
+      await page.goto(built[app].origin + "/");
+      expect(await colour("light", "--color-primary"), `${app}: near-black buttons`).toBe("oklch(24% .01 260)");
+      expect(await colour("light", "--color-error"), `${app}: red that can be read`).toBe("oklch(53% .21 27)");
+    }
+    expect(await colour("winter", "--color-error"), "studio: winter's red").toBe("oklch(53% .21 27)");
+  });
+
   test("the Console works on every page without a violation or an outside request", { tag: "@smoke" }, async ({ page }) => {
     const { origin } = built.console;
     const w = await watch(page, origin);

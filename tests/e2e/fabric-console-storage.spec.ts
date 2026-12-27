@@ -165,7 +165,7 @@ test("a restore shows the server's dry run, refuses while blocked, needs the vol
       previews.push(new URL(req.url()).search);
       const safety = new URL(req.url()).searchParams.get("safetyBackup") !== "false";
       return { json: { source: src, plan: plan(blocked
-        ? { running: ["shop-db-01"], blocked: ["stop shop-db-01 first: a volume is never overwritten under a running instance"] }
+        ? { running: ["shop-db-01"], blocked: ["shut down the application first: shop-db-01 is running, and a volume is never overwritten under a running instance"] }
         : safety ? {} : { safetyBackupPool: null, steps: plan().steps.slice(1) }) } };
     },
     [`POST /api/v1/applications/shop/volumes/shop-db-01-data/backups/${BACKUP}/restore`]: (req) => {
@@ -183,7 +183,7 @@ test("a restore shows the server's dry run, refuses while blocked, needs the vol
   await dialog.getByTestId("backup-row").nth(0).getByTestId("backup-restore").click();
 
   // Blocked: the server's reason, and no way to start it.
-  await expect(dialog.getByTestId("restore-blocked")).toContainText("Stop shop-db-01 first");
+  await expect(dialog.getByTestId("restore-blocked")).toContainText("Shut down the application first: shop-db-01 is running");
   await dialog.getByTestId("restore-confirm-input").fill("shop-db-01-data");
   await expect(dialog.getByTestId("restore-start")).toBeDisabled();
 

@@ -163,7 +163,7 @@ If you do not need the data, delete the volume in Apelora instead of restoring i
 
 | What you see | Why | What to do |
 |---|---|---|
-| `nothing was changed: stop … first: a volume is never overwritten under a running instance` | An instance that uses the volume is running. | Stop it and restore again. |
+| `nothing was changed: shut down the application first: … is running, and a volume is never overwritten under a running instance` | An instance that uses the volume is running. | Shut the application down (**Applications** → **Shut down…**) and restore again. |
 | `nothing was overwritten: stop … first … (the safety backup … is kept)` | The instance was started while the safety backup was taken. | Stop it and restore again. |
 | `backup … is not in Incus` | The backup copy was deleted outside Apelora, or its server is offline. | Check the servers with `incus cluster list`. |
 | `volume … is on …, which is Offline: wait for the server …` | The volume's server does not answer. | Wait for it, or follow [Restore a volume whose server is lost](#restore-a-volume-whose-server-is-lost). |

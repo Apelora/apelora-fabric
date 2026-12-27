@@ -3587,7 +3587,7 @@ async fn snapshots_are_taken_listed_restored_only_when_stopped_and_deleted(pool:
         body["error"]["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("stop shop-db-01 first"),
+            .contains("shut down the application first: shop-db-01 is running"),
         "{body}"
     );
     provider

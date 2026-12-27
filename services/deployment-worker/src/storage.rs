@@ -413,7 +413,7 @@ async fn restore_preconditions(
     let running = running_users(provider, &r.project, &v.used_by).await?;
     if !running.is_empty() {
         return Ok(Some(format!(
-            "stop {} first: a volume is never overwritten under a running instance",
+            "shut down the application first: {} is running, and a volume is never overwritten under a running instance",
             running.join(", ")
         )));
     }
@@ -847,7 +847,11 @@ mod tests {
         let copies = m.storage().copies.len();
         let (_, status, error) = run_restore(&pool, &provider, restore_payload(&b, true)).await;
         assert_eq!(status, "failed");
-        assert!(error.unwrap_or_default().contains("stop shop-db-01 first"));
+        assert!(
+            error
+                .unwrap_or_default()
+                .contains("shut down the application first: shop-db-01 is running")
+        );
         assert_eq!(m.storage().copies.len(), copies, "nothing was copied");
 
         // Stopped: a safety backup, then the refresh copy, which drops the volume's snapshots.

@@ -3,8 +3,10 @@
 @source "../../../../packages/terminal/src";
 
 /* Same theme as Apelora Studio (see the studio-design-system skill). */
+/* A theme that is changed below is not listed here too: the production build gives the ready-made
+   copy the stronger selector, and it would win. The one below takes over whatever it does not set. */
 @plugin "daisyui" {
-  themes: light --default, winter, night --prefersdark;
+  themes: winter, night --prefersdark;
 }
 
 /* Quiet, neutral "light": white surfaces, near-black primary, no noise. */

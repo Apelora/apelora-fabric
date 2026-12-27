@@ -533,7 +533,10 @@ pub(super) async fn restore_snapshot(
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "volume_in_use",
-            format!("nothing was restored: stop {} first", running.join(", ")),
+            format!(
+                "nothing was restored: shut down the application first: {} is running",
+                running.join(", ")
+            ),
         ));
     }
     let target = format!("{}/{}/{snapshot}", r.project, r.incus_name);

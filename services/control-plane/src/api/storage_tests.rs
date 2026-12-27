@@ -116,7 +116,7 @@ async fn a_volume_is_backed_up_on_request_and_restored_from_a_backup_through_a_j
         plan["plan"]["blocked"][0]
             .as_str()
             .unwrap_or_default()
-            .starts_with("stop shop-db-01 first")
+            .starts_with("shut down the application first: shop-db-01 is running")
     );
     let (st, e) = l
         .req(
