@@ -1,8 +1,9 @@
 name: Mutation testing
 
 # Mutation testing changes the code in small ways and checks that the tests notice. It is slow,
-# so it runs weekly, on demand, and on pull requests that touch the authorisation rules (where a
-# surviving mutant means a security rule no test protects). See
+# so it runs weekly, on demand, and on pull requests and pushes to main that touch the
+# authorisation rules (where a surviving mutant means a security rule no test protects; most
+# work reaches main without a pull request). See
 # docs/development/MUTATION-TESTING.md. No secrets; nothing touches real infrastructure.
 on:
   schedule:
@@ -16,12 +17,22 @@ on:
       - "crates/telemetry/**"
       - ".cargo/mutants.toml"
       - ".github/workflows/mutation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/auth/**"
+      - "crates/domain/src/access.rs"
+      - "crates/domain/src/lifecycle.rs"
+      - "crates/telemetry/**"
+      - ".cargo/mutants.toml"
+      - ".github/workflows/mutation.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: mutation-${{ github.ref }}
+  # By event too, so that a push to main does not cancel the weekly run.
+  group: mutation-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,7 +66,7 @@ jobs:
   typescript-rules:
     name: TypeScript model rules, ${{ matrix.part.name }} (score reported)
     # Only the weekly and manual runs: the score is a trend, not a gate.
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # Each mutant runs the unit tests once (about four seconds), three at a time. The whole scope
     # is about 2,600 mutants, close to an hour on one runner, so it never finished inside one

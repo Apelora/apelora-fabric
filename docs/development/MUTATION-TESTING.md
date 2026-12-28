@@ -6,7 +6,7 @@ Line coverage says a test *ran* a line. Mutation testing says a test would *fail
 
 | Area | Tool | Scope | Command | Gate |
 |---|---|---|---|---|
-| Authorisation | `cargo-mutants` | `crates/auth` (evaluator, roles, scopes, approvals, assignment guard, backend mapping) | `cargo mutants -p apelora-auth --no-shuffle -j 4` | **No missed mutant** (CI: `mutation.yml`, on pull requests that touch it, weekly) |
+| Authorisation | `cargo-mutants` | `crates/auth` (evaluator, roles, scopes, approvals, assignment guard, backend mapping) | `cargo mutants -p apelora-auth --no-shuffle -j 4` | **No missed mutant** (CI: `mutation.yml`, on pull requests and pushes to `main` that touch it, weekly) |
 | Interactive access and lifecycle rules | `cargo-mutants` | `crates/domain/src/access.rs`, `lifecycle.rs` | `cargo mutants -p apelora-domain --no-shuffle -j 4 -f crates/domain/src/access.rs -f crates/domain/src/lifecycle.rs` | No missed mutant (same workflow) |
 | Logs and optional traces | `cargo-mutants` | `crates/telemetry` (`encode_span`, `traces_endpoint`, `unquote`) | `cargo mutants -p apelora-telemetry --no-shuffle -j 4 -f crates/telemetry/src/lib.rs` | No missed mutant (same workflow) |
 | Control plane handlers | `cargo-mutants` | `api/sessions.rs`, `api/authz.rs` (needs PostgreSQL: `DATABASE_URL`) | `cargo mutants -p apelora-control-plane --no-shuffle -j 2 --timeout 150 -f services/control-plane/src/api/sessions.rs -f services/control-plane/src/api/authz.rs` | Run by hand before changing these files; slow (about an hour) |
@@ -30,7 +30,7 @@ First runs, then the tests added in response. The dates of the runs are in [curr
 | Scope | Mutants | Caught | Missed | Unviable | Note |
 |---|---|---|---|---|---|
 | `apelora-auth` | 253 | 230 | **0** | 23 | First run: 34 missed. Gaps found: service-identity guard in `filter`/`holds_anywhere`, MFA and environment conditions in `filter`, expiry boundaries, emergency-grant boundary (exactly four hours), custom-role limits (60-character name, 100 permissions, role keys as names), Incus project-name cleaning, approval lifetimes, blank error messages. |
-| `apelora-domain` `access.rs`, `lifecycle.rs` | 66 | 58 + 2 timeouts | **0** | 6 | First run: 5 missed (shell command per session kind, self-connection and unknown endpoints in `layers`, one redundant branch). |
+| `apelora-domain` `access.rs`, `lifecycle.rs` | 89 | 82 | **0** | 7 | First run: 5 missed (shell command per session kind, self-connection and unknown endpoints in `layers`, one redundant branch). A later weekly run: 5 missed (the list of programs each kind of session may start, and which kinds are shells). |
 | `apelora-telemetry` | 21 | 20 | **0** | 1 | Shared `request_id` trace ids, loopback OTLP URLs (including IPv6 `::1`, which the first tests found was not classified as loopback), span kind and times, quoted field stripping. Process-wide `init` and the tracing Layer are excluded as plumbing. |
 | Control plane `sessions.rs`, `authz.rs` | 254 | 150 | 15 on the first run | 89 | The first full run left 15 missed (the ticket generator could have been a constant, the one-minute window, the default terminal size, who may end a session, a disabled account ending a running one, the audit-name and legacy-role mappings). Tests were added and the functions re-run: the last of them, a `>` on ticket expiry in `Sessions::issue_at`, is now caught (14 of 14). A test written for it also found a real bug: failed opens were never audited because the code wrote the outcome `failure` and the table accepts `failed`. |
 | TypeScript model rules (Stryker) | 979 | 657 (653 + 4 timeouts) | 322 survived (no coverage: 0) | | **67%** overall on the first run: `cables.ts` 86%, `runtime.ts` 82%, `api-client` 78%, `network.ts` 61% (was 54%), `validate.ts` 54%. Most survivors are message strings, hint text and object literals in diagnostics (`validate.ts` alone has 64 string-literal mutants). The scope later grew to `ops.ts`, `compat.ts`, `geometry.ts`, `tags.ts`, Studio/Console `log.ts` and `model.ts`; a focused run killed the logger (96%) and geometry (96%) rules. Remaining survivors are mostly JSX, hint strings and untested edit operations in `ops.ts`. |
@@ -38,6 +38,17 @@ First runs, then the tests added in response. The dates of the runs are in [curr
 ### What the Rust numbers do not say
 
 A caught mutant means *a test failed*, not that the rule is verified against reality. All of this is MOCK VERIFIED or CONTRACT VERIFIED; none of it ran against a real Incus or identity provider.
+
+## Running cargo-mutants in a checkout with worktrees
+
+`cargo mutants` copies the whole checkout before it starts, and that includes git worktrees kept inside it (`.claude/worktrees/`) with their build output. When there are any, run it from a clean clone:
+
+```sh
+git clone --local . /path/to/empty/folder
+git diff | git -C /path/to/empty/folder apply   # changes that are not committed yet
+```
+
+To finish sooner, split one scope into parts that run side by side: `--shard 0/2` and `--shard 1/2`, each with its own `-o` folder.
 
 ## Running Stryker
 

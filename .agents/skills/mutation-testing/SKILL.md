@@ -33,4 +33,5 @@ Scope lives in `.cargo/mutants.toml` and `stryker.config.mjs`.
 - Never weaken or delete a test to kill a mutant, never `#[mutants::skip]` a security rule.
 - A new authorisation, approval, lifecycle or validation rule is not done until `cargo mutants` on its crate reports no missed mutants.
 - Stryker runs **in place** (workspace packages are symlinked, so a copied sandbox would test the originals). It rewrites source files and restores them at the end: start from a clean `git status`, do not edit those files or run two runs at once, and if a run is killed run `git checkout -- packages apps` after checking `git status`.
+- `cargo mutants` copies the whole checkout, including `.claude/worktrees/` and their build output: with worktrees present, run it from a clean `git clone --local`, split with `--shard 0/2` and `--shard 1/2` (separate `-o` folders).
 - Run mutation testing alone; it is CPU-heavy and a timeout can be a slow machine rather than a finding.

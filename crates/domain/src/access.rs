@@ -253,6 +253,45 @@ mod tests {
     }
 
     #[test]
+    fn a_linux_session_starts_only_the_programs_listed_for_its_kind() {
+        let shells: &[&str] = &[
+            "/bin/sh",
+            "/usr/bin/sh",
+            "/bin/bash",
+            "/bin/ash",
+            "/bin/dash",
+        ];
+        for (kind, programs) in [
+            (SessionKind::Terminal, shells),
+            (SessionKind::RootTerminal, shells),
+            (
+                SessionKind::ValkeyCli,
+                &["/usr/local/bin/valkey-cli", "/usr/bin/valkey-cli"],
+            ),
+            (SessionKind::Psql, &["/usr/bin/psql", "/usr/local/bin/psql"]),
+            (
+                SessionKind::Mysql,
+                &["/usr/bin/mysql", "/usr/local/bin/mysql", "/usr/bin/mariadb"],
+            ),
+        ] {
+            assert_eq!(kind.programs(), programs, "{kind:?}");
+            let command = kind.command().expect("a command");
+            assert_eq!(command[0], programs[0], "{kind:?} starts the preferred one");
+        }
+        for kind in SessionKind::offered_for(GuestOs::Windows) {
+            assert!(kind.programs().is_empty(), "{kind:?} has no Linux program");
+        }
+    }
+
+    #[test]
+    fn only_the_two_terminals_are_shells() {
+        for kind in SessionKind::ALL {
+            let shell = matches!(kind.as_str(), "terminal" | "root-terminal");
+            assert_eq!(kind.is_shell(), shell, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn only_a_running_observed_instance_takes_a_session() {
         assert_eq!(availability(SessionKind::Terminal, &running()), Ok(()));
         let mut f = running();
