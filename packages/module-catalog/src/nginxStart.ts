@@ -9,13 +9,16 @@ export const NGINX_START = [
   // The resolver and the search domain: NGINX does its own lookups and knows no search domain.
   'ns=; dom=; while read -r k v rest; do case $k in nameserver) [ -n "$ns" ] || ns=$v ;; search|domain) dom=$v ;; esac; done < /etc/resolv.conf;',
   'case $ns in *:*) ns="[$ns]" ;; esac;',
-  "servers=; for u in $NGINX_UPSTREAMS; do",
-  'host=$(printenv "${u%%:*}") || continue; port=${u##*:};',
+  "servers=; n=; for u in $NGINX_UPSTREAMS; do",
+  'host=$(printenv "${u%%:*}") || continue; port=${u##*:}; n=x$n;',
   "case $host in",
   '*:*) servers="$servers server [$host]:$port;" ;;',
   '*[!0-9.]*) case $host in *.*) ;; *) host="$host${dom:+.$dom}" ;; esac; servers="$servers server $host:$port resolve;" ;;',
   '*) servers="$servers server $host:$port;" ;;',
   "esac; done;",
+  // The only module behind it is never set aside: its name can have an IPv4 and an IPv6 address, and
+  // after one failure on each NGINX would answer 502 for ten seconds without asking again.
+  '[ "$n" != x ] || servers="${servers%;} max_fails=0;";',
   'listen=; for p in ${NGINX_LISTEN:-80}; do listen="$listen listen $p; listen [::]:$p;"; done;',
   'case $NGINX_BALANCING in least-conn) lb="least_conn;" ;; ip-hash) lb="ip_hash;" ;; *) lb= ;; esac;',
   // Typed by a person: anything that is not part of a host name would be read as configuration.
@@ -24,7 +27,9 @@ export const NGINX_START = [
   'zone="limit_req_zone \\$binary_remote_addr zone=clients:10m rate=${NGINX_RATE_LIMIT}r/s; limit_req_status 429;";',
   'rate="limit_req zone=clients burst=$NGINX_RATE_LIMIT nodelay;"; fi;',
   'if [ -n "$servers" ]; then',
-  'up="upstream cabled { zone cabled 64k; $lb $servers }";',
+  // An idle connection is closed before the module closes it (Gunicorn after 2 seconds, Node and Apache
+  // after 5): a request sent at that moment is lost. Under load, connections are still reused.
+  'up="upstream cabled { zone cabled 64k; $lb $servers keepalive 32; keepalive_timeout 1s; }";',
   'loc="proxy_pass http://cabled; proxy_http_version 1.1; proxy_set_header Host \\$http_host;',
   "proxy_set_header X-Real-IP \\$remote_addr; proxy_set_header X-Forwarded-For \\$proxy_add_x_forwarded_for;",
   'proxy_set_header X-Forwarded-Proto \\$scheme; proxy_set_header Upgrade \\$http_upgrade; proxy_set_header Connection \\$connection_upgrade;";',
