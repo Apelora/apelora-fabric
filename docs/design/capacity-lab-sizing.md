@@ -1,6 +1,6 @@
 # Capacity: measured on the four-member lab (issue #16)
 
-Status: measured on the disposable test cluster · Date: 2026-10-22 · Script: `scripts/test-cluster/measure.sh`
+Status: measured on the disposable test cluster · Date: 2026-10-22, modules under light traffic 2026-12-29 · Scripts: `scripts/test-cluster/measure.sh`, `scripts/test-cluster/measure-load.py`
 
 Lab figures (Lima virtual machines on one workstation), not hardware sizing. Every number is labelled *measured* or *guessed*. Use the Studio's capacity check against what servers report free; these rows say what the control plane, the worker and idle Debian system containers did on this lab.
 
@@ -12,7 +12,7 @@ Lab figures (Lima virtual machines on one workstation), not hardware sizing. Eve
 | A2 | Workload | idle Debian 13 system containers, connections on OVN, no service addresses | given (the script) |
 | A3 | Control plane and workers | release builds on the workstation, PostgreSQL 18 in Docker | given |
 | A4 | Images | already on the members from earlier runs | measured (no first-pull time) |
-| A5 | Busy modules, VMs, mixed architectures | not in this run | guessed: higher |
+| A5 | Busy modules, VMs, mixed architectures | not in this run; light traffic and one VM are [below](#modules-under-light-traffic-measured-2026-12-29) | guessed: higher |
 
 ## Runs (measured, 2026-10-22)
 
@@ -48,3 +48,45 @@ Unchanged ACL rules are no longer written: 15 `network.sync` attempts wrote rule
 ## Decision
 
 One control plane, a few workers and one PostgreSQL cover this lab with large headroom. Size **members** from what they will run: start from ~40 MiB RAM and ~15 MiB disk per idle Debian system container, add the OS and Incus, and believe the Studio's comparison with free space. Revisit when `network.sync` p95 grows or ACL writes take seconds (`apelora_incus_request_duration_seconds` for `PUT /1.0/network-acls/{id}`, `apelora_worker_job_duration_seconds` for `network.sync`). Hardware, mixed architectures and busy workloads are still **NOT YET VERIFIED**.
+
+## Modules under light traffic (measured, 2026-12-29)
+
+REAL INCUS TESTED on the same four VMs (Incus 7.8, aarch64), in a quiet hour of the 72-hour test: 45 instances of eight applications, 15 readings over 14 minutes, no failure injected.
+
+| # | Assumption | Value | Source |
+|---|---|---|---|
+| B1 | Traffic | 0.5 answered requests per second to each of eight services, 2 per second to three | measured, from the test's own log |
+| B2 | Data | test data only: databases of a few MiB, two days of metrics in Prometheus | given |
+| B3 | Own memory | anonymous and kernel memory of the container's control group; for the VM, the memory of its QEMU process | measured |
+| B4 | Cache | file cache of the container's control group, which the kernel takes back when memory is short | measured |
+
+| Module | Instances | Own memory, MiB each | Cache, MiB each | CPU, thousandths of one CPU each |
+|---|---|---|---|---|
+| NGINX | 20 | 3 to 4 | 0 to 17 | 0.1 to 0.4 |
+| Memcached, NATS, Valkey | 4 | 2 to 9 | 15 to 20 | 0.2 to 2.0 |
+| PostgreSQL | 3 | 8 to 9 | 66 to 68 | 0.8 to 2.7 |
+| Alertmanager, Blackbox exporter | 2 | 17 to 21 | 25 to 38 | 0.5 to 0.7 |
+| Prometheus | 1 | 66 | 137 | 5.9 |
+| Uptime Kuma | 3 | 121 to 131 | 149 to 167 | 0.6 to 9.1 |
+| Linux systems (containers) | 9 | 3 to 36 | 5 to 190 | 0 to 2.7 |
+| Linux base (virtual machine, limit 512 MiB) | 1 | 517 | in the guest | 16.5 |
+
+Not in the table: the DNS resolver (18 MiB) and one program of our own.
+
+| Server | Instances | Used in all, MiB | Their own memory, MiB | Everything else, MiB | Of that `incusd` | CPU busy |
+|---|---|---|---|---|---|---|
+| Member 1, with Apelora and PostgreSQL | 14 | 1737 | 224 | 1513 | 486 | 3.5 % |
+| Member 2 | 15 | 1513 | 138 | 1375 | 494 | 2.5 % |
+| Member 3 | 10 | 1432 | 179 | 1253 | 391 | 1.5 % |
+| Member 4, with the VM | 6 | 1767 | 780 | 987 | 302 | 1.5 % |
+
+*Used in all* is the total less what the kernel reports as available, so cache that can be given back does not count.
+
+What this says:
+
+- **At this load the server's own share is larger than its modules'.** The operating system, Incus and OVN used 1.0 to 1.5 GiB on every server, and 45 instances together 1.3 GiB. Plan 2 GiB for them: 1.5 GiB, plus a third for growth (guessed; `incusd` had run for under two hours).
+- **A virtual machine costs its whole memory limit**, here 512 MiB and 5 MiB more. A container costs what it uses. This is one VM; ten have not been measured.
+- **CPU is not what limits this load.** The busiest server used 3.5 % of its four CPUs.
+- **These are floors.** A database with real data, or a site with real traffic, needs more. Two requests per second is not a busy site.
+
+Rule for a server: 2 GiB, plus the memory limit of each virtual machine, plus the own memory of each container at its busiest, and a quarter of the total free (guessed) for cache and for modules that restart there after another server fails. The metric to watch is each server's memory in use of its total, on the Console's Health page.
