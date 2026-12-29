@@ -35,7 +35,7 @@ Rules are defined in code (`apelora_domain::alerts::RULES`); the table `alert_ru
 | `job-failures` | each job kind | failed jobs in the last 15 min ≥ 1 | 0 | warning | `jobs` |
 | `job-queue-wait` | the queue | seconds the oldest runnable job has waited ≥ 300 | 60 s | warning | `jobs` |
 | `job-leases-expired` | the queue | running jobs whose lease expired ≥ 1 | 120 s | warning | `jobs` |
-| `worker-silent` | each worker | seconds since its heartbeat ≥ 60 (not stopped cleanly, seen in the last day) | 0 | critical | `worker_heartbeats` |
+| `worker-silent` | each worker | seconds since its heartbeat ≥ 60 (not stopped cleanly, seen in the last day, no later worker started on its host) | 0 | critical | `worker_heartbeats` |
 | `leader-missing` | each leader role | seconds the lease has had no holder ≥ 90 | 0 | warning | `leader_leases` |
 | `supervisor-actions` | the supervisor | replica actions in the last hour ≥ 4 | 0 | warning | audit rows written by `supervisor` |
 | `replica-unhealthy` | each instance | 1 while the supervisor rates it unhealthy | 300 s | warning | `instance_health` |

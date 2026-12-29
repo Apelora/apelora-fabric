@@ -191,11 +191,19 @@ async fn leases_lost(pool: &Pool) -> Result<Vec<Observation>, StoreError> {
         .collect())
 }
 
+/// Each worker's silence, except for one that its host has replaced: a worker that crashed and was
+/// started again by its service, or by a restart of the host, has a new id, and its old row stays
+/// for a day.
 async fn silent_workers(pool: &Pool) -> Result<Vec<Observation>, StoreError> {
-    Ok(apelora_persistence::status::workers(pool)
-        .await?
-        .into_iter()
-        .filter(|w| w.stopped_at.is_none())
+    let workers = apelora_persistence::status::workers(pool).await?;
+    let replaced = |w: &apelora_persistence::status::WorkerRecord| {
+        workers
+            .iter()
+            .any(|o| o.id != w.id && o.host == w.host && o.started_at > w.last_seen)
+    };
+    Ok(workers
+        .iter()
+        .filter(|w| w.stopped_at.is_none() && !replaced(w))
         .map(|w| {
             let secs = w.seconds_since_seen.max(0) as f64;
             Observation::new(
@@ -1269,6 +1277,49 @@ mod tests {
         let e = db::evaluator(&pool).await.expect("read").expect("row");
         assert_eq!(e.worker, "worker-a");
         assert_eq!(e.sources["job-failures"], "ok");
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_worker_that_died_is_silent_until_its_host_starts_another(pool: Pool) {
+        let silent = async || -> Vec<String> {
+            silent_workers(&pool)
+                .await
+                .expect("workers")
+                .into_iter()
+                .filter(|o| o.value >= 60.0)
+                .map(|o| o.subject)
+                .collect()
+        };
+        for (id, host) in [("died", "a"), ("beside-it", "a"), ("elsewhere", "b")] {
+            apelora_persistence::status::worker_started(&pool, id, host, "0.0.0")
+                .await
+                .expect("start");
+        }
+        sqlx::query(
+            "UPDATE worker_heartbeats SET started_at = now() - interval '1 hour',
+               last_seen = CASE id WHEN 'died' THEN now() - interval '5 minutes' ELSE now() END",
+        )
+        .execute(&pool)
+        .await
+        .expect("age");
+        // Neither a worker that ran beside it nor one that starts on another host replaces it.
+        apelora_persistence::status::worker_started(&pool, "new-elsewhere", "b", "0.0.0")
+            .await
+            .expect("start");
+        assert_eq!(silent().await, ["died"]);
+        apelora_persistence::status::worker_started(&pool, "restarted", "a", "0.0.0")
+            .await
+            .expect("start");
+        assert!(silent().await.is_empty());
+        // The one that replaced it dies too, and nothing starts after it.
+        sqlx::query(
+            "UPDATE worker_heartbeats SET started_at = now() - interval '4 minutes',
+               last_seen = now() - interval '2 minutes' WHERE id = 'restarted'",
+        )
+        .execute(&pool)
+        .await
+        .expect("age");
+        assert_eq!(silent().await, ["restarted"]);
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

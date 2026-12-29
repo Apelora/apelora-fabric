@@ -45,6 +45,9 @@ KINDS = ["member-off", "worker-killed", "database-restarted", "slow-network", "s
 MINUTES = {"member-off": 10, "slow-network": 30, "storage-cut": 5}
 # The alert that has to be raised; the other failures end before any rule's wait is over.
 ALERTS = {"member-off": "member-offline"}
+# Counts what the supervisor did in the last hour, so it stays open for about an hour after a
+# recovery that went well. It has to be closed by the next failure, and at the end.
+LAST_HOUR = {"supervisor-actions"}
 LIMIT_FAILED = 0.001
 LIMIT_JOB_MINUTES = 15
 
@@ -202,8 +205,8 @@ class Run:
                 f.write(json.dumps(self.last) + "\n")
             self.stopping.wait(max(1, 60 - (time.time() - began)))
 
-    def whole(self, s=None):
-        """What is not as it was at the start, or nothing."""
+    def whole(self, s=None, settled=True):
+        """What is not as it was at the start, or nothing. Not `settled`: right after a failure."""
         try:
             s = s or sample()
         except Exception as e:  # noqa: BLE001
@@ -219,8 +222,9 @@ class Run:
             return f"{len(there)} of {self.options['instances']} instances"
         if s["jobs"]:
             return f"{s['jobs']} jobs left"
-        if s["alerts"]:
-            return "open alerts: " + ", ".join(a["rule"] + " " + a["subject"] for a in s["alerts"])
+        alerts = [a for a in s["alerts"] or [] if settled or a["rule"] not in LAST_HOUR]
+        if alerts:
+            return "open alerts: " + ", ".join(a["rule"] + " " + a["subject"] for a in alerts)
         return ""
 
     def hold(self, kind):
@@ -298,7 +302,8 @@ class Run:
     def inject(self, number):
         kind = self.options["kinds"][number % len(self.options["kinds"])]
         vm = OTHERS[(number // len(self.options["kinds"])) % len(OTHERS)] if kind in ("member-off", "storage-cut") else PLANE
-        wrong = self.whole()
+        # A rehearsal's failures follow each other in less than the hour such an alert needs.
+        wrong = self.whole(settled=self.options["scale"] >= 1)
         if wrong:
             # Another failure on top would prove nothing about either.
             self.log("skipped", kind=kind, vm=vm, why=wrong)
@@ -314,7 +319,7 @@ class Run:
         self.log("ended", kind=kind, vm=vm, number=number, error=error)
         wrong = "stopped"
         while not self.stopping.is_set() and time.time() - ended < 2700:
-            wrong = self.whole()
+            wrong = self.whole(settled=False)
             if not wrong:
                 break
             self.stopping.wait(10)
@@ -338,12 +343,13 @@ class Run:
                 due += self.options["every"] * 60
             self.stopping.wait(5)
         early = self.stopping.is_set()
+        left = self.whole(settled=self.options["scale"] >= 1) if not early else ""
         self.undo()
         self.stopping.set()
         watcher.join()
         collect(self.dir)
         probes_off()
-        self.log("end", early=early)
+        self.log("end", early=early, why=left or None)
 
 
 def probes_on(found):
@@ -445,6 +451,8 @@ def report(folder):
             failures.append(f"{when(e['at'])}: {e['kind']} was not injected: {e['why']}")
         elif e["event"] == "gap":
             failures.append(f"{when(e['at'])}: no sample for {e['seconds']} s; the run is void")
+        elif e["event"] == "end" and e.get("why"):
+            failures.append(f"{when(e['at'])}: at the end: {e['why']}")
         elif e["event"] == "undo-failed":
             failures.append(f"{when(e['at'])}: could not undo on {e['vm']}: {e['error']}")
     began = events[0]["at"]
@@ -591,7 +599,7 @@ def main():
     options = {"hours": o.hours, "every": o.every, "first": o.first, "scale": o.scale, "kinds": kinds, "app": app,
                "targets": found, "instances": len(first["instances"] or {}), "san": san_address()}
     (folder / "options.json").write_text(json.dumps(options))
-    wrong = Run(folder).whole(first)
+    wrong = Run(folder).whole(first, settled=o.scale >= 1)
     if wrong or ("storage-cut" in kinds and not options["san"]):
         (folder / "options.json").unlink()
         folder.rmdir()

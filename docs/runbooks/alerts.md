@@ -129,7 +129,7 @@ A worker stopped renewing a running job's lease, after a crash, a pause or a los
 ### A worker stopped reporting
 `worker-silent` · subject: the worker id.
 
-The worker did not stop cleanly and has not written its heartbeat. Check its host and its service. If the worker is gone for good, its row disappears after a day.
+The worker did not stop cleanly and has not written its heartbeat. Check its host and its service. The alert ends when the same host starts a worker again, also when that worker has another id. If the worker is gone for good, its row disappears after a day. In releases up to `v0.1.0-alpha.33` the alert stays for that day even when the service has started a new worker: acknowledge it once the new worker is listed as running.
 
 ### Nobody holds a leader role
 `leader-missing` · subject: `replica-supervisor`, `outbox-relay` or `alert-evaluator`.
