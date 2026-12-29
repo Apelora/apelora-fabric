@@ -30,7 +30,8 @@ export const NGINX_START = [
   // An idle connection is closed before the module closes it (Gunicorn after 2 seconds, Node and Apache
   // after 5): a request sent at that moment is lost. Under load, connections are still reused.
   'up="upstream cabled { zone cabled 64k; $lb $servers keepalive 32; keepalive_timeout 1s; }";',
-  'loc="proxy_pass http://cabled; proxy_http_version 1.1; proxy_set_header Host \\$http_host;',
+  // A module whose server lost its power refuses nothing: after three seconds the next one is asked.
+  'loc="proxy_pass http://cabled; proxy_http_version 1.1; proxy_connect_timeout 3s; proxy_set_header Host \\$http_host;',
   "proxy_set_header X-Real-IP \\$remote_addr; proxy_set_header X-Forwarded-For \\$proxy_add_x_forwarded_for;",
   'proxy_set_header X-Forwarded-Proto \\$scheme; proxy_set_header Upgrade \\$http_upgrade; proxy_set_header Connection \\$connection_upgrade;";',
   'else up=; loc="root /usr/share/nginx/html; index index.html;"; fi;',

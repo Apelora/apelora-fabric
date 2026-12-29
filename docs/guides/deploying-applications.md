@@ -140,6 +140,7 @@ When an installation has no range of service addresses, the plan says *not publi
 NGINX passes requests to the modules cabled to its output `up`:
 
 - One module or several: requests are shared between them, and between the replicas of each. **Upstream balancing** on the **Configuration** tab chooses how.
+- A module that does not answer: after three seconds NGINX asks the next one, and leaves the silent one out for ten seconds.
 - No cable: NGINX answers with its own page.
 - It listens on the number of every HTTP input it has. To serve another port, add an HTTP input on the **Ports** tab and give it a number.
 - **Server name**, **Worker processes**, **Connections per worker**, **Gzip responses**, **Max request body** and **Requests per second per client** take effect at the next deployment. HTTPS, HTTP/2 and the response cache are kept in the design only, so NGINX serves plain HTTP.

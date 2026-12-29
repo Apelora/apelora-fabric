@@ -38,6 +38,11 @@ describe("NGINX's start script", () => {
     expect(upstream(written({ NGINX_UPSTREAMS: "WEB:80", WEB: "198.18.100.1" }))).toMatch(/keepalive 32; keepalive_timeout 1s;$/);
   });
 
+  it("gives up on a module that does not answer after three seconds, not after NGINX's own sixty", () => {
+    // A server that lost its power refuses nothing: the first request to a module on it would wait for a minute.
+    expect(written({ NGINX_UPSTREAMS: "ONE:80 TWO:80", ONE: "198.18.100.1", TWO: "198.18.100.2" })).toContain("proxy_connect_timeout 3s;");
+  });
+
   it("answers with its own page when nothing is cabled to it", () => {
     const conf = written({});
     expect(upstream(conf)).toBeUndefined();
