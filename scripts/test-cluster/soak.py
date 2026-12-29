@@ -258,7 +258,12 @@ class Run:
         self.log("killed-during", job=out.strip())
 
     def database_restarted(self, _vm):
-        on(PLANE, "systemctl restart 'postgresql@*-main'", timeout=120)
+        # A pattern without .service matches nothing, and systemctl calls that a success.
+        on(PLANE, r"""started() { runuser -u postgres -- psql -XAtc "select pg_postmaster_start_time()" 2>/dev/null; }
+          before=$(started)
+          systemctl restart 'postgresql@*-main.service'
+          for _ in $(seq 60); do now=$(started) && [ -n "$now" ] && break; sleep 1; done
+          [ -n "$before" ] && [ -n "$now" ] && [ "$now" != "$before" ] || { echo "PostgreSQL did not restart" >&2; exit 1; }""", timeout=120)
 
     def slow_network(self, _vm):
         # Only what goes to the other members, so the shared storage keeps its pace. The timer
@@ -554,6 +559,8 @@ def main():
     p.add_argument("--apply", action="store_true")
     o = p.parse_args()
     if o.command == "_run":
+        # Its own id: caffeinate has a process beside it, and `stop` has to reach this one.
+        (pathlib.Path(o.folder) / "pid").write_text(str(os.getpid()))
         return Run(o.folder).go()
     if o.command == "report":
         sys.exit(0 if report(o.folder or newest()) else 1)
@@ -611,20 +618,16 @@ def main():
         (folder / "options.json").unlink()
         folder.rmdir()
         sys.exit("the test's own requests get no answer from: " + ", ".join(silent))
-    keep = ["caffeinate", "-dimsu"] if sys.platform == "darwin" else []
+    keep = ["caffeinate", "-ims"] if sys.platform == "darwin" else []
     with open(folder / "controller.log", "w") as log:
-        child = subprocess.Popen([*keep, sys.executable, os.path.abspath(__file__), "_run", str(folder)],
-                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-    # caffeinate passes no signal on, so the script itself is what `stop` has to reach.
-    pid = child.pid
-    if keep:
-        for _ in range(50):
-            out = subprocess.run(["pgrep", "-P", str(child.pid)], capture_output=True, text=True).stdout.split()
-            if out:
-                pid = int(out[0])
-                break
-            time.sleep(0.1)
-    (folder / "pid").write_text(str(pid))
+        subprocess.Popen([*keep, sys.executable, os.path.abspath(__file__), "_run", str(folder)],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    for _ in range(100):
+        if running(folder):
+            break
+        time.sleep(0.1)
+    else:
+        sys.exit(f"it did not start; see {folder / 'controller.log'}")
     print(f"started; results in {folder}")
 
 
