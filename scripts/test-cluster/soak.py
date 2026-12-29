@@ -21,6 +21,16 @@ On that VM, SOAK_TOKEN_FILE (default /root/module-uses/token) holds an API token
 Every member asks every service every two seconds. A request counts as answered when one member
 got an answer: a published address leads to the member that holds the network's gateway, and which
 member that is changes. Results go to ~/.cache/apelora/soak/<start>.
+
+A lab of other disposable machines, reached over SSH, is described in a file named by SOAK_LAB:
+
+  {"disposable": true, "plane": "hv-plane", "members": ["hv-m1", "hv-m2", "hv-m3", "hv-m4"],
+   "power": "/path/to/power.sh"}
+
+The names are SSH aliases whose user may run sudo without a password. `plane` runs Apelora and
+PostgreSQL. The first member answers the questions about the cluster and is never switched off;
+when Apelora runs on a member, that one comes first. `power.sh off NAME` cuts a machine's power
+without warning, `power.sh on NAME` starts it; both exit 0 once that is done.
 """
 
 import argparse
@@ -28,15 +38,15 @@ import datetime
 import json
 import os
 import pathlib
+import shlex
 import signal
 import subprocess
 import sys
 import threading
 import time
 
-PLANE = "apelora-incus"
-OTHERS = ["apelora-incus-3", "apelora-incus-4", "apelora-incus-2"]  # never the plane's own VM
-MEMBERS = [PLANE, *OTHERS]
+# The lab of Lima virtual machines on this computer.
+LIMA = {"plane": "apelora-incus", "members": ["apelora-incus", "apelora-incus-3", "apelora-incus-4", "apelora-incus-2"]}
 TOKEN_FILE = os.environ.get("SOAK_TOKEN_FILE", "/root/module-uses/token")
 API = os.environ.get("SOAK_API", "https://console.example.internal/api/v1")
 ROOT = pathlib.Path.home() / ".cache/apelora/soak"
@@ -50,6 +60,32 @@ ALERTS = {"member-off": "member-offline"}
 LAST_HOUR = {"supervisor-actions"}
 LIMIT_FAILED = 0.001
 LIMIT_JOB_MINUTES = 15
+
+
+def use(lab):
+    """Which machines the test uses. The first member is never switched off."""
+    global LAB, PLANE, MEMBERS, FIRST, OTHERS, HOSTS
+    LAB, PLANE, MEMBERS = lab, lab["plane"], lab["members"]
+    FIRST, OTHERS = MEMBERS[0], MEMBERS[1:]
+    HOSTS = MEMBERS if PLANE in MEMBERS else [PLANE, *MEMBERS]
+
+
+def described():
+    """The lab that SOAK_LAB describes, or the Lima one."""
+    path = os.environ.get("SOAK_LAB")
+    if not path:
+        return LIMA
+    lab = json.loads(pathlib.Path(path).read_text())
+    if lab.get("disposable") is not True:
+        sys.exit(f"{path} does not say that this lab is disposable; the test switches its servers off")
+    if len(lab.get("members") or []) < 3 or not lab.get("plane") or not lab.get("power"):
+        sys.exit(f"{path} needs plane, power and at least three members")
+    if lab["plane"] in lab["members"][1:]:
+        sys.exit(f"{path}: Apelora runs on {lab['plane']}, so it has to be the first member")
+    return lab
+
+
+use(LIMA)
 
 PROBE = r'''
 import http.client, json, os, subprocess, sys, threading, time
@@ -101,31 +137,63 @@ RestartSec=2
 WantedBy=multi-user.target
 """
 
-SAMPLE = r"""
-sql() { runuser -u postgres -- psql -d apelora -XAtc "$1" 2>/dev/null; }
-rss() { awk '/^VmRSS/ {print $2}' "/proc/$(systemctl show -p MainPID --value "$1")/status" 2>/dev/null; }
+CLUSTER = r"""
 members=$(timeout 20 incus cluster list -f json </dev/null 2>/dev/null | jq -c '[.[] | {(.server_name): .status}] | add')
 instances=$(timeout 20 incus list --all-projects -f json </dev/null 2>/dev/null |
   jq -c '[.[] | select(.config["user.apelora.managed"] == "true") | {(.project + "/" + .name): .status}] | add')
-jq -nc --argjson members "${members:-null}" --argjson instances "${instances:-null}" \
-  --arg control "$(rss apelora-control-plane)" --arg worker "$(rss apelora-deployment-worker)" \
+jq -nc --argjson members "${members:-null}" --argjson instances "${instances:-null}" '{members: $members, instances: $instances}'
+"""
+
+SERVICES = r"""
+sql() { runuser -u postgres -- psql -d apelora -XAtc "$1" 2>/dev/null; }
+rss() { awk '/^VmRSS/ {print $2}' "/proc/$(systemctl show -p MainPID --value "$1")/status" 2>/dev/null; }
+jq -nc --arg control "$(rss apelora-control-plane)" --arg worker "$(rss apelora-deployment-worker)" \
   --arg db "$(sql "select pg_database_size('apelora')")" \
   --arg jobs "$(sql "select count(*) from jobs where status in ('pending','running')")" \
   --arg stuck "$(sql "select count(*) from jobs where status='running' and updated_at - created_at > interval '__MIN__ min' and now() - created_at > interval '__MIN__ min'")" \
   --arg failed "$(sql "select count(*) from jobs where status='failed'")" \
   --argjson alerts "$(sql "select coalesce(json_agg(json_build_object('rule',rule,'subject',subject,'fired',extract(epoch from fired_at))),'[]') from alerts where resolved_at is null and fired_at is not null" || echo null)" \
   --arg disk "$(df --output=pcent / | tail -1 | tr -dc 0-9)" \
-  '{members: $members, instances: $instances, control: ($control | tonumber? // null),
+  '{control: ($control | tonumber? // null),
     worker: ($worker | tonumber? // null), db: ($db | tonumber? // null), jobs: ($jobs | tonumber? // null),
     stuck: ($stuck | tonumber? // null), failed: ($failed | tonumber? // null), alerts: $alerts,
     disk: ($disk | tonumber? // null)}'
 """.replace("__MIN__", str(LIMIT_JOB_MINUTES))
 
 
+def as_root(vm, *command):
+    if "power" in LAB:
+        # The far side's shell reads one line, so each word is quoted for it.
+        return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", vm, shlex.join(["sudo", "-n", *command])]
+    return ["limactl", "shell", "--workdir", "/", vm, "sudo", *command]
+
+
+def power(vm, state):
+    if "power" in LAB:
+        subprocess.run([LAB["power"], state, vm], check=True, capture_output=True, timeout=600)
+        late = time.time() + 600
+        while state == "on" and not up(vm):
+            if time.time() > late:
+                raise RuntimeError(f"{vm} does not answer 10 minutes after it was switched on")
+            time.sleep(5)
+    elif state == "off":
+        subprocess.run(["limactl", "stop", "-f", vm], check=True, capture_output=True, timeout=120)
+    else:
+        subprocess.run(["limactl", "start", "--tty=false", vm], check=True, capture_output=True, timeout=600)
+
+
+def up(vm):
+    if "power" in LAB:
+        try:
+            return subprocess.run(as_root(vm, "true"), capture_output=True, timeout=30).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+    return subprocess.run(["limactl", "list", "--format", "{{.Status}}", vm], capture_output=True, text=True).stdout.strip() == "Running"
+
+
 def on(vm, script, *args, timeout=60, check=True, stdin=None):
     """A script on a VM as root. Its text goes in through standard input unless `stdin` is given."""
-    base = ["limactl", "shell", "--workdir", "/", vm, "sudo", "bash"]
-    cmd = [*base, "-s", "--", *args] if stdin is None else [*base, "-c", script, "on", *args]
+    cmd = as_root(vm, "bash", "-s", "--", *args) if stdin is None else as_root(vm, "bash", "-c", script, "on", *args)
     done = subprocess.run(cmd, input=script if stdin is None else stdin, text=True,
                           capture_output=True, timeout=timeout)
     if check and done.returncode:
@@ -141,12 +209,12 @@ def api(method, path, body=None):
 
 
 def sample():
-    return json.loads(on(PLANE, SAMPLE, timeout=90))
+    return {**json.loads(on(FIRST, CLUSTER, timeout=90)), **json.loads(on(PLANE, SERVICES, timeout=90))}
 
 
 def targets():
     """Every published HTTP service, with the router that leads to it (none in the shared network)."""
-    networks = on(PLANE, r'''for p in $(incus project list -f json </dev/null | jq -r '.[].name'); do
+    networks = on(FIRST, r'''for p in $(incus project list -f json </dev/null | jq -r '.[].name'); do
       incus network list --project "$p" -f json </dev/null | jq -r --arg p "$p" '.[] | select(.type == "ovn" and .config["volatile.network.ipv4.address"]) | [$p + "/" + .name, .config["volatile.network.ipv4.address"], .config.network] | @tsv'
     done | sort -u''')
     router = {n: (address, uplink) for n, address, uplink in (line.split("\t") for line in networks.splitlines())}
@@ -173,13 +241,14 @@ def answers(target):
 
 
 def san_address():
-    return on(PLANE, "iscsiadm -m session | sed -n 's/.*] \\([0-9.]*\\):3260.*/\\1/p' | head -1").strip()
+    return on(FIRST, "iscsiadm -m session | sed -n 's/.*] \\([0-9.]*\\):3260.*/\\1/p' | head -1").strip()
 
 
 class Run:
     def __init__(self, folder):
         self.dir = pathlib.Path(folder)
         self.options = json.loads((self.dir / "options.json").read_text())
+        use(self.options.get("lab", LIMA))
         self.stopping = threading.Event()
         self.lock = threading.Lock()
         self.last = None
@@ -231,9 +300,9 @@ class Run:
         self.stopping.wait(MINUTES[kind] * 60 * self.options["scale"])
 
     def member_off(self, vm):
-        subprocess.run(["limactl", "stop", "-f", vm], check=True, capture_output=True, timeout=120)
+        power(vm, "off")
         self.hold("member-off")
-        subprocess.run(["limactl", "start", "--tty=false", vm], check=True, capture_output=True, timeout=600)
+        power(vm, "on")
 
     def operate(self, action):
         path = f"/applications/{self.options['app']}/operations"
@@ -269,14 +338,17 @@ class Run:
         # Only what goes to the other members, so the shared storage keeps its pace. The timer
         # undoes it when this script does not.
         minutes = MINUTES["slow-network"] * self.options["scale"]
+        members = on(FIRST, "incus cluster list -f json </dev/null | jq -r '.[].url' | sed 's,https://,,; s,:[0-9]*$,,'").split()
         on(PLANE, r"""set -e
-          card=$(ip -o -4 addr show | awk -v a="$(incus config get cluster.https_address </dev/null | cut -d: -f1)" '$4 ~ "^" a "/" {print $2}')
-          systemd-run --quiet --unit apelora-soak-undo --on-active="$1" tc qdisc del dev "$card" root
+          after=$1; shift
+          card=$(for ip in "$@"; do ip -o route get "$ip"; done | awk '$1 != "local" {for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sort -u)
+          [ "$(wc -w <<<"$card")" = 1 ] || { echo "the members are not all behind one card: $card" >&2; exit 1; }
+          systemd-run --quiet --unit apelora-soak-undo --on-active="$after" tc qdisc del dev "$card" root
           tc qdisc add dev "$card" root handle 1: prio bands 4 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
           tc qdisc add dev "$card" parent 1:4 handle 40: netem delay 200ms limit 100000
-          for ip in $(incus cluster list -f json </dev/null | jq -r '.[].url' | sed 's,https://,,; s,:.*,,'); do
+          for ip in "$@"; do
             tc filter add dev "$card" parent 1: protocol ip u32 match ip dst "$ip/32" flowid 1:4
-          done""", str(int(minutes * 60 + 300)))
+          done""", str(int(minutes * 60 + 300)), *members)
         self.hold("slow-network")
         self.undo()
 
@@ -291,12 +363,11 @@ class Run:
 
     def undo(self):
         """Takes back every injection. Safe when there is none, and when a member restarted itself."""
-        for vm in MEMBERS:
-            state = subprocess.run(["limactl", "list", "--format", "{{.Status}}", vm], capture_output=True, text=True).stdout.strip()
-            if state != "Running":
-                subprocess.run(["limactl", "start", "--tty=false", vm], capture_output=True, timeout=600)
-                continue
+        for vm in HOSTS:
             try:
+                if not up(vm):
+                    power(vm, "on")
+                    continue
                 on(vm, r"""systemctl stop apelora-soak-undo.timer 2>/dev/null
                   nft delete table inet apelora_soak 2>/dev/null
                   for card in $(tc qdisc show | awk '/netem/ {print $5}' | sort -u); do tc qdisc del dev "$card" root; done
@@ -425,23 +496,10 @@ def when(t):
 def report(folder):
     folder = pathlib.Path(folder)
     options = json.loads((folder / "options.json").read_text())
+    use(options.get("lab", LIMA))
     events, samples = lines(folder / "events.jsonl"), lines(folder / "samples.jsonl")
     if not any(e["event"] == "end" for e in events):
         collect(folder)
-    names = [t["name"] for t in options["targets"]]
-    good, asked = [set() for _ in names], [set() for _ in names]
-    slow = [[] for _ in names]
-    for vm in MEMBERS:
-        path = folder / f"requests-{vm}.log"
-        for line in path.open(errors="replace") if path.exists() else []:
-            part = line.split()
-            if len(part) != 4 or not (part[0].isdigit() and part[1].isdigit() and part[3].isdigit()):
-                continue
-            slot, n = int(part[0]), int(part[1])
-            asked[n].add(slot)
-            if part[2].isdigit() and 200 <= int(part[2]) < 400:
-                good[n].add(slot)
-                slow[n].append(int(part[3]))
     windows, failures = [], []
     for e in events:
         if e["event"] == "inject":
@@ -460,6 +518,26 @@ def report(folder):
             failures.append(f"{when(e['at'])}: at the end: {e['why']}")
         elif e["event"] == "undo-failed":
             failures.append(f"{when(e['at'])}: could not undo on {e['vm']}: {e['error']}")
+    # A server that loses its power loses the last seconds of its own log with it. A round just
+    # before that, which this server did not log and no other answered, says nothing.
+    cut = [(w["vm"], int((w["at"] - 40) // SLOT), int(w["at"] // SLOT), set()) for w in windows if w["kind"] in ("member-off", "storage-cut")]
+    names = [t["name"] for t in options["targets"]]
+    good, asked = [set() for _ in names], [set() for _ in names]
+    slow = [[] for _ in names]
+    for vm in MEMBERS:
+        path = folder / f"requests-{vm}.log"
+        for line in path.open(errors="replace") if path.exists() else []:
+            part = line.split()
+            if len(part) != 4 or not (part[0].isdigit() and part[1].isdigit() and part[3].isdigit()):
+                continue
+            slot, n = int(part[0]), int(part[1])
+            asked[n].add(slot)
+            for who, a, b, kept in cut:
+                if who == vm and a <= slot <= b:
+                    kept.add((slot, n))
+            if part[2].isdigit() and 200 <= int(part[2]) < 400:
+                good[n].add(slot)
+                slow[n].append(int(part[3]))
     began = events[0]["at"]
     until = events[-1]["at"] if events[-1]["event"] == "end" else time.time()
     print(f"soak from {when(began)} to {when(until)}: {(until - began) / 3600:.1f} of {options['hours']:g} hours\n")
@@ -467,11 +545,14 @@ def report(folder):
     def injected(slot):
         return any(w["at"] <= slot * SLOT + SLOT and slot * SLOT <= (w["over"] or time.time()) + 30 for w in windows)
 
+    def unknown(slot, n):
+        return slot not in good[n] and any(a <= slot <= b and (slot, n) not in kept for _, a, b, kept in cut)
+
     print(f"{'service':44}{'rounds':>9}{'failed':>8}{'outside a failure':>19}{'p50 ms':>8}{'p99 ms':>8}")
     for n, name in enumerate(names):
         bad = asked[n] - good[n]
-        calm = [s for s in asked[n] if not injected(s)]
-        bad_calm = [s for s in bad if not injected(s)]
+        calm = [s for s in asked[n] if not injected(s) and not unknown(s, n)]
+        bad_calm = [s for s in calm if s not in good[n]]
         times = sorted(slow[n]) or [0]
         share = len(bad_calm) / len(calm) if calm else 0
         print(f"{name:44}{len(asked[n]):>9}{len(bad):>8}{len(bad_calm):>10} {share:>7.3%}{times[len(times) // 2]:>8}{times[int(len(times) * 0.99)]:>8}")
@@ -582,6 +663,7 @@ def main():
     kinds = o.only.split(",") if o.only else KINDS
     if set(kinds) - set(KINDS):
         sys.exit(f"--only takes {', '.join(KINDS)}")
+    use(described())
     found = targets()
     app = o.app or (found[0]["name"].split("/")[0] if found else None)
     count = int(max(0, (o.hours * 60 - o.first - 60 * o.scale) // o.every + 1))
@@ -603,7 +685,7 @@ def main():
     first = sample()
     folder = ROOT / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
-    options = {"hours": o.hours, "every": o.every, "first": o.first, "scale": o.scale, "kinds": kinds, "app": app,
+    options = {"lab": LAB, "hours": o.hours, "every": o.every, "first": o.first, "scale": o.scale, "kinds": kinds, "app": app,
                "targets": found, "instances": len(first["instances"] or {}), "san": san_address()}
     (folder / "options.json").write_text(json.dumps(options))
     wrong = Run(folder).whole(first, settled=o.scale >= 1)

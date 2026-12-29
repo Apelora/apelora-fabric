@@ -125,7 +125,7 @@ The check reads the hostname, OS, CPU architecture, online CPUs, memory, disk si
 7. **Install Apelora on `hv-plane`** as test T1 describes.
 8. **Enrol `hv-m4` through Apelora** by following [add a server](../runbooks/member-join.md). `scripts/enrol/enrol-member.sh` runs on the new member as it is.
 
-The other lab scripts (`measure.sh`, `demo.sh`, `ha-drill.sh`, `fence-probe.sh`, `upgrade-incus.sh`) reach members through `limactl`. Inside Stage 1, run their steps over SSH, or give them an SSH wrapper. Do not change the scripts so that they reach anything other than a disposable lab.
+`soak.py` and `measure-load.py` reach a described lab over SSH ([T10](#t10-72-hour-soak-under-load-with-failures-injected-16)). The other lab scripts (`measure.sh`, `demo.sh`, `ha-drill.sh`, `fence-probe.sh`, `upgrade-incus.sh`) reach members through `limactl`. Inside Stage 1, run their steps over SSH, or give them an SSH wrapper. Do not change the scripts so that they reach anything other than a disposable lab.
 
 ## Stage 2: two AWS regions as sectors
 
@@ -299,7 +299,7 @@ Passes when every step worked as written, or the page was corrected. Both servic
 ### T2. Sizing measurements (#16)
 
 1. **Run `measure.sh`'s two shapes**: 4 applications of 10 modules with one worker, and 8 of 15 with four workers. Inside Stage 1 run its steps over SSH.
-2. **Add two shapes the lab never ran**: modules under load (the soak's traffic), and 10 virtual machines.
+2. **Add two shapes**: modules under load, and 10 virtual machines. For the first, run `python3 scripts/test-cluster/measure-load.py --minutes 15` on the workstation while [T10](#t10-72-hour-soak-under-load-with-failures-injected-16) runs and no failure is injected. It reads each instance's memory and CPU and changes nothing.
 3. **Record memory** and disk per container and per virtual machine, time until all instances run, `network.sync` duration (p95), ACL write time, supervisor pass time, the control plane's and the workers' memory, and PostgreSQL's growth for each run.
 4. **Measure time to sync.** On the test database host, run the following as a user with read access to `jobs` and `job_attempts`. Copy `scripts/test-cluster/measure-jobs.sql` there first. Use a database dedicated to one test. Replace the example UTC times with the start and end of the run, before cleanup.
 
@@ -405,7 +405,26 @@ To rehearse it on the Mac lab first: `bash scripts/test-cluster/upgrade-drill.sh
    - region B cut off for 30 minutes (Stage 2).
 4. **Collect** the metrics with the example collector (`infra/observe`), and the alerts.
 
-On the lab of Lima VMs, [`soak.py`](TEST-CLUSTER.md#keep-applications-under-traffic-for-days) does all of this and judges the run.
+[`soak.py`](TEST-CLUSTER.md#keep-applications-under-traffic-for-days) does steps 2 to 4 and judges the run, except for the zone partition and region B. On the lab of Lima VMs it needs no preparation. For Stage 1, and for one region of Stage 2, describe the lab first:
+
+1. **Set up SSH** from the workstation to the Apelora host and every member, by the names below, with a user that may run `sudo` without a password.
+2. **Write `power.sh`**, a small program of your own that uses your hypervisor's or cloud's command line tool. `power.sh off hv-m2` cuts that machine's power without a shutdown, and `power.sh on hv-m2` starts it. Both exit with status 0 when it is done. Try both by hand on one member before the test.
+3. **Describe the lab** in a file outside the repository:
+
+   ```json
+   {"disposable": true, "plane": "hv-plane", "members": ["hv-m1", "hv-m2", "hv-m3", "hv-m4"], "power": "/home/me/lab/power.sh"}
+   ```
+
+   `plane` runs Apelora and PostgreSQL. The first member is never switched off, because the test asks it about the cluster. The test refuses a lab that is not marked `disposable`.
+4. **Print the plan.** It changes nothing. `SOAK_API` is the address of the API as the Apelora host reaches it, and `SOAK_TOKEN_FILE` a file on that host with an API token that may deploy:
+
+   ```sh
+   export SOAK_LAB=~/lab/lab.json SOAK_API=https://console.example.internal/api/v1 SOAK_TOKEN_FILE=/root/soak-token
+   python3 scripts/test-cluster/soak.py plan
+   ```
+
+   Good: it lists every published service of the lab.
+5. **Rehearse for two hours**, read the report to its end, and only then start the 72 hours. The commands are in [test cluster](TEST-CLUSTER.md#keep-applications-under-traffic-for-days).
 
 Passes when every injected failure that lasts longer than its alert rule waits raises the alert and the alert clears, every failure is recovered without a person (except where a confirmation is the design), no job stays running for more than 15 minutes, failed requests outside the injection windows stay below 0.1 %, and the memory of the control plane and the workers shows no steady growth over the 72 hours. Record PostgreSQL's growth per day.
 

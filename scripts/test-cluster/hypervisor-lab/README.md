@@ -68,8 +68,9 @@ Use the seven-guest layout above with `hv-san`. On the workstation you need Node
 | Install Incus | Follow [Install Incus, step 4](../../../docs/guides/install-incus.md#4-install-incus) on each new guest. Preview the exact tested versions before installing. The stable channel can select a newer release |
 | Check a published installation on `hv-plane` | Run `scripts/test-cluster/check-install.sh` as described in [T1](../../../docs/development/PRODUCTION-LIKE-TESTS.md#t1-install-from-a-published-release-17) |
 | Measure sync times | Run `scripts/test-cluster/measure-jobs.sql` as described in [T2](../../../docs/development/PRODUCTION-LIKE-TESTS.md#t2-sizing-measurements-16) |
+| Keep the applications under traffic for 72 hours, and measure them | `soak.py` and `measure-load.py` reach the guests over SSH once the lab is described, as in [T10](../../../docs/development/PRODUCTION-LIKE-TESTS.md#t10-72-hour-soak-under-load-with-failures-injected-16) |
 | Add a member through Apelora | `scripts/enrol/enrol-member.sh` runs on the new member as it is |
-| OVN, shared storage, placement, fence probe, measurements, the demonstration, Incus upgrades | `ovn.sh`, `shared-storage.sh`, `placement.sh`, `fence-probe.sh`, `measure.sh`, `demo.sh` and `upgrade-incus.sh` reach the members through `limactl`. Run the same commands on the guests over SSH, following the guides each script names |
+| OVN, shared storage, placement, fence probe, measurements of idle containers, the demonstration, Incus upgrades | `ovn.sh`, `shared-storage.sh`, `placement.sh`, `fence-probe.sh`, `measure.sh`, `demo.sh` and `upgrade-incus.sh` reach the members through `limactl`. Run the same commands on the guests over SSH, following the guides each script names |
 | A second sector | Follow the steps of `site-b.sh` on one more guest with its own standalone Incus |
 
 Never point the Mac lab's scripts at anything other than a disposable lab.

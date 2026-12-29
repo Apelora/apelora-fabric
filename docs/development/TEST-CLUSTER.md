@@ -364,6 +364,12 @@ python3 scripts/test-cluster/soak.py stop      # undo what is injected, stop the
 
 Name with `--app` an application that may be away for a moment: it is shut down and started again, so that the worker has a job to be killed in. Before the run begins, the script checks that its own requests get answers from every service. The failures come in turn: a server off, the worker killed during a job, PostgreSQL restarted, 200 ms of delay to the other servers, and the shared storage cut off from one server. The VM that runs Apelora is never switched off. A failure is skipped, and the report says so, while the lab has not recovered from the one before. The alert `supervisor-actions` counts the last hour, so it does not hold up *recovered*; it has to be closed by the next failure and at the end of the run.
 
+A server that is switched off loses the last seconds of its own log with its power. The report leaves out a round in the 40 seconds before that when this server has no line for it and no other server got an answer.
+
+`measure-load.py` reads what every instance and every server uses while the traffic runs: `python3 scripts/test-cluster/measure-load.py --minutes 15`. It changes nothing. Run it while no failure is injected.
+
+Both scripts can also run on another disposable lab over SSH: [describe it first](PRODUCTION-LIKE-TESTS.md#t10-72-hour-soak-under-load-with-failures-injected-16).
+
 A gap of more than four minutes in the samples means that the computer slept; such a run is void. The results stay in `~/.cache/apelora/soak/<start>`.
 
 ### A cluster with two architectures
