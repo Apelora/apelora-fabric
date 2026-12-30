@@ -48,42 +48,10 @@ echo "OVN HA plan: databases on ${central[*]} (${ips[*]}); TLS; Incus northbound
 [ "$APPLY" = 1 ] || echo "Dry-run. APPLY=1 to change the lab."
 
 # --- certificates (v3, client+server) stay on the workstation and are copied in -------------
-issue() {
-  local name=$1 cn=$2 san=$3
-  local key="$PKI/$name.key" crt="$PKI/$name.crt"
-  # Debian OpenSSL 3 refuses SHA-1 signatures (ca md too weak). macOS LibreSSL's
-  # `openssl x509 -req` defaults to SHA-1 unless -sha256 is set.
-  if [ -s "$key" ] && [ -s "$crt" ] && openssl x509 -in "$crt" -noout -text | grep -c 'sha256\|SHA256' >/dev/null; then
-    return 0
-  fi
-  rm -f "$key" "$crt"
-  openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$key"
-  openssl req -new -key "$key" -subj "/CN=$cn" -out "$PKI/$name.csr"
-  openssl x509 -req -sha256 -in "$PKI/$name.csr" -CA "$PKI/ca.crt" -CAkey "$PKI/ca.key" -CAcreateserial \
-    -days 90 -out "$crt" -extfile <(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=%s\n' "$san")
-  rm -f "$PKI/$name.csr"
-}
-
+# shellcheck source=scripts/test-cluster/ovn-pki.sh
+. "$(dirname "$0")/ovn-pki.sh"
 if [ "$APPLY" = 1 ]; then
-  mkdir -p "$PKI"
-  chmod 700 "$DIR" "$PKI"
-  if [ ! -s "$PKI/ca.key" ]; then
-    openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$PKI/ca.key"
-    openssl req -new -x509 -key "$PKI/ca.key" -subj "/CN=Apelora lab OVN CA" -days 90 -out "$PKI/ca.crt" \
-      -config <(printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n')
-  fi
-  i=0
-  for v in "${central[@]}"; do
-    issue "$v" "$v" "IP:${ips[$i]},DNS:$v"
-    i=$((i + 1))
-  done
-  for v in "${all[@]}"; do
-    # Hosts that are not database members still run ovn-controller and need a client cert.
-    grep -qx "$v" <<<"$(printf '%s\n' "${central[@]}")" && continue
-    ip=$(eth0 "$v")
-    issue "$v" "$v" "IP:$ip,DNS:$v"
-  done
-  issue incus incus-ovn "DNS:incus"
+  issue_all "${all[@]}"
 else
   echo "DRY-RUN would issue a CA and per-member certificates in $PKI"
 fi

@@ -99,6 +99,10 @@ What the design has to respect:
   instance list asks all the others, gives each 30 seconds, and then answers without the slow
   one's part. The client waits longer than that, and applications with an instance Incus could
   not read are left alone until it can.
+- When the slow member leads Incus's database, changes are slow through every address, because each
+  step of a change asks that database. On the lab, with 200 ms of delay, starting one container took
+  Incus 166 seconds instead of 2.3. Apelora's request gives up after 20 seconds, Incus goes on with
+  the start, and the job's next attempt finds out how it stands. A longer limit would not help.
 - The order of the addresses matters. Put the members nearest to Apelora first. In a cluster that
   mixes architectures, OCI modules are placed on the architecture of the member Apelora talks to
   (lessons learned, Incus), so after a switch that can change. List members of the same
