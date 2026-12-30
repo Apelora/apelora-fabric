@@ -125,7 +125,7 @@ The check reads the hostname, OS, CPU architecture, online CPUs, memory, disk si
 7. **Install Apelora on `hv-plane`** as test T1 describes.
 8. **Enrol `hv-m4` through Apelora** by following [add a server](../runbooks/member-join.md). `scripts/enrol/enrol-member.sh` runs on the new member as it is.
 
-`soak.py` and `measure-load.py` reach a described lab over SSH ([T10](#t10-72-hour-soak-under-load-with-failures-injected-16)). The other lab scripts (`measure.sh`, `upgrade-incus.sh`, `demo.sh`, `ha-drill.sh`, `fence-probe.sh`) call `limactl`. [`scripts/test-cluster/ssh-lab/limactl`](../../scripts/test-cluster/ssh-lab/limactl) takes its place and reaches the same described lab over SSH, so the scripts run as they are. No run on a real lab has used it yet:
+`soak.py` and `measure-load.py` reach a described lab over SSH ([T10](#t10-72-hour-soak-under-load-with-failures-injected-16)). The other lab scripts (`measure.sh`, `upgrade-incus.sh`, `demo.sh`, `ha-drill.sh`, `fence-probe.sh`) call `limactl`. [`scripts/test-cluster/ssh-lab/limactl`](../../scripts/test-cluster/ssh-lab/limactl) takes its place and reaches the same described lab over SSH, so the scripts run as they are. Only its own tests have used it so far, not a real lab. To set it up:
 
 1. **Describe the lab** as in [T10](#t10-72-hour-soak-under-load-with-failures-injected-16). Add `"san": "hv-san"` when it has the iSCSI target. A lab that is not marked `disposable` is refused.
 2. **Put the stand-in first in `PATH`**, in the terminal that runs the scripts and nowhere else:
