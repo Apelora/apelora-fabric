@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Lets the lab scripts written for Lima VMs reach a disposable lab over SSH.
+
+Put this folder first in PATH and name the lab in SOAK_LAB, the same file soak.py reads:
+
+  export SOAK_LAB=~/lab/lab.json PATH="$PWD/scripts/test-cluster/ssh-lab:$PATH"
+
+The scripts' machine names stand for the lab's: apelora-incus is the first member, apelora-incus-2
+the second, and so on; apelora-san is the machine named by "san" in the file, when there is one.
+Only the forms of `shell`, `list`, `copy`, `start` and `stop -f` that the scripts use are known.
+Anything else is refused.
+"""
+
+import json
+import os
+import pathlib
+import shlex
+import subprocess
+import sys
+import time
+
+SSH = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+FORMATS = ("{{.Name}}", "{{.Status}}", "{{.Name}} {{.Status}}")
+
+
+def refuse(why):
+    sys.exit(f"limactl for an SSH lab: {why}")
+
+
+def machines():
+    path = os.environ.get("SOAK_LAB")
+    if not path:
+        refuse("SOAK_LAB does not name the file that describes the lab")
+    lab = json.loads(pathlib.Path(path).expanduser().read_text())
+    if lab.get("disposable") is not True:
+        refuse(f"{path} does not say that this lab is disposable")
+    if not lab.get("members") or not lab.get("power"):
+        refuse(f"{path} needs members and power")
+    known = {f"apelora-incus-{n}" if n > 1 else "apelora-incus": m for n, m in enumerate(lab["members"], 1)}
+    if lab.get("san"):
+        known["apelora-san"] = lab["san"]
+    return known, os.path.expanduser(lab["power"])
+
+
+def up(host):
+    try:
+        return subprocess.run(["ssh", *SSH, "--", host, "true"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def main(args):
+    known, power = machines()
+
+    def host(name):
+        return known.get(name) or refuse(f"no machine of the lab stands for {name!r}")
+
+    command, rest = (args[0], args[1:]) if args else ("", [])
+    if command == "shell" and rest[:2] == ["--workdir", "/"] and len(rest) > 3:
+        # The far side's shell reads one line, so each word is quoted for it.
+        target = host(rest[2])
+        os.execvp("ssh", ["ssh", *SSH, "--", target, shlex.join(rest[3:])])
+    if command == "list" and rest[:1] == ["--format"] and rest[1:2] and rest[1] in FORMATS:
+        for name in rest[2:] or known:
+            line = rest[1].replace("{{.Name}}", name)
+            if "Status" in line:
+                line = line.replace("{{.Status}}", "Running" if up(host(name)) else "Stopped")
+            print(line)
+        return
+    if command == "stop" and len(rest) == 2 and rest[0] in ("-f", "--force"):
+        sys.exit(subprocess.run([power, "off", host(rest[1])]).returncode)
+    if command == "start" and rest and rest[:-1] in ([], ["--tty=false"]):
+        target = host(rest[-1])
+        if subprocess.run([power, "on", target]).returncode:
+            refuse(f"{power} could not switch {target} on")
+        late = time.time() + float(os.environ.get("SSH_LAB_WAIT", "600"))
+        while not up(target):
+            if time.time() > late:
+                refuse(f"{target} does not answer after it was switched on")
+            time.sleep(1)
+        return
+    if command == "copy" and len(rest) == 2 and ":" in rest[1] and ":" not in rest[0]:
+        name, _, file = rest[1].partition(":")
+        sys.exit(subprocess.run(["scp", "-q", *SSH, "--", rest[0], f"{host(name)}:{file}"]).returncode)
+    refuse(f"not known here: {' '.join(args)}")
+
+
+main(sys.argv[1:])

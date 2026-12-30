@@ -125,7 +125,19 @@ The check reads the hostname, OS, CPU architecture, online CPUs, memory, disk si
 7. **Install Apelora on `hv-plane`** as test T1 describes.
 8. **Enrol `hv-m4` through Apelora** by following [add a server](../runbooks/member-join.md). `scripts/enrol/enrol-member.sh` runs on the new member as it is.
 
-`soak.py` and `measure-load.py` reach a described lab over SSH ([T10](#t10-72-hour-soak-under-load-with-failures-injected-16)). The other lab scripts (`measure.sh`, `demo.sh`, `ha-drill.sh`, `fence-probe.sh`, `upgrade-incus.sh`) reach members through `limactl`. Inside Stage 1, run their steps over SSH, or give them an SSH wrapper. Do not change the scripts so that they reach anything other than a disposable lab.
+`soak.py` and `measure-load.py` reach a described lab over SSH ([T10](#t10-72-hour-soak-under-load-with-failures-injected-16)). The other lab scripts (`measure.sh`, `upgrade-incus.sh`, `demo.sh`, `ha-drill.sh`, `fence-probe.sh`) call `limactl`. [`scripts/test-cluster/ssh-lab/limactl`](../../scripts/test-cluster/ssh-lab/limactl) takes its place and reaches the same described lab over SSH, so the scripts run as they are. No run on a real lab has used it yet:
+
+1. **Describe the lab** as in [T10](#t10-72-hour-soak-under-load-with-failures-injected-16). Add `"san": "hv-san"` when it has the iSCSI target. A lab that is not marked `disposable` is refused.
+2. **Put the stand-in first in `PATH`**, in the terminal that runs the scripts and nowhere else:
+
+   ```sh
+   export SOAK_LAB=~/lab/lab.json PATH="$PWD/scripts/test-cluster/ssh-lab:$PATH"
+   limactl list --format '{{.Name}} {{.Status}}'
+   ```
+
+   Good: it prints `apelora-incus Running` for the first member, then `apelora-incus-2 Running` and so on for the others.
+3. **Point the scripts' Incus settings at the same lab.** They read `~/.config/apelora/test-cluster/env`, which `up.sh` writes for the Lima lab. Keep a copy of that file, then set `APELORA_INCUS_URL` and the certificate paths in it to this lab's. If the two disagree, a script changes one lab and measures the other.
+4. **Name the Incus members** `apelora-test-1` to `apelora-test-4` if you want to run `demo.sh`, `ha-drill.sh` or `fence-probe.sh`: they look members up by these names. `measure.sh` and `upgrade-incus.sh` do not.
 
 ## Stage 2: two AWS regions as sectors
 
@@ -298,7 +310,7 @@ Passes when every step worked as written, or the page was corrected. Both servic
 
 ### T2. Sizing measurements (#16)
 
-1. **Run `measure.sh`'s two shapes**: 4 applications of 10 modules with one worker, and 8 of 15 with four workers. Inside Stage 1 run its steps over SSH.
+1. **Run `measure.sh`'s two shapes**: 4 applications of 10 modules with one worker, and 8 of 15 with four workers. In Stage 1, set up the [SSH stand-in](#build-stage-1) first.
 2. **Add two shapes**: modules under load, and 10 virtual machines. For the first, run `python3 scripts/test-cluster/measure-load.py --minutes 15` on the workstation while [T10](#t10-72-hour-soak-under-load-with-failures-injected-16) runs and no failure is injected. It reads each instance's memory and CPU and changes nothing.
 3. **Record memory** and disk per container and per virtual machine, time until all instances run, `network.sync` duration (p95), ACL write time, supervisor pass time, the control plane's and the workers' memory, and PostgreSQL's growth for each run.
 4. **Measure time to sync.** On the test database host, run the following as a user with read access to `jobs` and `job_attempts`. Copy `scripts/test-cluster/measure-jobs.sql` there first. Use a database dedicated to one test. Replace the example UTC times with the start and end of the run, before cleanup.
