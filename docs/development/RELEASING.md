@@ -115,5 +115,6 @@ Revisit A if bundles must be signed the moment every pre-release is published.
 
 ## If a release goes wrong
 
+- **Only the *Publish* job failed, with an error from GitHub itself** (an HTTP 5xx in its log): check that `gh release view "$TAG"` finds no release, then run that job again for the same tag with `gh run rerun <run id> --failed`. The archives are already built.
 - **The workflow failed before publishing:** fix on `main`, then tag the next number. Delete the failed tag only if nothing was published: `git push origin :refs/tags/$TAG`.
 - **A published pre-release is broken:** do not delete it (someone may have downloaded it). Withdraw it at once, by putting "withdrawn" in its title: `gh release edit "$TAG" --title "Apelora $TAG (withdrawn)"`. [`apelora-upgrade`](../runbooks/upgrade-apelora.md) skips a release with that word in its title, and its nightly timer leaves every release alone for three days, so installations do not take it. Then say why in its notes (`--notes-file …`) and publish the next number.
