@@ -74,6 +74,10 @@ const INSTANCES_KEY: &str = "(instances)";
 /// (issue #52). Incus starts a moved container a few seconds after the move; this is a margin
 /// over that, not a measured bound.
 const MOVE_START_GRACE: Duration = Duration::from_secs(60);
+/// How long one pass goes on starting the checks of another application. They ask Incus one
+/// question after another, which takes minutes when a server is slow, and a replica that is lost
+/// meanwhile is only seen by the next pass. The applications left over come first in that one.
+const CHECK_BUDGET: Duration = Duration::from_secs(30);
 
 /// Remembers since when each member has been offline, so a short outage (a reboot, a network
 /// blip) does not trigger recovery: hysteresis across passes.
@@ -107,6 +111,10 @@ pub struct Supervisor {
     /// Load balancer backends OVN has stopped checking, and when their health check was last
     /// re-applied ([`crate::check_repair`]).
     checks: crate::check_repair::CheckRepair,
+    /// How long a pass goes on starting the checks of another application.
+    check_budget: Duration,
+    /// The deployment (application, project) whose checks come first in the next pass.
+    check_next: Option<(uuid::Uuid, String)>,
 }
 
 /// The network sync of a recorded deployment, as the supervisor and `network.resync` queue it;
@@ -312,6 +320,8 @@ impl Supervisor {
             recovery: crate::recovery::Recovery::default(),
             rebalance: false,
             checks: crate::check_repair::CheckRepair::new(crate::check_repair::CHECK_GRACE),
+            check_budget: CHECK_BUDGET,
+            check_next: None,
         }
     }
 
@@ -319,6 +329,13 @@ impl Supervisor {
     /// re-applied ([`crate::check_repair::CHECK_GRACE`] unless set).
     pub fn with_check_grace(mut self, grace: Duration) -> Self {
         self.checks = crate::check_repair::CheckRepair::new(grace);
+        self
+    }
+
+    /// How long a pass goes on with the checks of further applications ([`CHECK_BUDGET`] unless
+    /// set).
+    pub fn with_check_budget(mut self, budget: Duration) -> Self {
+        self.check_budget = budget;
         self
     }
 
@@ -491,6 +508,7 @@ impl Supervisor {
         }
         let mut recreated = std::mem::take(&mut recovered);
         let mut version_syncs = 0;
+        let mut to_check = Vec::new();
         for d in &deployments {
             let desired = match serde_json::from_value::<Vec<DesiredModule>>(d.desired.clone()) {
                 Ok(desired) => desired,
@@ -859,13 +877,6 @@ impl Supervisor {
             let sync_failed = latest_sync
                 .as_ref()
                 .is_some_and(|(status, age)| status == "failed" && *age >= SYNC_RETRY_SECS);
-            // When the latest sync ended: the load balancers may have changed then.
-            let sync_ended = latest_sync
-                .as_ref()
-                .filter(|(status, _)| status != "pending" && status != "running")
-                .and_then(|(_, age)| {
-                    Instant::now().checked_sub(Duration::from_secs_f64(age.max(0.0)))
-                });
             // A replica that moved (an evacuation or a restore finished), a member that came
             // back and a drain that started or ended all change which replicas serve.
             // The layout counts as synced only once a sync that reads it is queued: a sync already
@@ -951,8 +962,42 @@ impl Supervisor {
                 .await?;
                 self.version_syncs.insert(version_key, Instant::now());
                 version_syncs += 1;
-                sync_queued = true;
             }
+            to_check.push((d, desired));
+        }
+        // The checks come after every application's lost replicas, and start where the last pass
+        // ran out of time.
+        if let Some(first) = self.check_next.take().and_then(|next| {
+            to_check
+                .iter()
+                .position(|(d, _)| (d.application_id, &d.project) == (next.0, &next.1))
+        }) {
+            to_check.rotate_left(first);
+        }
+        let checking = Instant::now();
+        for (n, (d, desired)) in to_check.iter().enumerate() {
+            if n > 0 && checking.elapsed() >= self.check_budget {
+                tracing::debug!(application = %d.application, project = %d.project, left = to_check.len() - n, "supervisor: the checks take long; the other applications come first in the next pass");
+                self.check_next = Some((d.application_id, d.project.clone()));
+                break;
+            }
+            // Read again: a sync may have been queued above, or have started or ended since.
+            let latest_sync =
+                apelora_persistence::latest_application_job(pool, "network.sync", d.application_id)
+                    .await?;
+            // When the latest sync ended: the load balancers may have changed then.
+            let sync_ended = latest_sync
+                .as_ref()
+                .filter(|(status, _)| status != "pending" && status != "running")
+                .and_then(|(_, age)| {
+                    Instant::now().checked_sub(Duration::from_secs_f64(age.max(0.0)))
+                });
+            let busy = apelora_persistence::application_job_in_flight(
+                pool,
+                "network.sync",
+                d.application_id,
+            )
+            .await?;
             // A backend OVN has stopped checking: its health check is re-applied (also during a
             // rolling update, which waits for its new replica's check).
             let repaired = self
@@ -964,7 +1009,7 @@ impl Supervisor {
                     &observed,
                     &unavailable,
                     crate::check_repair::SyncState {
-                        busy: in_flight || sync_queued,
+                        busy,
                         ended: sync_ended,
                     },
                     Instant::now(),
@@ -973,7 +1018,7 @@ impl Supervisor {
             // The repair writes the whole load balancer back. A sync that changed it in the same
             // moment would be undone without anyone noticing, so a sync follows every repair (it
             // writes nothing when the load balancer is as it should be).
-            if repaired && let Some(sync) = &sync {
+            if repaired && let Some(sync) = &sync_request_for(d) {
                 tracing::debug!(application = %d.application, project = %d.project, "supervisor: syncing the service addresses after a health check repair");
                 queue_network_sync(
                     pool,
@@ -984,7 +1029,10 @@ impl Supervisor {
                 )
                 .await?;
             }
-            if updating {
+            let updating =
+                apelora_persistence::lifecycle::active_operation_kind(pool, d.application_id)
+                    .await?;
+            if updating.as_deref() == Some("update") {
                 continue;
             }
             recreated.extend(
@@ -993,7 +1041,7 @@ impl Supervisor {
                         pool,
                         provider,
                         d,
-                        &desired,
+                        desired,
                         &observed,
                         &unavailable,
                         self.leadership.as_ref(),
@@ -1882,6 +1930,69 @@ mod tests {
             ["shop-web-01-r2"],
             "supervised again as soon as the server answers"
         );
+    }
+
+    // On the lab (2026-12-30), with 200 ms of delay from one server to the others, the checks of
+    // the applications took minutes, and a replica that had stopped waited for all of them.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn lost_replicas_are_restored_before_the_checks_and_slow_checks_go_on_in_the_next_pass(
+        pool: Pool,
+    ) {
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        for name in ["alpha", "beta"] {
+            let app = apelora_persistence::ensure_application(&pool, name)
+                .await
+                .expect("app");
+            let mut web = desired("web-01", 2, Availability::Stateless);
+            web.readiness = Some(apelora_domain::readiness::Readiness {
+                command: vec!["web-ready".into()],
+                timeout_secs: 5,
+            });
+            for r in 1..=2 {
+                let spec = deploy_spec(name, PROJECT, &web, r, None);
+                provider.create_instance(&spec).await.expect("create");
+            }
+            let d = serde_json::to_value([&web]).expect("json");
+            record(&pool, app.id, 1, &d).await;
+        }
+        let checked = || {
+            let mut apps: Vec<String> = mock
+                .probes_run
+                .lock()
+                .expect("lock")
+                .drain(..)
+                .map(|(instance, _)| instance.split('-').next().unwrap_or_default().to_owned())
+                .collect();
+            apps.dedup();
+            apps
+        };
+        delete(&pool, &provider, "beta-web-01-r2").await;
+        mock.probe_results.lock().expect("lock").insert(
+            "alpha-web-01".into(),
+            apelora_incus_adapter::ProbeBehaviour::Exit(1),
+        );
+
+        // No time for checks: the replica of the last application is restored all the same, before
+        // the first check, and one application is checked in each pass, in turn.
+        let mut supervisor = Supervisor::new(Duration::ZERO)
+            .with_health(HealthPolicy::immediate())
+            .with_check_budget(Duration::ZERO);
+        assert_eq!(
+            supervisor.pass(&pool, &provider).await.expect("pass"),
+            ["beta-web-01-r2", "alpha-web-01"]
+        );
+        assert_eq!(checked(), ["alpha"]);
+        for turn in ["beta", "alpha", "beta"] {
+            supervisor.pass(&pool, &provider).await.expect("pass");
+            assert_eq!(checked(), [turn]);
+        }
+        // With time for them, every application is checked in every pass.
+        let mut supervisor = Supervisor::new(Duration::ZERO);
+        for _ in 0..2 {
+            supervisor.pass(&pool, &provider).await.expect("pass");
+            assert_eq!(checked(), ["alpha", "beta"]);
+        }
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
