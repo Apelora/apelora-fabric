@@ -2,7 +2,7 @@
 // The verdict of soak.py on small invented runs, and the labs it refuses. Nothing is contacted.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -79,6 +79,53 @@ test("an injection that went wrong fails the run although the lab recovered", ()
   const r = judge({ events, alerts: offline });
   assert.ok(!r.ok);
   assert.match(r.text, /it did not go off/);
+});
+
+/** The server that the storage cut picks, when these instances run on m1, m2 and m3. */
+function cutOn(instances, number) {
+  const bin = mkdtempSync(path.join(tmpdir(), "soak-bin-"));
+  const lab = { plane: "m1", members: MEMBERS, disposable: true, power: "/bin/false" };
+  writeFileSync(path.join(bin, "options.json"), JSON.stringify({ lab, kinds: ["member-off", "storage-cut"] }));
+  // ssh runs the script here, and incus answers as the server that ssh was asked for.
+  writeFileSync(path.join(bin, "ssh"), `#!/bin/bash\nME=$5 exec bash -s\n`);
+  writeFileSync(path.join(bin, "instances.json"), JSON.stringify(instances));
+  writeFileSync(path.join(bin, "incus"), `#!/bin/bash
+case "$1" in
+  info) printf 'environment:\\n  server: incus\\n  server_name: %s\\n' "$ME" ;;
+  storage) echo '[{"name": "local", "driver": "btrfs"}, {"name": "san", "driver": "lvmcluster"}]' ;;
+  list) cat "${bin}/instances.json" ;;
+esac
+`);
+  for (const f of ["ssh", "incus"]) chmodSync(path.join(bin, f), 0o755);
+  const code = `import sys, json; sys.path.insert(0, sys.argv[1]); import soak; print(json.dumps(soak.Run(sys.argv[2]).server_for("storage-cut", ${number})))`;
+  const done = spawnSync("python3", ["-B", "-c", code, path.dirname(SCRIPT), bin], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  });
+  assert.equal(done.status, 0, done.stderr);
+  return JSON.parse(done.stdout);
+}
+
+const instance = (name, location, pool, status = "Running") => ({ name, location, status, expanded_devices: { root: { type: "disk", pool }, eth0: { type: "nic" } } });
+
+test("the storage is cut off from the server whose application uses it", () => {
+  const web = instance("web", "m2", "local");
+  assert.deepEqual(cutOn([web, instance("data", "m3", "san")], 1), ["m3", ["data"]]);
+  assert.deepEqual(cutOn([web, instance("data", "m2", "san")], 3), ["m2", ["data"]]);
+});
+
+test("without such a server the storage is cut off from each in turn, never from the first", () => {
+  const nowhere = [instance("data", "m1", "san"), instance("off", "m3", "san", "Stopped")];
+  assert.deepEqual(cutOn(nowhere, 1), ["m2", []]);
+  assert.deepEqual(cutOn(nowhere, 3), ["m3", []]);
+});
+
+test("the report says when a storage cut met no application", () => {
+  const cut = off.map((e) => ({ ...e, kind: "storage-cut" }));
+  const nothing = /no application there used the shared storage/;
+  assert.match(judge({ events: [{ ...cut[0], uses: [] }, ...cut.slice(1)] }).text, nothing);
+  assert.doesNotMatch(judge({ events: [{ ...cut[0], uses: ["data"] }, ...cut.slice(1)] }).text, nothing);
+  assert.doesNotMatch(judge({ events: cut }).text, nothing);
 });
 
 test("a lab is refused unless it is disposable and can be used", () => {

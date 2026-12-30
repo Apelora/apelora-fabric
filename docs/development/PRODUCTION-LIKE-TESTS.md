@@ -413,7 +413,7 @@ To rehearse it on the Mac lab first: `bash scripts/test-cluster/upgrade-drill.sh
    - the worker killed during a job;
    - PostgreSQL restarted;
    - 200 ms of extra delay between the plane and the members for 30 minutes (`tc qdisc add dev <card> root netem delay 200ms` on the plane host);
-   - a zone partitioned for 20 minutes (Stage 2), or the storage network cut for 5 minutes (Stage 1);
+   - a zone partitioned for 20 minutes (Stage 2), or the storage network cut for 5 minutes on the member that runs the module on the shared pool (Stage 1);
    - region B cut off for 30 minutes (Stage 2).
 4. **Collect** the metrics with the example collector (`infra/observe`), and the alerts.
 

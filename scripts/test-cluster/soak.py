@@ -240,6 +240,23 @@ def answers(target):
     return None
 
 
+def storage_users():
+    """The running instances with something on the storage that the servers share, by server name."""
+    found = on(FIRST, r"""pools=$(incus storage list -f json </dev/null | jq -c '[.[] | select(.driver == "lvmcluster") | .name]')
+      incus list --all-projects -f json </dev/null | jq -r --argjson pools "$pools" '.[] | select(.status == "Running")
+        | select(any(.expanded_devices[]?; .pool as $p | $pools | index([$p]))) | [.location, .name] | @tsv'""")
+    users = {}
+    for line in found.splitlines():
+        server, name = line.split("\t")
+        users.setdefault(server, []).append(name)
+    return users
+
+
+def server_name(vm):
+    """The name in the cluster. Only the first member and Apelora's machine are sure to have jq."""
+    return on(vm, "incus info </dev/null | sed -n 's/^ *server_name: *//p'").strip()
+
+
 def san_address():
     return on(FIRST, "iscsiadm -m session | sed -n 's/.*] \\([0-9.]*\\):3260.*/\\1/p' | head -1").strip()
 
@@ -375,16 +392,36 @@ class Run:
             except Exception as e:  # noqa: BLE001
                 self.log("undo-failed", vm=vm, error=str(e)[:300])
 
+    def server_for(self, kind, number):
+        """The machine to inject on, and for a storage cut what runs there on the shared storage."""
+        if kind not in ("member-off", "storage-cut"):
+            return PLANE, None
+        turn = (number // len(self.options["kinds"])) % len(OTHERS)
+        if kind == "member-off":
+            return OTHERS[turn], None
+        # The server whose turn it is was switched off earlier, and its applications moved away then.
+        # A cut that no application notices proves little, so it goes where one uses the storage.
+        users = storage_users()
+        for vm in OTHERS[turn:] + OTHERS[:turn]:
+            uses = users.get(server_name(vm)) if users else None
+            if uses:
+                return vm, uses
+        return OTHERS[turn], []
+
     def inject(self, number):
         kind = self.options["kinds"][number % len(self.options["kinds"])]
-        vm = OTHERS[(number // len(self.options["kinds"])) % len(OTHERS)] if kind in ("member-off", "storage-cut") else PLANE
         # A rehearsal's failures follow each other in less than the hour such an alert needs.
         wrong = self.whole(settled=self.options["scale"] >= 1)
         if wrong:
             # Another failure on top would prove nothing about either.
-            self.log("skipped", kind=kind, vm=vm, why=wrong)
+            self.log("skipped", kind=kind, why=wrong)
             return
-        self.log("inject", kind=kind, vm=vm, number=number)
+        try:
+            vm, uses = self.server_for(kind, number)
+        except Exception as e:  # noqa: BLE001 - the test goes on for days without this one
+            self.log("skipped", kind=kind, why=f"no server to inject on: {str(e)[:300]}")
+            return
+        self.log("inject", kind=kind, vm=vm, number=number, **({} if uses is None else {"uses": uses}))
         error = None
         try:
             getattr(self, kind.replace("-", "_"))(vm)
@@ -577,6 +614,9 @@ def report(folder):
         print(f"  {when(w['at'])}  {w['kind']} on {w['vm']}: {w['result']}" + (f", {w['took']} s after it ended" if w.get("took") is not None else ""))
         print(f"      without an answer: {', '.join(away) or 'nothing'}")
         print(f"      alerts: {', '.join(raised) or 'none'}")
+        if w.get("uses") is not None:
+            print(f"      on the shared storage: {', '.join(w['uses'])}" if w["uses"]
+                  else "      no application there used the shared storage, so this shows only the alert and the recovery")
         if w["result"] == "not-recovered" or w.get("why"):
             failures.append(f"{when(w['at'])}: {w['kind']} on {w['vm']}: {w['result']}: {w.get('why')}")
         rule = ALERTS.get(w["kind"])
