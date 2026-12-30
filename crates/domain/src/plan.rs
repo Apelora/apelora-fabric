@@ -630,11 +630,12 @@ pub fn plan(
                     });
                     continue;
                 }
-                // A substitute is temporary (one of the slot's two instances is retired when
-                // the failed member returns): it is kept as it is.
-                if !role.is_empty() {
+                // Beside the replica it stands in for, a substitute is kept as it is: one of the
+                // two is retired when the failed member returns. Alone in its slot it is the
+                // replica, for good, and is updated like any other.
+                if !role.is_empty() && slot.len() > 1 {
                     items.push(PlanItem {
-                        reason: format!("{role}kept as it is ({})", i.status),
+                        reason: format!("{role}kept as it is until only one of the two is left; deploy again then ({})", i.status),
                         ..base
                     });
                     continue;
@@ -1526,6 +1527,57 @@ mod tests {
         assert!(!in_slot("shop-web-01-ux", "shop-web-01"));
     }
 
+    #[test]
+    fn a_substitute_that_stayed_is_updated_like_any_replica() {
+        let web = stateless("web-01", 1);
+        let substitute = |from: &str| {
+            let mut i = observed_instance("shop-web-01-s1", Some(("shop", "web-01", 1)));
+            i.built_from = Some(from.to_owned());
+            i
+        };
+        let old = "image=old,settings=old,storage=old";
+        // The failed member is back and the original was retired: the substitute is the replica now.
+        let p = plan(
+            "shop",
+            "apelora",
+            std::slice::from_ref(&web),
+            &[substitute(old)],
+        );
+        assert_eq!(actions(&p), vec![("shop-web-01-s1", PlanAction::Replace)]);
+        assert!(
+            p.items[0]
+                .reason
+                .starts_with("substitute for shop-web-01; its "),
+            "{}",
+            p.items[0].reason
+        );
+        let current = substitute(&spec_fingerprint(&web.spec));
+        let p = plan("shop", "apelora", std::slice::from_ref(&web), &[current]);
+        assert_eq!(actions(&p), vec![("shop-web-01-s1", PlanAction::Keep)]);
+
+        // While the original is there too, one of the two is about to go: the substitute is left alone.
+        let mut original = observed_instance("shop-web-01", Some(("shop", "web-01", 1)));
+        original.unreachable = true;
+        let p = plan(
+            "shop",
+            "apelora",
+            std::slice::from_ref(&web),
+            &[original, substitute(old)],
+        );
+        assert_eq!(
+            actions(&p),
+            vec![
+                ("shop-web-01", PlanAction::Keep),
+                ("shop-web-01-s1", PlanAction::Keep)
+            ]
+        );
+        assert!(
+            p.items[1].reason.contains("deploy again"),
+            "{}",
+            p.items[1].reason
+        );
+    }
+
     fn with_limits(mut d: DesiredModule, limits: &[(&str, &str)]) -> DesiredModule {
         d.spec.config = limits
             .iter()
@@ -1677,7 +1729,8 @@ mod tests {
             "a stopped instance is resized too"
         );
         assert!(p.items[0].reason.ends_with("(Stopped)"));
-        // Someone else's instance with the name stays a conflict, and a substitute is only kept.
+        // Someone else's instance with the name stays a conflict, and a substitute that stayed is
+        // resized like any replica.
         let foreign = observed("shop-web-01", "apelora", false, None);
         assert_eq!(
             plan("shop", "apelora", &want, &[foreign]).items[0].action,
@@ -1690,7 +1743,12 @@ mod tests {
             Some(("shop", "web-01", 1)),
         );
         sub.limits.insert("limits.cpu".into(), "1".into());
-        let p = plan("shop", "apelora", &want, &[sub]);
+        let p = plan("shop", "apelora", &want, std::slice::from_ref(&sub));
+        assert_eq!(actions(&p), vec![("shop-web-01-s1", PlanAction::Resize)]);
+        // Beside its original, one of the two is about to go.
+        let mut original = running_with(&[("limits.cpu", "1")]);
+        original.unreachable = true;
+        let p = plan("shop", "apelora", &want, &[original, sub]);
         assert!(
             p.items.iter().all(|i| i.action != PlanAction::Resize),
             "{:?}",
