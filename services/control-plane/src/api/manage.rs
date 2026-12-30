@@ -306,12 +306,25 @@ async fn observe_in(state: &AppState, sector: Option<&str>) -> Observation {
     };
     Observation {
         instances: match &provider {
-            Ok(p) => p.instances().await.ok(),
+            Ok(p) => read_instances(p).await,
             Err(_) => None,
         },
         at: time::OffsetDateTime::now_utc(),
         mode: provider.map_or(state.provider.mode(), |p| p.mode()),
     }
+}
+
+/// The instances, or `None` when Incus could not read them all although their servers are up: an
+/// instance it could not read would look like a missing one, and its application degraded.
+async fn read_instances(provider: &apelora_incus_adapter::Provider) -> Option<Vec<Instance>> {
+    let list = provider.instances().await.ok()?;
+    if list.iter().any(|i| i.unreachable) {
+        let members = provider.cluster_members().await.ok()?;
+        if !apelora_domain::silent_members(&members, &list).is_empty() {
+            return None;
+        }
+    }
+    Some(list)
 }
 
 pub(super) fn resource_of(r: &db::ApplicationRow) -> Resource {

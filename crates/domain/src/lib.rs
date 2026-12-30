@@ -130,6 +130,23 @@ fn default_scheduler() -> String {
     "all".into()
 }
 
+/// The Online members whose instances Incus could not read, by name. Incus waits a while for each
+/// member's part of the list and then answers without it: such an instance is listed, but its
+/// state and labels are unknown. A member that is not Online is not named: its instances are
+/// known to be out of reach.
+pub fn silent_members(members: &[ClusterMember], instances: &[Instance]) -> Vec<String> {
+    members
+        .iter()
+        .filter(|m| m.status == "Online")
+        .filter(|m| {
+            instances
+                .iter()
+                .any(|i| i.unreachable && i.location == m.name)
+        })
+        .map(|m| m.name.clone())
+        .collect()
+}
+
 /// Observed state of one Incus instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]

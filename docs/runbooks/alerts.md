@@ -162,7 +162,11 @@ Either its last start, shutdown, stop, restart or migration failed, or fewer ins
 ### Incus cannot be reached
 `incus-unreachable` · subject: `incus`.
 
-The worker cannot read the cluster. Deployments, moves and recovery wait until it can. Rules that read Incus keep their alerts as they were meanwhile. See [A server fails](member-failure.md), [The cluster loses quorum](quorum-loss.md), and the worker's `APELORA_INCUS_*` settings ([settings reference](../architecture/SETTINGS.md)).
+The worker cannot read the cluster. Deployments, moves and recovery wait until it can. Rules that read Incus keep their alerts as they were meanwhile.
+
+When the alert says `Incus answers, but could not read the instances on <server>`, that server is online but took longer than 30 s to answer the others. Its modules may be running normally. Apelora does not restore or replace replicas of the applications that have an instance there until Incus can read them again; it supervises the other applications as usual. Check that server's load and its network to the other servers.
+
+If Incus cannot be read at all, start with the cluster itself. See [A server fails](member-failure.md), [The cluster loses quorum](quorum-loss.md), and the worker's `APELORA_INCUS_*` settings ([settings reference](../architecture/SETTINGS.md)).
 
 ### A cluster member is not online
 `member-offline` · subject: the member.

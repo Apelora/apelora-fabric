@@ -40,7 +40,7 @@ Rules are defined in code (`apelora_domain::alerts::RULES`); the table `alert_ru
 | `supervisor-actions` | the supervisor | replica actions in the last hour ≥ 4 | 0 | warning | audit rows written by `supervisor` |
 | `replica-unhealthy` | each instance | 1 while the supervisor rates it unhealthy | 300 s | warning | `instance_health` |
 | `application-status` | each application | 1 while its derived status is failed or degraded | 600 s | warning | the same derivation as the Applications page (`apelora_persistence::lifecycle::derived_statuses`, now shared by both) |
-| `incus-unreachable` | Incus | 1 while the member or instance list cannot be read | 60 s | critical | the worker's Incus client |
+| `incus-unreachable` | Incus | 1 while the member or instance list cannot be read, or Incus lists instances of an Online member without their state | 60 s | critical | the worker's Incus client |
 | `member-offline` | each member | 1 while it is not Online | 120 s | critical | Incus member list |
 | `certificate-expiry` | deploy and server certificate | days left ≤ 30 | 0 | warning | the worker's Incus configuration |
 | `backup-failed` | each volume and kind | 1 while its last scheduled snapshot or backup failed | 0 | warning | `volumes` |

@@ -656,6 +656,31 @@ async fn a_create_incus_answers_slowly_returns_incus_answer_not_a_timeout() {
     );
 }
 
+/// 2026-12-29: Incus gives each member 30 s for its part of the instance list and then answers
+/// without it, while the client left after 20 s, at every address in turn. For half an hour of
+/// slow network nothing was supervised. The list waits longer than an ordinary read.
+#[tokio::test]
+async fn an_instance_list_that_waited_for_a_slow_member_is_used() {
+    use std::time::Duration;
+    let base = slow_server(vec![(
+        "GET /1.0/instances?recursion=1&all-projects=true",
+        Duration::from_millis(1500),
+        sync(json!([
+            { "name": "shop-web-01", "project": "apelora", "type": "container", "status": "Error", "location": "node-2", "config": null },
+            { "name": "shop-web-02", "project": "apelora", "type": "container", "status": "Running", "location": "node-1",
+              "config": { "user.apelora.managed": "true" } }
+        ])),
+    )])
+    .await;
+    let c = IncusClient::plain_for_tests(&base)
+        .with_limits_for_tests(Duration::from_secs(1), Duration::from_secs(5));
+    let list = Provider::Incus(c).instances().await.expect("the list");
+    assert_eq!(
+        list.iter().map(|i| i.unreachable).collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
 const FP: &str = "0f5b9e1c2d3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 
 #[tokio::test]

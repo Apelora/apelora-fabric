@@ -585,14 +585,15 @@ impl Provider {
     pub async fn instances(&self) -> Result<Vec<Instance>, AdapterError> {
         match self {
             Provider::Mock(m) => {
-                // Like Incus: an instance on an offline member is listed without its
-                // configuration, so its labels are unknown.
+                // Like Incus: an instance on a member that is offline, or that did not answer in
+                // time, is listed without its configuration, so its labels are unknown.
+                let silent = m.net().silent_members.clone();
                 let offline: Vec<String> = m
                     .members
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .iter()
-                    .filter(|x| x.status == "Offline")
+                    .filter(|x| x.status == "Offline" || silent.contains(&x.name))
                     .map(|x| x.name.clone())
                     .collect();
                 Ok(m.lock()
@@ -3344,6 +3345,9 @@ pub struct MockNetwork {
     /// A member Incus cannot reach (`host:port`): every load balancer change is refused, as
     /// Incus 7.0 refuses them while a member is down (tests).
     pub unreachable_member: Option<String>,
+    /// Members that are Online but did not give Incus their part of the instance list in time
+    /// (tests).
+    pub silent_members: std::collections::BTreeSet<String>,
 }
 
 impl MockNetwork {

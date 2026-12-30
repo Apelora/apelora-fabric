@@ -508,6 +508,29 @@ impl Supervisor {
                 .connections
                 .clone()
                 .and_then(|c| serde_json::from_value(c).ok());
+            // An instance Incus could not read on a server that is up may be running, stopped or
+            // gone: nothing is decided about its application until it can be read. The others
+            // are supervised as usual.
+            let unread: Vec<&str> = desired
+                .iter()
+                .flat_map(|x| (1..=x.replicas.max(1)).map(move |r| (&x.module, r)))
+                .flat_map(|(module, r)| {
+                    slot_instances(&d.application, &d.project, module, r, &observed)
+                })
+                .filter(|i| i.unreachable && !unavailable.contains(&i.location))
+                .map(|i| i.name.as_str())
+                .collect();
+            let unread_key = format!("unread:{}/{}", d.project, d.application);
+            if unread.is_empty() {
+                if self.reported.remove(&unread_key).is_some() {
+                    tracing::info!(application = %d.application, project = %d.project, "supervisor: the application's instances are readable again");
+                }
+            } else {
+                if self.should_report(&unread_key, "unread") {
+                    tracing::warn!(application = %d.application, project = %d.project, instances = %unread.join(","), "supervisor: Incus could not read these instances; the application is not supervised until it can");
+                }
+                continue;
+            }
             let p = plan(&d.application, &d.project, &desired, &observed);
             // Recreated and substituted instances get the same discovery environment (ADR 0004).
             let addresses: std::collections::BTreeMap<String, String> =
@@ -978,7 +1001,11 @@ impl Supervisor {
                     .await?,
             );
         }
-        if self.rebalance {
+        // Replicas nobody could read would be missing from the count of each member.
+        let all_read = !observed
+            .iter()
+            .any(|i| i.unreachable && !unavailable.contains(&i.location));
+        if self.rebalance && all_read {
             recreated.extend(
                 spread(
                     pool,
@@ -1814,6 +1841,47 @@ mod tests {
             .find(|m| m.name == name)
             .expect("member")
             .status = status.into();
+    }
+
+    /// The 72-hour test of 2026-12-29: one slow server, and Incus answered the instance list
+    /// without that server's part. Its applications are left alone; the others are not.
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn an_application_with_instances_incus_could_not_read_is_left_alone(pool: Pool) {
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        deploy(&pool, &provider).await; // everything lands on mock-member-01
+        let mut supervisor = Supervisor::new(Duration::ZERO);
+        supervisor.pass(&pool, &provider).await.expect("pass");
+        drain(&pool, &provider).await;
+        let syncs = |jobs: Vec<apelora_persistence::JobView>| {
+            jobs.iter().filter(|j| j.kind == "network.sync").count()
+        };
+        let before = syncs(recent_jobs(&pool, 100).await.expect("jobs"));
+
+        // Replica 2 is lost while its server does not answer in time.
+        mock.net()
+            .silent_members
+            .insert("mock-member-01".to_owned());
+        delete(&pool, &provider, "shop-web-01-r2").await;
+        for _ in 0..2 {
+            assert_eq!(
+                supervisor.pass(&pool, &provider).await.expect("pass"),
+                Vec::<String>::new(),
+                "nothing is decided on half a list"
+            );
+        }
+        assert_eq!(
+            syncs(recent_jobs(&pool, 100).await.expect("jobs")),
+            before,
+            "an unread instance is not a moved one"
+        );
+
+        mock.net().silent_members.clear();
+        assert_eq!(
+            supervisor.pass(&pool, &provider).await.expect("pass"),
+            ["shop-web-01-r2"],
+            "supervised again as soon as the server answers"
+        );
     }
 
     #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]

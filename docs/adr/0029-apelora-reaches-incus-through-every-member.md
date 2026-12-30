@@ -89,11 +89,16 @@ What the design has to respect:
 ## Consequences
 
 - Losing the member in use costs time before the client moves. A request that was waiting on a
-  connection to it waits out its answer limit (20 seconds, 120 seconds for a create or a rebuild).
+  connection to it waits out its answer limit (20 seconds, 40 seconds for the instance list, 120
+  seconds for a create or a rebuild).
   A connection attempt to an address that does not answer costs up to 5 seconds. The lab
   measurement is in [availability and recovery](../architecture/AVAILABILITY-AND-RECOVERY.md),
   row S10.
 - A change that got no answer from the lost member fails once, and its job retries it.
+- Another address does not help when a member is slow, not lost: whichever member is asked for the
+  instance list asks all the others, gives each 30 seconds, and then answers without the slow
+  one's part. The client waits longer than that, and applications with an instance Incus could
+  not read are left alone until it can.
 - The order of the addresses matters. Put the members nearest to Apelora first. In a cluster that
   mixes architectures, OCI modules are placed on the architecture of the member Apelora talks to
   (lessons learned, Incus), so after a switch that can change. List members of the same

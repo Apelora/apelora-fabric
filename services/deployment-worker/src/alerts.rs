@@ -562,6 +562,11 @@ pub async fn gather(
         .err()
         .map(ToString::to_string)
         .or_else(|| instances.as_ref().err().map(ToString::to_string));
+    // Members that are up but whose instances Incus could not read: what runs there is unknown.
+    let silent = match (&members, &instances) {
+        (Ok(m), Ok(i)) => apelora_domain::silent_members(m, i),
+        _ => Vec::new(),
+    };
     out.insert(
         "incus-unreachable",
         Findings::Observed(vec![match &incus_error {
@@ -569,6 +574,14 @@ pub async fn gather(
                 "incus",
                 1.0,
                 format!("Incus cannot be read: {}", clip(e, 200)),
+            ),
+            None if !silent.is_empty() => Observation::new(
+                "incus",
+                1.0,
+                format!(
+                    "Incus answers, but could not read the instances on {}",
+                    clip(&silent.join(", "), 200)
+                ),
             ),
             None => Observation::new("incus", 0.0, "Incus answers"),
         }]),
@@ -605,6 +618,11 @@ pub async fn gather(
     out.insert(
         "application-status",
         match &instances {
+            // An unread instance looks like a missing one: open alerts stay as they are.
+            Ok(_) if !silent.is_empty() => Findings::Unavailable(format!(
+                "Incus could not read the instances on {}",
+                clip(&silent.join(", "), 200)
+            )),
             Ok(list) => match apelora_persistence::lifecycle::derived_statuses(pool, Some(list)).await {
                 Ok(statuses) => Findings::Observed(
                     statuses
@@ -1629,6 +1647,32 @@ mod tests {
         assert_eq!(
             db::history(&pool, None, 10).await.expect("history").len(),
             1
+        );
+    }
+
+    #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+    async fn a_server_that_is_up_but_silent_opens_the_incus_rule_and_no_application_alert(
+        pool: Pool,
+    ) {
+        let mock = MockIncus::default();
+        let provider = Provider::Mock(mock.clone());
+        let location = provider.instances().await.expect("instances")[0]
+            .location
+            .clone();
+        mock.net().silent_members.insert(location.clone());
+        let p = evaluate_once(&pool, &provider, &cfg(), None, "w")
+            .await
+            .expect("pass");
+        assert_eq!(p.sources["application-status"], "unavailable");
+        assert_eq!(
+            p.pending,
+            vec![("incus-unreachable".to_owned(), "incus".to_owned())]
+        );
+        let open = db::open_alerts(&pool).await.expect("open");
+        assert!(
+            open.iter()
+                .any(|a| a.rule == "incus-unreachable" && a.summary.contains(&location)),
+            "it names the server: {open:?}"
         );
     }
 

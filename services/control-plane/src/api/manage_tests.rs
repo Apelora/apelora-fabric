@@ -793,6 +793,30 @@ async fn a_running_application_offers_stop_only_and_a_stopped_one_offers_start_o
     assert_eq!(actions(&running), (false, true, false));
 }
 
+/// One server is up but too slow to tell Incus about its instances: they are not missing.
+#[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
+async fn an_application_on_a_server_incus_could_not_read_is_unknown_not_degraded(pool: Pool) {
+    let (l, mock) = mock_lab(pool);
+    let s = shop(&l).await;
+    deployed(&l, &s).await;
+    let location = mock
+        .instances
+        .lock()
+        .expect("lock")
+        .iter()
+        .find(|i| i.instance.name == "shop-web-01")
+        .expect("web")
+        .instance
+        .location
+        .clone();
+    mock.net().silent_members.insert(location);
+    let i = info(&l, &s.owner).await;
+    assert_eq!(i["deployment"]["status"], "unknown");
+    mock.net().silent_members.clear();
+    let i = info(&l, &s.owner).await;
+    assert_eq!(i["deployment"]["status"], "running");
+}
+
 #[sqlx::test(migrator = "apelora_persistence::MIGRATOR")]
 async fn a_degraded_application_can_be_restarted_and_nothing_is_reported_healthy_by_guesswork(
     pool: Pool,

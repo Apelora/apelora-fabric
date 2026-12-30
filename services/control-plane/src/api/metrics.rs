@@ -191,7 +191,13 @@ async fn refresh_inventory(state: &AppState) {
     }
     let mut ok = members.is_ok() && instances.is_ok();
     if let Auth::Tokens(pool) = &state.auth {
-        match super::manage::status_counts(pool, instances.as_deref().ok()).await {
+        // An instance Incus could not read would count as missing: unknown is the truth then.
+        let known = instances.as_deref().ok().filter(|list| {
+            members
+                .as_ref()
+                .is_ok_and(|m| apelora_domain::silent_members(m, list).is_empty())
+        });
+        match super::manage::status_counts(pool, known).await {
             Ok(c) => m::APPLICATIONS.replace(c.iter().map(|(s, n)| (vec![s.as_str()], *n as f64))),
             Err(e) => {
                 ok = false;

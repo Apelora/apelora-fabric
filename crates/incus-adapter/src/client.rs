@@ -742,6 +742,8 @@ struct Limits {
     answer: Duration,
     /// Requests Incus answers only after it has asked an image server (a create, a rebuild).
     image: Duration,
+    /// The instance list, which Incus answers only after it has asked every member.
+    list: Duration,
 }
 
 impl Default for Limits {
@@ -749,6 +751,7 @@ impl Default for Limits {
         Self {
             answer: ANSWER_LIMIT,
             image: IMAGE_ANSWER_LIMIT,
+            list: LIST_ANSWER_LIMIT,
         }
     }
 }
@@ -761,6 +764,10 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// only once the registry answered: Docker Hub's pull limit took 30 s (lab, 2026-12-12). The
 /// image itself is downloaded in the operation, which is waited on separately.
 const IMAGE_ANSWER_LIMIT: Duration = Duration::from_secs(120);
+/// How long the instance list waits for Incus's answer. Incus gives each member 30 s for its part
+/// of the list and then answers without it. A reader that leaves before that never gets an answer
+/// while one member is slow, whichever member it asks (lab, 2026-12-29).
+const LIST_ANSWER_LIMIT: Duration = Duration::from_secs(40);
 
 /// How long a connection may sit idle before TCP checks that the member is still there, and
 /// how often it asks then: a member that vanished (powered off, cable pulled) sends nothing, and
@@ -1030,7 +1037,12 @@ impl IncusClient {
     #[cfg(any(test, feature = "test-util"))]
     pub fn with_limits_for_tests(self, answer: Duration, image: Duration) -> Self {
         Self {
-            limits: Limits { answer, image },
+            // The two kinds that wait for somebody else share the longer limit here.
+            limits: Limits {
+                answer,
+                image,
+                list: image,
+            },
             ..self
         }
     }
@@ -3441,9 +3453,13 @@ impl IncusClient {
     }
 
     pub async fn instances(&self) -> Result<Vec<Instance>, AdapterError> {
-        let list: Vec<wire::Instance> = self
-            .get("/1.0/instances?recursion=1&all-projects=true")
+        let path = "/1.0/instances?recursion=1&all-projects=true";
+        let (env, _) = self
+            .call_within::<Vec<wire::Instance>>(Method::GET, path, None, None, self.limits.list)
             .await?;
+        let list = env
+            .metadata
+            .ok_or_else(|| AdapterError::Decode(format!("{path}: response has no metadata")))?;
         Ok(list
             .into_iter()
             .map(|i| {
