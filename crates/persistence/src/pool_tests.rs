@@ -99,16 +99,18 @@ async fn a_begin_nobody_waits_for_never_swallows_the_next_callers_changes(pool: 
         statement_timeout: None,
     };
     let services = open_with(options_of(&pool), &one).await.expect("open");
-    for round in 0..5 {
+    let mut left_waiting = 0;
+    for round in 0..50 {
         let mut c = services.acquire().await.expect("connection");
         {
             let mut begin = std::pin::pin!(sqlx::Connection::begin(&mut *c));
-            // Asked once, BEGIN is on its way; then nobody waits for the answer.
-            std::future::poll_fn(|cx| {
-                assert!(begin.as_mut().poll(cx).is_pending());
-                std::task::Poll::Ready(())
+            // Asked once, BEGIN is on its way; then nobody waits for the answer. On a busy
+            // computer the answer can be there at once: that round proves nothing and is not counted.
+            let waiting = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(begin.as_mut().poll(cx).is_pending())
             })
             .await;
+            left_waiting += i32::from(waiting);
         }
         drop(c);
         let name = format!("kept-{round}");
@@ -119,7 +121,14 @@ async fn a_begin_nobody_waits_for_never_swallows_the_next_callers_changes(pool: 
             .await
             .expect("count");
         assert_eq!(seen, 1, "round {round}: saved for everybody");
+        if left_waiting == 5 {
+            break;
+        }
     }
+    assert_eq!(
+        left_waiting, 5,
+        "BEGIN was left without its answer five times"
+    );
     // Only such a connection is closed: ordinary use, a dropped transaction included, keeps it.
     let backend = async || -> i32 {
         sqlx::query_scalar("SELECT pg_backend_pid()")
