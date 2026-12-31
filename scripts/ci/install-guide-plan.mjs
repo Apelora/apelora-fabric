@@ -89,6 +89,8 @@ export const PLAN = [
       { section: "9. Run preflight", starts: "read -rs -p 'Token: ' TOKEN", on: "host", values: { "curl -fsS": "curl -fsS -k" }, input: "token", good: [/^(pass|warn)$/m], bad: [/^fail\t/m] },
       { section: "10. Deploy a first application", starts: "incus list --project apelora", on: "member", before: "tutorial", good: [/hello-web-nginx-01\s*│\s*RUNNING/, /hello-web-nginx-01-r2\s*│\s*RUNNING/] },
       { section: "10. Deploy a first application", starts: "bash -c 'set -a; . /etc/apelora/apelora.env", on: "host", before: "tidy", values: { "885518ca-5144-40ac-b357-d5fc3073757d": "{tokenId}" }, good: [/^Revoked token /m] },
+      { section: "Uninstalling", starts: "systemctl disable --now", on: "host", before: "uninstall", good: [/DROP DATABASE\s+DROP ROLE\s+DROP ROLE/] },
+      { section: "Uninstalling", starts: "incus config trust remove", on: "member", values: { "<fingerprint of apelora-deploy>": "{deployId}", "<fingerprint of apelora-admin>": "{adminId}" }, then: "gone" },
     ],
   },
 ];

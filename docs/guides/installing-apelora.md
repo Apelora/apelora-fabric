@@ -68,10 +68,10 @@ Set these in the shell you work in. Each step repeats the ones it needs.
 ## 1. Prepare the host
 
 1. Install Debian 13 and give the host its static address, host name and time synchronisation, as for the servers ([install Incus, step 3](install-incus.md#3-prepare-each-server)).
-2. Install the tools this page uses:
+2. Install the tools this page uses. `sudo` is one of them: Debian's installer leaves it out when you give root a password.
 
    ```sh
-   apt-get update && apt-get install -y curl jq openssl ca-certificates
+   apt-get update && apt-get install -y curl jq openssl ca-certificates sudo
    ```
 
 3. Create the account both services run as. It has no password, no home and no shell:
@@ -899,7 +899,7 @@ Removing Apelora leaves your applications running on Incus; they are then no lon
 ```sh
 systemctl disable --now apelora-deployment-worker apelora-control-plane
 rm -f /etc/systemd/system/apelora-control-plane.service /etc/systemd/system/apelora-deployment-worker.service
-rm -rf /etc/systemd/system/apelora-deployment-worker.service.d
+rm -rf /etc/systemd/system/apelora-control-plane.service.d /etc/systemd/system/apelora-deployment-worker.service.d
 systemctl daemon-reload
 rm -f /etc/nginx/sites-enabled/apelora.conf && systemctl reload nginx
 rm -f /usr/local/bin/apelora-control-plane /usr/local/bin/apelora-deployment-worker /usr/local/bin/apelora-dns

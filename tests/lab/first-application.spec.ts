@@ -39,7 +39,7 @@ test("the administrator signs in to the Console, then deploys the first applicat
   await signIn(page);
   await page.locator("main").getByRole("button", { name: "New application" }).first().click();
   const create = page.getByTestId("new-application-dialog");
-  await create.getByLabel("Name", { exact: true }).fill(app);
+  await create.getByTestId("new-app-name").fill(app);
   await create.getByTestId("from-blank").check();
   await create.getByRole("button", { name: "Create application" }).click();
   await expect(page.getByTestId("canvas")).toBeVisible();
@@ -80,7 +80,7 @@ test("the administrator signs in to the Console, then deploys the first applicat
 
   // Step 7.
   await page.goto("/studio/applications");
-  await card(page).getByRole("button", { name: "Deploy…" }).click();
+  await card(page).getByTestId("action-deploy").click();
   await page.getByRole("button", { name: "Review deployment" }).click();
   const deploy = page.getByTestId("deploy-dialog");
   await deploy.getByRole("button", { name: "Preview changes" }).click();
@@ -90,7 +90,7 @@ test("the administrator signs in to the Console, then deploys the first applicat
   const jobs = deploy.getByTestId("deploy-job");
   await expect(jobs).toHaveCount(2);
   for (const i of [0, 1]) await expect(jobs.nth(i)).toContainText("succeeded", { timeout: JOBS_MS });
-  await deploy.getByRole("button", { name: "Close" }).last().click();
+  await deploy.getByTestId("deploy-done").click();
 
   // Step 8.
   await expect(card(page)).toContainText("Running", { timeout: JOBS_MS });
@@ -101,10 +101,10 @@ test("the administrator signs in to the Console, then deploys the first applicat
 test("the administrator tidies up: shut down, then archive", async ({ page }) => {
   // Tutorial, step 10.
   await signIn(page);
-  await card(page).getByRole("button", { name: "Shut down" }).click();
+  await card(page).getByTestId("action-shutdown").click();
   await page.getByTestId("lifecycle-confirm").click();
   // The application is asked about again when stopping it interrupts its service.
-  const again = page.getByRole("button", { name: /interrupt service/ });
+  const again = page.getByTestId("lifecycle-confirm-disruption");
   if (await again.waitFor({ state: "visible", timeout: 10_000 }).then(() => true, () => false)) await again.click();
   await expect(card(page)).toContainText("Stopped", { timeout: JOBS_MS });
   await page.goto(`/studio/applications/${app}/settings`);

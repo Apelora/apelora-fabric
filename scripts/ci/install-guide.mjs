@@ -24,7 +24,7 @@ if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
 const HOST = "apelora-host";
 const STEP_MS = 6 * 60_000;
 const run = mkdtempSync(join(tmpdir(), "install-guide-"));
-const ctx = { member: "", tag: "", token: "", tokenId: "", measured: "" };
+const ctx = { member: "", tag: "", token: "", tokenId: "", deployId: "", adminId: "", measured: "" };
 const results = [];
 const started = Date.now();
 const say = (s) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
@@ -32,7 +32,7 @@ const summary = (s) => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(pro
 const redact = (s) => (ctx.token ? s.replaceAll(ctx.token, "apl_…") : s);
 const sh = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: "utf8", timeout: STEP_MS, stdio: ["pipe", "pipe", "inherit"], maxBuffer: 64 << 20 });
 const inHost = (script) => sh("incus", ["exec", HOST, "--", "bash", "-euo", "pipefail", "-c", script]);
-const fill = (s) => s.replace(/\{(member|tag|tokenId)\}/g, (_, k) => ctx[k]);
+const fill = (s) => s.replace(/\{(member|tag|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
 
 /** One root shell that stays open, so that variables, the directory and the umask last from block to block. */
 class Shell {
@@ -93,6 +93,15 @@ const after = {
     appendFileSync("/etc/hosts", `${address} ${NAMES}\n`);
     inHost(`echo '${address} ${NAMES}' >>/etc/hosts`);
   },
+  /** "Removing Apelora leaves your applications … on Incus", and nothing of Apelora on its host. */
+  gone() {
+    const left = inHost("ls -d /usr/local/bin/apelora-* /etc/apelora /srv/apelora /etc/systemd/system/apelora-* 2>/dev/null || true; getent passwd apelora || true; systemctl list-units --all --plain --no-legend 'apelora-*'").trim();
+    if (left) throw new Error(`the uninstalled host still has:\n${left}`);
+    const kept = sh("incus", ["list", "--project", "apelora", "--format", "csv", "-c", "n"]).trim().split("\n");
+    if (kept.length !== 2) throw new Error(`the application's two instances should still be there, found: ${kept.join(", ")}`);
+    if (/apelora-(deploy|admin)/.test(sh("incus", ["config", "trust", "list", "--format", "csv"]))) throw new Error("Incus still trusts Apelora");
+    say("nothing of Apelora is left on its host, Incus no longer trusts it, and the application's instances are still there");
+  },
 };
 
 const before = {
@@ -105,6 +114,15 @@ const before = {
     const list = inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list");
     ctx.tokenId = /([0-9a-f-]{36}).*first-admin/.exec(list)?.[1] ?? "";
     if (!ctx.tokenId) throw new Error("token list has no first-admin line");
+  },
+  uninstall() {
+    const code = inHost(`curl -sk -o /dev/null -w '%{http_code}' -H @- https://console.example.internal/api/v1/whoami <<<'Authorization: Bearer ${ctx.token}'`);
+    if (code !== "401") throw new Error(`the revoked token still answers ${code}`);
+    say("the revoked token is refused (401)");
+    for (const c of JSON.parse(sh("incus", ["config", "trust", "list", "--format", "json"]))) {
+      if (c.name === "apelora-deploy") ctx.deployId = c.fingerprint;
+      if (c.name === "apelora-admin") ctx.adminId = c.fingerprint;
+    }
   },
 };
 
@@ -148,6 +166,8 @@ profiles:
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
+  // The image has sudo; Debian's installer leaves it out when root gets a password.
+  inHost("DEBIAN_FRONTEND=noninteractive apt-get purge -y sudo >/dev/null 2>&1; ! command -v sudo >/dev/null");
   say(inHost('. /etc/os-release; echo "$PRETTY_NAME, $(uname -rm)"').trim());
 }
 
@@ -222,9 +242,6 @@ try {
   await machines();
   const shells = { member: new Shell("the member", "bash", []), host: new Shell("the Apelora host", "incus", ["exec", HOST, "--", "bash"]) };
   for (const g of PLAN) await guide(g, shells);
-  const code = inHost(`curl -sk -o /dev/null -w '%{http_code}' -H @- https://console.example.internal/api/v1/whoami <<<'Authorization: Bearer ${ctx.token}'`);
-  if (code !== "401") throw new Error(`the revoked token still answers ${code}`);
-  say("the revoked token is refused (401)");
 } catch (e) {
   failure = e;
   console.error(redact(String(e.stack ?? e)));
