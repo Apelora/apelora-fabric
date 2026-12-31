@@ -130,6 +130,7 @@ The bundle must be `v0.1.0-alpha.24` or later, and signed. You need no network f
 | `<new> was not installed: …. <old> runs again, with its data`, or the alert *An Apelora upgrade needs a person* | The new release did not come up, and the command went back | Read the lines above it. Report the problem, or wait for the next release |
 | `neither release runs` | Going back failed too. Applications keep running, but Apelora does not manage them | Follow the three steps it prints. The database backup it names was taken during this upgrade |
 | `the worker is not ready: fix that first` | Apelora was not healthy before the upgrade | `curl http://127.0.0.1:9471/readyz` says why. Fix it, then upgrade |
+| `cannot read the list of releases from api.github.com`, after a line with `403` | GitHub's hourly limit for your network address is used up (60 requests without a sign-in, shared by everyone behind that address) | Run it again after an hour. Nothing was changed |
 | `no release key is trusted on this host` | The trust setting is `signature`, and there is no key | Do step 2 of [Set it up once](#set-it-up-once) |
 | `<tag> is published, but its maintainers have not signed it yet` | The trust setting is `signature`, and that release has no signature | Wait for the signature |
 | `the build attestation of … did not verify` or `… does not match its checksum` | The file is damaged, or is not Apelora's | Do not install it. Try again once. If it fails again, report it as described in `SECURITY.md` |

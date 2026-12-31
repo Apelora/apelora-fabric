@@ -25,7 +25,7 @@ if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
 const HOST = "apelora-host";
 const STEP_MS = 6 * 60_000;
 const run = mkdtempSync(join(tmpdir(), "install-guide-"));
-const ctx = { member: "", tag: "", token: "", tokenId: "", deployId: "", adminId: "", measured: "" };
+const ctx = { member: "", tag: "", token: "", tokenId: "", deployId: "", adminId: "", measured: "", newest: "" };
 const results = [];
 const started = Date.now();
 const say = (s) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
@@ -33,7 +33,7 @@ const summary = (s) => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(pro
 const redact = (s) => (ctx.token ? s.replaceAll(ctx.token, "apl_…") : s);
 const sh = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: "utf8", timeout: STEP_MS, stdio: ["pipe", "pipe", "inherit"], maxBuffer: 64 << 20 });
 const inHost = (script, input) => sh("incus", ["exec", HOST, "--", "bash", "-euo", "pipefail", "-c", script], input);
-const fill = (s) => s.replace(/\{(member|tag|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
+const fill = (s) => s.replace(/\{(member|tag|newest|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
 
 /** One root shell that stays open, so that variables, the directory and the umask last from block to block. */
 class Shell {
@@ -186,7 +186,12 @@ async function guide({ guide: file, steps }, shells) {
     }
     const at = Date.now();
     const values = Object.fromEntries(Object.entries(step.values ?? {}).map(([k, v]) => [k, fill(v)]));
-    const out = await shells[step.on].block(withValues(block.code, values), step.input ? `${ctx[step.input]}\n` : "");
+    let out = await shells[step.on].block(withValues(block.code, values), step.input ? `${ctx[step.input]}\n` : "");
+    if (step.otherwise?.when.test(out)) {
+      say(`${name}: ${step.otherwise.why}`);
+      ctx.newest = JSON.parse(sh("gh", ["release", "list", "--repo", "Apelora/apelora-fabric", "--limit", "1", "--json", "tagName"]))[0].tagName;
+      out = await shells[step.on].block(fill(step.otherwise.code));
+    }
     if (step.secret === "token") {
       ctx.token = /^apl_\S+$/m.exec(out)?.[0] ?? "";
       if (process.env.GITHUB_ACTIONS && ctx.token) console.log(`::add-mask::${ctx.token}`);
