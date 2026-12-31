@@ -8,7 +8,7 @@ name: Install guide
 # credentials are made on it and never leave it.
 on:
   push:
-    branches: [main, install-guide-x86]
+    branches: [main]
     paths: &paths
       - "docs/guides/installing-apelora.md"
       - "docs/guides/apelora-project.md"

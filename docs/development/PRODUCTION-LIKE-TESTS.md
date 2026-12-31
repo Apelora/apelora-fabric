@@ -8,11 +8,11 @@ Neither stage has run yet. The AWS provisioning scripts default to a dry run. Th
 
 The [disposable test cluster](TEST-CLUSTER.md) runs four ARM64 virtual machines on one workstation. It proves a lot about Incus and Apelora, but it cannot prove these things:
 
-- **Real x86 servers.** The four main lab members are ARM64 guests on one workstation. Their [sizing figures](../design/capacity-lab-sizing.md) cannot predict server performance.
+- **Real x86 servers.** The four main lab members are ARM64 guests on one workstation. Their [sizing figures](../design/capacity-lab-sizing.md) cannot predict server performance. Real x86-64 has run only as one Incus server on a [CI runner](CI.md#the-installation-guides-as-written), itself a virtual machine.
 - **Physical network cards.** Separate test VMs passed the [one-card and two-card layouts](../guides/servers-and-network.md#make-the-uplink). Test the uplink on the server's own switch and cards before relying on it. A pass with virtual cards still leaves issue #12 open.
 - **Mixed architectures.** The mixed lab emulates x86-64. Stage 2 tests placement with native x86-64 and ARM64 members.
 - **Distance.** All lab members sit on one host. Nothing has run across data centres, Availability Zones or regions.
-- **A published release on a clean host.** Published releases have run on lab members. Issue #17 needs a separate clean host, real DNS names and trusted certificates.
+- **A published release on a clean host.** The guides are followed word for word on a clean x86-64 virtual machine [in CI](CI.md#the-installation-guides-as-written). Issue #17 still needs a production-like host, real DNS names and trusted certificates.
 - **Time.** No test has run for days under load while failures were injected.
 - **Losing more than one server at once**, as when a data centre or an Availability Zone goes down.
 

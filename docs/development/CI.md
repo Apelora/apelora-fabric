@@ -1,6 +1,6 @@
 # Continuous integration
 
-CI has to be fast enough that nobody waits on it and strict enough that main stays releasable. It does that with tiers: a quick gate on every change, the whole browser suite every night, a real Incus on the runner itself, and code scanning. No tier has secrets, and none touches infrastructure outside the runner. The real Incus tier installs Incus on the throwaway runner and generates its identities there; they never leave it. Tests that need several members, OVN, virtual machines or shared storage run only on the disposable lab (see [TEST-CLUSTER.md](TEST-CLUSTER.md)).
+CI has to be fast enough that nobody waits on it and strict enough that main stays releasable. It does that with tiers: a quick gate on every change, the whole browser suite every night, a real Incus on the runner itself, the installation guides run as written, and code scanning. No tier has secrets, and none touches infrastructure outside the runner. The real Incus tier installs Incus on the throwaway runner and generates its identities there; they never leave it. The installation tier does the same, with OVN and one virtual machine. Tests that need several members or shared storage run only on the disposable lab (see [TEST-CLUSTER.md](TEST-CLUSTER.md)).
 
 ## Tiers
 
@@ -9,6 +9,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 | `ci.yml` | every pull request and push to main, by hand | the areas the change touches: frontend (typecheck, lint, unit, build, release packing of the screens and the install files, generated files), Rust lint (fmt, clippy) and Rust test (with PostgreSQL and the database backup drill) as separate jobs, the previous release on the new schema ([below](#previous-release-on-the-new-schema)), dependencies, secrets and workflow files (actionlint), example systemd units and the NGINX configuration (`scripts/ci/verify-install-examples.sh`), the example collector compose file (`scripts/ci/verify-observe-examples.sh`), signing and checking release bundles and the published release keys (`scripts/release/test-sign.sh`, every change), the `@smoke` browser tests, and, on every change, API compatibility ([below](#api-compatibility)); `CI passed` sums them up | a few minutes; the smoke tests take about 35 s locally |
 | `e2e-full.yml` | nightly on main, by hand, on a pull request labelled `full-e2e` | the whole Playwright suite, split by test over four runners | about a quarter of the single-runner time |
 | `real-incus.yml` | pull requests that touch the Incus adapter, domain, persistence, worker, lab setup, or the workspace/toolchain files; nightly; by hand | Incus on the runner, from the channel in `upstream.lock.yaml` (`scripts/test-cluster/install-incus.sh`, then `up.sh` with `APELORA_TEST_LOCAL=1`), then the one-member REAL INCUS TESTED tests: container and OCI lifecycle, refused architecture, join tokens, volumes, in-place resize, logs, a cluster setting. The step fails unless those 9 tests actually ran. Nightly and by hand, the same tests also run on the daily build of upstream Incus main (channel `daily`); a scheduled failure there opens or comments on an issue. | about 3 minutes (9 tests in 49 s after a cold compile) |
+| `install-guide.yml` | weekly; by hand; pull requests and pushes to main that change an installation guide it follows or a file of the test | Installs the newest published release on x86-64 with the commands of [private networks between servers](../guides/ovn-networking.md), [the project and identities](../guides/apelora-project.md) and [install Apelora Fabric](../guides/installing-apelora.md), then does the [first application](../guides/first-application.md) in a browser and uninstalls ([below](#the-installation-guides-as-written)) | about 5 minutes |
 | `codeql.yml` | pull requests, main, weekly | CodeQL for Rust, TypeScript and the workflows, shipping code only | |
 | `code-scanning-alerts.yml` | daily, after each CodeQL run on main, by hand | `scripts/security/code-scanning.sh` lists the open alerts on main; one issue titled "Open code scanning alerts on main", labelled `security`, stays open and up to date while a critical, high or error alert is open, and closes when none is left | under a minute |
 | `dependency-review.yml` | pull requests | refuses new dependencies with high-severity advisories | |
@@ -107,6 +108,22 @@ The job `previous-release` runs when Rust code changes. It checks the expand-the
 4. It runs the previous release as the service role, with `APELORA_DATABASE_MIGRATE_ON_START=0`: `token create`, both services until ready, `GET /api/v1/whoami` with the token, `POST /api/v1/instances` (mock provider) until its job has succeeded, and `SIGTERM` to both, which must exit 0.
 
 A released migration that is gone or renumbered fails the job before anything runs. Releases up to v0.1.0-alpha.16 were made before the rule and refuse every newer schema: while one of them is the newest release and the change adds a migration, the job only checks that refusal and reports it as a notice. The script is `scripts/ci/previous-release-schema.sh`; [changing the schema](SCHEMA-CHANGES.md) says how to run it locally.
+
+## The installation guides as written
+
+`install-guide.yml` finds a guide that no longer matches the newest release, and a release that does not install on x86-64. The runner becomes a cluster of one Incus server with OVN, and Debian 13 in a virtual machine (2 CPUs, 4 GiB of memory) becomes the Apelora host.
+
+- `scripts/ci/guide-blocks.mjs` reads the shell blocks out of the guides, so the test types what the page says. It holds no copy of a command.
+- `scripts/ci/install-guide-plan.mjs` has one step for every block of the sections it covers: run it, or skip it with the reason. Only the example values (names, addresses, passwords) are replaced.
+- `scripts/ci/install-guide.mjs` runs the blocks in one root shell per machine, in the order of the page. A command that fails inside a block fails the run, even when the block goes on.
+
+**When you add, remove or reorder a shell block in one of these guides**, change its step in the plan. `npm run test:scripts` fails until every block has one.
+
+The test installs the newest published release, not the change's own code. A guide that describes something not yet released therefore fails here until the release is out. Run it only on a machine that may be thrown away: it needs root and `APELORA_THROWAWAY=1`, and it changes the whole machine.
+
+It also measures the memory of the installation and of twenty idle containers, and prints both in the run's summary ([figures](../design/capacity-lab-sizing.md#x86-64-one-server-in-ci-measured-2026-12-31)).
+
+What it does not show: DNS names and certificates from a real authority, more than one server, a server's own network cards, or how fast a real server is.
 
 ## Speed rules
 

@@ -276,6 +276,8 @@ Read these first. Most entries below come from one of four causes:
 
 ## Lab, shell and tooling
 
+- **The install guide used `sudo`, which its machine need not have** (2026-12-31) → Debian's installer leaves `sudo` out when root gets a password, but every image we tested on has it, so no walk of the page could notice. → A test machine is made as bare as the guide allows: `scripts/ci/install-guide.mjs` removes `sudo` first. When a page uses a command, step 1 installs its package.
+- **The step that removes `sudo` failed and said nothing** (2026-12-31) → the package refuses to go while root has no password (`SUDO_FORCE_REMOVE=yes` allows it), and the script had sent the errors to `/dev/null`. → Send only the normal output of a set-up command away, never its errors.
 - **`dns.sh --help` ran the test and took the lab installation's plane record** (2026-12-27) → the script ignored its arguments, and nothing looked whether an installed worker was driving the cluster. That worker changed nothing for 47 minutes. → `scripts/test-cluster/guard.sh`: scripts without arguments refuse any, and a run that takes the record refuses while an installed worker runs. Read a script's first lines, never try `--help`.
 - **A new lab test waited four minutes for a service address that never comes** (2026-12-26) → only stateless modules get one; a module with storage is reached by its instance name (`stateless` in `crates/domain/src/network.rs`). The plan also lists instances it keeps, so counting rows is not counting changes. → Look up what the product promises before writing the expectation. `deploy(app, changes, rebuilds)` in `tests/lab/ui.spec.ts` counts changes and ticks the box for a rebuild.
 

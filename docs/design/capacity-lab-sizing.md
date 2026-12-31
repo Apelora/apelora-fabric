@@ -109,3 +109,28 @@ What this says:
 - **Plan the whole memory limit of each virtual machine**, as before. A new machine starts at about 70 to 100 % of it and does not give memory back; the one that has run for days uses all of it.
 - **An idle virtual machine uses more CPU than a Linux container** (12 to 21 thousandths of one CPU, against 0 to 3 in the table above), and still little: about sixty of them would take one CPU.
 - **Not usable from this run: how long a machine takes to boot.** The first had an address after 220 s and the last after 601 s, but these are virtual machines inside virtual machines, and other work took about 11 of the computer's 18 cores. Disk is not usable either: Incus reported 10 to 201 MiB for each machine, and the servers' free space changed by more than that for other reasons.
+
+## x86-64, one server in CI (measured, 2026-12-31)
+
+REAL INCUS TESTED on a GitHub runner (Incus 7.8 with OVN, `v0.1.0-alpha.36`, [run](https://github.com/Apelora/apelora-fabric/actions/runs/53012607668)) with `scripts/ci/install-guide.mjs`: a virtual machine with 4 CPUs (Intel Xeon Platinum 8370C) as the only Incus server, and Apelora with PostgreSQL 17 on a Debian 13 virtual machine that runs on that server. One run, one reading of each value.
+
+| Apelora host, with the first application (two NGINX replicas) running | Value |
+|---|---|
+| Control plane | 32 MiB |
+| Worker | 20 MiB |
+| PostgreSQL, all processes | 106 MiB |
+| The whole machine, memory in use | 509 MiB |
+| The whole machine, disk in use | 1.4 GiB |
+| The database | 10 MiB |
+
+| Twenty idle Debian 13 containers | Value |
+|---|---|
+| Server memory in use, more than before | 517 MiB, 26 MiB per container |
+| Own memory of one container | 18.6 to 18.7 MiB |
+| From the request to all running | 20 s |
+
+What this says:
+
+- **The recommended Apelora host (2 CPUs, 4 GiB, 20 GiB) has room to spare** at this size: about an eighth of its memory is in use.
+- **Keep planning 40 MiB per idle Debian container.** Here it was 26 MiB, on the ARM64 lab 37 to 38 MiB. The two differ in more than the processor (the kernel and the number of servers, for example), so the difference says nothing about x86-64 itself.
+- **Not hardware.** The server is a shared virtual machine: use its times only to see that nothing hangs. Physical servers and busy modules are still NOT YET VERIFIED.
