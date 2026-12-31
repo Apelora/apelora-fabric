@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Installs the newest published release by the installation guides' own commands (issue #17), on a
+// throwaway machine: a real Incus with OVN on it (one server, the guides' trial layout) and a
+// clean Debian 13 virtual machine as the Apelora host. Each guide is one shell session per
+// machine, as for a person who copies the blocks in order, and every answer is compared with what
+// the guide calls good. Then it checks the running services and both sites, runs preflight and
+// follows the first-application tutorial in a browser (tests/lab/first-application.spec.ts).
+//
+// It changes the machine it runs on, so it refuses to run unless APELORA_THROWAWAY=1.
+// CI: .github/workflows/install-guide.yml. Needs root, Node, gh, and Playwright's Chromium.
+/* global Buffer, clearTimeout, console, process, setTimeout */
+import { execFileSync, spawn } from "node:child_process";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pair, shellBlocks, withValues } from "./guide-blocks.mjs";
+import { PLAN } from "./install-guide-plan.mjs";
+
+if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
+  console.error("This changes the whole machine (Incus, OVN, a virtual machine). Run it as root on a throwaway machine with APELORA_THROWAWAY=1.");
+  process.exit(2);
+}
+
+const HOST = "apelora-host";
+const STEP_MS = 6 * 60_000;
+const run = mkdtempSync(join(tmpdir(), "install-guide-"));
+const ctx = { member: "", tag: "", token: "", tokenId: "", measured: "" };
+const results = [];
+const started = Date.now();
+const say = (s) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
+const summary = (s) => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${s}\n`); };
+const redact = (s) => (ctx.token ? s.replaceAll(ctx.token, "apl_…") : s);
+const sh = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: "utf8", timeout: STEP_MS, stdio: ["pipe", "pipe", "inherit"], maxBuffer: 64 << 20 });
+const inHost = (script) => sh("incus", ["exec", HOST, "--", "bash", "-euo", "pipefail", "-c", script]);
+const fill = (s) => s.replace(/\{(member|tag|tokenId)\}/g, (_, k) => ctx[k]);
+
+/** One root shell that stays open, so that variables, the directory and the umask last from block to block. */
+class Shell {
+  constructor(name, cmd, args) {
+    this.name = name;
+    this.n = 0;
+    this.out = "";
+    this.p = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"] });
+    for (const s of [this.p.stdout, this.p.stderr]) s.setEncoding("utf8").on("data", (d) => { this.out += d; this.wake?.(); });
+    this.p.on("exit", (code) => { this.ended = `the shell on ${name} ended with ${code}`; this.wake?.(); });
+    this.p.stdin.write("export DEBIAN_FRONTEND=noninteractive\ncd /root\nmkdir -p /root/guide-blocks\n");
+  }
+
+  /** Runs a block as a file, so that a command in it cannot read the rest of the script. */
+  async block(code, input = "") {
+    const id = `${++this.n}`;
+    const file = `/root/guide-blocks/${id}`;
+    const b64 = (s) => Buffer.from(s).toString("base64");
+    this.out = "";
+    this.p.stdin.write(`(umask 077; echo ${b64(code)} | base64 -d >${file}.sh; echo ${b64(input)} | base64 -d >${file}.in)\n`);
+    // ERR names a command that failed although the block went on. A person would see its message.
+    this.p.stdin.write(`trap 'echo "@@failed: $BASH_COMMAND"' ERR\n. ${file}.sh <${file}.in 2>&1\ntrap - ERR\nrm -f ${file}.in\necho "@@end ${id}"\n`);
+    const end = `@@end ${id}\n`;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no end after ${STEP_MS / 60_000} minutes; so far:\n${redact(this.out)}`)), STEP_MS);
+      this.wake = () => {
+        if (this.out.includes(end)) { clearTimeout(timer); resolve(); }
+        else if (this.ended) { clearTimeout(timer); reject(new Error(`${this.ended}; its output:\n${redact(this.out)}`)); }
+      };
+      this.wake();
+    });
+    return this.out.slice(0, this.out.indexOf(end));
+  }
+}
+
+const copies = {
+  certificates() {
+    for (const n of ["deploy", "admin"]) sh("incus", ["file", "pull", `${HOST}/root/apelora-incus/${n}.crt`, "/root/"]);
+  },
+  cluster() {
+    sh("incus", ["file", "push", "/var/lib/incus/cluster.crt", `${HOST}/root/apelora-incus/cluster.crt`]);
+  },
+  attestations() {
+    const names = inHost(`cd /root/apelora-${ctx.tag} && ls *.tar.gz`).trim().split("\n");
+    for (const n of names) {
+      sh("incus", ["file", "pull", `${HOST}/root/apelora-${ctx.tag}/${n}`, `${run}/${n}`]);
+      sh("gh", ["attestation", "verify", `${run}/${n}`, "--repo", "Apelora/apelora-fabric"]);
+      say(`     attested ${n}`);
+    }
+  },
+};
+
+const NAMES = "studio.example.internal console.example.internal";
+const after = {
+  /** Step 7.5: a trial without DNS records has both names in /etc/hosts on each machine whose browser is used. */
+  names() {
+    const address = hostAddress();
+    appendFileSync("/etc/hosts", `${address} ${NAMES}\n`);
+    inHost(`echo '${address} ${NAMES}' >>/etc/hosts`);
+  },
+};
+
+const before = {
+  tutorial: () => browser("deploys"),
+  /** While the application still runs: the installation check and the sizes. */
+  tidy() {
+    installed();
+    ctx.measured = sizes();
+    browser("tidies up");
+    const list = inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list");
+    ctx.tokenId = /([0-9a-f-]{36}).*first-admin/.exec(list)?.[1] ?? "";
+    if (!ctx.tokenId) throw new Error("token list has no first-admin line");
+  },
+};
+
+function hostAddress() {
+  const [vm] = JSON.parse(sh("incus", ["list", HOST, "--format", "json"]));
+  const a = Object.entries(vm.state?.network ?? {}).filter(([n]) => n !== "lo").flatMap(([, n]) => n.addresses).find((x) => x.family === "inet" && x.scope === "global");
+  if (!a) throw new Error(`${HOST} has no address`);
+  return a.address;
+}
+
+/** The part of the tutorial with this name. */
+function browser(part) {
+  const tokenFile = join(run, "token");
+  writeFileSync(tokenFile, ctx.token, { mode: 0o600 });
+  const env = { ...process.env, GUIDE_E2E: "1", GUIDE_TOKEN_FILE: tokenFile };
+  execFileSync("npx", ["playwright", "test", "-c", "tests/lab/playwright.config.ts", "first-application", "--grep", part], { env, stdio: "inherit", timeout: 20 * 60_000 });
+}
+
+async function machines() {
+  ctx.member = sh("ip", ["-4", "route", "get", "1.1.1.1"]).match(/src (\S+)/)[1];
+  say(`forming a cluster of one server on ${ctx.member}`);
+  sh("incus", ["admin", "init", "--preseed"], `config:
+  core.https_address: "[::]:8443"
+  cluster.https_address: "${ctx.member}:8443"
+cluster: {server_name: srv1, enabled: true}
+storage_pools:
+  - {name: local, driver: btrfs, config: {size: 30GiB}}
+networks:
+  - {name: incusbr0, type: bridge, config: {ipv4.address: auto, ipv6.address: none}}
+profiles:
+  - name: default
+    devices:
+      root: {type: disk, path: /, pool: local}
+      eth0: {type: nic, name: eth0, network: incusbr0}
+`);
+  say("starting a clean Debian 13 machine for Apelora: 2 CPUs, 4 GiB of memory, 20 GiB of disk");
+  sh("incus", ["launch", "images:debian/13", HOST, "--vm", "-c", "limits.cpu=2", "-c", "limits.memory=4GiB", "-d", "root,size=20GiB"]);
+  for (let i = 0; ; i++) {
+    try { inHost("systemctl is-system-running --wait >/dev/null || true; getent hosts deb.debian.org >/dev/null"); break; } catch (e) {
+      if (i > 60) throw e;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  say(inHost('. /etc/os-release; echo "$PRETTY_NAME, $(uname -rm)"').trim());
+}
+
+async function guide({ guide: file, steps }, shells) {
+  for (const { block, step } of pair(shellBlocks(readFileSync(file, "utf8")), steps)) {
+    const name = `${file.split("/").pop()}:${block.line} ${block.section || "values"}`;
+    if (step.before) before[step.before]();
+    if (step.skip) {
+      say(`SKIP ${name}: ${step.skip}`);
+      if (step.copy) copies[step.copy]();
+      results.push({ file, section: block.section, line: block.line, state: "skipped", ms: 0, note: step.skip });
+      continue;
+    }
+    const at = Date.now();
+    const values = Object.fromEntries(Object.entries(step.values ?? {}).map(([k, v]) => [k, fill(v)]));
+    const out = await shells[step.on].block(withValues(block.code, values), step.input ? `${ctx[step.input]}\n` : "");
+    if (step.secret === "token") {
+      ctx.token = /^apl_\S+$/m.exec(out)?.[0] ?? "";
+      if (process.env.GITHUB_ACTIONS && ctx.token) console.log(`::add-mask::${ctx.token}`);
+    }
+    ctx.tag ||= /^(v\d+\.\d+\.\d+\S*) (?:x86_64|aarch64)$/m.exec(out)?.[1] ?? "";
+    const problems = out.split("\n").filter((l) => l.startsWith("@@failed: ")).map((l) => `failed: ${l.slice(10)}`);
+    for (const g of step.good ?? []) {
+      const re = new RegExp(g.source.replaceAll("{tag}", ctx.tag.slice(1).replaceAll(".", "\\.")), g.flags);
+      if (!re.test(out)) problems.push(`the answer is not what the guide calls good: ${re}`);
+    }
+    for (const b of step.bad ?? []) if (b.test(out)) problems.push(`the answer has ${b}`);
+    if (step.secret && !ctx[step.secret]) problems.push("no token in the answer");
+    const ms = Date.now() - at;
+    results.push({ file, section: block.section, line: block.line, state: problems.length ? "FAILED" : "good", ms, note: problems.join("; ") });
+    say(`${problems.length ? "FAIL" : "good"} ${name} on the ${step.on} (${(ms / 1000).toFixed(1)} s)`);
+    if (step.secret && problems.length === 0) continue;
+    const text = redact(out).trimEnd().split("\n");
+    for (const l of problems.length ? text.slice(-80) : text.slice(-12)) console.log(`     | ${l.slice(0, 240)}`);
+    if (problems.length) throw new Error(`${name}\n  ${redact(problems.join("\n  "))}`);
+    if (step.then) after[step.then]();
+  }
+}
+
+function installed() {
+  say("scripts/test-cluster/check-install.sh on the Apelora host");
+  inHost("apt-get install -y python3 >/dev/null");
+  console.log(sh("incus", ["exec", HOST, "--", "bash", "-s", "--", ctx.tag], readFileSync("scripts/test-cluster/check-install.sh", "utf8")));
+}
+
+/** What the installation uses while the first application runs, for the sizing rules (issue #16). */
+function sizes() {
+  const v = inHost(`rss() { awk '/^VmRSS/ {printf "%.0f", $2 / 1024}' "/proc/$(systemctl show -p MainPID --value "$1")/status"; }
+    echo "$(rss apelora-control-plane)|$(rss apelora-deployment-worker)|$(ps -C postgres -o pss= | awk '{s += $1} END {printf "%.0f", s / 1024}')|$(free -m | awk '/^Mem/ {print $3}')|$(df -m --output=used / | tail -1 | tr -d ' ')|$(runuser -u postgres -- psql -tAc "select pg_database_size('apelora') / 1048576")"`).trim().split("|");
+  return `| Control plane | Worker | PostgreSQL | Whole host, memory | Whole host, disk | Database |\n|---|---|---|---|---|---|\n| ${v.map((x) => `${x} MiB`).join(" | ")} |`;
+}
+
+function report(error, measured) {
+  const by = new Map();
+  for (const r of results) {
+    const k = `${r.file.split("/").pop()} · ${r.section || "values"}`;
+    const s = by.get(k) ?? { ms: 0, run: 0, skipped: 0, failed: 0 };
+    s.ms += r.ms;
+    s[r.state === "good" ? "run" : r.state === "skipped" ? "skipped" : "failed"]++;
+    by.set(k, s);
+  }
+  summary(`## Installing ${ctx.tag || "a release"} by the guides: ${error ? "FAILED" : "passed"}\n`);
+  if (error) summary(`\`\`\`text\n${redact(String(error.message)).slice(0, 4000)}\n\`\`\`\n`);
+  summary("| Section | Blocks run | Skipped | Failed | Seconds |\n|---|---|---|---|---|");
+  for (const [k, s] of by) summary(`| ${k} | ${s.run} | ${s.skipped} | ${s.failed} | ${(s.ms / 1000).toFixed(0)} |`);
+  if (measured) { summary(`\nMemory and disk with the first application running:\n\n${measured}`); console.log(measured); }
+  say(`${error ? "FAILED" : "passed"} after ${((Date.now() - started) / 60_000).toFixed(1)} minutes`);
+}
+
+let failure;
+try {
+  await machines();
+  const shells = { member: new Shell("the member", "bash", []), host: new Shell("the Apelora host", "incus", ["exec", HOST, "--", "bash"]) };
+  for (const g of PLAN) await guide(g, shells);
+  const code = inHost(`curl -sk -o /dev/null -w '%{http_code}' -H @- https://console.example.internal/api/v1/whoami <<<'Authorization: Bearer ${ctx.token}'`);
+  if (code !== "401") throw new Error(`the revoked token still answers ${code}`);
+  say("the revoked token is refused (401)");
+} catch (e) {
+  failure = e;
+  console.error(redact(String(e.stack ?? e)));
+  try { console.error(redact(inHost("journalctl -u apelora-control-plane -u apelora-deployment-worker -n 60 --no-pager -o cat || true"))); } catch { /* the machine may not be there */ }
+}
+report(failure, ctx.measured);
+process.exit(failure ? 1 : 0);

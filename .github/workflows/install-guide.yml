@@ -1,0 +1,61 @@
+name: Install guide
+
+# Installs the newest published release by the installation guides' own commands on the throwaway
+# runner (x86-64): a real Incus with OVN, and a clean Debian 13 virtual machine as the Apelora
+# host (scripts/ci/install-guide.mjs, docs/development/CI.md). It finds a guide that no longer
+# matches the release, and a release that does not install on x86-64. Weekly, on demand, and when a
+# guide or a file that the guides install changes. The runner is the only machine it changes;
+# credentials are made on it and never leave it.
+on:
+  push:
+    branches: [main, install-guide-x86]
+    paths: &paths
+      - "docs/guides/installing-apelora.md"
+      - "docs/guides/apelora-project.md"
+      - "docs/guides/ovn-networking.md"
+      - "docs/guides/first-application.md"
+      - "scripts/ci/guide-blocks.mjs"
+      - "scripts/ci/install-guide*.mjs"
+      - "scripts/test-cluster/check-install.sh"
+      - "scripts/test-cluster/install-incus.sh"
+      - "tests/lab/first-application.spec.ts"
+      - ".github/workflows/install-guide.yml"
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "23 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-guide-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install the newest release by the guides (x86-64, real Incus)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/playwright-browsers
+      - name: Install Incus on the runner (the channel in upstream.lock.yaml)
+        run: bash scripts/test-cluster/install-incus.sh
+      - name: Install Apelora by the guides, and deploy the first application
+        env:
+          APELORA_THROWAWAY: "1"
+          GH_TOKEN: ${{ github.token }}
+          PLAYWRIGHT_BROWSERS_PATH: /home/runner/.cache/ms-playwright
+        run: sudo --preserve-env=APELORA_THROWAWAY,GH_TOKEN,PLAYWRIGHT_BROWSERS_PATH,GITHUB_ACTIONS,GITHUB_STEP_SUMMARY env "PATH=$PATH" node scripts/ci/install-guide.mjs
