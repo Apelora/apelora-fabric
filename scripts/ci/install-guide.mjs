@@ -107,9 +107,9 @@ const after = {
 const before = {
   tutorial: () => browser("deploys"),
   /** While the application still runs: the installation check and the sizes. */
-  tidy() {
+  async tidy() {
     installed();
-    ctx.measured = sizes();
+    ctx.measured = `${sizes()}\n\n${await idleContainers(20)}`;
     browser("tidies up");
     const list = inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list");
     ctx.tokenId = /([0-9a-f-]{36}).*first-admin/.exec(list)?.[1] ?? "";
@@ -167,14 +167,15 @@ profiles:
     }
   }
   // The image has sudo; Debian's installer leaves it out when root gets a password.
-  inHost("DEBIAN_FRONTEND=noninteractive apt-get purge -y sudo >/dev/null 2>&1; ! command -v sudo >/dev/null");
+  // The package refuses to go while root has no password, as in this image, unless it is forced.
+  inHost("SUDO_FORCE_REMOVE=yes DEBIAN_FRONTEND=noninteractive apt-get purge -y sudo >/dev/null; if command -v sudo; then echo 'sudo is still there' >&2; exit 1; fi");
   say(inHost('. /etc/os-release; echo "$PRETTY_NAME, $(uname -rm)"').trim());
 }
 
 async function guide({ guide: file, steps }, shells) {
   for (const { block, step } of pair(shellBlocks(readFileSync(file, "utf8")), steps)) {
     const name = `${file.split("/").pop()}:${block.line} ${block.section || "values"}`;
-    if (step.before) before[step.before]();
+    if (step.before) await before[step.before]();
     if (step.skip) {
       say(`SKIP ${name}: ${step.skip}`);
       if (step.copy) copies[step.copy]();
@@ -218,6 +219,40 @@ function sizes() {
   const v = inHost(`rss() { awk '/^VmRSS/ {printf "%.0f", $2 / 1024}' "/proc/$(systemctl show -p MainPID --value "$1")/status"; }
     echo "$(rss apelora-control-plane)|$(rss apelora-deployment-worker)|$(ps -C postgres -o pss= | awk '{s += $1} END {printf "%.0f", s / 1024}')|$(free -m | awk '/^Mem/ {print $3}')|$(df -m --output=used / | tail -1 | tr -d ' ')|$(runuser -u postgres -- psql -tAc "select pg_database_size('apelora') / 1048576")"`).trim().split("|");
   return `| Control plane | Worker | PostgreSQL | Whole host, memory | Whole host, disk | Database |\n|---|---|---|---|---|---|\n| ${v.map((x) => `${x} MiB`).join(" | ")} |`;
+}
+
+const api = (method, path, body) => JSON.parse(inHost(`curl -fsSk -X ${method} -H @- -H 'Content-Type: application/json' ${body ? `-d '${JSON.stringify(body)}'` : ""} https://console.example.internal/api/v1${path} <<<'Authorization: Bearer ${ctx.token}'`));
+async function until(what, ms, ok) {
+  for (const end = Date.now() + ms; !ok(); ) {
+    if (Date.now() > end) throw new Error(`${what}: not after ${ms / 1000} s`);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+/**
+ * What an idle Debian system container costs a server, as measure.sh and measure-load.py count it:
+ * the server's memory in use, and each container's own (anonymous and kernel) memory.
+ */
+async function idleContainers(count) {
+  const used = () => Number(sh("free", ["-m"]).match(/^Mem:\s+\d+\s+(\d+)/m)[1]);
+  const idle = () => api("GET", "/jobs?limit=100").items.every((j) => !["pending", "running"].includes(j.status));
+  const spec = { project: "", name: "", kind: "container", start: true, source: { protocol: "simplestreams", server: "https://images.linuxcontainers.org", alias: "debian/13" } };
+  const body = { project: "apelora", document: { apiVersion: "fabric.apelora/v1alpha1", kind: "ApplicationAssembly" }, connections: [], removeMissing: true };
+  const names = Array.from({ length: count }, (_, i) => `m-${i + 1}`);
+  await until("the first application's jobs", 120_000, idle);
+  const before = used();
+  const at = Date.now();
+  api("POST", "/applications/size/deployments", { ...body, modules: names.map((module) => ({ module, spec })) });
+  await until(`${count} running containers`, 600_000, () => api("GET", "/applications/size/status").items.filter((i) => i.status === "Running").length === count);
+  const took = (Date.now() - at) / 1000;
+  await until("the deployment's jobs", 300_000, idle);
+  await new Promise((r) => setTimeout(r, 30_000));
+  const added = used() - before;
+  const own = sh("bash", ["-c", "for f in /sys/fs/cgroup/lxc.payload.apelora_size-*/memory.stat; do awk '/^(anon|kernel) / {s += $2} END {printf \"%.1f\\n\", s / 1048576}' \"$f\"; done"]).trim().split("\n").map(Number).sort((a, b) => a - b);
+  api("POST", "/applications/size/deployments", { ...body, modules: [] });
+  await until("the containers' removal", 300_000, () => api("GET", "/applications/size/status").items.length === 0 && idle());
+  if (own.length !== count) throw new Error(`measured ${own.length} of ${count} containers`);
+  return `${count} idle Debian 13 containers: running after ${took.toFixed(0)} s; the server used ${added} MiB more (${(added / count).toFixed(0)} MiB each); a container's own memory ${own[0]} to ${own.at(-1)} MiB. Server: ${sh("nproc", []).trim()} CPUs (${/model name\s*: (.*)/.exec(readFileSync("/proc/cpuinfo", "utf8"))[1]}).`;
 }
 
 function report(error, measured) {
