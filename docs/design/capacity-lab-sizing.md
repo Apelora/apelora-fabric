@@ -112,25 +112,25 @@ What this says:
 
 ## x86-64, one server in CI (measured, 2026-12-31)
 
-REAL INCUS TESTED on a GitHub runner (Incus 7.8 with OVN, `v0.1.0-alpha.36`, [run](https://github.com/Apelora/apelora-fabric/actions/runs/53012607668)) with `scripts/ci/install-guide.mjs`: a virtual machine with 4 CPUs (Intel Xeon Platinum 8370C) as the only Incus server, and Apelora with PostgreSQL 17 on a Debian 13 virtual machine that runs on that server. One run, one reading of each value.
+REAL INCUS TESTED on GitHub runners (Incus 7.8 with OVN, `v0.1.0-alpha.36`, [run 1](https://github.com/Apelora/apelora-fabric/actions/runs/53012607668), [run 2](https://github.com/Apelora/apelora-fabric/actions/runs/53013992353)) with `scripts/ci/install-guide.mjs`: a virtual machine with 4 CPUs (Intel Xeon Platinum 8370C in run 1, Xeon 6975P-C in run 2) as the only Incus server, and Apelora with PostgreSQL 17 on a Debian 13 virtual machine that runs on that server. One reading of each value per run.
 
-| Apelora host, with the first application (two NGINX replicas) running | Value |
-|---|---|
-| Control plane | 32 MiB |
-| Worker | 20 MiB |
-| PostgreSQL, all processes | 106 MiB |
-| The whole machine, memory in use | 509 MiB |
-| The whole machine, disk in use | 1.4 GiB |
-| The database | 10 MiB |
+| Apelora host, with the first application (two NGINX replicas) running | Run 1 | Run 2 |
+|---|---|---|
+| Control plane | 32 MiB | 32 MiB |
+| Worker | 20 MiB | 20 MiB |
+| PostgreSQL, all processes | 106 MiB | 105 MiB |
+| The whole machine, memory in use | 509 MiB | 519 MiB |
+| The whole machine, disk in use | 1.4 GiB | 1.4 GiB |
+| The database | 10 MiB | 10 MiB |
 
-| Twenty idle Debian 13 containers | Value |
-|---|---|
-| Server memory in use, more than before | 517 MiB, 26 MiB per container |
-| Own memory of one container | 18.6 to 18.7 MiB |
-| From the request to all running | 20 s |
+| Twenty idle Debian 13 containers | Run 1 | Run 2 |
+|---|---|---|
+| Server memory in use, more than before | 517 MiB, 26 MiB per container | 420 MiB, 21 MiB per container |
+| Own memory of one container | 18.6 to 18.7 MiB | 19.3 to 19.4 MiB |
+| From the request to all running | 20 s | 13 s |
 
 What this says:
 
 - **The recommended Apelora host (2 CPUs, 4 GiB, 20 GiB) has room to spare** at this size: about an eighth of its memory is in use.
-- **Keep planning 40 MiB per idle Debian container.** Here it was 26 MiB, on the ARM64 lab 37 to 38 MiB. The two differ in more than the processor (the kernel and the number of servers, for example), so the difference says nothing about x86-64 itself.
+- **Keep planning 40 MiB per idle Debian container.** Here it was 21 to 26 MiB, on the ARM64 lab 37 to 38 MiB. The two differ in more than the processor (the kernel and the number of servers, for example), so the difference says nothing about x86-64 itself.
 - **Not hardware.** The server is a shared virtual machine: use its times only to see that nothing hangs. Physical servers and busy modules are still NOT YET VERIFIED.

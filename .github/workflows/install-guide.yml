@@ -9,7 +9,7 @@ name: Install guide
 on:
   push:
     branches: [main]
-    paths: &paths
+    paths:
       - "docs/guides/installing-apelora.md"
       - "docs/guides/apelora-project.md"
       - "docs/guides/ovn-networking.md"
@@ -21,7 +21,17 @@ on:
       - "tests/lab/first-application.spec.ts"
       - ".github/workflows/install-guide.yml"
   pull_request:
-    paths: *paths
+    paths: # the same list; actionlint does not accept a YAML alias here
+      - "docs/guides/installing-apelora.md"
+      - "docs/guides/apelora-project.md"
+      - "docs/guides/ovn-networking.md"
+      - "docs/guides/first-application.md"
+      - "scripts/ci/guide-blocks.mjs"
+      - "scripts/ci/install-guide*.mjs"
+      - "scripts/test-cluster/check-install.sh"
+      - "scripts/test-cluster/install-incus.sh"
+      - "tests/lab/first-application.spec.ts"
+      - ".github/workflows/install-guide.yml"
   schedule:
     - cron: "23 4 * * 3"
   workflow_dispatch:

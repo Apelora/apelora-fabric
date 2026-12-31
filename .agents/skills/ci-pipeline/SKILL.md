@@ -33,7 +33,7 @@ description: Change Apelora's GitHub Actions CI — the fast gate (ci.yml), the 
 ## Acceptance
 
 - Every `uses:` is SHA-pinned; no `ubuntu-latest`; every job has a timeout.
-- actionlint passes (it runs in `ci.yml`; run it locally before pushing a workflow), and a new job shows up in `gh pr checks` — an invalid file is refused without any job reporting red.
+- actionlint passes (it runs in `ci.yml`; before pushing a workflow run the same pinned image locally, a newer installed version accepts more), and a new job shows up in `gh pr checks` — an invalid file is refused without any job reporting red.
 - A documentation-only change runs only the dependency and API compatibility jobs; a workflow change runs everything.
 - `npm run test:scripts`, `node scripts/api/check-compat.mjs` and `node scripts/api/check-callers.mjs` pass locally before a push that touches the API, current-state's client-changes list, or a script or guide that calls the API.
 - `CI passed` is green, and the nightly full suite passes on main.
