@@ -85,8 +85,27 @@ Not in the table: the DNS resolver (18 MiB) and one program of our own.
 What this says:
 
 - **At this load the server's own share is larger than its modules'.** The operating system, Incus and OVN used 1.0 to 1.5 GiB on every server, and 45 instances together 1.3 GiB. Plan 2 GiB for them: 1.5 GiB, plus a third for growth (guessed; `incusd` had run for under two hours).
-- **A virtual machine costs its whole memory limit**, here 512 MiB and 5 MiB more. A container costs what it uses. This is one VM; ten have not been measured.
+- **A virtual machine costs its whole memory limit**, here 512 MiB and 5 MiB more. A container costs what it uses. This is one VM that had run for days; [ten new ones](#ten-virtual-machines-measured-2026-12-31) used less at first.
 - **CPU is not what limits this load.** The busiest server used 3.5 % of its four CPUs.
 - **These are floors.** A database with real data, or a site with real traffic, needs more. Two requests per second is not a busy site.
 
 Rule for a server: 2 GiB, plus the memory limit of each virtual machine, plus the own memory of each container at its busiest, and a quarter of the total free (guessed) for cache and for modules that restart there after another server fails. The metric to watch is each server's memory in use of its total, on the Console's Health page.
+
+## Ten virtual machines (measured, 2026-12-31)
+
+REAL INCUS TESTED on the same four VMs (Incus 7.8, aarch64, `v0.1.0-alpha.35`), beside the 45 instances that run there, with `scripts/test-cluster/measure-vms.py --apply`: ten Linux base modules (Debian 13, one CPU, memory limit 512 MiB), deployed as one application, read twice a minute apart while they had nothing to do, and deleted.
+
+| Measured | Value |
+|---|---|
+| Memory of one machine's QEMU process | 347 to 519 MiB, 408 on average |
+| Memory less available on a server | 390 MiB with one machine, 1,243 to 1,437 MiB with three |
+| CPU of one idle machine | 12 to 21 thousandths of one CPU |
+| Placed by Incus | 3, 3, 3 and 1 on the four servers |
+| Created and started by Apelora | all ten within 55 s, four at a time |
+| Deleted | all ten in 7 s |
+
+What this says:
+
+- **Plan the whole memory limit of each virtual machine**, as before. A new machine starts at about 70 to 100 % of it and does not give memory back; the one that has run for days uses all of it.
+- **An idle virtual machine uses more CPU than a Linux container** (12 to 21 thousandths of one CPU, against 0 to 3 in the table above), and still little: about sixty of them would take one CPU.
+- **Not usable from this run: how long a machine takes to boot.** The first had an address after 220 s and the last after 601 s, but these are virtual machines inside virtual machines, and other work took about 11 of the computer's 18 cores. Disk is not usable either: Incus reported 10 to 201 MiB for each machine, and the servers' free space changed by more than that for other reasons.
