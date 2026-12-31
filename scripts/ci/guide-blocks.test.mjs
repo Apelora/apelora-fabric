@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pair, shellBlocks, withValues } from "./guide-blocks.mjs";
@@ -41,3 +42,11 @@ for (const { guide: file, steps } of PLAN) {
     }
   });
 }
+
+test("when GitHub's hourly limit answers 403, the tag set by hand gives the answer the guide calls good", () => {
+  const step = PLAN.flatMap((g) => g.steps).find((s) => s.otherwise);
+  assert.match("curl: (22) The requested URL returned error: 403\n x86_64\n", step.otherwise.when);
+  assert.doesNotMatch("v0.1.0-alpha.36 x86_64\n", step.otherwise.when);
+  const out = execFileSync("bash", ["-c", `uname() { echo x86_64; }\n${step.otherwise.code.replace("{newest}", "v0.1.0-alpha.36")}`], { encoding: "utf8" });
+  for (const g of step.good) assert.match(out, g);
+});

@@ -12,7 +12,7 @@ Lab figures (Lima virtual machines on one workstation), not hardware sizing. Eve
 | A2 | Workload | idle Debian 13 system containers, connections on OVN, no service addresses | given (the script) |
 | A3 | Control plane and workers | release builds on the workstation, PostgreSQL 18 in Docker | given |
 | A4 | Images | already on the members from earlier runs | measured (no first-pull time) |
-| A5 | Busy modules, VMs, mixed architectures | not in this run; light traffic and one VM are [below](#modules-under-light-traffic-measured-2026-12-29) | guessed: higher |
+| A5 | Busy modules, VMs, mixed architectures | not in this run; light traffic and one VM are [below](#modules-under-light-traffic-measured-2026-12-29), three modules [under load](#modules-under-load-on-x86-64-measured-2026-12-31) too | guessed: higher |
 
 ## Runs (measured, 2026-10-22)
 
@@ -47,7 +47,7 @@ Unchanged ACL rules are no longer written: 15 `network.sync` attempts wrote rule
 
 ## Decision
 
-One control plane, a few workers and one PostgreSQL cover this lab with large headroom. Size **members** from what they will run: start from ~40 MiB RAM and ~15 MiB disk per idle Debian system container, add the OS and Incus, and believe the Studio's comparison with free space. Revisit when `network.sync` p95 grows or ACL writes take seconds (`apelora_incus_request_duration_seconds` for `PUT /1.0/network-acls/{id}`, `apelora_worker_job_duration_seconds` for `network.sync`). Hardware, mixed architectures and busy workloads are still **NOT YET VERIFIED**.
+One control plane, a few workers and one PostgreSQL cover this lab with large headroom. Size **members** from what they will run: start from ~40 MiB RAM and ~15 MiB disk per idle Debian system container, add the OS and Incus, and believe the Studio's comparison with free space. Revisit when `network.sync` p95 grows or ACL writes take seconds (`apelora_incus_request_duration_seconds` for `PUT /1.0/network-acls/{id}`, `apelora_worker_job_duration_seconds` for `network.sync`). Hardware and mixed architectures are still **NOT YET VERIFIED**.
 
 ## Modules under light traffic (measured, 2026-12-29)
 
@@ -59,6 +59,8 @@ REAL INCUS TESTED on the same four VMs (Incus 7.8, aarch64), in a quiet hour of 
 | B2 | Data | test data only: databases of a few MiB, two days of metrics in Prometheus | given |
 | B3 | Own memory | anonymous and kernel memory of the container's control group; for the VM, the memory of its QEMU process | measured |
 | B4 | Cache | file cache of the container's control group, which the kernel takes back when memory is short | measured |
+
+PostgreSQL's own memory is too low in this table: its shared buffers were counted as cache. [Under load](#modules-under-load-on-x86-64-measured-2026-12-31) has them.
 
 | Module | Instances | Own memory, MiB each | Cache, MiB each | CPU, thousandths of one CPU each |
 |---|---|---|---|---|
@@ -133,4 +135,28 @@ What this says:
 
 - **The recommended Apelora host (2 CPUs, 4 GiB, 20 GiB) has room to spare** at this size: about an eighth of its memory is in use.
 - **Keep planning 40 MiB per idle Debian container.** Here it was 21 to 26 MiB, on the ARM64 lab 37 to 38 MiB. The two differ in more than the processor (the kernel and the number of servers, for example), so the difference says nothing about x86-64 itself.
-- **Not hardware.** The server is a shared virtual machine: use its times only to see that nothing hangs. Physical servers and busy modules are still NOT YET VERIFIED.
+- **Not hardware.** The server is a shared virtual machine: use its times only to see that nothing hangs. Physical servers are still NOT YET VERIFIED; modules under load are [below](#modules-under-load-on-x86-64-measured-2026-12-31).
+
+## Modules under load on x86-64 (measured, 2026-12-31)
+
+REAL INCUS TESTED on a GitHub runner (4 CPUs, AMD EPYC 9V74, Incus 7.8 with OVN, `v0.1.0-alpha.36`, [run](https://github.com/Apelora/apelora-fabric/actions/runs/53042594635)) with `scripts/ci/busy-modules.mjs`. One Debian module sent requests over its cable to one module at a time, as fast as it could, for about 20 seconds each. No request failed. One run.
+
+| # | Assumption | Value | Source |
+|---|---|---|---|
+| C1 | Limits | the catalog's defaults: NGINX 1 CPU and 512 MiB, Valkey 1 CPU and 1 GiB, PostgreSQL 2 CPUs and 2 GiB | given |
+| C2 | Client | one Debian module with 1 CPU, on the same server | given |
+| C3 | Own memory | anonymous, kernel and shared memory of the container's control group, read twice a second | measured |
+
+| Load | Answered per second | Processor time each | CPUs busy | Own memory before | Own memory, highest | File cache |
+|---|---|---|---|---|---|---|
+| NGINX: its small start page, 50 connections kept open | 11,473 | 57 µs | 0.7 | 4 MiB | 4 MiB | 13 MiB |
+| Valkey: SET and GET of 100 bytes, 50 connections | 67,449 | 13 µs | 0.9 | 4 MiB | 20 MiB | 20 MiB |
+| PostgreSQL: one row by its key, of 1,000,000, 10 connections | 27,823 | 33 µs | 0.9 | 24 MiB | 168 MiB | 394 MiB |
+| PostgreSQL: a transaction with five statements, 10 connections | 631 | 472 µs | 0.3 | 161 MiB | 171 MiB | 396 MiB |
+
+What this says:
+
+- **Plan 200 MiB for a PostgreSQL that works, and more with many connections or large queries.** 171 MiB measured with ten connections, rounded up. Its default shared buffers fill as soon as there is data to read.
+- **For NGINX and Valkey, processor time matters more than memory.** With one CPU, NGINX can answer at most about 17,000 such small pages per second (1,000,000 µs ÷ 57 µs), without TLS. Valkey's memory grows with its data: here at most 100,000 keys of 100 bytes.
+- **Not the modules' limits.** The client had one CPU and shared the server with them. The database's changes waited for the runner's disk, so 631 per second says nothing about your disks.
+- **The processor changes the time per request.** An earlier run on another processor (AMD EPYC 9V45) measured 40 µs for NGINX and 11 µs for Valkey. Compare only runs on the same processor.

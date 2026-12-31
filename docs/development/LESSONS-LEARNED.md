@@ -276,6 +276,8 @@ Read these first. Most entries below come from one of four causes:
 
 ## Lab, shell and tooling
 
+- **The install test failed at `curl` with `403`** (2026-12-31) → inferred: GitHub allows 60 API requests an hour from one address without a sign-in, and CI machines share addresses, as offices do. → The guide says how to go on, and the test does the same (`otherwise` in `install-guide-plan.mjs`).
+- **PostgreSQL seemed to need 10 MiB of memory** (2026-12-29, corrected 2026-12-31) → its shared buffers are shared memory, which a control group counts under `file`, together with cache. → Own memory is `anon + kernel + shmem` (`memory` in `scripts/ci/busy-modules.mjs`).
 - **A workflow passed `actionlint` here and failed it in CI** (2026-12-31) → the workstation has a newer version than the one CI pins, and only the newer one accepts a YAML alias under `paths`. → Check a workflow with CI's own version: the `docker run … rhysd/actionlint@sha256:…` line in `ci.yml`.
 - **The install guide used `sudo`, which its machine need not have** (2026-12-31) → Debian's installer leaves `sudo` out when root gets a password, but every image we tested on has it, so no walk of the page could notice. → A test machine is made as bare as the guide allows: `scripts/ci/install-guide.mjs` removes `sudo` first. When a page uses a command, step 1 installs its package.
 - **The step that removes `sudo` failed and said nothing** (2026-12-31) → the package refuses to go while root has no password (`SUDO_FORCE_REMOVE=yes` allows it), and the script had sent the errors to `/dev/null`. → Send only the normal output of a set-up command away, never its errors.

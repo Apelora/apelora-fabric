@@ -121,7 +121,7 @@ A released migration that is gone or renumbered fails the job before anything ru
 
 The test installs the newest published release, not the change's own code. A guide that describes something not yet released therefore fails here until the release is out. Run it only on a machine that may be thrown away: it needs root and `APELORA_THROWAWAY=1`, and it changes the whole machine.
 
-It also measures the memory of the installation and of twenty idle containers, and prints both in the run's summary ([figures](../design/capacity-lab-sizing.md#x86-64-one-server-in-ci-measured-2026-12-31)).
+It also measures the memory of the installation and of twenty idle containers, and prints both in the run's summary ([figures](../design/capacity-lab-sizing.md#x86-64-one-server-in-ci-measured-2026-12-31)). The weekly run and a run by hand also put NGINX, Valkey and PostgreSQL [under load](../design/capacity-lab-sizing.md#modules-under-load-on-x86-64-measured-2026-12-31) (`scripts/ci/busy-modules.mjs`), about two minutes more. Any failed request fails the run.
 
 What it does not show: DNS names and certificates from a real authority, more than one server, a server's own network cards, or how fast a real server is.
 

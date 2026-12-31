@@ -6,7 +6,7 @@ the members, and one reading takes each of them well under a second.
 
   measure-load.py [--minutes 10] [--every 60] [--save FILE]
 
-Memory is what the kernel counts for the container's control group (for a virtual machine: its QEMU process): `own` is anonymous and kernel
+Memory is what the kernel counts for the container's control group (for a virtual machine: its QEMU process): `own` is anonymous, shared and kernel
 memory, which cannot be given back; `cache` is file cache, which can. CPU is the time used between
 the first and the last reading, in thousandths of one CPU. Rates come from the test's own log.
 """
@@ -31,7 +31,7 @@ found = {}
 for d in glob.glob("/sys/fs/cgroup/lxc.payload.*"):
     try:
         m, c = table(d + "/memory.stat"), table(d + "/cpu.stat")
-        found[d.split("lxc.payload.", 1)[1]] = {"own": m["anon"] + m["kernel"], "cache": m["file"], "cpu": c["usage_usec"]}
+        found[d.split("lxc.payload.", 1)[1]] = {"own": m["anon"] + m["kernel"] + m["shmem"], "cache": m["file"] - m["shmem"], "cpu": c["usage_usec"]}
     except (OSError, KeyError):
         pass  # it stopped while it was read
 # A virtual machine is one QEMU process: its guest's memory, as far as the guest touched it.
