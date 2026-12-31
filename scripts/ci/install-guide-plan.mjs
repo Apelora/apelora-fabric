@@ -7,10 +7,14 @@
 // values: the guide's example values and what this test uses instead ({name} is filled in at run time)
 // good:   what the guide says a good answer looks like
 // secret: the output holds a credential and is never printed
+// again:  typed once more, after 30 s, when the output shows this; only for blocks that may run twice
+// otherwise: what the guide says to do instead when the output shows `when`
 
 const trial = "a trial with one server uses the page's shortcut for one database";
 const otherServer = "PostgreSQL is on the Apelora host, as the guide recommends";
 const oldRelease = "only for releases up to v0.1.0-alpha.12";
+/** No connection, or an answer 5xx: the download did not happen, and says nothing about the guide. */
+export const NETWORK = /curl: \((?:6|7|28|35|52|56)\) .*|curl: \(22\) .*error: 5\d\d/;
 
 export const PLAN = [
   {
@@ -61,11 +65,11 @@ export const PLAN = [
       { section: "2. PostgreSQL", starts: 'PGPASSWORD="$DB_PASSWORD" psql "host=', skip: otherServer },
       { section: "2. PostgreSQL", starts: "jq -rn --arg p", on: "host", good: [/^p%40ss%3Aw%2Frd$/m] },
       {
-        section: "3. Get the programs", starts: "TAG=$(curl", on: "host", good: [/^v\d+\.\d+\.\d+\S* (x86_64|aarch64)$/m],
+        section: "3. Get the programs", starts: "TAG=$(curl", on: "host", again: NETWORK, good: [/^v\d+\.\d+\.\d+\S* (x86_64|aarch64)$/m],
         // CI machines share addresses, so GitHub's limit is often used up. The guide says what to do then.
         otherwise: { when: /error: 403/, code: 'TAG={newest}\nARCH=$(uname -m)\necho "$TAG $ARCH"', why: "GitHub's hourly limit is used up, so the tag is set by hand, as the guide says" },
       },
-      { section: "3. Get the programs", starts: "mkdir -p /root/apelora-$TAG", on: "host" },
+      { section: "3. Get the programs", starts: "mkdir -p /root/apelora-$TAG", on: "host", again: NETWORK },
       { section: "3. Get the programs", starts: "sha256sum --check", on: "host", good: [/^(\S+\.tar\.gz: OK\s*){5}$/m] },
       { section: "3. Get the programs", starts: "for f in *.tar.gz; do gh attestation", skip: "Debian's gh is too old; the test checks the archives on the other machine, as the guide allows", copy: "attestations" },
       { section: "3. Get the programs", starts: "tar -xzf apelora-control-plane", on: "host", good: [/apelora-control-plane {tag}/, /apelora-deployment-worker {tag}/, /apelora-dns/] },

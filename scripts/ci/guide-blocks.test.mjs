@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pair, shellBlocks, withValues } from "./guide-blocks.mjs";
-import { PLAN } from "./install-guide-plan.mjs";
+import { NETWORK, PLAN } from "./install-guide-plan.mjs";
 
 const guide = [
   "```sh", "A=1", "```",
@@ -49,4 +49,9 @@ test("when GitHub's hourly limit answers 403, the tag set by hand gives the answ
   assert.doesNotMatch("v0.1.0-alpha.36 x86_64\n", step.otherwise.when);
   const out = execFileSync("bash", ["-c", `uname() { echo x86_64; }\n${step.otherwise.code.replace("{newest}", "v0.1.0-alpha.36")}`], { encoding: "utf8" });
   for (const g of step.good) assert.match(out, g);
+});
+
+test("only a missing connection or an answer 5xx is worth typing a block again", () => {
+  for (const l of ["curl: (7) Failed to connect to api.github.com port 443 after 9 ms: Could not connect to server", "curl: (6) Could not resolve host: github.com", "curl: (22) The requested URL returned error: 503"]) assert.match(l, NETWORK);
+  for (const l of ["curl: (22) The requested URL returned error: 404", "curl: (22) The requested URL returned error: 403", "curl: (60) SSL certificate problem"]) assert.doesNotMatch(l, NETWORK);
 });

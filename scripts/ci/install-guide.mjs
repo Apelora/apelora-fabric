@@ -186,7 +186,13 @@ async function guide({ guide: file, steps }, shells) {
     }
     const at = Date.now();
     const values = Object.fromEntries(Object.entries(step.values ?? {}).map(([k, v]) => [k, fill(v)]));
-    let out = await shells[step.on].block(withValues(block.code, values), step.input ? `${ctx[step.input]}\n` : "");
+    const type = () => shells[step.on].block(withValues(block.code, values), step.input ? `${ctx[step.input]}\n` : "");
+    let out = await type();
+    if (step.again?.test(out)) {
+      say(`${name}: no connection, trying once more in 30 s: ${step.again.exec(out)[0]}`);
+      await new Promise((r) => setTimeout(r, 30_000));
+      out = await type();
+    }
     if (step.otherwise?.when.test(out)) {
       say(`${name}: ${step.otherwise.why}`);
       ctx.newest = JSON.parse(sh("gh", ["release", "list", "--repo", "Apelora/apelora-fabric", "--limit", "1", "--json", "tagName"]))[0].tagName;
