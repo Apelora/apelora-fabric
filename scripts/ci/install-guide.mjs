@@ -14,6 +14,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pair, shellBlocks, withValues } from "./guide-blocks.mjs";
+import { busyModules } from "./busy-modules.mjs";
 import { PLAN } from "./install-guide-plan.mjs";
 
 if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
@@ -31,7 +32,7 @@ const say = (s) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`)
 const summary = (s) => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${s}\n`); };
 const redact = (s) => (ctx.token ? s.replaceAll(ctx.token, "apl_…") : s);
 const sh = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: "utf8", timeout: STEP_MS, stdio: ["pipe", "pipe", "inherit"], maxBuffer: 64 << 20 });
-const inHost = (script) => sh("incus", ["exec", HOST, "--", "bash", "-euo", "pipefail", "-c", script]);
+const inHost = (script, input) => sh("incus", ["exec", HOST, "--", "bash", "-euo", "pipefail", "-c", script], input);
 const fill = (s) => s.replace(/\{(member|tag|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
 
 /** One root shell that stays open, so that variables, the directory and the umask last from block to block. */
@@ -110,6 +111,7 @@ const before = {
   async tidy() {
     installed();
     ctx.measured = `${sizes()}\n\n${await idleContainers(20)}`;
+    if (process.env.MEASURE_BUSY === "1") ctx.measured += `\n\n${await busy()}`;
     browser("tidies up");
     const list = inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list");
     ctx.tokenId = /([0-9a-f-]{36}).*first-admin/.exec(list)?.[1] ?? "";
@@ -221,7 +223,12 @@ function sizes() {
   return `| Control plane | Worker | PostgreSQL | Whole host, memory | Whole host, disk | Database |\n|---|---|---|---|---|---|\n| ${v.map((x) => `${x} MiB`).join(" | ")} |`;
 }
 
-const api = (method, path, body) => JSON.parse(inHost(`curl -fsSk -X ${method} -H @- -H 'Content-Type: application/json' ${body ? `-d '${JSON.stringify(body)}'` : ""} https://console.example.internal/api/v1${path} <<<'Authorization: Bearer ${ctx.token}'`));
+/** One request to the installed API; the body goes in as standard input. */
+function api(method, path, body) {
+  const out = inHost(`curl -sSk --fail-with-body -X ${method} -H @<(echo 'Authorization: Bearer ${ctx.token}') -H 'Content-Type: application/json' ${body ? "--data-binary @-" : ""} https://console.example.internal/api/v1${path}`, body && JSON.stringify(body));
+  return out ? JSON.parse(out) : null;
+}
+const idle = () => api("GET", "/jobs?limit=100").items.every((j) => !["pending", "running"].includes(j.status));
 async function until(what, ms, ok) {
   for (const end = Date.now() + ms; !ok(); ) {
     if (Date.now() > end) throw new Error(`${what}: not after ${ms / 1000} s`);
@@ -235,7 +242,6 @@ async function until(what, ms, ok) {
  */
 async function idleContainers(count) {
   const used = () => Number(sh("free", ["-m"]).match(/^Mem:\s+\d+\s+(\d+)/m)[1]);
-  const idle = () => api("GET", "/jobs?limit=100").items.every((j) => !["pending", "running"].includes(j.status));
   const spec = { project: "", name: "", kind: "container", start: true, source: { protocol: "simplestreams", server: "https://images.linuxcontainers.org", alias: "debian/13" } };
   const body = { project: "apelora", document: { apiVersion: "fabric.apelora/v1alpha1", kind: "ApplicationAssembly" }, connections: [], removeMissing: true };
   const names = Array.from({ length: count }, (_, i) => `m-${i + 1}`);
@@ -253,6 +259,22 @@ async function idleContainers(count) {
   await until("the containers' removal", 300_000, () => api("GET", "/applications/size/status").items.length === 0 && idle());
   if (own.length !== count) throw new Error(`measured ${own.length} of ${count} containers`);
   return `${count} idle Debian 13 containers: running after ${took.toFixed(0)} s; the server used ${added} MiB more (${(added / count).toFixed(0)} MiB each); a container's own memory ${own[0]} to ${own.at(-1)} MiB. Server: ${sh("nproc", []).trim()} CPUs (${/model name\s*: (.*)/.exec(readFileSync("/proc/cpuinfo", "utf8"))[1]}).`;
+}
+
+/** Modules at full load, in the application that the idle containers left behind. */
+function busy() {
+  const design = JSON.parse(sh("npx", ["tsx", "scripts/ci/busy-modules-design.ts", "size", "apelora"]));
+  return busyModules({
+    app: "size", project: "apelora", say,
+    secret: (name, value) => api("PUT", `/applications/size/secrets/${name}`, { value }),
+    async deploy(modules = design.modules) {
+      api("POST", "/applications/size/deployments", { ...design, modules, connections: modules.length ? design.connections : [] });
+      await until(`${modules.length} running modules`, 600_000, () => {
+        const items = api("GET", "/applications/size/status").items;
+        return items.length === modules.length && items.every((i) => i.status === "Running") && idle();
+      });
+    },
+  });
 }
 
 function report(error, measured) {

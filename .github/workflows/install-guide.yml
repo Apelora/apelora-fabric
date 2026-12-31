@@ -66,6 +66,8 @@ jobs:
       - name: Install Apelora by the guides, and deploy the first application
         env:
           APELORA_THROWAWAY: "1"
+          # Three modules under full load as well (issue #16), about three minutes more.
+          MEASURE_BUSY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
           GH_TOKEN: ${{ github.token }}
           PLAYWRIGHT_BROWSERS_PATH: /home/runner/.cache/ms-playwright
-        run: sudo --preserve-env=APELORA_THROWAWAY,GH_TOKEN,PLAYWRIGHT_BROWSERS_PATH,GITHUB_ACTIONS,GITHUB_STEP_SUMMARY env "PATH=$PATH" node scripts/ci/install-guide.mjs
+        run: sudo --preserve-env=APELORA_THROWAWAY,MEASURE_BUSY,GH_TOKEN,PLAYWRIGHT_BROWSERS_PATH,GITHUB_ACTIONS,GITHUB_STEP_SUMMARY env "PATH=$PATH" node scripts/ci/install-guide.mjs
