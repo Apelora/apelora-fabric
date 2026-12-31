@@ -5,10 +5,12 @@
 # the certificates", which describes the same steps for real servers.
 #
 # Three steps, so that both sides of every connection always trust each other: trust the old and
-# the new authority, install the new certificates, trust the new authority alone. No service is
-# restarted: the OVN programs read changed files by themselves. Then the open connections are
-# closed, one server at a time, to see that each comes back. A step that fails is taken back;
-# FAIL_AFTER=2 (or 1, 3) acts as if the step after that one had failed, to rehearse it.
+# the new authority, install the new certificates, trust the new authority alone. The OVN programs
+# read changed files by themselves. Then the open connections are closed, one server at a time, to
+# see that each comes back, and Incus is restarted, one server at a time: until then it goes on
+# trying the old certificates, hundreds of times a second. Instances run on through that. A step
+# that fails is taken back; FAIL_AFTER=2 (or 1, 3) acts as if the step after that one had failed,
+# to rehearse it.
 set -euo pipefail
 
 APPLY=${APPLY:-0}
@@ -100,11 +102,38 @@ healthy() {
 # Closes this server's open OVN connections (databases, controller, translator, Incus).
 reconnect() { sh_in "$1" sudo ss -K '( dport = :6641 or dport = :6642 or dport = :6643 or dport = :6644 )' </dev/null >/dev/null; }
 
+# Connections that the databases refused in five seconds, on all servers together.
+refused() {
+  local v n=0
+  for v in "${all[@]}"; do
+    # shellcheck disable=SC2016
+    n=$((n + $(sh_in "$v" sudo sh -c 'f=/var/log/ovn/ovsdb-server-nb.log; [ -f $f ] || { echo 0; exit; }
+      timeout 5 tail -n 0 -f $f | grep -ac "Protocol error" || true' </dev/null)))
+  done
+  echo "$n"
+}
+
+# Incus keeps a client for each set of OVN settings it has had, and one that is refused tries
+# again without a pause until Incus is restarted.
+restart_incus() {
+  local v
+  for v in "${all[@]}"; do
+    # shellcheck disable=SC2016
+    sh_in "$v" sudo sh -c 'systemctl restart incus.service
+      for _ in $(seq 60); do
+        [ "$(incus cluster list -f csv 2>/dev/null | grep -c ,ONLINE,)" = "$1" ] && exit 0
+        sleep 1
+      done
+      echo "not every server is online a minute after the restart of Incus" >&2; exit 1' restart_incus "${#all[@]}" </dev/null ||
+      { echo "$v failed" >&2; return 1; }
+  done
+}
+
 rehearse() { [ "$FAIL_AFTER" != "$1" ] || { echo "A rehearsed failure after step $1" >&2; return 1; }; }
 
 take_back() {
   echo "Taking it back: the old certificates and the old authority" >&2
-  if trust "$PKI/both.crt" && present "$OLD" && trust "$OLD/ca.crt" && healthy; then
+  if trust "$PKI/both.crt" && present "$OLD" && trust "$OLD/ca.crt" && healthy && restart_incus; then
     rm -rf "$PKI"
     echo "The old certificates are in use again." >&2
   else
@@ -117,7 +146,8 @@ echo "Servers: ${all[*]}. In use now: $(openssl x509 -in "$OLD/incus.crt" -noout
 if [ "$APPLY" != 1 ]; then
   echo "Dry-run. APPLY=1 would: issue a new authority and certificates in $PKI; trust both authorities"
   echo "on every server and in Incus; install the new certificates; trust only the new authority;"
-  echo "close the open connections, one server at a time, and check that they come back."
+  echo "close the open connections, one server at a time, and check that they come back; restart"
+  echo "Incus, one server at a time."
   exit 0
 fi
 
@@ -140,4 +170,8 @@ rm -f "$PKI/both.crt"
 kept="$OLD.replaced-$(date +%Y%m%d-%H%M%S)"
 mv "$OLD" "$kept"
 mv "$PKI" "$OLD"
+echo "5. Restart Incus, one server at a time (connections refused in 5 s before it: $(refused))"
+restart_incus || { echo "The new certificates are in use. Restart Incus on the servers that are left by hand." >&2; exit 1; }
+left=$(refused)
+[ "$left" = 0 ] || { echo "$left connections were still refused in 5 s: something uses the old certificates" >&2; exit 1; }
 echo "Done: $(openssl x509 -in "$OLD/incus.crt" -noout -enddate). The old files are in $kept; delete them once everything works."

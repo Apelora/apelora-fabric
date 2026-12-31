@@ -425,7 +425,7 @@ Next: [the project and identities for Apelora](apelora-project.md).
 
 ## Replace the certificates
 
-Do this before the certificates expire, or at once when a key has been seen by somebody who should not have it. The applications keep running, and no service is restarted: the OVN programs read changed files by themselves. Both sides of every connection must trust each other throughout, so the order matters.
+Do this before the certificates expire, or at once when a key has been seen by somebody who should not have it. The applications keep running. The OVN programs read changed files by themselves; Incus must be restarted at the end, one server at a time. Both sides of every connection must trust each other throughout, so the order matters.
 
 1. **On your workstation**, make a new authority and new certificates in a new directory, with the commands of [step 2](#2-make-the-certificates) and `PKI=$HOME/apelora-ovn-pki-new`. The authority's name must differ from the old one's, which is why it contains the time. With two authorities of one name, OpenSSL picks the wrong one and refuses the new certificates. Then put both authorities in one file:
 
@@ -497,12 +497,31 @@ Do this before the certificates expire, or at once when a key has been seen by s
    ss -K '( dport = :6641 or dport = :6642 or dport = :6643 or dport = :6644 )'
    ```
 
-   Run the check of point 4 before you go to the next server. Then delete `both.crt` and the old directory on the workstation.
+   Run the check of point 4 before you go to the next server.
+
+7. **Restart Incus**, one server at a time. Instances keep running. Without the restart, Incus goes on trying the old certificates hundreds of times a second. That takes more than one processor core on each server and fills the databases' logs with gigabytes a day.
+
+   ```sh
+   systemctl restart incus.service
+   incus cluster list
+   ```
+
+   Good: every server is `ONLINE`. Go to the next server only then.
+
+8. **Check that nothing uses the old certificates.** On each database server:
+
+   ```sh
+   timeout 10 tail -n 0 -f /var/log/ovn/ovsdb-server-nb.log | grep -c "Protocol error"
+   ```
+
+   Good: `0`. Any other number means that a program still tries the old certificates. The address in the log's lines names its server; restart Incus there. Then delete `both.crt` and the old directory on the workstation.
+
+If you go back to the old certificates, do points 7 and 8 too.
 
 ## Before you rely on it
 
 - The three-database OVN cluster with TLS (steps 2 to 7) is what the lab runs, with OVN 25.03: stopping the leader's databases elected another server, existing access rules were unchanged, and an instance kept reaching its router. The lab built it by converting the single-database layout (`scripts/test-cluster/ovn-ha.sh`). Step 9 was run on the lab as written.
 - Steps 1 to 9, with the bridge uplink of 8b, were also run as written on freshly installed packages on a two-server trial, with the certificates made by macOS's `openssl`. That trial had two database servers, not three: the second joined the first over TLS, both controllers registered, Incus connected to both databases, and step 9 passed. A third database server joining a fresh cluster has not been run.
 - A physical uplink (8a) has been tried on lab virtual machines only: a second card as the parent, a bridge on it, and a bridge on a single card that carries the server's address ([servers and network](servers-and-network.md#before-you-rely-on-it)). Not on physical servers.
-- The certificates were replaced on the running lab with `scripts/test-cluster/ovn-renew.sh`, which does the six points above: 24 seconds, and none of the requests that two-second rounds sent to eleven published services went unanswered. The old key was refused afterwards. The commands for real servers were not run one by one, by hand.
+- The certificates were replaced on the running lab with `scripts/test-cluster/ovn-renew.sh`, which does the points above: 101 seconds with the restarts of Incus, and none of 21,997 requests to eleven published services failed; the slowest took 1.1 seconds. Before Incus was restarted, the databases refused 5,880 connections in five seconds; afterwards none. The old key was refused afterwards. The commands for real servers were not run one by one, by hand.
 - Not tried: BGP, and IPv6 for the servers' own addresses. The main lab's uplink is the managed bridge of 8b.
