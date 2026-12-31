@@ -35,6 +35,9 @@ tower = { version = "0.5.3", default-features = false }
 aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23.1"
 getrandom = "0.4.3"
+# The optional cache several control planes share (ADR 0041). BSD-3-Clause. TLS through the same
+# rustls and aws-lc-rs as everything else: its `tokio-rustls-comp` brings no crypto provider.
+redis = { version = "1.8.6", default-features = false, features = ["connection-manager", "tokio-comp", "tokio-rustls-comp"] }
 jiff = "1.1.0"
 # Directory sign-in over LDAP with TLS (ADR 0007). MIT OR Apache-2.0. Only its rustls backend
 # (aws-lc-rs, as the Incus adapter uses); no native TLS, Kerberos or NTLM.

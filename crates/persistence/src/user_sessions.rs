@@ -8,7 +8,7 @@ use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::pool::DO_NOT_WAIT;
+use crate::pool::{DO_NOT_WAIT, USE_RECORDED_EVERY};
 use crate::tokens::{hash, random_secret};
 use crate::{Pool, Result};
 
@@ -89,10 +89,10 @@ pub async fn create_session_in(
 }
 
 /// The session a presented token belongs to, if it is live: not revoked, before its absolute
-/// expiry, used within the last `idle_secs`, and its person is not disabled. Records the use,
-/// which keeps an active session alive until its absolute expiry.
+/// expiry, used within the last `idle_secs`, and its person is not disabled. Records the use, to
+/// the minute, which keeps an active session alive until its absolute expiry.
 pub async fn authenticate_session(
-    pool: &Pool,
+    db: impl sqlx::PgExecutor<'_>,
     presented: &str,
     idle_secs: i64,
 ) -> Result<Option<SessionRecord>> {
@@ -100,19 +100,20 @@ pub async fn authenticate_session(
         return Ok(None);
     }
     Ok(sqlx::query_as::<_, SessionRecord>(&format!(
-        "UPDATE user_sessions s SET last_used_at = now() FROM users u
-         WHERE s.token_hash = $1 AND u.id = s.user_id AND u.disabled_at IS NULL
-           AND s.revoked_at IS NULL AND s.expires_at > now()
-           AND s.last_used_at > now() - make_interval(secs => $2) AND {DO_NOT_WAIT}
-         RETURNING {}",
-        COLS.split(", ")
-            .map(|c| format!("s.{c}"))
-            .collect::<Vec<_>>()
-            .join(", ")
+        "WITH live AS (
+             SELECT s.* FROM user_sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = $1 AND u.disabled_at IS NULL
+               AND s.revoked_at IS NULL AND s.expires_at > now()
+               AND s.last_used_at > now() - make_interval(secs => $2)),
+         used AS (
+             UPDATE user_sessions SET last_used_at = now()
+             WHERE id IN (SELECT id FROM live) AND last_used_at < now() - {USE_RECORDED_EVERY}
+               AND {DO_NOT_WAIT})
+         SELECT {COLS} FROM live"
     ))
     .bind(hash(presented))
     .bind(idle_secs as f64)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?)
 }
 

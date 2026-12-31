@@ -117,10 +117,11 @@ pub(super) async fn principal_for_personal_token(
             "the personal token is unknown, revoked or expired, or its person is disabled",
         )
     };
-    let Some(used) = db::authenticate(pool, token).await? else {
+    let mut conn = apelora_persistence::connection(pool).await?;
+    let Some(used) = db::authenticate(&mut *conn, token).await? else {
         return Err(refused());
     };
-    let user = apelora_persistence::identity::user(pool, used.user_id)
+    let user = apelora_persistence::identity::user(&mut *conn, used.user_id)
         .await?
         .ok_or_else(refused)?;
     if user.issuer == apelora_persistence::local_accounts::LOCAL_ISSUER
@@ -132,8 +133,9 @@ pub(super) async fn principal_for_personal_token(
     }
     // Groups recorded in Apelora only: an identity provider's group claims need its token.
     let groups =
-        apelora_persistence::identity::groups_of(pool, user.id, None, &Default::default()).await?;
-    let caller = super::caller_for(pool, CallerKind::User, user.id, groups, false).await?;
+        apelora_persistence::identity::groups_of(&mut *conn, user.id, None, &Default::default())
+            .await?;
+    let caller = super::caller_for(&mut conn, CallerKind::User, user.id, groups, false).await?;
     Ok(Principal {
         name: user.username.or(user.email).unwrap_or(user.subject),
         role: None,

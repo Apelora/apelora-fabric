@@ -100,6 +100,8 @@ pub struct AppState {
     headers: headers::HeaderPolicy,
     /// Whether changes wait for the database's standby; `None` without a database.
     standby: Option<Arc<apelora_persistence::standby::Standby>>,
+    /// What the cluster runs, kept for a moment for the pages that show it (ADR 0041).
+    kept: Arc<kept::Kept>,
     /// The public health summary, refreshed at most every 15 s.
     health: Arc<health_cache::HealthCache>,
     /// The public readiness answer (`GET /api/v1/ready`): the database answers and the process
@@ -183,6 +185,7 @@ impl AppState {
             rate_limits: Arc::default(),
             headers: headers::HeaderPolicy::default(),
             standby: None,
+            kept: Arc::new(kept::Kept::nothing()),
             health: Arc::default(),
             readiness: Arc::default(),
             db_backup_dir: None,
@@ -226,6 +229,12 @@ impl AppState {
     /// This process terminates TLS itself: responses carry `Strict-Transport-Security`.
     pub fn with_tls(mut self, tls: bool) -> Self {
         self.headers.hsts = tls;
+        self
+    }
+
+    /// What the pages that show the cluster may keep of a reading (`kept`).
+    pub fn with_kept(mut self, kept: kept::Kept) -> Self {
+        self.kept = Arc::new(kept);
         self
     }
 
@@ -959,7 +968,7 @@ async fn renamed_path(mut req: Request, next: Next) -> Response {
 }
 
 /// API errors with a stable machine code and a readable message.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ApiError {
     status: StatusCode,
     code: &'static str,
@@ -1106,7 +1115,7 @@ fn unauthenticated(message: impl Into<String>) -> ApiError {
 }
 
 async fn caller_for(
-    pool: &Pool,
+    db: &mut apelora_persistence::Connection,
     kind: authz::CallerKind,
     id: uuid::Uuid,
     groups: std::collections::BTreeSet<uuid::Uuid>,
@@ -1118,7 +1127,7 @@ async fn caller_for(
         authz::CallerKind::Service => PrincipalRef::Service { id },
     }];
     refs.extend(groups.iter().map(|g| PrincipalRef::Group { id: *g }));
-    let engine = apelora_persistence::identity::load_engine(pool, &refs).await?;
+    let engine = apelora_persistence::identity::load_engine_in(db, &refs).await?;
     let emergency = engine
         .assignments
         .iter()
@@ -1195,17 +1204,25 @@ async fn resolve_principal(
             ));
         }
         // The token's groups map only onto groups mapped to this issuer (ADR 0016).
+        let mut db = apelora_persistence::connection(pool).await?;
         let groups = apelora_persistence::identity::groups_of(
-            pool,
+            &mut *db,
             user.id,
             Some(&identity::oidc_source(&identity.issuer)),
             &identity.groups,
         )
         .await
         .map_err(|e| fail(e.into()))?;
-        let caller = caller_for(pool, authz::CallerKind::User, user.id, groups, identity.mfa)
-            .await
-            .map_err(fail)?;
+        let caller = caller_for(
+            &mut db,
+            authz::CallerKind::User,
+            user.id,
+            groups,
+            identity.mfa,
+        )
+        .await
+        .map_err(fail)?;
+        drop(db);
         authz::audit_provider_sign_in(pool, user.id, &identity.issuer, identity.mfa).await;
         if identity.mfa {
             // Which of the provider's groups a person is in is known only now, from the token.
@@ -1240,7 +1257,7 @@ async fn resolve_principal(
         return match apelora_persistence::identity::authenticate_service(pool, token).await {
             Ok(Some(svc)) => {
                 let caller = caller_for(
-                    pool,
+                    &mut apelora_persistence::connection(pool).await?,
                     authz::CallerKind::Service,
                     svc.id,
                     Default::default(),
@@ -1432,9 +1449,14 @@ pub struct Source {
 }
 
 fn source(mode: ProviderMode) -> Source {
+    source_at(mode, jiff::Timestamp::now())
+}
+
+/// The same, for something read at `at`.
+fn source_at(mode: ProviderMode, at: jiff::Timestamp) -> Source {
     Source {
         provider: mode,
-        observed_at: jiff::Timestamp::now().to_string(),
+        observed_at: at.to_string(),
     }
 }
 
@@ -1983,10 +2005,10 @@ async fn instances(
     Extension(p): Extension<Principal>,
 ) -> Result<Json<InstanceList>, ApiError> {
     require(&p, Permission::ReadInventory)?;
-    let items = state.provider.instances().await?;
+    let seen = state.inventory_shown(None, None).await?;
     Ok(Json(InstanceList {
-        source: source(state.provider.mode()),
-        items,
+        source: source_at(state.provider.mode(), seen.at),
+        items: seen.value.items.clone(),
     }))
 }
 
@@ -2311,6 +2333,7 @@ pub use admin::TokenRoleName;
 pub use authz::TokenRole;
 mod instance_detail;
 mod jobs;
+pub mod kept;
 mod ldap;
 pub use ldap::load_system_roots;
 mod machines;
@@ -2332,6 +2355,7 @@ mod secrets_tests;
 pub mod sessions;
 pub mod sessions_auth;
 pub mod settings;
+pub mod shared_cache;
 pub mod standby;
 mod storage;
 mod support;

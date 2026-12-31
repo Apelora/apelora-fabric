@@ -6,7 +6,7 @@ use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::pool::DO_NOT_WAIT;
+use crate::pool::{DO_NOT_WAIT, USE_RECORDED_EVERY};
 use crate::{Pool, Result, StoreError};
 
 const PREFIX: &str = "apl_";
@@ -66,16 +66,20 @@ pub async fn create_token(
 }
 
 /// The record for a presented token if it is known, not revoked and not expired. Also records
-/// when it was last used.
+/// when it was last used, to the minute.
 pub async fn authenticate(pool: &Pool, presented: &str) -> Result<Option<TokenRecord>> {
     if !presented.starts_with(PREFIX) || presented.len() != PREFIX.len() + 64 {
         return Ok(None);
     }
     Ok(sqlx::query_as::<_, TokenRecord>(&format!(
-        "UPDATE api_tokens SET last_used_at = now()
-         WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
-           AND {DO_NOT_WAIT}
-         RETURNING id, name, role, created_at, expires_at, revoked_at, last_used_at"
+        "WITH live AS (
+             SELECT * FROM api_tokens
+             WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())),
+         used AS (
+             UPDATE api_tokens SET last_used_at = now()
+             WHERE id IN (SELECT id FROM live) AND (last_used_at IS NULL OR last_used_at < now() - {USE_RECORDED_EVERY})
+               AND {DO_NOT_WAIT})
+         SELECT id, name, role, created_at, expires_at, revoked_at, last_used_at FROM live"
     ))
     .bind(hash(presented))
     .fetch_optional(pool)

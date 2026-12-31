@@ -128,7 +128,7 @@ pub struct ApplicationSector {
 
 /// The sector of the application with this name; `None` when there is no such application.
 pub async fn application_sector(
-    pool: &Pool,
+    db: impl sqlx::PgExecutor<'_>,
     application: &str,
 ) -> Result<Option<ApplicationSector>> {
     let row: Option<(Option<String>, bool)> = sqlx::query_as(
@@ -136,7 +136,7 @@ pub async fn application_sector(
          FROM applications a WHERE a.name = $1",
     )
     .bind(application)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     Ok(row.map(|(sector, deployed)| ApplicationSector { sector, deployed }))
 }

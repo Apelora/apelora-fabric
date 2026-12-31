@@ -8,7 +8,7 @@ use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::pool::DO_NOT_WAIT;
+use crate::pool::{DO_NOT_WAIT, USE_RECORDED_EVERY};
 use crate::tokens::{hash, random_secret};
 use crate::{Pool, Result, StoreError};
 
@@ -116,19 +116,27 @@ async fn create_with(
 }
 
 /// The token a presented secret belongs to, if it is live: not revoked, not expired, and its
-/// person is not disabled. Records the use.
-pub async fn authenticate(pool: &Pool, presented: &str) -> Result<Option<PersonalTokenUse>> {
+/// person is not disabled. Records the use, to the minute.
+pub async fn authenticate(
+    db: impl sqlx::PgExecutor<'_>,
+    presented: &str,
+) -> Result<Option<PersonalTokenUse>> {
     if !presented.starts_with(PREFIX) || presented.len() != PREFIX.len() + 64 {
         return Ok(None);
     }
     Ok(sqlx::query_as::<_, PersonalTokenUse>(&format!(
-        "UPDATE personal_tokens t SET last_used_at = now() FROM users u
-         WHERE t.token_hash = $1 AND u.id = t.user_id AND u.disabled_at IS NULL
-           AND t.revoked_at IS NULL AND t.expires_at > now() AND {DO_NOT_WAIT}
-         RETURNING t.id, t.user_id, t.name"
+        "WITH live AS (
+             SELECT t.* FROM personal_tokens t JOIN users u ON u.id = t.user_id
+             WHERE t.token_hash = $1 AND u.disabled_at IS NULL
+               AND t.revoked_at IS NULL AND t.expires_at > now()),
+         used AS (
+             UPDATE personal_tokens SET last_used_at = now()
+             WHERE id IN (SELECT id FROM live) AND (last_used_at IS NULL OR last_used_at < now() - {USE_RECORDED_EVERY})
+               AND {DO_NOT_WAIT})
+         SELECT id, user_id, name FROM live"
     ))
     .bind(hash(presented))
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?)
 }
 

@@ -113,3 +113,34 @@ fn an_issued_session_never_shows_its_token_in_debug() {
     assert!(!shown.contains(&secret), "{shown}");
     assert!(shown.contains("<redacted>"), "{shown}");
 }
+
+#[tokio::test]
+async fn only_so_many_passwords_are_checked_at_once_even_when_people_leave() {
+    use std::sync::atomic::AtomicUsize;
+    static NOW: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+    let work = || {
+        let now = NOW.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        NOW.fetch_sub(1, Ordering::SeqCst);
+    };
+    let most = password_checks_at_once();
+    assert!((2..=16).contains(&most));
+    let mut asked = tokio::task::JoinSet::new();
+    for i in 0..most * 5 {
+        asked.spawn(async move {
+            // Every other person closes the page at once.
+            let patience = if i % 2 == 0 { 10 } else { 60_000 };
+            tokio::time::timeout(
+                std::time::Duration::from_millis(patience),
+                argon2_work(work),
+            )
+            .await
+            .is_ok()
+        });
+    }
+    let done = asked.join_all().await.into_iter().filter(|d| *d).count();
+    assert!(done >= most * 5 / 2, "those who stayed were served: {done}");
+    assert!(MOST.load(Ordering::SeqCst) <= most);
+}

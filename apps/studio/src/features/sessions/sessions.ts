@@ -3,6 +3,7 @@ import { KIND_ACTION as actions, KIND_LABEL, ROOT_HINT, approvalTarget, endedBec
 import { formatBytes } from "@apelora/assembly-model";
 import { create } from "zustand";
 
+import { repeatWhileVisible } from "../../repeat";
 import { client, messageOf } from "../deploy/api";
 
 export type Kind = KindAccess["kind"];
@@ -50,7 +51,7 @@ interface SessionsState {
 }
 
 const REFRESH_MS = 15_000;
-let timer: ReturnType<typeof setInterval> | undefined;
+let stopAsking: (() => void) | undefined;
 
 export const useSessions = create<SessionsState>((set, get) => ({
   app: null,
@@ -59,12 +60,12 @@ export const useSessions = create<SessionsState>((set, get) => ({
   target: null,
   files: null,
   watch: (app) => {
-    if (timer) clearInterval(timer);
-    timer = undefined;
+    stopAsking?.();
+    stopAsking = undefined;
     set({ app, access: null, error: null, target: null, files: null });
     if (!app) return;
     void get().refresh();
-    timer = setInterval(() => void get().refresh(), REFRESH_MS);
+    stopAsking = repeatWhileVisible(() => get().refresh(), REFRESH_MS);
   },
   refresh: async () => {
     const app = get().app;

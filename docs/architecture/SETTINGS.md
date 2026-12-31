@@ -380,6 +380,30 @@ The proxies whose `X-Forwarded-For` header is believed. The client address found
 - **If it is wrong:** An entry that is not an address or range: the control plane refuses to start.
 - **Related:** `APELORA_BEHIND_PROXY`
 
+### `APELORA_INVENTORY_CACHE_SECS`
+
+How many seconds pages may show the same reading of what the cluster runs (ADR 0041). Every open page asks every few seconds, and the answer is the same for everyone, so one reading from Incus serves all who ask at about the same time. What the servers have left (processors, memory, storage) is kept for 10 seconds. Plans, deployments and every check before a change always ask Incus itself.
+
+- **Read by:** control plane
+- **Required:** No
+- **Default:** `2`
+- **Allowed values:** Whole seconds from `0` to `60`. `0` keeps nothing: every page reads Incus, which a cluster with many instances answers in seconds.
+- **Example:** `5`
+- **If it is wrong:** Not a whole number in that range: the control plane refuses to start. Higher: less work for Incus, and pages are up to that much behind, except that an application's own page always shows its finished jobs.
+- **Related:** `APELORA_CACHE_URL`
+
+### `APELORA_CACHE_URL`
+
+A Redis or Valkey server through which several control planes share those readings, so that one of them asks Incus and the others get its answer (ADR 0041). It holds only copies, for seconds. When it is away, each control plane asks Incus for itself. One control plane does not need it. The Console never shows its value.
+
+- **Read by:** control plane
+- **Required:** No
+- **Default:** None: each control plane keeps its own readings in memory
+- **Allowed values:** `rediss://USER:PASSWORD@host:6379/0`: TLS, with the server's certificate checked against the system's authorities and `APELORA_CA_BUNDLE`. On this host (`localhost`, `127.0.0.1` or `::1`) also `redis://`. It can hold a password. The user needs the commands `GET`, `PTTL`, `SET` and `DEL` on keys that begin with `apelora:`. Give the server a memory limit and the `allkeys-lru` policy, and no persistence: what is lost is read again.
+- **Example:** `rediss://apelora:PASSWORD@cache.internal:6379/0`
+- **If it is wrong:** Not such a URL, or `redis://` to another host: the control plane refuses to start. A server that does not answer or refuses the password: a warning in the log, `apelora_cache_shared_failures` goes up, and pages read Incus as without it. It is tried again every 5 seconds.
+- **Related:** `APELORA_INVENTORY_CACHE_SECS`, `APELORA_CA_BUNDLE`
+
 ### `APELORA_RATE_LIMIT_PUBLIC_PER_MIN`
 
 Requests per minute, per client address, to public paths: health, sign-in, the OpenAPI document and session connections. With a database, also every request without a token. Each control plane process counts its own.

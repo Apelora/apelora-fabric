@@ -196,6 +196,16 @@ pub static HTTP_RATE_LIMITED: Counter = Counter::new(
     "API requests refused with 429 (a rate or quota limit), by route template.",
     &["route"],
 );
+pub static CACHE_READS: Counter = Counter::new(
+    "apelora_cache_reads",
+    "Readings of the cluster that pages asked for, by what was read and where it came from: kept, waited (made by another request meanwhile), shared (another control plane's) or read (from Incus).",
+    &["what", "from"],
+);
+pub static CACHE_SHARED_FAILURES: Counter = Counter::new(
+    "apelora_cache_shared_failures",
+    "Requests the shared cache did not answer; pages then read Incus instead.",
+    &[],
+);
 pub static TLS_CONNECTIONS_DROPPED: Counter = Counter::new(
     "apelora_tls_connections_dropped",
     "Connections to the API's own TLS listener closed before a request, by outcome (too_many_handshakes, failed, timed_out).",
@@ -490,6 +500,8 @@ pub static FAMILIES: &[&dyn Family] = &[
     &HTTP_DURATION,
     &HTTP_IN_FLIGHT,
     &HTTP_RATE_LIMITED,
+    &CACHE_READS,
+    &CACHE_SHARED_FAILURES,
     &TLS_CONNECTIONS_DROPPED,
     &AUTH_ATTEMPTS,
     &AUTHZ_DENIALS,
@@ -627,6 +639,9 @@ mod tests {
             "cluster",
             // An Incus connection: deploy, admin and one per registered sector, few.
             "connection",
+            // A reading of the cluster: instances or servers; from kept, waited, shared or read.
+            "what",
+            "from",
         ];
         for f in FAMILIES {
             for l in f.label_names() {

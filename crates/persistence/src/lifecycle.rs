@@ -136,7 +136,7 @@ const ROW_SELECT: &str = "SELECT a.id, a.name, a.description, a.icon, a.project_
 
 /// Applications the filter reaches. Archived ones only when asked.
 pub async fn list_application_rows(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     f: &AccessFilter,
     include_archived: bool,
 ) -> Result<Vec<ApplicationRow>> {
@@ -149,14 +149,17 @@ pub async fn list_application_rows(
     .bind(projects)
     .bind(apps)
     .bind(include_archived)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?)
 }
 
-pub async fn application_row(pool: &PgPool, name: &str) -> Result<Option<ApplicationRow>> {
+pub async fn application_row(
+    db: impl sqlx::PgExecutor<'_>,
+    name: &str,
+) -> Result<Option<ApplicationRow>> {
     Ok(sqlx::query_as(&format!("{ROW_SELECT} WHERE a.name = $1"))
         .bind(name)
-        .fetch_optional(pool)
+        .fetch_optional(db)
         .await?)
 }
 
@@ -284,8 +287,11 @@ pub struct VersionRow {
     pub created_at: OffsetDateTime,
 }
 
-pub async fn list_versions(pool: &PgPool, application_id: Uuid) -> Result<Vec<VersionRow>> {
-    Ok(sqlx::query_as(&format!("SELECT {VERSION_COLS} FROM application_revisions WHERE application_id = $1 ORDER BY revision DESC")).bind(application_id).fetch_all(pool).await?)
+pub async fn list_versions(
+    db: impl sqlx::PgExecutor<'_>,
+    application_id: Uuid,
+) -> Result<Vec<VersionRow>> {
+    Ok(sqlx::query_as(&format!("SELECT {VERSION_COLS} FROM application_revisions WHERE application_id = $1 ORDER BY revision DESC")).bind(application_id).fetch_all(db).await?)
 }
 
 pub async fn version_document(
@@ -299,7 +305,7 @@ pub async fn version_document(
 
 /// The names people gave the modules of a stored design, by module id.
 pub async fn module_names(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     application_id: Uuid,
     revision: i32,
 ) -> Result<std::collections::BTreeMap<String, String>> {
@@ -312,7 +318,7 @@ pub async fn module_names(
     )
     .bind(application_id)
     .bind(revision)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
     Ok(rows.into_iter().collect())
 }
@@ -519,22 +525,22 @@ pub async fn get_operation(pool: &PgPool, id: Uuid) -> Result<Option<OperationRo
 }
 
 pub async fn list_operations(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     application_id: Uuid,
     limit: i64,
 ) -> Result<Vec<OperationRow>> {
-    Ok(sqlx::query_as(&format!("SELECT {OP_COLS} FROM application_operations WHERE application_id = $1 ORDER BY created_at DESC LIMIT $2")).bind(application_id).bind(limit.clamp(1, 100)).fetch_all(pool).await?)
+    Ok(sqlx::query_as(&format!("SELECT {OP_COLS} FROM application_operations WHERE application_id = $1 ORDER BY created_at DESC LIMIT $2")).bind(application_id).bind(limit.clamp(1, 100)).fetch_all(db).await?)
 }
 
 pub async fn latest_operations_by_application(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     ids: &[Uuid],
 ) -> Result<Vec<OperationRow>> {
     Ok(sqlx::query_as(&format!(
         "SELECT DISTINCT ON (application_id) {OP_COLS} FROM application_operations WHERE application_id = ANY($1) ORDER BY application_id, created_at DESC"
     ))
     .bind(ids.to_vec())
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?)
 }
 
@@ -563,7 +569,7 @@ pub async fn update_operation(
 
 /// The deployment record of an application (there is one per Incus project it is deployed in).
 pub async fn deployments_of(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     application_id: Uuid,
 ) -> Result<Vec<crate::DeploymentRecord>> {
     Ok(sqlx::query_as::<_, crate::DeploymentRecord>(
@@ -572,15 +578,30 @@ pub async fn deployments_of(
          FROM application_deployments d JOIN applications a ON a.id = d.application_id WHERE d.application_id = $1 ORDER BY d.project",
     )
     .bind(application_id)
-    .fetch_all(pool)
+    .fetch_all(db)
+    .await?)
+}
+
+/// [`deployments_of`] for several applications, in any sector.
+pub async fn deployments_of_all(
+    db: impl sqlx::PgExecutor<'_>,
+    ids: &[Uuid],
+) -> Result<Vec<crate::DeploymentRecord>> {
+    Ok(sqlx::query_as::<_, crate::DeploymentRecord>(
+        "SELECT d.application_id, a.name AS application, d.project, d.revision, d.desired, d.connections, d.uplink, d.service_range, d.published,
+                d.network_synced_version
+         FROM application_deployments d JOIN applications a ON a.id = d.application_id WHERE d.application_id = ANY($1) ORDER BY a.name, d.project",
+    )
+    .bind(ids)
+    .fetch_all(db)
     .await?)
 }
 
 pub async fn latest_deployed_at(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     ids: &[Uuid],
 ) -> Result<Vec<(Uuid, OffsetDateTime)>> {
-    let rows = sqlx::query("SELECT application_id, max(updated_at) AS at FROM application_deployments WHERE application_id = ANY($1) GROUP BY application_id").bind(ids.to_vec()).fetch_all(pool).await?;
+    let rows = sqlx::query("SELECT application_id, max(updated_at) AS at FROM application_deployments WHERE application_id = ANY($1) GROUP BY application_id").bind(ids.to_vec()).fetch_all(db).await?;
     Ok(rows
         .into_iter()
         .map(|r| (r.get("application_id"), r.get("at")))

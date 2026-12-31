@@ -373,6 +373,36 @@ test.describe("applications on the control plane (stubbed API)", () => {
     await expect(page.getByTestId("mock-badge")).toHaveText("Mock · not a real cluster");
   });
 
+  test("a slow control plane is asked once at a time, and a hidden page asks nothing", async ({ page }) => {
+    const sim: Sim = { ops: {}, posted: [], apps: { "web-run": { status: "running", versions: 1 } } };
+    await installApi(page, sim);
+    const held: (() => void)[] = [];
+    let slow = false;
+    await page.route("**/api/v1/applications*", async (route) => {
+      if (slow) await new Promise<void>((answer) => held.push(answer));
+      await route.fallback();
+    });
+    await page.clock.install();
+    await page.goto("/studio/applications");
+    const status = page.locator("[data-testid=app-card][data-app=web-run]").getByTestId("runtime-status");
+    await expect(status).toHaveAttribute("data-status", "running");
+    slow = true;
+    sim.apps["web-run"]!.status = "stopped";
+    await page.clock.runFor(5000);
+    await expect.poll(() => held.length).toBe(1);
+    await page.clock.runFor(15_000);
+    expect(held).toHaveLength(1);
+    held[0]!();
+    await expect(status).toHaveAttribute("data-status", "stopped");
+    await page.evaluate(() => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }));
+    await page.clock.runFor(15_000);
+    expect(held).toHaveLength(1);
+    await page.evaluate(() => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" }));
+    await page.clock.runFor(5000);
+    await expect.poll(() => held.length).toBe(2);
+    held[1]!();
+  });
+
   /** The stubbed control plane ends the session when told to, and takes a password for a new one. */
   async function endingSession(page: Page) {
     const s = { ended: false, refused: 0, saved: [] as unknown[] };

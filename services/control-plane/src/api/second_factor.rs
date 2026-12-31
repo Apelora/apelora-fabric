@@ -113,7 +113,7 @@ fn recovery_codes() -> Result<Vec<String>, ApiError> {
 // ---- the secret at rest -------------------------------------------------------------------------
 
 async fn key(password: String, salt: [u8; SALT_LEN]) -> Result<LessSafeKey, ApiError> {
-    tokio::task::spawn_blocking(move || {
+    super::sessions_auth::argon2_work(move || {
         let mut key = [0_u8; 32];
         argon2()
             .hash_password_into(password.as_bytes(), &salt, &mut key)

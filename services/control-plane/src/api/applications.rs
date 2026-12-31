@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::authz::{allow, allow_any};
 use super::deploy::{bad_request, ensure_project_allowed, idempotency_key, store};
-use super::{ApiError, AppState, Auth, ErrorBody, Principal, Source, require, source};
+use super::{ApiError, AppState, Auth, ErrorBody, Principal, Source, require};
 use apelora_auth::{EnvKind, Resource};
 use apelora_persistence::identity::AppContext;
 
@@ -181,10 +181,10 @@ pub struct ServiceStatus {
 
 /// The application's service addresses, in every project.
 pub(super) async fn services_of(
-    pool: &apelora_persistence::Pool,
+    db: impl apelora_persistence::PgExecutor<'_>,
     application: &str,
 ) -> Result<Vec<ServiceStatus>, ApiError> {
-    let rows = apelora_persistence::application_services(pool, application).await?;
+    let rows = apelora_persistence::application_services(db, application).await?;
     Ok(rows
         .into_iter()
         .map(|s| {
@@ -641,18 +641,8 @@ impl Placement {
     }
 }
 
-/// The sector an application lives in (`None`: the home sector) and its connection, for reads
-/// and operations on an application that exists.
-pub(super) async fn placement_of(
-    state: &AppState,
-    application: &str,
-) -> Result<Placement, ApiError> {
-    let sector = match &state.auth {
-        Auth::Tokens(pool) => apelora_persistence::sectors::application_sector(pool, application)
-            .await?
-            .and_then(|a| a.sector),
-        Auth::DisabledForDevelopment => None,
-    };
+/// The connection to `sector`, where an application lives.
+async fn placed(state: &AppState, sector: Option<String>) -> Result<Placement, ApiError> {
     Ok(Placement {
         name: match &sector {
             Some(s) => s.clone(),
@@ -1476,10 +1466,17 @@ pub(super) async fn status(
     if !is_valid_name(&name) {
         return Err(bad_request(format!("invalid application name {name:?}")));
     }
-    match &state.auth {
-        Auth::Tokens(pool) if p.caller.is_some() => {
+    // One connection for the statements before the cluster is read and one for those after:
+    // waiting for Incus must not keep a connection from the others.
+    let mut conn = match &state.auth {
+        Auth::Tokens(pool) => Some(apelora_persistence::connection(pool).await?),
+        Auth::DisabledForDevelopment => None,
+    };
+    match &mut conn {
+        Some(conn) if p.caller.is_some() => {
             // An application the caller may not view answers exactly like one that does not exist.
-            let ctx = apelora_persistence::identity::application_context(pool, &name).await?;
+            let ctx =
+                apelora_persistence::identity::application_context(&mut **conn, &name).await?;
             if !ctx
                 .as_ref()
                 .is_some_and(|c| allow(&p, "application.view", &c.resource()).is_ok())
@@ -1493,20 +1490,38 @@ pub(super) async fn status(
         }
         _ => require(&p, Permission::ReadInventory)?,
     }
-    let mut health = match &state.auth {
-        Auth::Tokens(pool) => apelora_persistence::application_health(pool, &name).await?,
-        Auth::DisabledForDevelopment => Vec::new(),
-    };
     let rfc3339 = |t: time::OffsetDateTime| {
         t.format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default()
     };
-    let at = placement_of(&state, &name).await?;
-    let items = at
-        .instances()
-        .await?
-        .into_iter()
-        .filter(|i| i.managed && q.project.as_ref().is_none_or(|p| &i.project == p))
+    let (sector, changed) = match conn {
+        Some(mut conn) => (
+            apelora_persistence::sectors::application_sector(&mut *conn, &name)
+                .await?
+                .and_then(|a| a.sector),
+            apelora_persistence::jobs::since_last_change(&mut *conn, &name).await?,
+        ),
+        None => (None, None),
+    };
+    let at = placed(&state, sector).await?;
+    let seen = state
+        .inventory_shown(at.sector.as_deref(), changed)
+        .await
+        .map_err(|e| at.named(e))?;
+    let mut conn = match &state.auth {
+        Auth::Tokens(pool) => Some(apelora_persistence::connection(pool).await?),
+        Auth::DisabledForDevelopment => None,
+    };
+    let mut health = match &mut conn {
+        Some(conn) => apelora_persistence::application_health(&mut **conn, &name).await?,
+        None => Vec::new(),
+    };
+    let items = seen
+        .value
+        .of(&name)
+        .iter()
+        .filter(|i| q.project.as_ref().is_none_or(|p| &i.project == p))
+        .cloned()
         .filter_map(|i| {
             let o = i.owner.filter(|o| o.application == name)?;
             // Only a running instance's recorded health is current.
@@ -1530,26 +1545,26 @@ pub(super) async fn status(
             })
         })
         .collect();
-    let services = match &state.auth {
-        Auth::Tokens(pool) => services_of(pool, &name)
+    let services = match &mut conn {
+        Some(conn) => services_of(&mut **conn, &name)
             .await?
             .into_iter()
             .filter(|s| q.project.as_ref().is_none_or(|p| p == &s.project))
             .collect(),
-        Auth::DisabledForDevelopment => Vec::new(),
+        None => Vec::new(),
     };
-    let traffic_blocked = match &state.auth {
-        Auth::Tokens(pool) => apelora_persistence::jobs::failing_network_sync(pool, &name)
+    let traffic_blocked = match &mut conn {
+        Some(conn) => apelora_persistence::jobs::failing_network_sync(&mut **conn, &name)
             .await?
             .filter(|e| e.starts_with(apelora_domain::network::TRAFFIC_BLOCKED)),
-        Auth::DisabledForDevelopment => None,
+        None => None,
     };
-    let module_names = match &state.auth {
-        Auth::Tokens(pool) => apelora_persistence::module_names(pool, &name).await?,
-        Auth::DisabledForDevelopment => std::collections::BTreeMap::new(),
+    let module_names = match &mut conn {
+        Some(conn) => apelora_persistence::module_names(&mut **conn, &name).await?,
+        None => std::collections::BTreeMap::new(),
     };
     Ok(Json(ApplicationStatus {
-        source: source(at.provider.mode()),
+        source: super::source_at(at.provider.mode(), seen.at),
         sector: at.sector,
         items,
         services,

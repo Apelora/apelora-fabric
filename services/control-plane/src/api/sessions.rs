@@ -280,7 +280,9 @@ impl Ticket {
             },
         };
         let groups = r.groups.iter().copied().collect();
-        let caller = super::caller_for(pool, CallerKind::User, r.user_id, groups, r.mfa).await?;
+        let mut db = apelora_persistence::connection(pool).await?;
+        let caller = super::caller_for(&mut db, CallerKind::User, r.user_id, groups, r.mfa).await?;
+        drop(db);
         Ok(Some(Self {
             id: r.id,
             resource: r.resource(),
@@ -1576,7 +1578,11 @@ pub(super) async fn still_allowed(
             .map_err(|e| unverifiable("identity-provider groups", &e))
             .ok()?,
     );
-    match super::caller_for(pool, c.kind, c.id, groups, mfa).await {
+    let mut db = apelora_persistence::connection(pool)
+        .await
+        .map_err(|e| unverifiable("role assignments", &e))
+        .ok()?;
+    match super::caller_for(&mut db, c.kind, c.id, groups, mfa).await {
         Ok(fresh) => Some(fresh.check(permission, resource).allowed),
         Err(e) => {
             unverifiable("role assignments", &e.message);

@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import type { ModuleStatus, NetPort, ProviderMode } from "@apelora/api-client";
 
+import { repeatWhileVisible } from "../../repeat";
 import { client, messageOf } from "./api";
 
 /**
@@ -44,7 +45,7 @@ export function liveSummary(instances: readonly ModuleStatus[] | undefined, serv
   if (service) lines.push(`Service address ${service}`);
   return { state, label: lines.join("\n") };
 }
-let timer: ReturnType<typeof setInterval> | null = null;
+let stopAsking: (() => void) | undefined;
 
 export const useLive = create<LiveState>((set, get) => {
   const poll = async () => {
@@ -79,15 +80,15 @@ export const useLive = create<LiveState>((set, get) => {
     trafficBlocked: null,
     error: null,
     watch: (application, project) => {
-      if (timer) clearInterval(timer);
+      stopAsking?.();
       set({ application, project, byModule: {}, services: {}, published: {}, trafficBlocked: null, error: null });
       void poll();
-      timer = setInterval(() => void poll(), POLL_MS);
+      stopAsking = repeatWhileVisible(poll, POLL_MS);
     },
     refresh: poll,
     stop: () => {
-      if (timer) clearInterval(timer);
-      timer = null;
+      stopAsking?.();
+      stopAsking = undefined;
       set({ application: null, project: null, provider: null, observedAt: null, byModule: {}, services: {}, published: {}, trafficBlocked: null, error: null });
     },
   };

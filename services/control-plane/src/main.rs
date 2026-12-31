@@ -351,6 +351,46 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             "APELORA_DRAIN_WAIT_SECS=0: evacuating or restoring a member does not take its replicas out of their service addresses first"
         );
     }
+    let keep = api::kept::inventory_from_env(|k| std::env::var(k).ok())?;
+    let cache_url = setting("APELORA_CACHE_URL");
+    let shared = match &cache_url {
+        Some(url) => {
+            // What tells this installation's values from any other's in the same cache: its
+            // database, its Incus and the identity it reads it with. Mock data is this process's.
+            let plane = match &auth {
+                api::Auth::Tokens(pool) => {
+                    apelora_persistence::plane::get(pool).await?.id.to_string()
+                }
+                api::Auth::DisabledForDevelopment => String::new(),
+            };
+            let cluster = match mode {
+                apelora_domain::ProviderMode::Incus => {
+                    setting("APELORA_INCUS_URL").unwrap_or_default()
+                }
+                _ => uuid::Uuid::new_v4().to_string(),
+            };
+            let scope = [
+                plane.as_str(),
+                cluster.as_str(),
+                deploy_fingerprint.as_deref().unwrap_or_default(),
+                apelora_domain::VERSION,
+                option_env!("APELORA_BUILD_COMMIT").unwrap_or("unknown"),
+            ];
+            let shared = api::shared_cache::Shared::open(url, &scope)?;
+            if keep.is_zero() {
+                tracing::warn!(
+                    "APELORA_CACHE_URL is not used: APELORA_INVENTORY_CACHE_SECS=0 keeps nothing"
+                );
+            } else {
+                tracing::info!(
+                    "readings of the cluster are shared with the other control planes through APELORA_CACHE_URL"
+                );
+            }
+            Some(std::sync::Arc::new(shared))
+        }
+        None => None,
+    };
+    let kept = api::kept::Kept::new(keep, shared);
     // Looked at again while serving: a schema this build would refuse at start stops it (ADR 0025).
     let schema_pool = match &auth {
         api::Auth::Tokens(pool) => Some(pool.clone()),
@@ -368,6 +408,7 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
     let state = api::AppState::new(provider, auth)
         .with_drain_wait(std::time::Duration::from_secs(drain_wait))
+        .with_kept(kept)
         .with_deploy_fingerprint(deploy_fingerprint)
         .with_console(console)
         .with_oidc(oidc)

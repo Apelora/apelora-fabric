@@ -66,6 +66,17 @@ groups:
           description: The {{ $labels.job }} process on {{ $labels.instance }} has had all its database connections in use for 5 minutes.
           runbook: docs/runbooks/troubleshooting.md#the-database
 
+      - alert: ApeloraSharedCacheAway
+        # Nothing is broken: each control plane reads Incus for itself, which is more work for it.
+        expr: sum by (instance) (increase(apelora_cache_shared_failures_total[10m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The cache that control planes share does not answer
+          description: The control plane on {{ $labels.instance }} has had no answer from the server in APELORA_CACHE_URL for 15 minutes and reads Incus for itself.
+          runbook: docs/runbooks/troubleshooting.md#the-shared-cache
+
       - alert: ApeloraJobFailuresRising
         expr: sum by (kind) (increase(apelora_worker_job_attempts_total{outcome=~"failed|rejected"}[15m])) >= 3
         labels:

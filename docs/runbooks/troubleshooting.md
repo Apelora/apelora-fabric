@@ -216,6 +216,16 @@ A holder that stops renewing is replaced 15 s after its last renewal. A worker t
 | `503 changes_wait`, and `changes are refused until the standby is back` in the log | PostgreSQL has a synchronous standby, and it is away. Reading goes on. | [Changes wait for the database's standby](api-outage.md#changes-wait-for-the-databases-standby). |
 | `500 store_error` (the message names the request id), and `ERROR store: database error error=…` in the log line with that id | The database refused one statement. | Read the statement's error in the log. |
 
+### The shared cache
+
+Only with `APELORA_CACHE_URL` set. Pages keep working without the server; each control plane then reads Incus for itself.
+
+| Line in the control plane's log | Cause | What to do |
+|---|---|---|
+| `WARN the shared cache (APELORA_CACHE_URL) does not answer` | The server is stopped or cannot be reached, its certificate is not trusted, or it refuses the user or the password. `error` in the same line says which kind. | Start the server, or correct the URL and restart the control plane. For a certificate from your own authority, set `APELORA_CA_BUNDLE`. |
+| `INFO the shared cache answers again` | It is back. | Nothing. |
+| `WARN APELORA_CACHE_URL is not used: APELORA_INVENTORY_CACHE_SECS=0 keeps nothing` | Keeping readings is switched off. | Remove one of the two settings. |
+
 ### The audit trail is not being written
 
 | What you see | Why | What to do |

@@ -21,7 +21,8 @@ function written(environment: Record<string, string>): string {
 }
 const upstream = (conf: string) => conf.match(/upstream cabled \{([^}]*)\}/)?.[1]?.replace(/\s+/g, " ").trim();
 
-describe("NGINX's start script", () => {
+// Every test starts shells, and a busy computer can need seconds for that.
+describe("NGINX's start script", { timeout: 30_000 }, () => {
   it("never sets the only module behind it aside: its name can have two addresses, and one failure on each would answer 502 for ten seconds", () => {
     expect(upstream(written({ NGINX_UPSTREAMS: "STATUS:3001", STATUS: "status-01" }))).toContain("server status-01.shop.internal:3001 resolve max_fails=0;");
     expect(upstream(written({ NGINX_UPSTREAMS: "WEB:80", WEB: "198.18.100.1" }))).toContain("server 198.18.100.1:80 max_fails=0;");

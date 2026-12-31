@@ -872,8 +872,7 @@ impl Supervisor {
             // member was going down) is retried after a minute, so address sets and service
             // backends catch up without a new deployment.
             let latest_sync =
-                apelora_persistence::latest_application_job(pool, "network.sync", d.application_id)
-                    .await?;
+                apelora_persistence::latest_network_sync(pool, d.application_id).await?;
             let sync_failed = latest_sync
                 .as_ref()
                 .is_some_and(|(status, age)| status == "failed" && *age >= SYNC_RETRY_SECS);
@@ -983,8 +982,7 @@ impl Supervisor {
             }
             // Read again: a sync may have been queued above, or have started or ended since.
             let latest_sync =
-                apelora_persistence::latest_application_job(pool, "network.sync", d.application_id)
-                    .await?;
+                apelora_persistence::latest_network_sync(pool, d.application_id).await?;
             // When the latest sync ended: the load balancers may have changed then.
             let sync_ended = latest_sync
                 .as_ref()

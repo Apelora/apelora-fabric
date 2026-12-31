@@ -4,6 +4,8 @@ Status: measured on one workstation with the mock cluster · Script: `scripts/lo
 
 This measures Apelora's own part: the control plane, the job queue and PostgreSQL. It does not measure Incus or your servers. The mock cluster answers at once, so a page that needs inventory, and every job, takes longer on a real cluster. For servers, see [lab sizing](capacity-lab-sizing.md).
 
+Every request here comes from one administrator, and the database has no history. Most people are limited to their organisation, and an installation in use has a long history. [Many people at once](capacity-many-people.md) measures that, and it is the better guide to how many people one control plane serves.
+
 ## Assumptions
 
 | # | Assumption | Value | Source |
@@ -45,7 +47,7 @@ The times of the second row are medians. The first problem matters most when man
 
 ## Derived
 
-- **People.** The Studio's list of applications and an application's page ask again every 5 seconds: 0.2 requests per second for each open page. At 500 applications, 60 % of 100 lists per second is 60 ÷ 0.2 = 300 people looking at the list at the same time. At 100 applications it is about 1,000.
+- **People.** The Studio's list of applications and an application's page ask again every 5 seconds: 0.2 requests per second for each open page. At 500 applications, 60 % of 100 lists per second is 60 ÷ 0.2 = 300 administrators looking at the whole list at the same time. At 100 applications it is about 1,000.
 - **Bandwidth.** The list is 122 KiB for 100 applications and 608 KiB for 500, uncompressed. 300 people looking at the longer one is 60 × 608 KiB ≈ 36 MiB/s. Paging the list is the next step for installations of that size.
 - **Jobs.** The queue hands out far more jobs than Incus carries out: on the lab, one `instance.create` took 1.7 s, so four slots do about 2 a second. Incus is the limit, not the queue.
 

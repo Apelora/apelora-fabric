@@ -12,6 +12,8 @@
 //! `application.operation`) the request is recorded and the worker stops at the job kind's next
 //! safe point, never in the middle of an Incus change.
 
+use std::time::Duration;
+
 use sqlx::{Connection, FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -207,7 +209,7 @@ async fn newer_for_target(conn: &mut sqlx::PgConnection, job: &JobView) -> Resul
     let field = |k: &str| job.payload.get(k).and_then(serde_json::Value::as_str);
     if let (Some(project), Some(name)) = (field("project"), field("name")) {
         return Ok(sqlx::query_scalar(
-            "SELECT id FROM jobs WHERE payload->>'project' = $1 AND payload->>'name' = $2
+            "SELECT id FROM jobs WHERE payload ? 'name' AND payload->>'project' = $1 AND payload->>'name' = $2
                                   AND created_at > $3 AND id <> $4
              ORDER BY created_at DESC LIMIT 1",
         )
@@ -307,10 +309,32 @@ pub async fn linked_jobs(pool: &PgPool, job: &JobView) -> Result<Vec<JobView>> {
     .await?)
 }
 
+/// How long ago one of the application's newest jobs last changed (queued, claimed, renewed or
+/// finished); `None` without any. A page about the application must not show a reading of the
+/// cluster older than that. Measured by the database's clock alone.
+pub async fn since_last_change(
+    db: impl sqlx::PgExecutor<'_>,
+    application: &str,
+) -> Result<Option<Duration>> {
+    let secs: Option<f64> = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM now() - max(newest.updated_at))::float8 FROM (
+             SELECT j.updated_at FROM jobs j
+             WHERE j.application_id = (SELECT id FROM applications WHERE name = $1)
+             ORDER BY j.created_at DESC, j.id LIMIT 20) newest",
+    )
+    .bind(application)
+    .fetch_one(db)
+    .await?;
+    Ok(secs.map(|s| Duration::from_secs_f64(s.max(0.0))))
+}
+
 /// The error of an application's most recent `network.sync` that has an outcome, while it is
 /// failing; `None` once one succeeds. Syncs queued again and not yet tried are skipped, so the
 /// answer does not flicker between retries.
-pub async fn failing_network_sync(pool: &PgPool, application: &str) -> Result<Option<String>> {
+pub async fn failing_network_sync(
+    db: impl sqlx::PgExecutor<'_>,
+    application: &str,
+) -> Result<Option<String>> {
     let latest: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT j.status, j.last_error FROM jobs j JOIN applications a ON a.id = j.application_id
          WHERE a.name = $1 AND j.kind = 'network.sync'
@@ -318,7 +342,7 @@ pub async fn failing_network_sync(pool: &PgPool, application: &str) -> Result<Op
          ORDER BY j.updated_at DESC, j.id LIMIT 1",
     )
     .bind(application)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     Ok(latest.and_then(|(status, error)| (status != "succeeded").then_some(error).flatten()))
 }

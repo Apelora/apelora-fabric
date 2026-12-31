@@ -44,5 +44,14 @@ services:
       - "127.0.0.1:1389:389"
     volumes:
       - ./directory/certs:/certs:ro
+  # Optional: the cache several control planes share (ADR 0041). Started only with --profile cache;
+  # then start the control planes with APELORA_CACHE_URL=redis://127.0.0.1:16379.
+  cache:
+    image: valkey/valkey:8-alpine
+    container_name: apelora-dev-cache
+    command: ["valkey-server", "--save", "", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    profiles: ["cache"]
+    ports:
+      - "127.0.0.1:16379:6379"
 volumes:
   apelora-dev-db: {}

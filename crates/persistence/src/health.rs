@@ -7,7 +7,7 @@ use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{Pool, Result};
+use crate::Result;
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
 pub struct HealthRecord {
@@ -59,7 +59,10 @@ pub async fn record_health<'e>(db: impl sqlx::PgExecutor<'e>, h: &NewHealth<'_>)
 }
 
 /// The application's instances with a recorded health, in every project.
-pub async fn application_health(pool: &Pool, application: &str) -> Result<Vec<HealthRecord>> {
+pub async fn application_health(
+    db: impl sqlx::PgExecutor<'_>,
+    application: &str,
+) -> Result<Vec<HealthRecord>> {
     Ok(sqlx::query_as::<_, HealthRecord>(
         "SELECT h.project, h.instance, h.module, h.health, h.since, h.checked_at, h.detail,
                 h.restarted_at
@@ -67,14 +70,14 @@ pub async fn application_health(pool: &Pool, application: &str) -> Result<Vec<He
          WHERE a.name = $1 ORDER BY h.project, h.instance",
     )
     .bind(application)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?)
 }
 
 /// The unhealthy instances of these applications, by application, in one query: a list of many
 /// applications must not ask for each.
 pub async fn unhealthy_instances(
-    pool: &Pool,
+    db: impl sqlx::PgExecutor<'_>,
     applications: &[Uuid],
 ) -> Result<HashMap<Uuid, HashSet<String>>> {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
@@ -82,7 +85,7 @@ pub async fn unhealthy_instances(
          WHERE application_id = ANY($1) AND health = 'unhealthy'",
     )
     .bind(applications)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
     let mut out: HashMap<Uuid, HashSet<String>> = HashMap::new();
     for (application, instance) in rows {

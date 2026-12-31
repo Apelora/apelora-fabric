@@ -49,6 +49,7 @@ Scaling is iterative. Start with the simplest design that meets the estimate (`c
 - Always define: **expiry** (not too short: reload storm; not too long: stale), **invalidation** (on write, on version change, by versioned keys), **eviction** (LRU default), and **failure behavior** (cache down means slower, not broken; protect the store from a stampede with request coalescing and jittered TTLs).
 - A cache is not a source of truth; never put the only copy of important data there.
 - Version cache keys with the schema or manifest version to avoid cross-version poisoning.
+- **In Apelora (ADR 0041):** a page that shows what the cluster runs uses `AppState::inventory_shown` or `servers_shown` (`api/kept.rs`), never `provider.list_instances` directly. A plan, an operation or any check before a change reads Incus live. Permissions are never cached. A slow database query gets an index, not a cache. The optional shared layer (`APELORA_CACHE_URL`) holds copies only: nothing may need it.
 
 ### Queues and workers
 - Decouple producers from consumers; producers publish when consumers are down, consumers drain when producers are down.

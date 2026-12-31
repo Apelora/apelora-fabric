@@ -209,6 +209,8 @@ jobs:
           APELORA_REQUIRE_AGE: "1"
       - name: The services follow a promoted standby (two PostgreSQL servers in containers)
         run: cargo test --locked -p apelora-persistence --test postgres_standby -- --ignored
+      - name: The cache that control planes share (a real server, plain and over TLS)
+        run: bash scripts/ci/shared-cache.sh
       - name: Setting up a standby, promoting it and going back (scripts/ops/db-standby.sh)
         run: bash scripts/ops/test-db-standby-setup.sh
       - name: Backup and restore drill of Apelora's own database (scripts/ops)

@@ -49,7 +49,7 @@ export function JobDetailView({ id, onAuth }: { id: string; onAuth: (m: string) 
   const active = detail.kind === "ok" && isActive(detail.data.job);
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(reload, 3000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") reload(); }, 3000);
     return () => clearInterval(t);
   }, [active, reload]);
   const control = useJobControl((retried) => { if (retried) window.location.hash = jobHref(retried); else reload(); });

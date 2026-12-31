@@ -49,6 +49,8 @@ npx playwright test --grep @smoke   # the browser tests CI runs on every change 
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 SCREENSHOTS=1 npx playwright test tests/e2e/screenshots.spec.ts
 npm run schema           # regenerate JSON Schemas
+PEOPLE=500,2000 node scripts/load/people.mjs   # simulated crowd on a year of history (docs/design/capacity-many-people.md)
+bash scripts/ci/shared-cache.sh   # the optional shared cache against a real server, plain and TLS (ADR 0041)
 cargo deny check && node scripts/licenses/check-npm.mjs   # dependency licences, advisories, sources
 bash scripts/security/scan-secrets.sh   # no private keys or tokens in tracked files
 bash scripts/security/code-scanning.sh   # open code scanning alerts on main by severity; exits 1 while a critical/high/error one is open

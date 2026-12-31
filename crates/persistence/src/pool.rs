@@ -31,16 +31,25 @@ pub const MAX_CONNECTIONS: &str = "APELORA_DATABASE_MAX_CONNECTIONS";
 /// PostgreSQL cancels a statement of the services that runs longer than this many seconds.
 pub const STATEMENT_TIMEOUT: &str = "APELORA_DATABASE_STATEMENT_TIMEOUT_SECS";
 
-/// How long a request waits for a connection before it fails. The pool tests a connection before
-/// it gives it out, so this is also how long a request waits when the database's host is gone.
+/// How long a request waits for a connection before it fails. The pool tests a connection that
+/// was idle before it gives it out, so this is also how long a request waits when the database's host is gone.
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A connection that answered this recently is given out again without another question. Every
+/// statement would otherwise make two more trips to the database than it needs, and the trips are
+/// most of a page's time once its statements are quick.
+const JUST_USED: Duration = Duration::from_secs(1);
 
 /// A condition that is always true, for a statement that is a transaction of its own and only
 /// records that something was used: the statement then does not wait for the disk or a standby. A
-/// crash may lose the last moments of such records. Every signed-in request writes one. While a
+/// crash may lose the last moments of such records. Signed-in requests write them. While a
 /// synchronous standby is lost, commits wait for it, and without this reading would stop as well.
 pub(crate) const DO_NOT_WAIT: &str =
     "(SELECT set_config('synchronous_commit', 'off', true)) IS NOT NULL";
+
+/// How old the recorded use of a credential may be before it is written again. Every signed-in
+/// request would otherwise change a row, and requests with the same token would queue for it.
+pub(crate) const USE_RECORDED_EVERY: &str = "interval '1 minute'";
 
 /// Options for every pool the services open. A connection that comes back with a transaction
 /// still open is closed, never handed out again: a caller that goes away between BEGIN and its
@@ -49,6 +58,15 @@ pub(crate) const DO_NOT_WAIT: &str =
 pub(crate) fn guarded() -> PgPoolOptions {
     PgPoolOptions::new()
         .acquire_timeout(ACQUIRE_TIMEOUT)
+        .test_before_acquire(false)
+        .before_acquire(|c, meta| {
+            Box::pin(async move {
+                if meta.idle_for > JUST_USED {
+                    sqlx::Connection::ping(c).await?;
+                }
+                Ok(true)
+            })
+        })
         .after_release(|c, _| Box::pin(no_open_transaction(c)))
 }
 

@@ -917,6 +917,7 @@ pub struct HealthServers {
 }
 
 /// A server and what was read about its resources.
+#[derive(Clone, Serialize, serde::Deserialize)]
 pub(super) struct Reading {
     pub(super) member: ClusterMember,
     pub(super) resources: Result<HealthServerResources, String>,
@@ -1005,11 +1006,14 @@ pub(super) async fn servers(
     Extension(p): Extension<Principal>,
 ) -> Result<Json<HealthServers>, ApiError> {
     require(&p, Permission::ReadInventory)?;
-    let ((clustered, readings), instances) = tokio::try_join!(read_servers(&state), async {
-        state.provider.instances().await.map_err(ApiError::from)
-    })?;
-    let items = readings
-        .into_iter()
+    let (servers, seen) =
+        tokio::try_join!(state.servers_shown(), state.inventory_shown(None, None))?;
+    let (clustered, instances) = (servers.value.clustered, &seen.value.items);
+    let items = servers
+        .value
+        .readings
+        .iter()
+        .cloned()
         .map(
             |Reading {
                  member, resources, ..
@@ -1045,7 +1049,7 @@ pub(super) async fn servers(
         )
         .collect();
     Ok(Json(HealthServers {
-        source: source(state.provider.mode()),
+        source: super::source_at(state.provider.mode(), servers.at),
         clustered,
         items,
     }))
@@ -1186,7 +1190,8 @@ pub(super) async fn capacity(
             "you may not see the cluster's capacity (capacity.view)",
         ));
     }
-    let (_, readings) = read_servers(&state).await?;
+    let seen = state.servers_shown().await?;
+    let readings = seen.value.readings.clone();
     let pool = state.volume_pool.as_deref();
     let shared = match pool {
         Some(name) => match state.provider.storage_pools().await {

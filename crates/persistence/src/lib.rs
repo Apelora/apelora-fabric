@@ -133,6 +133,15 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 /// are the in-transaction forms of a function that otherwise opens its own.
 pub type Tx = sqlx::Transaction<'static, sqlx::Postgres>;
 
+/// One connection of the pool, for several statements in a row.
+pub type Connection = sqlx::pool::PoolConnection<sqlx::Postgres>;
+
+/// Takes a connection from `pool`. Do not ask the pool for another one while holding it: requests
+/// that all do so wait for each other.
+pub async fn connection(pool: &PgPool) -> Result<Connection> {
+    Ok(pool.acquire().await?)
+}
+
 /// Begins a transaction on `pool`.
 pub async fn begin(pool: &PgPool) -> Result<Tx> {
     Ok(pool.begin().await?)
@@ -346,7 +355,7 @@ pub async fn latest_revision(pool: &PgPool, application_id: Uuid) -> Result<Opti
 /// The names people gave modules in the application's newest version, by module id. Only names
 /// that tell something: not the id itself, and not one that two modules share.
 pub async fn module_names(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     application: &str,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     Ok(sqlx::query_as::<_, (String, String)>(
@@ -360,7 +369,7 @@ pub async fn module_names(
          ) named WHERE uses = 1 AND id <> name",
     )
     .bind(application)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?
     .into_iter()
     .collect())
@@ -598,7 +607,10 @@ pub struct ServiceAddress {
 }
 
 /// An application's service addresses in every project.
-pub async fn application_services(pool: &PgPool, application: &str) -> Result<Vec<ServiceAddress>> {
+pub async fn application_services(
+    db: impl sqlx::PgExecutor<'_>,
+    application: &str,
+) -> Result<Vec<ServiceAddress>> {
     Ok(sqlx::query_as::<_, ServiceAddress>(
         "SELECT s.project, s.module, s.address, d.published
          FROM service_addresses s JOIN applications a ON a.id = s.application_id
@@ -606,7 +618,7 @@ pub async fn application_services(pool: &PgPool, application: &str) -> Result<Ve
          WHERE a.name = $1 ORDER BY s.project, s.module",
     )
     .bind(application)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?)
 }
 
@@ -640,7 +652,7 @@ pub async fn release_service_addresses(
 pub async fn job_in_flight(pool: &PgPool, kind: &str, project: &str, name: &str) -> Result<bool> {
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = $1 AND status IN ('pending', 'running')
-                        AND payload->>'project' = $2 AND payload->>'name' = $3)",
+                        AND payload ? 'name' AND payload->>'project' = $2 AND payload->>'name' = $3)",
     )
     .bind(kind)
     .bind(project)
@@ -684,7 +696,7 @@ pub async fn job_failed_recently(
 ) -> Result<bool> {
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = $1 AND status = 'failed'
-                        AND payload->>'project' = $2 AND payload->>'name' = $3
+                        AND payload ? 'name' AND payload->>'project' = $2 AND payload->>'name' = $3
                         AND updated_at > now() - make_interval(secs => $4))",
     )
     .bind(kind)
@@ -704,7 +716,7 @@ pub async fn last_lifecycle_job(
     Ok(sqlx::query_scalar::<_, String>(
         "SELECT kind FROM jobs
          WHERE kind IN ('instance.create', 'instance.start', 'instance.stop', 'instance.restart', 'instance.delete')
-           AND payload->>'project' = $1 AND payload->>'name' = $2
+           AND payload ? 'name' AND payload->>'project' = $1 AND payload->>'name' = $2
          ORDER BY created_at DESC, id DESC LIMIT 1",
     )
     .bind(project)
@@ -719,7 +731,7 @@ pub async fn delete_under_way(pool: &PgPool, project: &str, name: &str) -> Resul
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT kind = 'instance.delete' AND status IN ('pending', 'running', 'succeeded') FROM jobs
          WHERE kind IN ('instance.create', 'instance.start', 'instance.stop', 'instance.restart', 'instance.delete')
-           AND payload->>'project' = $1 AND payload->>'name' = $2
+           AND payload ? 'name' AND payload->>'project' = $1 AND payload->>'name' = $2
          ORDER BY created_at DESC, id DESC LIMIT 1",
     )
     .bind(project)
@@ -729,21 +741,20 @@ pub async fn delete_under_way(pool: &PgPool, project: &str, name: &str) -> Resul
     .unwrap_or(false))
 }
 
-/// The status of the application's latest job of `kind` and how many seconds ago it last
+const LATEST_NETWORK_SYNC: &str =
+    "SELECT status, EXTRACT(EPOCH FROM now() - updated_at)::float8 FROM jobs
+         WHERE kind = 'network.sync' AND application_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1";
+
+/// The status of the application's latest `network.sync` job and how many seconds ago it last
 /// changed.
-pub async fn latest_application_job(
+pub async fn latest_network_sync(
     pool: &PgPool,
-    kind: &str,
     application_id: Uuid,
 ) -> Result<Option<(String, f64)>> {
-    Ok(sqlx::query_as::<_, (String, f64)>(
-        "SELECT status, EXTRACT(EPOCH FROM now() - updated_at)::float8 FROM jobs
-         WHERE kind = $1 AND application_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1",
-    )
-    .bind(kind)
-    .bind(application_id)
-    .fetch_optional(pool)
-    .await?)
+    Ok(sqlx::query_as::<_, (String, f64)>(LATEST_NETWORK_SYNC)
+        .bind(application_id)
+        .fetch_optional(pool)
+        .await?)
 }
 
 /// Whether a job of `kind` for the application is waiting or running.
@@ -1497,6 +1508,8 @@ pub async fn audit_outcome<'e>(
 
 #[cfg(test)]
 mod claim_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]

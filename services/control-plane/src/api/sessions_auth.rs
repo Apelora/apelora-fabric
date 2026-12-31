@@ -144,7 +144,9 @@ pub(super) async fn principal_for_session(
             "the session has ended (signed out, an hour without use, or eight hours after sign-in); sign in again",
         )
     };
-    let Some(s) = user_sessions::authenticate_session(pool, token, IDLE_SECS).await? else {
+    // One connection for the reads that every request of a signed-in person makes.
+    let mut db = apelora_persistence::connection(pool).await?;
+    let Some(s) = user_sessions::authenticate_session(&mut *db, token, IDLE_SECS).await? else {
         return Err(ended());
     };
     let method = SessionMethod::parse(&s.method).ok_or_else(ended)?;
@@ -153,10 +155,10 @@ pub(super) async fn principal_for_session(
             "sign-in with a local account has been turned off on this control plane",
         ));
     }
-    let user = idb::user(pool, s.user_id).await?.ok_or_else(ended)?;
+    let user = idb::user(&mut *db, s.user_id).await?.ok_or_else(ended)?;
     // The directory's groups map only onto groups mapped to that directory (ADR 0016).
     let groups = idb::groups_of(
-        pool,
+        &mut *db,
         user.id,
         s.group_source.as_deref(),
         &s.external_groups.into_iter().collect(),
@@ -164,8 +166,15 @@ pub(super) async fn principal_for_session(
     .await?;
     // Where administrators bring the second factor from an identity provider, only that one
     // counts: a stolen password of an account without one could otherwise enrol the thief's app.
-    let mfa = s.mfa && !state.provider_brings_second_factor().await?;
-    let caller = super::caller_for(pool, CallerKind::User, user.id, groups, mfa).await?;
+    let mfa = if s.mfa {
+        drop(db); // that question takes a connection of its own
+        let counts = !state.provider_brings_second_factor().await?;
+        db = apelora_persistence::connection(pool).await?;
+        counts
+    } else {
+        false
+    };
+    let caller = super::caller_for(&mut db, CallerKind::User, user.id, groups, mfa).await?;
     Ok(Principal {
         name: user.username.or(user.email).unwrap_or(user.subject),
         role: None,
@@ -204,9 +213,34 @@ fn dummy_hash() -> &'static str {
     })
 }
 
+/// How many passwords are hashed or checked at once: one per processor, 2 to 16. Each takes 19 MiB
+/// and a processor for its whole time, so a thousand people signing in together would otherwise
+/// need almost 20 GB. The others wait their turn; none is refused.
+pub(super) fn password_checks_at_once() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, std::num::NonZero::get)
+        .clamp(2, 16)
+}
+
+/// Runs Argon2 work on the blocking pool, within [`password_checks_at_once`]. Work that began
+/// keeps its place until it ends, also when the person who asked for it is gone.
+pub(super) async fn argon2_work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    static TURNS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    let turns = TURNS.get_or_init(|| tokio::sync::Semaphore::new(password_checks_at_once()));
+    let turn = turns.acquire().await.map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Hashes a new password (PHC string) on the blocking pool.
 pub async fn hash_password(password: String) -> Result<String, ApiError> {
-    tokio::task::spawn_blocking(move || {
+    argon2_work(move || {
         argon2()
             .hash_password(password.as_bytes())
             .map(|h| h.to_string())
@@ -219,7 +253,7 @@ pub async fn hash_password(password: String) -> Result<String, ApiError> {
 /// Does `password` match `stored`? With no stored hash, verifies against the dummy hash (and
 /// answers no), so every path costs one Argon2id verification.
 pub async fn verify_password(password: String, stored: Option<String>) -> bool {
-    tokio::task::spawn_blocking(move || {
+    argon2_work(move || {
         let real = stored.is_some();
         let phc = stored.unwrap_or_else(|| {
             DUMMY_VERIFICATIONS.fetch_add(1, Ordering::Relaxed);

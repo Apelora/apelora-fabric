@@ -78,7 +78,7 @@ export function OperationsView({ onAuth }: { onAuth: (m: string) => void }) {
   const active = !!first && older.length === 0 && busy(first.items);
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(reload, 3000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") reload(); }, 3000);
     return () => clearInterval(t);
   }, [active, reload]);
   const control = useJobControl(() => reload());

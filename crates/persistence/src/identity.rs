@@ -15,11 +15,11 @@ use apelora_auth::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, PgPool, Row};
+use sqlx::{FromRow, PgPool, Postgres, QueryBuilder, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::pool::DO_NOT_WAIT;
+use crate::pool::{DO_NOT_WAIT, USE_RECORDED_EVERY};
 use crate::{Result, StoreError};
 
 pub const DEFAULT_ORGANIZATION: Uuid = Uuid::from_u128(1);
@@ -280,14 +280,17 @@ impl AppContext {
     }
 }
 
-pub async fn application_context(pool: &PgPool, name: &str) -> Result<Option<AppContext>> {
+pub async fn application_context(
+    db: impl sqlx::PgExecutor<'_>,
+    name: &str,
+) -> Result<Option<AppContext>> {
     let row = sqlx::query(
         "SELECT a.id, a.name, p.organization_id, a.project_id, a.environment_id, e.kind, e.incus_project,
                 a.archived_at IS NOT NULL AS archived
          FROM applications a JOIN projects p ON p.id = a.project_id LEFT JOIN environments e ON e.id = a.environment_id WHERE a.name = $1",
     )
     .bind(name)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?;
     Ok(row.map(|r| AppContext {
         application_id: r.get("id"),
@@ -314,28 +317,6 @@ pub async fn application_context_by_id(pool: &PgPool, id: Uuid) -> Result<Option
     }
 }
 
-/// Recent jobs of the applications the filter reaches (newest first).
-pub async fn recent_application_jobs(
-    pool: &PgPool,
-    f: &AccessFilter,
-    limit: i64,
-) -> Result<Vec<crate::JobView>> {
-    let (orgs, projects, apps) = arrays(f);
-    Ok(sqlx::query_as(&format!(
-        "SELECT {} FROM jobs j JOIN applications a ON a.id = j.application_id JOIN projects p ON p.id = a.project_id
-         WHERE $1 OR p.organization_id = ANY($2) OR a.project_id = ANY($3) OR a.id = ANY($4)
-         ORDER BY j.created_at DESC, j.id LIMIT $5",
-        crate::JOB_COLS
-    ))
-    .bind(all(f))
-    .bind(orgs)
-    .bind(projects)
-    .bind(apps)
-    .bind(limit.clamp(1, 500))
-    .fetch_all(pool)
-    .await?)
-}
-
 /// Filters and the page position for the jobs list.
 #[derive(Debug, Default, Clone)]
 pub struct JobQuery {
@@ -353,37 +334,81 @@ pub struct JobQuery {
 /// platform, including jobs that belong to no application; `Some` limits the list to the
 /// applications the filter reaches. Callers ask for one more than they show to learn whether
 /// another page exists.
+///
+/// Only the filters that are set are in the statement, so that each form is answered from an
+/// index (migration 0057); `history_tests.rs` guards that.
 pub async fn job_history(
     pool: &PgPool,
     scope: Option<&AccessFilter>,
     q: &JobQuery,
     limit: i64,
 ) -> Result<Vec<crate::JobView>> {
-    let (orgs, projects, apps) = scope.map(arrays).unwrap_or_default();
-    let (after_at, after_id) = q.after.unzip();
-    Ok(sqlx::query_as(&format!(
-        "SELECT {} FROM jobs j LEFT JOIN applications a ON a.id = j.application_id LEFT JOIN projects p ON p.id = a.project_id
-         WHERE (NOT $1 OR $2 OR p.organization_id = ANY($3) OR a.project_id = ANY($4) OR a.id = ANY($5))
-           AND ($6::text IS NULL OR j.status = $6)
-           AND ($7::text IS NULL OR j.kind LIKE $7 ESCAPE '\\')
-           AND ($8::text IS NULL OR a.name = $8)
-           AND ($9::timestamptz IS NULL OR j.created_at < $9 OR (j.created_at = $9 AND j.id > $10))
-         ORDER BY j.created_at DESC, j.id LIMIT $11",
-        crate::JOB_COLS
-    ))
-    .bind(scope.is_some())
-    .bind(scope.is_some_and(all))
-    .bind(orgs)
-    .bind(projects)
-    .bind(apps)
-    .bind(q.status.as_deref())
-    .bind(q.kind_prefix.as_deref().map(like_prefix))
-    .bind(q.application.as_deref())
-    .bind(after_at)
-    .bind(after_id)
-    .bind(limit.clamp(1, 500))
-    .fetch_all(pool)
-    .await?)
+    Ok(job_history_statement(scope, q, limit.clamp(1, 500))
+        .build_query_as()
+        .fetch_all(pool)
+        .await?)
+}
+
+pub(crate) fn job_history_statement(
+    scope: Option<&AccessFilter>,
+    q: &JobQuery,
+    limit: i64,
+) -> QueryBuilder<'static, Postgres> {
+    let mut sql = QueryBuilder::new(format!("SELECT {} FROM ", crate::JOB_COLS));
+    match scope.filter(|f| !all(f)) {
+        None => {
+            sql.push("jobs j WHERE true");
+            if let Some(name) = &q.application {
+                sql.push(" AND j.application_id = (SELECT id FROM applications WHERE name = ")
+                    .push_bind(name.clone())
+                    .push(")");
+            }
+            job_filters(&mut sql, q);
+        }
+        // The newest of each application the caller reaches, then the newest of those.
+        Some(f) => {
+            let (orgs, projects, apps) = arrays(f);
+            sql.push("(SELECT a.id FROM applications a JOIN projects p ON p.id = a.project_id WHERE (p.organization_id = ANY(")
+                .push_bind(orgs)
+                .push(") OR a.project_id = ANY(")
+                .push_bind(projects)
+                .push(") OR a.id = ANY(")
+                .push_bind(apps)
+                .push("))");
+            if let Some(name) = &q.application {
+                sql.push(" AND a.name = ").push_bind(name.clone());
+            }
+            sql.push(
+                ") mine CROSS JOIN LATERAL (SELECT * FROM jobs j WHERE j.application_id = mine.id",
+            );
+            job_filters(&mut sql, q);
+            sql.push(" ORDER BY j.created_at DESC, j.id LIMIT ")
+                .push_bind(limit)
+                .push(") j");
+        }
+    }
+    sql.push(" ORDER BY j.created_at DESC, j.id LIMIT ")
+        .push_bind(limit);
+    sql
+}
+
+fn job_filters(sql: &mut QueryBuilder<'_, Postgres>, q: &JobQuery) {
+    if let Some(status) = &q.status {
+        sql.push(" AND j.status = ").push_bind(status.clone());
+    }
+    if let Some(prefix) = &q.kind_prefix {
+        sql.push(" AND j.kind LIKE ").push_bind(like_prefix(prefix));
+    }
+    if let Some((at, id)) = q.after {
+        // The first condition alone lets the index start there.
+        sql.push(" AND j.created_at <= ")
+            .push_bind(at)
+            .push(" AND (j.created_at < ")
+            .push_bind(at)
+            .push(" OR j.id > ")
+            .push_bind(id)
+            .push(")");
+    }
 }
 
 /// Creates the application inside a project and environment, or returns the existing one if it
@@ -595,11 +620,11 @@ async fn write_user(
     .await?)
 }
 
-pub async fn user(pool: &PgPool, id: Uuid) -> Result<Option<UserRow>> {
+pub async fn user(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> Result<Option<UserRow>> {
     Ok(
         sqlx::query_as(&format!("SELECT {USER_COLS} FROM users WHERE id = $1"))
             .bind(id)
-            .fetch_optional(pool)
+            .fetch_optional(db)
             .await?,
     )
 }
@@ -857,7 +882,7 @@ pub async fn group_members(pool: &PgPool, group_id: Uuid) -> Result<Vec<UserRow>
 /// carries, matched only against mappings of the credential's own `source` (its issuer, or
 /// `directory:<id>`). Without a source, or for a mapping without one, names match nothing.
 pub async fn groups_of(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     user_id: Uuid,
     source: Option<&str>,
     token_groups: &BTreeSet<String>,
@@ -870,7 +895,7 @@ pub async fn groups_of(
     .bind(user_id)
     .bind(names)
     .bind(source)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(|r| r.get("id")).collect())
 }
@@ -922,10 +947,10 @@ pub async fn create_custom_role(
     })
 }
 
-pub async fn list_custom_roles(pool: &PgPool) -> Result<Vec<CustomRole>> {
+pub async fn list_custom_roles(db: impl sqlx::PgExecutor<'_>) -> Result<Vec<CustomRole>> {
     let rows =
         sqlx::query("SELECT id, name, description, permissions FROM custom_roles ORDER BY name")
-            .fetch_all(pool)
+            .fetch_all(db)
             .await?;
     Ok(rows
         .into_iter()
@@ -1146,6 +1171,15 @@ pub async fn list_assignments(
 /// Builds the decision engine for a caller: their live assignments (their own and their
 /// groups'), the custom roles those use, and the enabled access policies.
 pub async fn load_engine(pool: &PgPool, principals: &[PrincipalRef]) -> Result<Engine> {
+    load_engine_in(&mut *pool.acquire().await?, principals).await
+}
+
+/// [`load_engine`] on a connection the caller holds: every signed-in request loads one, and each
+/// connection taken from the pool costs two more trips to the database.
+pub async fn load_engine_in(
+    conn: &mut sqlx::PgConnection,
+    principals: &[PrincipalRef],
+) -> Result<Engine> {
     let (types, ids): (Vec<String>, Vec<Uuid>) = principals
         .iter()
         .map(|p| {
@@ -1160,7 +1194,7 @@ pub async fn load_engine(pool: &PgPool, principals: &[PrincipalRef]) -> Result<E
     ))
     .bind(types)
     .bind(ids)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let mut assignments = Vec::new();
     for r in &rows {
@@ -1211,7 +1245,7 @@ pub async fn load_engine(pool: &PgPool, principals: &[PrincipalRef]) -> Result<E
         .collect();
     let mut custom_roles = HashMap::new();
     if !custom_ids.is_empty() {
-        for c in list_custom_roles(pool).await? {
+        for c in list_custom_roles(&mut *conn).await? {
             if custom_ids.contains(&c.id) {
                 custom_roles.insert(c.id, c);
             }
@@ -1220,7 +1254,7 @@ pub async fn load_engine(pool: &PgPool, principals: &[PrincipalRef]) -> Result<E
     Ok(Engine {
         assignments,
         custom_roles,
-        policies: load_policies(pool).await?,
+        policies: load_policies(&mut *conn).await?,
     })
 }
 
@@ -1238,8 +1272,8 @@ pub struct PolicyRow {
     pub updated_at: OffsetDateTime,
 }
 
-pub async fn list_policies(pool: &PgPool) -> Result<Vec<PolicyRow>> {
-    Ok(sqlx::query_as("SELECT id, name, kind, parameters, enabled, updated_by, updated_at FROM access_policies ORDER BY name").fetch_all(pool).await?)
+pub async fn list_policies(db: impl sqlx::PgExecutor<'_>) -> Result<Vec<PolicyRow>> {
+    Ok(sqlx::query_as("SELECT id, name, kind, parameters, enabled, updated_by, updated_at FROM access_policies ORDER BY name").fetch_all(db).await?)
 }
 
 pub async fn save_policy(
@@ -1279,9 +1313,9 @@ pub async fn delete_policy(db: impl sqlx::PgExecutor<'_>, id: Uuid) -> Result<()
     }
 }
 
-pub async fn load_policies(pool: &PgPool) -> Result<Policies> {
+pub async fn load_policies(db: impl sqlx::PgExecutor<'_>) -> Result<Policies> {
     let mut p = Policies::default();
-    for row in list_policies(pool).await?.into_iter().filter(|r| r.enabled) {
+    for row in list_policies(db).await?.into_iter().filter(|r| r.enabled) {
         match row.kind.as_str() {
             "mfa" => {
                 if let Some(list) = row.parameters.get("environments").and_then(Value::as_array) {
@@ -1403,7 +1437,14 @@ pub async fn authenticate_service(
     token: &str,
 ) -> Result<Option<ServiceIdentityRow>> {
     let row = sqlx::query_as::<_, ServiceIdentityRow>(&format!(
-        "UPDATE service_identities SET last_used_at = now() WHERE token_hash = $1 AND kind = 'automation' AND disabled_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND {DO_NOT_WAIT} RETURNING {SERVICE_COLS}"
+        "WITH live AS (
+             SELECT * FROM service_identities
+             WHERE token_hash = $1 AND kind = 'automation' AND disabled_at IS NULL AND (expires_at IS NULL OR expires_at > now())),
+         used AS (
+             UPDATE service_identities SET last_used_at = now()
+             WHERE id IN (SELECT id FROM live) AND (last_used_at IS NULL OR last_used_at < now() - {USE_RECORDED_EVERY})
+               AND {DO_NOT_WAIT})
+         SELECT {SERVICE_COLS} FROM live"
     ))
     .bind(hash(token))
     .fetch_optional(pool)
@@ -1799,40 +1840,91 @@ fn like_prefix(p: &str) -> String {
 
 /// Newest first, at most `limit` (1–1,000). Platform-wide readers see everything (including
 /// events with no scope); others see only events that name an organization, project or
-/// application they may read. Every filter is served by an index (migration 0022).
+/// application they may read. Every filter is served by an index (migrations 0022 and 0057);
+/// only the filters that are set are in the statement.
 pub async fn audit_history(
     pool: &PgPool,
     f: &AccessFilter,
     q: &AuditQuery,
     limit: i64,
 ) -> Result<Vec<AuditRow>> {
-    let (orgs, projects, apps) = arrays(f);
-    Ok(sqlx::query_as(&format!(
-        "SELECT {AUDIT_COLS} FROM audit_events e
-         WHERE ($1 OR (e.scope IS NOT NULL AND ((e.scope->>'organization')::uuid = ANY($2) OR (e.scope->>'project')::uuid = ANY($3) OR (e.scope->>'application')::uuid = ANY($4))))
-           AND ($5::text IS NULL OR e.action LIKE $5)
-           AND ($6::text IS NULL OR e.outcome = $6)
-           AND ($7::bigint IS NULL OR e.id < $7)
-           AND ($8::text IS NULL OR e.actor = $8 OR lower(e.actor_name) = lower($8))
-           AND ($9::text IS NULL OR e.target = $9)
-           AND ($10::timestamptz IS NULL OR e.at >= $10)
-           AND ($11::timestamptz IS NULL OR e.at < $11)
-         ORDER BY e.id DESC LIMIT $12"
-    ))
-    .bind(all(f))
-    .bind(orgs)
-    .bind(projects)
-    .bind(apps)
-    .bind(q.action_prefix.as_deref().map(like_prefix))
-    .bind(q.outcome.as_deref())
-    .bind(q.before)
-    .bind(q.actor.as_deref())
-    .bind(q.target.as_deref())
-    .bind(q.from)
-    .bind(q.to)
-    .bind(limit.clamp(1, 1000))
-    .fetch_all(pool)
-    .await?)
+    Ok(audit_history_statement(f, q, limit.clamp(1, 1000))
+        .build_query_as()
+        .fetch_all(pool)
+        .await?)
+}
+
+pub(crate) fn audit_history_statement(
+    f: &AccessFilter,
+    q: &AuditQuery,
+    limit: i64,
+) -> QueryBuilder<'static, Postgres> {
+    let mut sql = QueryBuilder::new(format!("SELECT {AUDIT_COLS} FROM audit_events e WHERE "));
+    if all(f) {
+        sql.push("true");
+        audit_filters(&mut sql, q);
+    } else {
+        // The newest of each organization, project and application, then the newest of those.
+        // An event that several of them name is there once.
+        let (orgs, projects, apps) = arrays(f);
+        sql.push("e.id IN (SELECT id FROM (");
+        for (i, (key, ids)) in [
+            ("organization", orgs),
+            ("project", projects),
+            ("application", apps),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i > 0 {
+                sql.push(" UNION ");
+            }
+            sql.push("SELECT n.id FROM unnest(")
+                .push_bind(ids)
+                .push(format!(
+                    "::uuid[]) AS mine(id) CROSS JOIN LATERAL (SELECT e.id FROM audit_events e
+                     WHERE e.scope IS NOT NULL AND (e.scope->>'{key}')::uuid = mine.id"
+                ));
+            audit_filters(&mut sql, q);
+            sql.push(" ORDER BY e.id DESC LIMIT ")
+                .push_bind(limit)
+                .push(") n");
+        }
+        sql.push(") reached ORDER BY id DESC LIMIT ")
+            .push_bind(limit)
+            .push(")");
+    }
+    sql.push(" ORDER BY e.id DESC LIMIT ").push_bind(limit);
+    sql
+}
+
+fn audit_filters(sql: &mut QueryBuilder<'_, Postgres>, q: &AuditQuery) {
+    if let Some(prefix) = &q.action_prefix {
+        sql.push(" AND e.action LIKE ")
+            .push_bind(like_prefix(prefix));
+    }
+    if let Some(outcome) = &q.outcome {
+        sql.push(" AND e.outcome = ").push_bind(outcome.clone());
+    }
+    if let Some(before) = q.before {
+        sql.push(" AND e.id < ").push_bind(before);
+    }
+    if let Some(actor) = &q.actor {
+        sql.push(" AND (e.actor = ")
+            .push_bind(actor.clone())
+            .push(" OR lower(e.actor_name) = lower(")
+            .push_bind(actor.clone())
+            .push("))");
+    }
+    if let Some(target) = &q.target {
+        sql.push(" AND e.target = ").push_bind(target.clone());
+    }
+    if let Some(from) = q.from {
+        sql.push(" AND e.at >= ").push_bind(from);
+    }
+    if let Some(to) = q.to {
+        sql.push(" AND e.at < ").push_bind(to);
+    }
 }
 
 /// Audits a sign-in with an identity provider's token at most once per person per

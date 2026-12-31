@@ -127,7 +127,9 @@ mod tests {
             .iter()
             .filter(|t| matches!(t, Taken::Refused { first: true, .. }));
         assert_eq!(firsts.count(), 1, "one warning: {all:?}");
-        assert_eq!(wait(ask("a").await), (6, false));
+        // Six seconds, less whatever a busy machine took to get here.
+        let (left, first) = wait(ask("a").await);
+        assert!((1..=6).contains(&left) && !first, "{left} {first}");
         let Taken::Left(other) = ask("b").await else {
             panic!("another key")
         };

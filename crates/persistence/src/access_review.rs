@@ -82,13 +82,13 @@ pub async fn held_roles(pool: &PgPool) -> Result<Vec<HeldRole>> {
                 x.scope_type, x.scope_id, x.scope_name, x.via_group_id, x.via_group, x.id AS assignment_id, x.conditions, x.kind = 'emergency' AS emergency, x.since, x.granted_by,
                 x.created_by AS granted_by_ref, x.reason,
                 x.expires_at,
-                greatest(u.last_seen_at,
-                    (SELECT max(us.last_used_at) FROM user_sessions us WHERE us.user_id = u.id),
-                    (SELECT max(pt.last_used_at) FROM personal_tokens pt WHERE pt.user_id = u.id)) AS last_seen_at,
+                greatest(u.last_seen_at, us.last_used_at, pt.last_used_at) AS last_seen_at,
                 u.mfa_seen_at IS NOT NULL OR f.confirmed_at IS NOT NULL AS second_factor
          FROM person x JOIN users u ON u.id = x.user_id
          LEFT JOIN directories d ON d.url = u.issuer
          LEFT JOIN second_factors f ON f.user_id = u.id
+         LEFT JOIN (SELECT user_id, max(last_used_at) AS last_used_at FROM user_sessions GROUP BY user_id) us ON us.user_id = u.id
+         LEFT JOIN (SELECT user_id, max(last_used_at) AS last_used_at FROM personal_tokens GROUP BY user_id) pt ON pt.user_id = u.id
          UNION ALL
          SELECT 'group', g.id, coalesce(go.name || ' / ', '') || g.name, NULL, coalesce(d.name, g.external_source), true,
                 l.builtin_role, l.custom_role, l.custom_permissions, l.scope_type, l.scope_id, l.scope_name, NULL, NULL,
