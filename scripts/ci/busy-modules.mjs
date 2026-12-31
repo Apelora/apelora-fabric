@@ -83,7 +83,8 @@ export async function busyModules({ app, project, deploy, secret, say }) {
     p.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`${script.split("\n")[0]}: exit ${code}\n${(out + err).slice(-2000)}`))));
     p.stdin.end(`export PGPASSWORD=${password}\n{ ${script}\n} </dev/null\n`);
   });
-  await inDesk("for i in 1 2 3 4 5; do apt-get update -qq && break; sleep 3; done; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends apache2-utils redis-tools postgresql-client >/dev/null");
+  // pgbench comes with Debian's server package; the setting keeps a database from starting in the client.
+  await inDesk("mkdir -p /etc/postgresql-common; echo 'create_main_cluster = false' >/etc/postgresql-common/createcluster.conf; for i in 1 2 3 4 5; do apt-get update -qq && break; sleep 3; done; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends apache2-utils redis-tools postgresql >/dev/null");
   const rows = [];
   for (const l of LOADS) {
     const group = `/sys/fs/cgroup/lxc.payload.${project}_${app}-${l.module}`;
