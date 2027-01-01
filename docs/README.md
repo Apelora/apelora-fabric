@@ -12,7 +12,7 @@ Where to start, by what you want to do. The same pages are published, with the A
 
 ## I install and run the cluster
 
-1. [Servers and network](guides/servers-and-network.md), then [install Incus](guides/install-incus.md) and [install Apelora](guides/installing-apelora.md).
+1. [Servers and network](guides/servers-and-network.md), then [install Incus](guides/install-incus.md) and [install Apelora](guides/installing-apelora.md). On mini PCs, start with [build a cluster on small desktop computers](guides/small-desktop-cluster.md).
 2. [Signing in](guides/signing-in.md): the first token, roles, identity providers, local accounts and directories.
 3. [Access, roles and tokens](guides/access-and-tokens.md): giving and taking access, approvals, policies and quotas.
 4. [A tour of the Fabric Console](guides/fabric-console.md): every page, what it is for, and who sees it.

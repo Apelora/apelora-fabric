@@ -147,6 +147,8 @@ You may see `DATABASE_URL= cargo run -p apelora-control-plane` elsewhere. It sta
 
 ## When real servers arrive
 
+For mini PCs, start with [build a cluster on small desktop computers](small-desktop-cluster.md).
+
 Nothing in the lab is thrown away. The same join-token flow adds the servers, and the same tests run against them. Check these again on real servers, because the lab cannot show them:
 
 1. Fencing through a real BMC. To read a real BMC safely, the worker's `real_ipmi` test reads the power state and refuses a wrong GUID. It switches the server off only with `APELORA_IPMI_TEST_FENCE=1`.

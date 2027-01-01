@@ -226,6 +226,11 @@ The installation guides (`docs/guides/`) and the runbooks (`docs/runbooks/`) are
 
 ### Guides
 
+**Build a cluster on small desktop computers** (`guides/small-desktop-cluster.md`)
+
+- Section 4 (from `/etc/network/interfaces` to netplan): run on 2027-01-01 on a throwaway Debian 13 arm64 virtual machine on the lab, set up by hand as Debian's installer leaves one (`ifupdown`, DHCP, no netplan, no `systemd-resolved`). After the restart: the static address, the default route, name lookups, no failed unit. The way back (the page's troubleshooting table), on a second such machine the same day: after the restart the address came from DHCP through `networking` again, with the route, name lookups and no failed unit.
+- Everything else on the page: **NOT YET VERIFIED**. No small desktop computer, USB installation, firmware setting or pool on a partition has been tried.
+
 **Servers and network** (`guides/servers-and-network.md`)
 
 - The four-server lab runs virtual machines with one network card each, a private network between them, and a NAT bridge that Incus manages as the application uplink. Physical servers and separate storage networks have **not** been tried. Statements that rest on Incus's documentation or on our recommendation say so.

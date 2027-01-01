@@ -64,6 +64,8 @@ The examples use private addresses: `10.0.10.0/24` for management, `10.0.20.0/24
 
 ## 1. Choose the operating system
 
+Starting with empty computers, such as mini PCs? [Build a cluster on small desktop computers](small-desktop-cluster.md) says what to buy and how to install Debian on them.
+
 **Use Debian 13 ("trixie").** It is what Apelora's lab runs, and the only system Apelora has been tested on as a cluster.
 
 The lab: four servers (virtual machines standing in for physical servers), arm64 (aarch64), with these packages at the time of writing:
@@ -169,7 +171,7 @@ Good: it prints the name. Set it before Incus is installed. The certificate Incu
 
 Cluster members find each other by address, and an address that changes after a restart stops the cluster (see [troubleshooting](incus-troubleshooting.md#if-something-goes-wrong)). Give each server a static address.
 
-Debian 13 cloud images, which the lab uses, configure the network with **netplan** and **systemd-networkd**. A server installed from the Debian installer may use `/etc/network/interfaces` instead. Check which one you have:
+Debian 13 cloud images, which the lab uses, configure the network with **netplan** and **systemd-networkd**. A server installed from the Debian installer uses `/etc/network/interfaces` instead: [change it to netplan](small-desktop-cluster.md#4-change-the-network-to-netplan) first, because the uplink steps need it. Check which one you have:
 
 ```sh
 ls /etc/netplan/ /etc/network/interfaces 2>/dev/null

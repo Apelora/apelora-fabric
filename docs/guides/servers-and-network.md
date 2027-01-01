@@ -1,6 +1,6 @@
 # Servers and network
 
-This page says what the servers need, how many network cards to give them, and which IP addresses Apelora Fabric and Incus use. Read it before you [install Incus](install-incus.md), the first of the five pages that build the cluster.
+This page says what the servers need, how many network cards to give them, and which IP addresses Apelora Fabric and Incus use. Read it before you [install Incus](install-incus.md), the first of the five pages that build the cluster. To use mini PCs instead of rack servers, start with [build a cluster on small desktop computers](small-desktop-cluster.md).
 
 ## The short answers
 
@@ -134,7 +134,7 @@ When to do each part:
 ### Before you start
 
 - A root shell on each server. Use its console if you can: a screen and keyboard, or the remote console of its management controller. Over SSH, the steps below arm a rollback first.
-- A server that configures its network with **netplan** and **systemd-networkd**: `ls /etc/netplan/` lists a file, and `systemctl is-active systemd-networkd` prints `active`. Debian 13 cloud images and Ubuntu do. For `/etc/network/interfaces`, see [Details](#details).
+- A server that configures its network with **netplan** and **systemd-networkd**: `ls /etc/netplan/` lists a file, and `systemctl is-active systemd-networkd` prints `active`. Debian 13 cloud images and Ubuntu do. A server from Debian's installer uses `/etc/network/interfaces`: [change it to netplan](small-desktop-cluster.md#4-change-the-network-to-netplan), or see [Details](#details).
 - The values of [install Incus](install-incus.md#values-used-on-these-pages).
 
 ### A bridge on the single card
