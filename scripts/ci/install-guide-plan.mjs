@@ -71,8 +71,8 @@ export const PLAN = [
       { section: "2. PostgreSQL", starts: "jq -rn --arg p", on: "host", good: [/^p%40ss%3Aw%2Frd$/m] },
       {
         section: "3. Get the programs", starts: "TAG=$(curl", on: "host", again: NETWORK, good: [/^v\d+\.\d+\.\d+\S* (x86_64|aarch64)$/m],
-        // CI machines share addresses, so GitHub's limit is often used up. The guide says what to do then.
-        otherwise: { when: /error: 403/, code: 'TAG={newest}\nARCH=$(uname -m)\necho "$TAG $ARCH"', why: "GitHub's hourly limit is used up, so the tag is set by hand, as the guide says" },
+        // CI machines share addresses, so GitHub's limit is often used up, and some cannot reach its API at all. The guide says what to do then.
+        otherwise: { when: /error: 403|Failed to connect to api\.github\.com/, code: 'TAG={newest}\nARCH=$(uname -m)\necho "$TAG $ARCH"', why: "GitHub's API does not answer this machine, so the tag is set by hand, as the guide says" },
       },
       { section: "3. Get the programs", starts: "mkdir -p /root/apelora-$TAG", on: "host", again: NETWORK },
       { section: "3. Get the programs", starts: "sha256sum --check", on: "host", good: [/^(\S+\.tar\.gz: OK\s*){5}$/m] },

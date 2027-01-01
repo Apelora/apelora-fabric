@@ -263,7 +263,7 @@ jq -rn --arg p 'p@ss:w/rd' '$p|@uri'        # prints p%40ss%3Aw%2Frd
 
    Good, at the time of writing: `v0.1.0-alpha.36 aarch64` (or `x86_64`). With the GitHub CLI, `gh release list --repo Apelora/apelora-fabric --limit 3` shows the same. All releases, with their notes: <https://github.com/Apelora/apelora-fabric/releases>.
 
-   If `curl` answers `403`, GitHub's hourly limit for your network address is used up: 60 requests without a sign-in, shared by everyone behind that address. Take the newest tag from the releases page and set it by hand, for example `TAG=v0.1.0-alpha.36`, then run the other two lines.
+   If `curl` answers `403`, GitHub's hourly limit for your network address is used up: 60 requests without a sign-in, shared by everyone behind that address. If it answers `Failed to connect to api.github.com`, this host cannot reach GitHub's API. In both cases, take the newest tag from the releases page and set it by hand, for example `TAG=v0.1.0-alpha.36`, then run the other two lines. The downloads in step 2 come from `github.com`, which this host must reach.
 
 2. **Download** the two services for your processor, the two screens, the install files, and the checksum files:
 

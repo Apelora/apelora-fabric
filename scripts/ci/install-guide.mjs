@@ -152,6 +152,16 @@ function addressOf(name) {
   return a.address;
 }
 
+/** After a failed download: which addresses the Apelora host and this machine get for GitHub, and whether each can connect. */
+function reach() {
+  const look = `for n in api.github.com github.com; do
+    echo "$n: $(getent ahostsv4 $n | awk '{print $1}' | sort -u | xargs) $(curl -sS -o /dev/null -m 10 -w 'connected to %{remote_ip}, %{http_code}' https://$n/ 2>&1 | tr '\\n' ' ')"
+  done; ip -4 route show default`;
+  for (const [where, ask] of [["the Apelora host", () => inHost(look)], ["this machine", () => sh("bash", ["-c", look])]]) {
+    try { say(`     from ${where}:\n${ask().trimEnd()}`); } catch (e) { say(`     from ${where}: ${e.message}`); }
+  }
+}
+
 /** The part of the tutorial with this name. */
 function browser(part) {
   const tokenFile = join(run, "token");
@@ -216,6 +226,7 @@ async function guide({ guide: file, steps }, shells) {
     let out = await type();
     if (step.again?.test(out)) {
       say(`${name}: no connection, trying once more in 30 s: ${step.again.exec(out)[0]}`);
+      reach();
       await new Promise((r) => setTimeout(r, 30_000));
       out = await type();
     }
@@ -229,7 +240,6 @@ async function guide({ guide: file, steps }, shells) {
       if (process.env.GITHUB_ACTIONS && ctx.token) console.log(`::add-mask::${ctx.token}`);
     }
     if (step.secret === "passwords") ctx.passwords = (out.match(/^[0-9a-f]{48}$/gm) ?? []).join("\n");
-    if (process.env.GITHUB_ACTIONS && step.secret === "passwords") for (const p of ctx.passwords.split("\n")) console.log(`::add-mask::${p}`);
     ctx.tag ||= /^(v\d+\.\d+\.\d+\S*) (?:x86_64|aarch64)$/m.exec(out)?.[1] ?? "";
     const problems = out.split("\n").filter((l) => l.startsWith("@@failed: ")).map((l) => `failed: ${l.slice(10)}`);
     for (const g of step.good ?? []) {
