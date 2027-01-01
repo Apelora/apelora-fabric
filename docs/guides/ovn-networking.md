@@ -499,7 +499,7 @@ Do this before the certificates expire, or at once when a key has been seen by s
 
    Run the check of point 4 before you go to the next server.
 
-7. **Restart Incus**, one server at a time. Instances keep running. Without the restart, Incus goes on trying the old certificates hundreds of times a second. That takes more than one processor core on each server and fills the databases' logs with gigabytes a day.
+7. **Restart Incus**, one server at a time. Instances keep running. Without the restart, Incus goes on trying the old certificates hundreds of times a second. That takes more than one processor core on each server and fills the databases' logs with gigabytes a day. The Incus project has [a report of this](https://github.com/lxc/incus/issues/4746).
 
    ```sh
    systemctl restart incus.service
