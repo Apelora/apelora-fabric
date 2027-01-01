@@ -111,17 +111,22 @@ A released migration that is gone or renumbered fails the job before anything ru
 
 ## The installation guides as written
 
-`install-guide.yml` finds a guide that no longer matches the newest release, and a release that does not install on x86-64. The runner becomes a cluster of one Incus server with OVN, and Debian 13 in a virtual machine (2 CPUs, 4 GiB of memory) becomes the Apelora host.
+`install-guide.yml` finds a guide that no longer matches the newest release, and a release that does not install on x86-64. The runner becomes a cluster of one Incus server with OVN, and Debian 13 in a virtual machine (2 CPUs, 4 GiB of memory) becomes the Apelora host. Two jobs run side by side:
+
+| Job (`DATABASE`) | Where PostgreSQL runs |
+|---|---|
+| `same-host` | On the Apelora host |
+| `another-server` | In a Debian 13 container of its own, reached over TLS with a certificate from an authority made for the run |
 
 - `scripts/ci/guide-blocks.mjs` reads the shell blocks out of the guides, so the test types what the page says. It holds no copy of a command.
-- `scripts/ci/install-guide-plan.mjs` has one step for every block of the sections it covers: run it, or skip it with the reason. Only the example values (names, addresses, passwords) are replaced.
+- `scripts/ci/install-guide-plan.mjs` has one step for every block of the sections it covers: run it, or skip it with the reason. `on` names the machine, and `only` a step that belongs to one of the two jobs. Only the example values (names, addresses, passwords) are replaced.
 - `scripts/ci/install-guide.mjs` runs the blocks in one root shell per machine, in the order of the page. A command that fails inside a block fails the run, even when the block goes on.
 
 **When you add, remove or reorder a shell block in one of these guides**, change its step in the plan. `npm run test:scripts` fails until every block has one.
 
 The test installs the newest published release, not the change's own code. A guide that describes something not yet released therefore fails here until the release is out. Run it only on a machine that may be thrown away: it needs root and `APELORA_THROWAWAY=1`, and it changes the whole machine.
 
-It also measures the memory of the installation and of twenty idle containers, and prints both in the run's summary ([figures](../design/capacity-lab-sizing.md#x86-64-one-server-in-ci-measured-2026-12-31)). The weekly run and a run by hand also put NGINX, Valkey and PostgreSQL [under load](../design/capacity-lab-sizing.md#modules-under-load-on-x86-64-measured-2026-12-31) (`scripts/ci/busy-modules.mjs`), about two minutes more. Any failed request fails the run.
+The `same-host` job also measures the memory of the installation and of twenty idle containers, and prints both in the run's summary ([figures](../design/capacity-lab-sizing.md#x86-64-one-server-in-ci-measured-2026-12-31)). The weekly run and a run by hand also put NGINX, Valkey and PostgreSQL [under load](../design/capacity-lab-sizing.md#modules-under-load-on-x86-64-measured-2026-12-31) (`scripts/ci/busy-modules.mjs`), about two minutes more. Any failed request fails the run.
 
 What it does not show: DNS names and certificates from a real authority, more than one server, a server's own network cards, or how fast a real server is.
 
