@@ -924,6 +924,18 @@ Back up Apelora's own database from the first day: a daily `pg_dump` with the pr
 
 Removing Apelora leaves your applications running on Incus; they are then no longer supervised.
 
+If you set up [the upgrade command](../runbooks/upgrade-apelora.md), remove it first, with its nightly timer and the release it kept. Without the timer, the first line prints an error that you can ignore:
+
+```sh
+systemctl disable --now apelora-upgrade.timer
+rm -f /etc/systemd/system/apelora-upgrade.service /etc/systemd/system/apelora-upgrade.timer /usr/local/sbin/apelora-upgrade
+rm -rf /usr/local/lib/apelora /var/lib/apelora-upgrade /var/lib/apelora-upgrade-last.json
+```
+
+If you scheduled [the database backups](../runbooks/apelora-database-backup.md#5-schedule-backups-and-drills), run `systemctl disable --now apelora-db-backup.timer apelora-db-restore-drill.timer`, then delete the four `apelora-db-*` files in `/etc/systemd/system/` and the scripts in `/opt/apelora/ops/`. The backups themselves stay in `/srv/apelora-backups`.
+
+Then remove Apelora:
+
 ```sh
 systemctl disable --now apelora-deployment-worker apelora-control-plane
 rm -f /etc/systemd/system/apelora-control-plane.service /etc/systemd/system/apelora-deployment-worker.service

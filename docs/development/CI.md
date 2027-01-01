@@ -9,7 +9,7 @@ CI has to be fast enough that nobody waits on it and strict enough that main sta
 | `ci.yml` | every pull request and push to main, by hand | the areas the change touches: frontend (typecheck, lint, unit, build, release packing of the screens and the install files, generated files), Rust lint (fmt, clippy) and Rust test (with PostgreSQL and the database backup drill) as separate jobs, the previous release on the new schema ([below](#previous-release-on-the-new-schema)), dependencies, secrets and workflow files (actionlint), example systemd units and the NGINX configuration (`scripts/ci/verify-install-examples.sh`), the example collector compose file (`scripts/ci/verify-observe-examples.sh`), signing and checking release bundles and the published release keys (`scripts/release/test-sign.sh`, every change), the `@smoke` browser tests, and, on every change, API compatibility ([below](#api-compatibility)); `CI passed` sums them up | a few minutes; the smoke tests take about 35 s locally |
 | `e2e-full.yml` | nightly on main, by hand, on a pull request labelled `full-e2e` | the whole Playwright suite, split by test over four runners | about a quarter of the single-runner time |
 | `real-incus.yml` | pull requests that touch the Incus adapter, domain, persistence, worker, lab setup, or the workspace/toolchain files; nightly; by hand | Incus on the runner, from the channel in `upstream.lock.yaml` (`scripts/test-cluster/install-incus.sh`, then `up.sh` with `APELORA_TEST_LOCAL=1`), then the one-member REAL INCUS TESTED tests: container and OCI lifecycle, refused architecture, join tokens, volumes, in-place resize, logs, a cluster setting. The step fails unless those 9 tests actually ran. Nightly and by hand, the same tests also run on the daily build of upstream Incus main (channel `daily`); a scheduled failure there opens or comments on an issue. | about 3 minutes (9 tests in 49 s after a cold compile) |
-| `install-guide.yml` | weekly; by hand; pull requests and pushes to main that change an installation guide it follows or a file of the test | Installs the newest published release on x86-64 with the commands of [private networks between servers](../guides/ovn-networking.md), [the project and identities](../guides/apelora-project.md) and [install Apelora Fabric](../guides/installing-apelora.md), then does the [first application](../guides/first-application.md) in a browser and uninstalls ([below](#the-installation-guides-as-written)) | about 5 minutes |
+| `install-guide.yml` | weekly; by hand; pull requests and pushes to main that change an installation guide it follows or a file of the test | Installs the newest published release on x86-64 with the commands of [private networks between servers](../guides/ovn-networking.md), [the project and identities](../guides/apelora-project.md) and [install Apelora Fabric](../guides/installing-apelora.md), then does the [first application](../guides/first-application.md) in a browser and uninstalls. Another job upgrades to that release and goes back ([below](#the-installation-guides-as-written)) | about 5 minutes |
 | `codeql.yml` | pull requests, main, weekly | CodeQL for Rust, TypeScript and the workflows, shipping code only | |
 | `code-scanning-alerts.yml` | daily, after each CodeQL run on main, by hand | `scripts/security/code-scanning.sh` lists the open alerts on main; one issue titled "Open code scanning alerts on main", labelled `security`, stays open and up to date while a critical, high or error alert is open, and closes when none is left | under a minute |
 | `dependency-review.yml` | pull requests | refuses new dependencies with high-severity advisories | |
@@ -111,15 +111,16 @@ A released migration that is gone or renumbered fails the job before anything ru
 
 ## The installation guides as written
 
-`install-guide.yml` finds a guide that no longer matches the newest release, and a release that does not install on x86-64. The runner becomes a cluster of one Incus server with OVN, and Debian 13 in a virtual machine (2 CPUs, 4 GiB of memory) becomes the Apelora host. Two jobs run side by side:
+`install-guide.yml` finds a guide that no longer matches the newest release, and a release that does not install on x86-64. The runner becomes a cluster of one Incus server with OVN, and Debian 13 in a virtual machine (2 CPUs, 4 GiB of memory) becomes the Apelora host. Three jobs run side by side:
 
-| Job (`DATABASE`) | Where PostgreSQL runs |
+| Job (`LAYOUT`) | What it does |
 |---|---|
-| `same-host` | On the Apelora host |
-| `another-server` | In a Debian 13 container of its own, reached over TLS with a certificate from an authority made for the run |
+| `same-host` | PostgreSQL is on the Apelora host |
+| `another-server` | PostgreSQL is in a Debian 13 container of its own, reached over TLS with a certificate from an authority made for the run |
+| `upgrade` | Installs the release before the newest and deploys the first application. Then it follows [upgrade Apelora](../runbooks/upgrade-apelora.md) to the newest release, goes back with `apelora-upgrade rollback`, goes back again by [restoring the database](../runbooks/offline-update.md#7-roll-back-only-if-the-check-fails), and upgrades once more |
 
 - `scripts/ci/guide-blocks.mjs` reads the shell blocks out of the guides, so the test types what the page says. It holds no copy of a command.
-- `scripts/ci/install-guide-plan.mjs` has one step for every block of the sections it covers: run it, or skip it with the reason. `on` names the machine, and `only` a step that belongs to one of the two jobs. Only the example values (names, addresses, passwords) are replaced.
+- `scripts/ci/install-guide-plan.mjs` has one step for every block of the sections it covers: run it, or skip it with the reason. `on` names the machine, and `only` a step that belongs to one of the jobs. The plan `UPGRADE` is what the job `upgrade` does while the first application runs. Only the example values (names, addresses, passwords) are replaced.
 - `scripts/ci/install-guide.mjs` runs the blocks in one root shell per machine, in the order of the page. A command that fails inside a block fails the run, even when the block goes on.
 
 **When you add, remove or reorder a shell block in one of these guides**, change its step in the plan. `npm run test:scripts` fails until every block has one.
@@ -129,6 +130,8 @@ The test installs the newest published release, not the change's own code. A gui
 The `same-host` job also measures the memory of the installation and of twenty idle containers, and prints both in the run's summary ([figures](../design/capacity-lab-sizing.md#x86-64-one-server-in-ci-measured-2026-12-31)). The weekly run and a run by hand also put NGINX, Valkey and PostgreSQL [under load](../design/capacity-lab-sizing.md#modules-under-load-on-x86-64-measured-2026-12-31) (`scripts/ci/busy-modules.mjs`), about two minutes more. Any failed request fails the run.
 
 What it does not show: DNS names and certificates from a real authority, more than one server, a server's own network cards, or how fast a real server is.
+
+The `upgrade` job checks after every step that the right release runs, that it is connected to Incus, and that the application's two instances are still the same processes. A change made after the upgrade must survive `rollback` and must be gone after the restore. The run's summary has the seconds each step took. The job installs the older release with today's guide, so a release that changes the installation steps makes this job fail until the release after it is out.
 
 ## Speed rules
 

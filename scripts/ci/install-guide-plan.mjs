@@ -5,18 +5,26 @@
 //
 // on:     "member" (the Incus server), "host" (the Apelora host, a clean Debian 13 machine) or
 //         "database" (the machine that runs PostgreSQL: the Apelora host, or a third machine when
-//         the test runs with DATABASE=another-server)
-// only:   "another-server": skipped when PostgreSQL is on the Apelora host
+//         the test runs with LAYOUT=another-server)
+// only:   "another-server" or "upgrade": skipped in the other layouts of the test
 // values: the guide's example values and what this test uses instead ({name} is filled in at run time)
 // good:   what the guide says a good answer looks like
 // secret: the output holds a credential and is never printed
 // again:  typed once more, after 30 s, when the output shows this; only for blocks that may run twice
 // otherwise: what the guide says to do instead when the output shows `when`
+// older:  typed instead in the layout "upgrade", which starts from the release before the newest
+// before, then: a function of install-guide.mjs that runs before or after the block
 
 const trial = "a trial with one server uses the page's shortcut for one database";
 const oldRelease = "only for releases up to v0.1.0-alpha.12";
 /** No connection, or an answer 5xx: the download did not happen, and says nothing about the guide. */
 export const NETWORK = /curl: \((?:6|7|28|35|52|56)\) .*|curl: \(22\) .*error: 5\d\d/;
+
+// CI machines share addresses, so GitHub's limit is often used up, and some cannot reach its API at all. The guide says what to do then.
+const NO_API = /error: 403|Failed to connect to api\.github\.com/;
+const byHand = (tag) => `TAG={${tag}}\nARCH=$(uname -m)\necho "$TAG $ARCH"`;
+const tagByHand = { when: NO_API, code: byHand("newest"), why: "GitHub's API does not answer this machine, so the tag is set by hand, as the guide says" };
+const tagged = /^v\d+\.\d+\.\d+\S* (x86_64|aarch64)$/m;
 
 export const PLAN = [
   {
@@ -70,9 +78,8 @@ export const PLAN = [
       { section: "2. PostgreSQL", starts: "apt-get install -y postgresql-client", on: "host", only: "another-server", good: [/^\s*apelora\s*\| t\s*\| TLSv1\.[23]/m, /^\s*apelora_service\s*\| t\s*\| TLSv1\.[23]/m] },
       { section: "2. PostgreSQL", starts: "jq -rn --arg p", on: "host", good: [/^p%40ss%3Aw%2Frd$/m] },
       {
-        section: "3. Get the programs", starts: "TAG=$(curl", on: "host", again: NETWORK, good: [/^v\d+\.\d+\.\d+\S* (x86_64|aarch64)$/m],
-        // CI machines share addresses, so GitHub's limit is often used up, and some cannot reach its API at all. The guide says what to do then.
-        otherwise: { when: /error: 403|Failed to connect to api\.github\.com/, code: 'TAG={newest}\nARCH=$(uname -m)\necho "$TAG $ARCH"', why: "GitHub's API does not answer this machine, so the tag is set by hand, as the guide says" },
+        section: "3. Get the programs", starts: "TAG=$(curl", on: "host", again: NETWORK, good: [tagged],
+        otherwise: tagByHand, older: byHand("previous"),
       },
       { section: "3. Get the programs", starts: "mkdir -p /root/apelora-$TAG", on: "host", again: NETWORK },
       { section: "3. Get the programs", starts: "sha256sum --check", on: "host", good: [/^(\S+\.tar\.gz: OK\s*){5}$/m] },
@@ -102,9 +109,84 @@ export const PLAN = [
       { section: "9. Run preflight", starts: "read -rs -p 'Token: ' TOKEN", on: "host", values: { "curl -fsS": "curl -fsS -k" }, input: "token", good: [/^(pass|warn)$/m], bad: [/^fail\t/m] },
       { section: "10. Deploy a first application", starts: "incus list --project apelora", on: "member", before: "tutorial", good: [/hello-web-nginx-01\s*│\s*RUNNING/, /hello-web-nginx-01-r2\s*│\s*RUNNING/] },
       { section: "10. Deploy a first application", starts: "bash -c 'set -a; . /etc/apelora/apelora.env", on: "host", before: "tidy", values: { "885518ca-5144-40ac-b357-d5fc3073757d": "{tokenId}" }, good: [/^Revoked token /m] },
-      { section: "Uninstalling", starts: "systemctl disable --now", on: "host", before: "uninstall" },
+      { section: "Uninstalling", starts: "systemctl disable --now apelora-upgrade.timer", on: "host", only: "upgrade" },
+      { section: "Uninstalling", starts: "systemctl disable --now apelora-deployment-worker", on: "host", before: "uninstall" },
       { section: "Uninstalling", starts: "sudo -u postgres psql", on: "database", good: [/DROP DATABASE\s+DROP ROLE\s+DROP ROLE/] },
       { section: "Uninstalling", starts: "incus config trust remove", on: "member", values: { "<fingerprint of apelora-deploy>": "{deployId}", "<fingerprint of apelora-admin>": "{adminId}" }, then: "gone" },
+    ],
+  },
+];
+
+const command = "the upgrade command does this";
+/** The command's own ways of saying that GitHub's API did not answer. Its downloads come from github.com and do not need it. */
+const NO_LIST = /cannot read the list of releases from api\.github\.com/;
+const NO_PROOF = /no build attestation is published for/;
+const carried = (what) => ({ when: new RegExp(`${NO_LIST.source}|${NO_PROOF.source}`), before: "carry", code: `apelora-upgrade ${what} {newest} --from /root/carried`, why: "GitHub's API does not answer this machine, so the release and its attestations are carried in" });
+const applied = { section: "Upgrade now", starts: "apelora-upgrade apply", on: "host", otherwise: carried("apply"), good: [/done: {newest} runs/] };
+
+/**
+ * The layout "upgrade": from the release before the newest to the newest with the upgrade command,
+ * back with it, back with a restore of the database, and to the newest again (issue #17). It runs
+ * while the first application does.
+ */
+export const UPGRADE = [
+  {
+    guide: "docs/runbooks/apelora-database-backup.md",
+    steps: [
+      { section: "3. Set up the backup host", starts: "install -d -m 0700", on: "host" },
+      { section: "3. Set up the backup host", starts: "DATABASE_URL=", skip: "only for the nightly backup: the upgrade command signs in as the database's owner" },
+      { section: "3. Set up the backup host", starts: "set -a; . /etc/apelora/db-backup.env", skip: "the upgrade makes the backup" },
+      { section: "3. Set up the backup host", starts: "chown apelora:apelora", skip: command },
+    ],
+  },
+  {
+    guide: "docs/guides/installing-apelora.md",
+    steps: [
+      { section: "3. Get the programs", starts: "TAG=$(curl", on: "host", before: "newest", again: NETWORK, good: [tagged], otherwise: tagByHand },
+      { section: "3. Get the programs", starts: "mkdir -p /root/apelora-$TAG", on: "host", again: NETWORK },
+      { section: "3. Get the programs", starts: "sha256sum --check", on: "host", good: [/^(\S+\.tar\.gz: OK\s*){5}$/m] },
+      { section: "3. Get the programs", starts: "for f in *.tar.gz; do gh attestation", skip: "the host has no GitHub CLI yet; the test checks the archives on the other machine", copy: "attestations" },
+      { section: "3. Get the programs", starts: "tar -xzf apelora-control-plane", skip: command },
+      { section: "3. Get the programs", starts: "tar -xzf apelora-install-files", skip: "the upgrade page unpacks this archive itself" },
+      { section: "3. Get the programs", starts: "RAW=", skip: oldRelease },
+    ],
+  },
+  {
+    guide: "docs/runbooks/upgrade-apelora.md",
+    steps: [
+      { section: "Set it up once", starts: "cd /root/apelora-$TAG", on: "host" },
+      { section: "Set it up once", starts: "install -d -m 0755 /etc/apt/keyrings", on: "host", good: [/gh version (?:2\.(?:49|[5-9]\d|\d{3,})|[3-9]|\d{2,})\./] },
+      { section: "Set it up once", starts: "apelora-upgrade status", on: "host", good: [/installed: {previous}; running: \S+; channel: \w+; trust: attestation/] },
+      { section: "Upgrade now", starts: "apelora-upgrade check", on: "host", good: [/{newest} is available; {previous} is installed/], otherwise: { when: NO_LIST, skip: "GitHub's API does not answer this machine" } },
+      { section: "Upgrade now", starts: "apelora-upgrade plan", on: "host", otherwise: carried("plan"), good: [/from {previous} to {newest}/, /^apelora-upgrade: database: /m, /nothing was changed/] },
+      { ...applied, before: "stopwatch", then: "upgraded" },
+      { section: "Let the host do it every night", starts: "SRC=", on: "host", good: [/apelora-upgrade\.timer/] },
+      { section: "Go back", starts: "apelora-upgrade rollback", on: "host", before: "stopwatch", good: [/done: {previous} runs/], then: "rolledBack" },
+    ],
+  },
+  {
+    guide: "docs/runbooks/offline-update.md",
+    steps: [
+      { section: "Before you start", starts: "VERSION=", on: "host", values: { "VERSION=v0.1.0-alpha.13": "VERSION={newest}", "/srv/apelora-backups/apelora-before-$VERSION.dump": "{backup}" } },
+      { section: "7. Roll back (only if the check fails)", starts: "systemctl stop apelora-deployment-worker", on: "host", before: "stopwatch" },
+      { section: "7. Roll back (only if the check fails)", starts: 'pg_restore --list "$BACKUP"', on: "host", good: [/^readable$/m], bad: [/^(?:psql|pg_restore): error/m] },
+      { section: "7. Roll back (only if the check fails)", starts: "APPLY=1 ROLLBACK=1", skip: "apelora-upgrade rollback has put the files back already" },
+    ],
+  },
+  {
+    guide: "docs/runbooks/offline-update.md",
+    steps: [
+      { section: "5. Upgrade the tables, then start the control plane and the worker", starts: "/usr/local/bin/apelora-control-plane migrate", skip: "the restored tables are the ones this release had" },
+      { section: "5. Upgrade the tables, then start the control plane and the worker", starts: "systemctl start apelora-control-plane", on: "host" },
+      { section: "5. Upgrade the tables, then start the control plane and the worker", starts: "systemctl start apelora-deployment-worker", on: "host", then: "restored" },
+    ],
+  },
+  {
+    guide: "docs/runbooks/upgrade-apelora.md",
+    steps: [
+      { section: "Upgrade now", starts: "apelora-upgrade check", skip: "done above" },
+      { section: "Upgrade now", starts: "apelora-upgrade plan", skip: "done above" },
+      { ...applied, before: "stopwatch", then: "upgradedAgain" },
     ],
   },
 ];

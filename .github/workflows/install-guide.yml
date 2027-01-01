@@ -3,10 +3,11 @@ name: Install guide
 # Installs the newest published release by the installation guides' own commands on the throwaway
 # runner (x86-64): a real Incus with OVN, and a clean Debian 13 virtual machine as the Apelora
 # host (scripts/ci/install-guide.mjs, docs/development/CI.md). Once with PostgreSQL on that host,
-# and once with PostgreSQL on a machine of its own, over TLS. It finds a guide that no longer
-# matches the release, and a release that does not install on x86-64. Weekly, on demand, and when a
-# guide or a file that the guides install changes. The runner is the only machine it changes;
-# credentials are made on it and never leave it.
+# and once with PostgreSQL on a machine of its own, over TLS. A third run starts from the release
+# before the newest: it upgrades by the upgrade page, goes back, restores the database and upgrades
+# again. It finds a guide that no longer matches the release, and a release that does not install or
+# upgrade on x86-64. Weekly, on demand, and when a guide or a file that the guides install changes.
+# The runner is the only machine it changes; credentials are made on it and never leave it.
 on:
   push:
     branches: [main]
@@ -15,6 +16,9 @@ on:
       - "docs/guides/apelora-project.md"
       - "docs/guides/ovn-networking.md"
       - "docs/guides/first-application.md"
+      - "docs/runbooks/upgrade-apelora.md"
+      - "docs/runbooks/offline-update.md"
+      - "docs/runbooks/apelora-database-backup.md"
       - "scripts/ci/guide-blocks.mjs"
       - "scripts/ci/install-guide*.mjs"
       - "scripts/test-cluster/check-install.sh"
@@ -27,6 +31,9 @@ on:
       - "docs/guides/apelora-project.md"
       - "docs/guides/ovn-networking.md"
       - "docs/guides/first-application.md"
+      - "docs/runbooks/upgrade-apelora.md"
+      - "docs/runbooks/offline-update.md"
+      - "docs/runbooks/apelora-database-backup.md"
       - "scripts/ci/guide-blocks.mjs"
       - "scripts/ci/install-guide*.mjs"
       - "scripts/test-cluster/check-install.sh"
@@ -46,12 +53,12 @@ concurrency:
 
 jobs:
   install:
-    name: Install the newest release by the guides (x86-64, real Incus, PostgreSQL on ${{ matrix.database }})
+    name: Install by the guides (x86-64, real Incus, ${{ matrix.layout }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        database: [same-host, another-server]
+        layout: [same-host, another-server, upgrade]
     timeout-minutes: 45
     permissions:
       contents: read
@@ -71,9 +78,9 @@ jobs:
       - name: Install Apelora by the guides, and deploy the first application
         env:
           APELORA_THROWAWAY: "1"
-          DATABASE: ${{ matrix.database }}
+          LAYOUT: ${{ matrix.layout }}
           # Three modules under full load as well (issue #16), about three minutes more.
           MEASURE_BUSY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
           GH_TOKEN: ${{ github.token }}
           PLAYWRIGHT_BROWSERS_PATH: /home/runner/.cache/ms-playwright
-        run: sudo --preserve-env=APELORA_THROWAWAY,DATABASE,MEASURE_BUSY,GH_TOKEN,PLAYWRIGHT_BROWSERS_PATH,GITHUB_ACTIONS,GITHUB_STEP_SUMMARY env "PATH=$PATH" node scripts/ci/install-guide.mjs
+        run: sudo --preserve-env=APELORA_THROWAWAY,LAYOUT,MEASURE_BUSY,GH_TOKEN,PLAYWRIGHT_BROWSERS_PATH,GITHUB_ACTIONS,GITHUB_STEP_SUMMARY env "PATH=$PATH" node scripts/ci/install-guide.mjs

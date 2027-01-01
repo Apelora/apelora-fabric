@@ -5,6 +5,8 @@
 // machine, as for a person who copies the blocks in order, and every answer is compared with what
 // the guide calls good. Then it checks the running services and both sites, runs preflight and
 // follows the first-application tutorial in a browser (tests/lab/first-application.spec.ts).
+// The layout "upgrade" starts from the release before the newest, and while that application runs
+// it follows the upgrade page: to the newest, back, back with a database restore, and up again.
 //
 // It changes the machine it runs on, so it refuses to run unless APELORA_THROWAWAY=1.
 // CI: .github/workflows/install-guide.yml. Needs root, Node, gh, and Playwright's Chromium.
@@ -15,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pair, shellBlocks, withValues } from "./guide-blocks.mjs";
 import { busyModules } from "./busy-modules.mjs";
-import { PLAN } from "./install-guide-plan.mjs";
+import { PLAN, UPGRADE } from "./install-guide-plan.mjs";
 
 if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
   console.error("This changes the whole machine (Incus, OVN, a virtual machine). Run it as root on a throwaway machine with APELORA_THROWAWAY=1.");
@@ -23,12 +25,14 @@ if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
 }
 
 const HOST = "apelora-host";
-/** Where PostgreSQL runs: "same-host", as the guide recommends, or "another-server", over TLS. */
-const DATABASE = process.env.DATABASE || "same-host";
-const DB = DATABASE === "another-server" ? "apelora-db" : HOST;
+/** Where PostgreSQL runs: "same-host", as the guide recommends, or "another-server", over TLS. "upgrade" is the same host, from the release before the newest to the newest and back. */
+const LAYOUT = process.env.LAYOUT || "same-host";
+const OTHER = { "another-server": "PostgreSQL is on the Apelora host in this run", upgrade: "this run does not upgrade" };
+if (LAYOUT !== "same-host" && !OTHER[LAYOUT]) throw new Error(`LAYOUT is same-host, ${Object.keys(OTHER).join(" or ")}, not ${LAYOUT}`);
+const DB = LAYOUT === "another-server" ? "apelora-db" : HOST;
 const STEP_MS = 6 * 60_000;
 const run = mkdtempSync(join(tmpdir(), "install-guide-"));
-const ctx = { member: "", tag: "", token: "", tokenId: "", deployId: "", adminId: "", measured: "", newest: "", host: "", database: "", passwords: "" };
+const ctx = { member: "", tag: "", token: "", tokenId: "", deployId: "", adminId: "", measured: "", newest: "", previous: "", backup: "", host: "", database: "", passwords: "" };
 const results = [];
 const started = Date.now();
 const say = (s) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
@@ -37,7 +41,10 @@ const redact = (s) => [ctx.token, ...ctx.passwords.split("\n")].filter(Boolean).
 const sh = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: "utf8", timeout: STEP_MS, stdio: ["pipe", "pipe", "inherit"], maxBuffer: 64 << 20 });
 const inMachine = (name, script, input) => sh("incus", ["exec", name, "--", "bash", "-euo", "pipefail", "-c", script], input);
 const inHost = (script, input) => inMachine(HOST, script, input);
-const fill = (s) => s.replace(/\{(member|host|database|tag|newest|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
+const fill = (s) => s.replace(/\{(member|host|database|tag|newest|previous|backup|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
+/** What the guide calls good, with this run's values. A program reports its release without the tag's `v`. */
+const expected = (g) => new RegExp(g.source.replace(/\{(tag|database|newest|previous)\}/g, (_, k) => (k === "tag" ? ctx.tag.slice(1) : ctx[k]).replaceAll(".", "\\.")), g.flags);
+let shells;
 
 /** One root shell that stays open, so that variables, the directory and the umask last from block to block. */
 class Shell {
@@ -100,16 +107,77 @@ const after = {
   },
   /** "Removing Apelora leaves your applications … on Incus", and nothing of Apelora on its host. */
   gone() {
-    const left = inHost("ls -d /usr/local/bin/apelora-* /etc/apelora /srv/apelora /etc/systemd/system/apelora-* 2>/dev/null || true; getent passwd apelora || true; systemctl list-units --all --plain --no-legend 'apelora-*'").trim();
+    const left = inHost("ls -d /usr/local/bin/apelora-* /usr/local/sbin/apelora-* /usr/local/lib/apelora /etc/apelora /srv/apelora /var/lib/apelora* /etc/systemd/system/apelora-* 2>/dev/null || true; getent passwd apelora || true; systemctl list-units --all --plain --no-legend 'apelora-*'").trim();
     if (left) throw new Error(`the uninstalled host still has:\n${left}`);
     const kept = sh("incus", ["list", "--project", "apelora", "--format", "csv", "-c", "n"]).trim().split("\n");
     if (kept.length !== 2) throw new Error(`the application's two instances should still be there, found: ${kept.join(", ")}`);
     if (/apelora-(deploy|admin)/.test(sh("incus", ["config", "trust", "list", "--format", "csv"]))) throw new Error("Incus still trusts Apelora");
     say("nothing of Apelora is left on its host, Incus no longer trusts it, and the application's instances are still there");
   },
+  /** The upgrade worked. Then a change that the backup, made during the upgrade, does not know. */
+  async upgraded() {
+    const last = await runs(ctx.newest, "Upgrade");
+    ctx.backup = last.backup;
+    if (!ctx.backup) throw new Error("the upgrade names no database backup");
+    inHost(`set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token create --name ${MARK} --role fabric-admin >/dev/null 2>&1`);
+    if (!marked()) throw new Error(`token list has no ${MARK}`);
+  },
+  async rolledBack() {
+    await runs(ctx.previous, "Roll back, the database stays");
+    if (!marked()) throw new Error("going back without a restore lost a change made after the upgrade");
+    say("a change made with the newer release is still there");
+  },
+  async restored() {
+    await runs(ctx.previous, "Restore the database from before the upgrade");
+    if (marked()) throw new Error("the restored database has a change that was made after the backup");
+    say("the database is the one from before the upgrade");
+  },
+  upgradedAgain: () => runs(ctx.newest, "Upgrade again, on the restored database"),
 };
 
+const MARK = "after-the-backup";
+const marked = () => inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list").includes(MARK);
+let watch = 0;
+let processes = "";
+const timed = [];
+/** The first application's two instances, with the process each was started as: the same one means that nothing restarted it. */
+const running = () => JSON.parse(sh("incus", ["list", "--project", "apelora", "--format", "json"])).filter((i) => i.name.startsWith("hello-web-")).map((i) => `${i.name} ${i.status} ${i.state?.pid}`).sort().join(", ");
+/** This release runs and is healthy, and the application noticed nothing. Returns the upgrade command's last result. */
+async function runs(tag, what) {
+  await until(`${tag} connected to Incus`, 120_000, () => {
+    const h = JSON.parse(inHost("curl -fsS -m 5 -o /dev/null http://127.0.0.1:9471/readyz 2>/dev/null && curl -fsS -m 5 http://127.0.0.1:8080/api/v1/health 2>/dev/null || echo '{}'"));
+    return h.version === tag.slice(1) && h.status === "ok" && h.incus?.connected === true;
+  });
+  const seconds = Math.round((Date.now() - watch) / 1000);
+  await until("the first application", 120_000, () => {
+    const items = api("GET", "/applications/hello-web/status").items;
+    return items.length === 2 && items.every((i) => i.status === "Running");
+  });
+  if (running() !== processes) throw new Error(`the application's instances changed:\n  before: ${processes}\n  now:    ${running()}`);
+  const last = JSON.parse(inHost("cat /var/lib/apelora-upgrade/last.json"));
+  timed.push(`| ${what} | ${tag} | ${seconds} | ${what.startsWith("Restore") ? "" : last.secondsAway} |`);
+  say(`${what}: ${tag} runs after ${seconds} s, and the application's instances are the same processes as before`);
+  return last;
+}
+
 const before = {
+  /** From here on, the newest release. */
+  newest() { ctx.tag = ""; },
+  stopwatch() { watch = Date.now(); },
+  /** What the upgrade command otherwise gets from GitHub's API. Its checks stay the same. */
+  carry() {
+    const dir = mkdtempSync(join(run, "carried-"));
+    const names = inHost(`cd /root/apelora-${ctx.newest} && ls`).trim().split("\n").filter((n) => /\.tar\.gz$|^SHA256SUMS-/.test(n));
+    inHost("mkdir -p /root/carried");
+    for (const n of names) {
+      inHost(`cp /root/apelora-${ctx.newest}/${n} /root/carried/`);
+      if (!n.endsWith(".tar.gz")) continue;
+      sh("incus", ["file", "pull", `${HOST}/root/carried/${n}`, join(dir, n)]);
+      const digest = sh("sha256sum", [join(dir, n)]).split(" ")[0];
+      writeFileSync(join(dir, `${n}.jsonl`), sh("gh", ["api", `repos/Apelora/apelora-fabric/attestations/sha256:${digest}`, "--jq", ".attestations[].bundle | tojson"]));
+      sh("incus", ["file", "push", join(dir, `${n}.jsonl`), `${HOST}/root/carried/${n}.jsonl`]);
+    }
+  },
   /** What the reader brings: a certificate for the database server from an authority of their own. */
   databaseCertificate() {
     const dir = mkdtempSync(join(run, "db-"));
@@ -126,9 +194,15 @@ const before = {
   tutorial: () => browser("deploys"),
   /** While the application still runs: the installation check and the sizes. */
   async tidy() {
+    if (LAYOUT === "upgrade") {
+      processes = running();
+      say(`before the upgrade: ${processes}`);
+      for (const g of UPGRADE) await guide(g);
+      ctx.measured = `| Step | Release that runs then | Seconds until it is healthy | API away, seconds |\n|---|---|---|---|\n${timed.join("\n")}`;
+    }
     installed();
-    if (DATABASE === "same-host") ctx.measured = `${sizes()}\n\n${await idleContainers(20)}`;
-    if (DATABASE === "same-host" && process.env.MEASURE_BUSY === "1") ctx.measured += `\n\n${await busy()}`;
+    if (LAYOUT === "same-host") ctx.measured = `Memory and disk with the first application running:\n\n${sizes()}\n\n${await idleContainers(20)}`;
+    if (LAYOUT === "same-host" && process.env.MEASURE_BUSY === "1") ctx.measured += `\n\n${await busy()}`;
     browser("tidies up");
     const list = inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list");
     ctx.tokenId = /([0-9a-f-]{36}).*first-admin/.exec(list)?.[1] ?? "";
@@ -183,6 +257,13 @@ async function bare(name) {
   inMachine(name, "if command -v sudo >/dev/null; then SUDO_FORCE_REMOVE=yes DEBIAN_FRONTEND=noninteractive apt-get purge -y sudo >/dev/null; fi; if command -v sudo; then echo 'sudo is still there' >&2; exit 1; fi");
 }
 
+/** The newest release and the one before it, without drafts and withdrawn ones. */
+function releases() {
+  const list = JSON.parse(sh("gh", ["release", "list", "--repo", "Apelora/apelora-fabric", "--limit", "20", "--json", "tagName,name,isDraft"]));
+  [ctx.newest, ctx.previous] = list.filter((r) => !r.isDraft && !/withdrawn/i.test(r.name)).map((r) => r.tagName);
+  if (LAYOUT === "upgrade") say(`from ${ctx.previous} to ${ctx.newest}`);
+}
+
 async function machines() {
   ctx.member = sh("ip", ["-4", "route", "get", "1.1.1.1"]).match(/src (\S+)/)[1];
   say(`forming a cluster of one server on ${ctx.member}`);
@@ -209,10 +290,10 @@ profiles:
   say(inHost('. /etc/os-release; echo "$PRETTY_NAME, $(uname -rm)"').trim());
 }
 
-async function guide({ guide: file, steps }, shells) {
+async function guide({ guide: file, steps }) {
   for (const { block, step } of pair(shellBlocks(readFileSync(file, "utf8")), steps)) {
     const name = `${file.split("/").pop()}:${block.line} ${block.section || "values"}`;
-    const skip = step.skip ?? (step.only && step.only !== DATABASE ? "PostgreSQL is on the Apelora host in this run" : "");
+    const skip = step.skip ?? (step.only && step.only !== LAYOUT ? OTHER[step.only] : "");
     if (step.before && !skip) await before[step.before]();
     if (skip) {
       say(`SKIP ${name}: ${skip}`);
@@ -222,7 +303,8 @@ async function guide({ guide: file, steps }, shells) {
     }
     const at = Date.now();
     const values = Object.fromEntries(Object.entries(step.values ?? {}).map(([k, v]) => [k, fill(v)]));
-    const type = () => shells[step.on].block(withValues(block.code, values), step.input ? `${ctx[step.input]}\n` : "");
+    const code = LAYOUT === "upgrade" && step.older ? fill(step.older) : withValues(block.code, values);
+    const type = () => shells[step.on].block(code, step.input ? `${ctx[step.input]}\n` : "");
     let out = await type();
     if (step.again?.test(out)) {
       say(`${name}: no connection, trying once more in 30 s: ${step.again.exec(out)[0]}`);
@@ -231,8 +313,12 @@ async function guide({ guide: file, steps }, shells) {
       out = await type();
     }
     if (step.otherwise?.when.test(out)) {
-      say(`${name}: ${step.otherwise.why}`);
-      ctx.newest = JSON.parse(sh("gh", ["release", "list", "--repo", "Apelora/apelora-fabric", "--limit", "1", "--json", "tagName"]))[0].tagName;
+      say(`${name}: ${step.otherwise.why ?? `SKIP, ${step.otherwise.skip}`}`);
+      if (step.otherwise.skip) {
+        results.push({ file, section: block.section, line: block.line, state: "skipped", ms: 0, note: step.otherwise.skip });
+        continue;
+      }
+      if (step.otherwise.before) before[step.otherwise.before]();
       out = await shells[step.on].block(fill(step.otherwise.code));
     }
     if (step.secret === "token") {
@@ -243,7 +329,7 @@ async function guide({ guide: file, steps }, shells) {
     ctx.tag ||= /^(v\d+\.\d+\.\d+\S*) (?:x86_64|aarch64)$/m.exec(out)?.[1] ?? "";
     const problems = out.split("\n").filter((l) => l.startsWith("@@failed: ")).map((l) => `failed: ${l.slice(10)}`);
     for (const g of step.good ?? []) {
-      const re = new RegExp(g.source.replaceAll("{tag}", ctx.tag.slice(1).replaceAll(".", "\\.")).replaceAll("{database}", ctx.database.replaceAll(".", "\\.")), g.flags);
+      const re = expected(g);
       if (!re.test(out)) problems.push(`the answer is not what the guide calls good: ${re}`);
     }
     for (const b of step.bad ?? []) if (b.test(out)) problems.push(`the answer has ${b}`);
@@ -255,7 +341,7 @@ async function guide({ guide: file, steps }, shells) {
     const text = redact(out).trimEnd().split("\n");
     for (const l of problems.length ? text.slice(-80) : text.slice(-12)) console.log(`     | ${l.slice(0, 240)}`);
     if (problems.length) throw new Error(`${name}\n  ${redact(problems.join("\n  "))}`);
-    if (step.then) after[step.then]();
+    if (step.then) await after[step.then]();
   }
 }
 
@@ -335,21 +421,22 @@ function report(error, measured) {
     s[r.state === "good" ? "run" : r.state === "skipped" ? "skipped" : "failed"]++;
     by.set(k, s);
   }
-  summary(`## Installing ${ctx.tag || "a release"} by the guides, PostgreSQL on ${DB === HOST ? "the same host" : "another server"}: ${error ? "FAILED" : "passed"}\n`);
+  summary(`## Installing ${ctx.tag || "a release"} by the guides, ${LAYOUT === "upgrade" ? `from ${ctx.previous} and back` : `PostgreSQL on ${DB === HOST ? "the same host" : "another server"}`}: ${error ? "FAILED" : "passed"}\n`);
   if (error) summary(`\`\`\`text\n${redact(String(error.message)).slice(0, 4000)}\n\`\`\`\n`);
   summary("| Section | Blocks run | Skipped | Failed | Seconds |\n|---|---|---|---|---|");
   for (const [k, s] of by) summary(`| ${k} | ${s.run} | ${s.skipped} | ${s.failed} | ${(s.ms / 1000).toFixed(0)} |`);
-  if (measured) { summary(`\nMemory and disk with the first application running:\n\n${measured}`); console.log(measured); }
+  if (measured) { summary(`\n${measured}`); console.log(measured); }
   say(`${error ? "FAILED" : "passed"} after ${((Date.now() - started) / 60_000).toFixed(1)} minutes`);
 }
 
 let failure;
 try {
+  releases();
   await machines();
-  const shells = { member: new Shell("the member", "bash", []), host: new Shell("the Apelora host", "incus", ["exec", HOST, "--", "bash"]) };
+  shells = { member: new Shell("the member", "bash", []), host: new Shell("the Apelora host", "incus", ["exec", HOST, "--", "bash"]) };
   // The same shell when it is the same machine: the passwords stay in it until step 5, as the guide says.
   shells.database = DB === HOST ? shells.host : new Shell("the database server", "incus", ["exec", DB, "--", "bash"]);
-  for (const g of PLAN) await guide(g, shells);
+  for (const g of PLAN) await guide(g);
 } catch (e) {
   failure = e;
   console.error(redact(String(e.stack ?? e)));
