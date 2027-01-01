@@ -166,7 +166,8 @@ The bundle must be `v0.1.0-alpha.24` or later, and signed. You need no network f
 - There it also installed a signed test bundle that changed the tables, went back by itself when an upgrade was made to fail, and rolled back on request, also from a published release that had changed the tables. An application behind a service address answered every request throughout.
 - The signed route has used a test key, because no release key is published yet.
 - The merge of changed configuration files and `--accept-restore` have been tested with stand-in releases only.
-- It has not run on a production server or on x86-64.
+- **This page as written, on x86-64:** an automatic test installs an earlier release on a clean Debian 13 virtual machine and then follows *Set it up once*, *Upgrade now*, the nightly timer's setup and *Go back* ([how it works](../development/CI.md#the-installation-guides-as-written)). From `v0.1.0-alpha.34` to `v0.1.0-alpha.36`, which changes the tables, the upgrade took about 35 seconds and going back 18. The API was away for one to three seconds, and the application's instances were not restarted. The test does not send requests to the application meanwhile.
+- It has not run on a production server.
 
 ## Further reading
 

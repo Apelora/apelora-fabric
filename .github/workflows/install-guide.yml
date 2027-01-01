@@ -4,10 +4,11 @@ name: Install guide
 # runner (x86-64): a real Incus with OVN, and a clean Debian 13 virtual machine as the Apelora
 # host (scripts/ci/install-guide.mjs, docs/development/CI.md). Once with PostgreSQL on that host,
 # and once with PostgreSQL on a machine of its own, over TLS. A third run starts from an
-# earlier release with other tables: it upgrades by the upgrade page, goes back, restores the database and upgrades
-# again. It finds a guide that no longer matches the release, and a release that does not install or
-# upgrade on x86-64. Weekly, on demand, and when a guide or a file that the guides install changes.
-# The runner is the only machine it changes; credentials are made on it and never leave it.
+# earlier release with other tables: it upgrades by the upgrade page, goes back, restores the
+# database and upgrades again. It finds a guide that no longer matches the release, and a release
+# that does not install or upgrade on x86-64. Weekly, on demand, and when a guide or a file that the
+# guides install changes. The runner is the only machine it changes; credentials are made on it and
+# never leave it.
 on:
   push:
     branches: [main]

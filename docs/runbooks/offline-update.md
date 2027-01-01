@@ -247,7 +247,8 @@ You often need no restore: a release after `v0.1.0-alpha.16` usually works on th
 - Checking the bundle has been tested, including the refusals for a changed, added or unsigned file, a bundle without its `.sig`, a key that is not allowed, and the placeholder in place of a key.
 - Installing from a bundle archive and its `.sig` has been tested with a stand-in bundle. No published release has had its bundle signed yet.
 - Copying the files into `PREFIX` and putting the previous ones back have been tested.
-- Stopping and starting the services and restoring PostgreSQL, as in sections 3, 5 and 7, have not yet been done on an installation. Rehearse the whole update once on a test installation.
+- Restoring the database (section 7, steps 1 and 2) and starting the services again (section 5, steps 2 and 3) run as written in [an automatic test](../development/CI.md#the-installation-guides-as-written) on x86-64, with a small database. The older release was healthy again three seconds after the services were stopped.
+- The update with a bundle has not been done from start to end on an installation. Rehearse it once on a test installation.
 
 ## Further reading
 
