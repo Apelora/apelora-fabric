@@ -161,12 +161,13 @@ You need a server certificate for PostgreSQL from your certificate authority, an
 
 On the PostgreSQL server, in the shell where you [created the database](#create-the-database) (the paths are for PostgreSQL 17; write 18 for PostgreSQL 18):
 
-1. Put the certificate and key where PostgreSQL reads them. Put the server's certificate first in `server.crt`, then any intermediate authorities. The key must belong to `postgres` with mode `0600`, or PostgreSQL refuses to start:
+1. Copy the certificate to this server as `/root/server.crt` and its key as `/root/server.key`. In `server.crt`, the server's own certificate comes first, then any intermediate authorities. Then put both where PostgreSQL reads them. The key must belong to `postgres` with mode `0600`, or PostgreSQL refuses to start:
 
    ```sh
    install -d -m 0750 -o postgres -g postgres /etc/postgresql/tls
-   install -m 0644 -o postgres -g postgres server.crt /etc/postgresql/tls/server.crt
-   install -m 0600 -o postgres -g postgres server.key /etc/postgresql/tls/server.key
+   install -m 0644 -o postgres -g postgres /root/server.crt /etc/postgresql/tls/server.crt
+   install -m 0600 -o postgres -g postgres /root/server.key /etc/postgresql/tls/server.key
+   shred -u /root/server.key
    ```
 
 2. Turn TLS on and listen on the server's private address, here `10.0.10.20`:
@@ -210,10 +211,10 @@ On the PostgreSQL server, in the shell where you [created the database](#create-
 
 On the Apelora host:
 
-6. Copy your certificate authority's certificate to `/etc/apelora/db-ca.crt`. It is not secret, and the services must be able to read it:
+6. Copy your certificate authority's certificate to this host as `/root/db-ca.crt`. Then put it where the services can read it. It is not secret:
 
    ```sh
-   install -m 0644 -o root -g root db-ca.crt /etc/apelora/db-ca.crt
+   install -m 0644 -o root -g root /root/db-ca.crt /etc/apelora/db-ca.crt
    ```
 
 7. Set the values for step 5 of this page. The two passwords are asked for, and not shown while you type:

@@ -65,7 +65,7 @@ export const PLAN = [
       { section: "2. PostgreSQL", starts: "APELORA_ADDRESS=10.0.10.5", on: "database", only: "another-server", values: { "APELORA_ADDRESS=10.0.10.5": "APELORA_ADDRESS={host}" } },
       { section: "2. PostgreSQL", starts: "systemctl restart postgresql", on: "database", only: "another-server", good: [/^active$/m, /127\.0\.0\.1:5432/, /{database}:5432/] },
       { section: "2. PostgreSQL", starts: "printf '%s\\n' \"$DB_OWNER_PASSWORD\"", on: "database", only: "another-server", secret: "passwords" },
-      { section: "2. PostgreSQL", starts: "install -m 0644 -o root -g root db-ca.crt", on: "host", only: "another-server" },
+      { section: "2. PostgreSQL", starts: "install -m 0644 -o root -g root /root/db-ca.crt", on: "host", only: "another-server" },
       { section: "2. PostgreSQL", starts: "DB_HOST=db.example.internal", on: "host", only: "another-server", input: "passwords" },
       { section: "2. PostgreSQL", starts: "apt-get install -y postgresql-client", on: "host", only: "another-server", good: [/^\s*apelora\s*\| t\s*\| TLSv1\.[23]/m, /^\s*apelora_service\s*\| t\s*\| TLSv1\.[23]/m] },
       { section: "2. PostgreSQL", starts: "jq -rn --arg p", on: "host", good: [/^p%40ss%3Aw%2Frd$/m] },
