@@ -2,7 +2,8 @@ name: Install guide
 
 # Installs the newest published release by the installation guides' own commands on the throwaway
 # runner (x86-64): a real Incus with OVN, and a clean Debian 13 virtual machine as the Apelora
-# host (scripts/ci/install-guide.mjs, docs/development/CI.md). It finds a guide that no longer
+# host (scripts/ci/install-guide.mjs, docs/development/CI.md). Once with PostgreSQL on that host,
+# and once with PostgreSQL on a machine of its own, over TLS. It finds a guide that no longer
 # matches the release, and a release that does not install on x86-64. Weekly, on demand, and when a
 # guide or a file that the guides install changes. The runner is the only machine it changes;
 # credentials are made on it and never leave it.
@@ -45,8 +46,12 @@ concurrency:
 
 jobs:
   install:
-    name: Install the newest release by the guides (x86-64, real Incus)
+    name: Install the newest release by the guides (x86-64, real Incus, PostgreSQL on ${{ matrix.database }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [same-host, another-server]
     timeout-minutes: 45
     permissions:
       contents: read
@@ -66,8 +71,9 @@ jobs:
       - name: Install Apelora by the guides, and deploy the first application
         env:
           APELORA_THROWAWAY: "1"
+          DATABASE: ${{ matrix.database }}
           # Three modules under full load as well (issue #16), about three minutes more.
           MEASURE_BUSY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
           GH_TOKEN: ${{ github.token }}
           PLAYWRIGHT_BROWSERS_PATH: /home/runner/.cache/ms-playwright
-        run: sudo --preserve-env=APELORA_THROWAWAY,MEASURE_BUSY,GH_TOKEN,PLAYWRIGHT_BROWSERS_PATH,GITHUB_ACTIONS,GITHUB_STEP_SUMMARY env "PATH=$PATH" node scripts/ci/install-guide.mjs
+        run: sudo --preserve-env=APELORA_THROWAWAY,DATABASE,MEASURE_BUSY,GH_TOKEN,PLAYWRIGHT_BROWSERS_PATH,GITHUB_ACTIONS,GITHUB_STEP_SUMMARY env "PATH=$PATH" node scripts/ci/install-guide.mjs

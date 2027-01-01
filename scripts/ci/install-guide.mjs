@@ -23,17 +23,21 @@ if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
 }
 
 const HOST = "apelora-host";
+/** Where PostgreSQL runs: "same-host", as the guide recommends, or "another-server", over TLS. */
+const DATABASE = process.env.DATABASE || "same-host";
+const DB = DATABASE === "another-server" ? "apelora-db" : HOST;
 const STEP_MS = 6 * 60_000;
 const run = mkdtempSync(join(tmpdir(), "install-guide-"));
-const ctx = { member: "", tag: "", token: "", tokenId: "", deployId: "", adminId: "", measured: "", newest: "" };
+const ctx = { member: "", tag: "", token: "", tokenId: "", deployId: "", adminId: "", measured: "", newest: "", host: "", database: "", passwords: "" };
 const results = [];
 const started = Date.now();
 const say = (s) => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
 const summary = (s) => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${s}\n`); };
-const redact = (s) => (ctx.token ? s.replaceAll(ctx.token, "apl_…") : s);
+const redact = (s) => [ctx.token, ...ctx.passwords.split("\n")].filter(Boolean).reduce((t, secret) => t.replaceAll(secret, "…"), s);
 const sh = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: "utf8", timeout: STEP_MS, stdio: ["pipe", "pipe", "inherit"], maxBuffer: 64 << 20 });
-const inHost = (script, input) => sh("incus", ["exec", HOST, "--", "bash", "-euo", "pipefail", "-c", script], input);
-const fill = (s) => s.replace(/\{(member|tag|newest|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
+const inMachine = (name, script, input) => sh("incus", ["exec", name, "--", "bash", "-euo", "pipefail", "-c", script], input);
+const inHost = (script, input) => inMachine(HOST, script, input);
+const fill = (s) => s.replace(/\{(member|host|database|tag|newest|tokenId|deployId|adminId)\}/g, (_, k) => ctx[k]);
 
 /** One root shell that stays open, so that variables, the directory and the umask last from block to block. */
 class Shell {
@@ -90,7 +94,7 @@ const NAMES = "studio.example.internal console.example.internal";
 const after = {
   /** Step 7.5: a trial without DNS records has both names in /etc/hosts on each machine whose browser is used. */
   names() {
-    const address = hostAddress();
+    const address = ctx.host;
     appendFileSync("/etc/hosts", `${address} ${NAMES}\n`);
     inHost(`echo '${address} ${NAMES}' >>/etc/hosts`);
   },
@@ -106,12 +110,25 @@ const after = {
 };
 
 const before = {
+  /** What the reader brings: a certificate for the database server from an authority of their own. */
+  databaseCertificate() {
+    const dir = mkdtempSync(join(run, "db-"));
+    const at = (n) => join(dir, n);
+    const openssl = (...args) => sh("openssl", args);
+    writeFileSync(at("san"), "subjectAltName=DNS:db.example.internal\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n");
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=Trial authority", "-keyout", at("ca.key"), "-out", at("db-ca.crt"));
+    openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=db.example.internal", "-keyout", at("server.key"), "-out", at("server.csr"));
+    openssl("x509", "-req", "-sha256", "-in", at("server.csr"), "-CA", at("db-ca.crt"), "-CAkey", at("ca.key"), "-CAcreateserial", "-days", "2", "-extfile", at("san"), "-out", at("server.crt"));
+    for (const n of ["server.crt", "server.key"]) sh("incus", ["file", "push", at(n), `${DB}/root/${n}`]);
+    sh("incus", ["file", "push", at("db-ca.crt"), `${HOST}/root/db-ca.crt`]);
+    inHost(`echo '${ctx.database} db.example.internal' >>/etc/hosts`);
+  },
   tutorial: () => browser("deploys"),
   /** While the application still runs: the installation check and the sizes. */
   async tidy() {
     installed();
-    ctx.measured = `${sizes()}\n\n${await idleContainers(20)}`;
-    if (process.env.MEASURE_BUSY === "1") ctx.measured += `\n\n${await busy()}`;
+    if (DATABASE === "same-host") ctx.measured = `${sizes()}\n\n${await idleContainers(20)}`;
+    if (DATABASE === "same-host" && process.env.MEASURE_BUSY === "1") ctx.measured += `\n\n${await busy()}`;
     browser("tidies up");
     const list = inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list");
     ctx.tokenId = /([0-9a-f-]{36}).*first-admin/.exec(list)?.[1] ?? "";
@@ -128,10 +145,10 @@ const before = {
   },
 };
 
-function hostAddress() {
-  const [vm] = JSON.parse(sh("incus", ["list", HOST, "--format", "json"]));
+function addressOf(name) {
+  const vm = JSON.parse(sh("incus", ["list", name, "--format", "json"])).find((i) => i.name === name);
   const a = Object.entries(vm.state?.network ?? {}).filter(([n]) => n !== "lo").flatMap(([, n]) => n.addresses).find((x) => x.family === "inet" && x.scope === "global");
-  if (!a) throw new Error(`${HOST} has no address`);
+  if (!a) throw new Error(`${name} has no address`);
   return a.address;
 }
 
@@ -141,6 +158,19 @@ function browser(part) {
   writeFileSync(tokenFile, ctx.token, { mode: 0o600 });
   const env = { ...process.env, GUIDE_E2E: "1", GUIDE_TOKEN_FILE: tokenFile };
   execFileSync("npx", ["playwright", "test", "-c", "tests/lab/playwright.config.ts", "first-application", "--grep", part], { env, stdio: "inherit", timeout: 20 * 60_000 });
+}
+
+/** Waits until the machine is up, and makes it as bare as the guide allows. */
+async function bare(name) {
+  for (let i = 0; ; i++) {
+    try { inMachine(name, "systemctl is-system-running --wait >/dev/null || true; getent hosts deb.debian.org >/dev/null"); break; } catch (e) {
+      if (i > 60) throw e;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  // The image has sudo; Debian's installer leaves it out when root gets a password.
+  // The package refuses to go while root has no password, as in this image, unless it is forced.
+  inMachine(name, "if command -v sudo >/dev/null; then SUDO_FORCE_REMOVE=yes DEBIAN_FRONTEND=noninteractive apt-get purge -y sudo >/dev/null; fi; if command -v sudo; then echo 'sudo is still there' >&2; exit 1; fi");
 }
 
 async function machines() {
@@ -162,26 +192,22 @@ profiles:
 `);
   say("starting a clean Debian 13 machine for Apelora: 2 CPUs, 4 GiB of memory, 20 GiB of disk");
   sh("incus", ["launch", "images:debian/13", HOST, "--vm", "-c", "limits.cpu=2", "-c", "limits.memory=4GiB", "-d", "root,size=20GiB"]);
-  for (let i = 0; ; i++) {
-    try { inHost("systemctl is-system-running --wait >/dev/null || true; getent hosts deb.debian.org >/dev/null"); break; } catch (e) {
-      if (i > 60) throw e;
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-  }
-  // The image has sudo; Debian's installer leaves it out when root gets a password.
-  // The package refuses to go while root has no password, as in this image, unless it is forced.
-  inHost("SUDO_FORCE_REMOVE=yes DEBIAN_FRONTEND=noninteractive apt-get purge -y sudo >/dev/null; if command -v sudo; then echo 'sudo is still there' >&2; exit 1; fi");
+  if (DB !== HOST) sh("incus", ["launch", "images:debian/13", DB]);
+  for (const name of new Set([HOST, DB])) await bare(name);
+  ctx.host = addressOf(HOST);
+  ctx.database = addressOf(DB);
   say(inHost('. /etc/os-release; echo "$PRETTY_NAME, $(uname -rm)"').trim());
 }
 
 async function guide({ guide: file, steps }, shells) {
   for (const { block, step } of pair(shellBlocks(readFileSync(file, "utf8")), steps)) {
     const name = `${file.split("/").pop()}:${block.line} ${block.section || "values"}`;
-    if (step.before) await before[step.before]();
-    if (step.skip) {
-      say(`SKIP ${name}: ${step.skip}`);
+    const skip = step.skip ?? (step.only && step.only !== DATABASE ? "PostgreSQL is on the Apelora host in this run" : "");
+    if (step.before && !skip) await before[step.before]();
+    if (skip) {
+      say(`SKIP ${name}: ${skip}`);
       if (step.copy) copies[step.copy]();
-      results.push({ file, section: block.section, line: block.line, state: "skipped", ms: 0, note: step.skip });
+      results.push({ file, section: block.section, line: block.line, state: "skipped", ms: 0, note: skip });
       continue;
     }
     const at = Date.now();
@@ -202,14 +228,16 @@ async function guide({ guide: file, steps }, shells) {
       ctx.token = /^apl_\S+$/m.exec(out)?.[0] ?? "";
       if (process.env.GITHUB_ACTIONS && ctx.token) console.log(`::add-mask::${ctx.token}`);
     }
+    if (step.secret === "passwords") ctx.passwords = (out.match(/^[0-9a-f]{48}$/gm) ?? []).join("\n");
+    if (process.env.GITHUB_ACTIONS && step.secret === "passwords") for (const p of ctx.passwords.split("\n")) console.log(`::add-mask::${p}`);
     ctx.tag ||= /^(v\d+\.\d+\.\d+\S*) (?:x86_64|aarch64)$/m.exec(out)?.[1] ?? "";
     const problems = out.split("\n").filter((l) => l.startsWith("@@failed: ")).map((l) => `failed: ${l.slice(10)}`);
     for (const g of step.good ?? []) {
-      const re = new RegExp(g.source.replaceAll("{tag}", ctx.tag.slice(1).replaceAll(".", "\\.")), g.flags);
+      const re = new RegExp(g.source.replaceAll("{tag}", ctx.tag.slice(1).replaceAll(".", "\\.")).replaceAll("{database}", ctx.database.replaceAll(".", "\\.")), g.flags);
       if (!re.test(out)) problems.push(`the answer is not what the guide calls good: ${re}`);
     }
     for (const b of step.bad ?? []) if (b.test(out)) problems.push(`the answer has ${b}`);
-    if (step.secret && !ctx[step.secret]) problems.push("no token in the answer");
+    if (step.secret && !ctx[step.secret]) problems.push(`no ${step.secret} in the answer`);
     const ms = Date.now() - at;
     results.push({ file, section: block.section, line: block.line, state: problems.length ? "FAILED" : "good", ms, note: problems.join("; ") });
     say(`${problems.length ? "FAIL" : "good"} ${name} on the ${step.on} (${(ms / 1000).toFixed(1)} s)`);
@@ -297,7 +325,7 @@ function report(error, measured) {
     s[r.state === "good" ? "run" : r.state === "skipped" ? "skipped" : "failed"]++;
     by.set(k, s);
   }
-  summary(`## Installing ${ctx.tag || "a release"} by the guides: ${error ? "FAILED" : "passed"}\n`);
+  summary(`## Installing ${ctx.tag || "a release"} by the guides, PostgreSQL on ${DB === HOST ? "the same host" : "another server"}: ${error ? "FAILED" : "passed"}\n`);
   if (error) summary(`\`\`\`text\n${redact(String(error.message)).slice(0, 4000)}\n\`\`\`\n`);
   summary("| Section | Blocks run | Skipped | Failed | Seconds |\n|---|---|---|---|---|");
   for (const [k, s] of by) summary(`| ${k} | ${s.run} | ${s.skipped} | ${s.failed} | ${(s.ms / 1000).toFixed(0)} |`);
@@ -309,6 +337,8 @@ let failure;
 try {
   await machines();
   const shells = { member: new Shell("the member", "bash", []), host: new Shell("the Apelora host", "incus", ["exec", HOST, "--", "bash"]) };
+  // The same shell when it is the same machine: the passwords stay in it until step 5, as the guide says.
+  shells.database = DB === HOST ? shells.host : new Shell("the database server", "incus", ["exec", DB, "--", "bash"]);
   for (const g of PLAN) await guide(g, shells);
 } catch (e) {
   failure = e;

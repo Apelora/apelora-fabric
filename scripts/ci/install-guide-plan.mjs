@@ -3,7 +3,10 @@
 // it on one of the two machines, or skip it and say why. A block without a step fails
 // scripts/ci/guide-blocks.test.mjs, so a changed guide changes this plan too.
 //
-// on:     "member" (the Incus server) or "host" (the Apelora host, a clean Debian 13 machine)
+// on:     "member" (the Incus server), "host" (the Apelora host, a clean Debian 13 machine) or
+//         "database" (the machine that runs PostgreSQL: the Apelora host, or a third machine when
+//         the test runs with DATABASE=another-server)
+// only:   "another-server": skipped when PostgreSQL is on the Apelora host
 // values: the guide's example values and what this test uses instead ({name} is filled in at run time)
 // good:   what the guide says a good answer looks like
 // secret: the output holds a credential and is never printed
@@ -11,7 +14,6 @@
 // otherwise: what the guide says to do instead when the output shows `when`
 
 const trial = "a trial with one server uses the page's shortcut for one database";
-const otherServer = "PostgreSQL is on the Apelora host, as the guide recommends";
 const oldRelease = "only for releases up to v0.1.0-alpha.12";
 /** No connection, or an answer 5xx: the download did not happen, and says nothing about the guide. */
 export const NETWORK = /curl: \((?:6|7|28|35|52|56)\) .*|curl: \(22\) .*error: 5\d\d/;
@@ -55,14 +57,17 @@ export const PLAN = [
       { section: "1. Prepare the host", starts: "apt-get update", on: "host" },
       { section: "1. Prepare the host", starts: "useradd --system", on: "host", good: [/uid=\d+\(apelora\) gid=\d+\(apelora\) groups=\d+\(apelora\)/] },
       { section: "1. Prepare the host", starts: "install -d", on: "host" },
-      { section: "2. PostgreSQL", starts: "apt-get install -y postgresql", on: "host", good: [/^active$/m, /127\.0\.0\.1:5432/] },
-      { section: "2. PostgreSQL", starts: "DB_NAME=apelora", on: "host", good: [/CREATE ROLE\s+CREATE ROLE\s+CREATE DATABASE/] },
-      { section: "2. PostgreSQL", starts: 'PGPASSWORD="$DB_OWNER_PASSWORD"', on: "host", good: [/^\s*apelora\s*$/m, /apelora_service \| PostgreSQL 17/] },
-      { section: "2. PostgreSQL", starts: "install -d -m 0750 -o postgres", skip: otherServer },
-      { section: "2. PostgreSQL", starts: "systemctl restart postgresql", skip: otherServer },
-      { section: "2. PostgreSQL", starts: "install -m 0644 -o root -g root db-ca.crt", skip: otherServer },
-      { section: "2. PostgreSQL", starts: "DB_HOST=db.example.internal", skip: otherServer },
-      { section: "2. PostgreSQL", starts: 'PGPASSWORD="$DB_PASSWORD" psql "host=', skip: otherServer },
+      { section: "2. PostgreSQL", starts: "apt-get update && apt-get install -y postgresql", on: "database", good: [/^active$/m, /127\.0\.0\.1:5432/] },
+      { section: "2. PostgreSQL", starts: "DB_NAME=apelora", on: "database", good: [/CREATE ROLE\s+CREATE ROLE\s+CREATE DATABASE/] },
+      { section: "2. PostgreSQL", starts: 'PGPASSWORD="$DB_OWNER_PASSWORD"', on: "database", good: [/^\s*apelora\s*$/m, /apelora_service \| PostgreSQL 17/] },
+      { section: "2. PostgreSQL", starts: "install -d -m 0750 -o postgres", on: "database", only: "another-server", before: "databaseCertificate" },
+      { section: "2. PostgreSQL", starts: "DB_ADDRESS=10.0.10.20", on: "database", only: "another-server", values: { "DB_ADDRESS=10.0.10.20": "DB_ADDRESS={database}" } },
+      { section: "2. PostgreSQL", starts: "APELORA_ADDRESS=10.0.10.5", on: "database", only: "another-server", values: { "APELORA_ADDRESS=10.0.10.5": "APELORA_ADDRESS={host}" } },
+      { section: "2. PostgreSQL", starts: "systemctl restart postgresql", on: "database", only: "another-server", good: [/^active$/m, /127\.0\.0\.1:5432/, /{database}:5432/] },
+      { section: "2. PostgreSQL", starts: "printf '%s\\n' \"$DB_OWNER_PASSWORD\"", on: "database", only: "another-server", secret: "passwords" },
+      { section: "2. PostgreSQL", starts: "install -m 0644 -o root -g root db-ca.crt", on: "host", only: "another-server" },
+      { section: "2. PostgreSQL", starts: "DB_HOST=db.example.internal", on: "host", only: "another-server", input: "passwords" },
+      { section: "2. PostgreSQL", starts: "apt-get install -y postgresql-client", on: "host", only: "another-server", good: [/^\s*apelora\s*\| t\s*\| TLSv1\.[23]/m, /^\s*apelora_service\s*\| t\s*\| TLSv1\.[23]/m] },
       { section: "2. PostgreSQL", starts: "jq -rn --arg p", on: "host", good: [/^p%40ss%3Aw%2Frd$/m] },
       {
         section: "3. Get the programs", starts: "TAG=$(curl", on: "host", again: NETWORK, good: [/^v\d+\.\d+\.\d+\S* (x86_64|aarch64)$/m],
@@ -97,7 +102,8 @@ export const PLAN = [
       { section: "9. Run preflight", starts: "read -rs -p 'Token: ' TOKEN", on: "host", values: { "curl -fsS": "curl -fsS -k" }, input: "token", good: [/^(pass|warn)$/m], bad: [/^fail\t/m] },
       { section: "10. Deploy a first application", starts: "incus list --project apelora", on: "member", before: "tutorial", good: [/hello-web-nginx-01\s*│\s*RUNNING/, /hello-web-nginx-01-r2\s*│\s*RUNNING/] },
       { section: "10. Deploy a first application", starts: "bash -c 'set -a; . /etc/apelora/apelora.env", on: "host", before: "tidy", values: { "885518ca-5144-40ac-b357-d5fc3073757d": "{tokenId}" }, good: [/^Revoked token /m] },
-      { section: "Uninstalling", starts: "systemctl disable --now", on: "host", before: "uninstall", good: [/DROP DATABASE\s+DROP ROLE\s+DROP ROLE/] },
+      { section: "Uninstalling", starts: "systemctl disable --now", on: "host", before: "uninstall" },
+      { section: "Uninstalling", starts: "sudo -u postgres psql", on: "database", good: [/DROP DATABASE\s+DROP ROLE\s+DROP ROLE/] },
       { section: "Uninstalling", starts: "incus config trust remove", on: "member", values: { "<fingerprint of apelora-deploy>": "{deployId}", "<fingerprint of apelora-admin>": "{adminId}" }, then: "gone" },
     ],
   },

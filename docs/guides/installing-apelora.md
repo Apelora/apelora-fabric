@@ -102,12 +102,14 @@ With any other `DATABASE_URL`, both services refuse to start and say why. To acc
 
 TLS to PostgreSQL needs `v0.1.0-alpha.13` or newer. Earlier releases cannot encrypt this connection: with them, keep PostgreSQL on the Apelora host.
 
-### On the Apelora host (recommended)
+### Create the database
+
+Do this on the machine that will run PostgreSQL: the Apelora host, or the other server.
 
 1. Install it, and check that it runs and listens on loopback only (Debian's default):
 
    ```sh
-   apt-get install -y postgresql
+   apt-get update && apt-get install -y postgresql openssl sudo
    systemctl is-active postgresql
    ss -ltnp | grep 5432
    ```
@@ -136,7 +138,7 @@ TLS to PostgreSQL needs `v0.1.0-alpha.13` or newer. Earlier releases cannot encr
 
    Someone who learns the services' password therefore still cannot rewrite the audit trail.
 
-3. Check that both roles can sign in over TCP, as Apelora will:
+3. Check that both roles can sign in over TCP:
 
    ```sh
    PGPASSWORD="$DB_OWNER_PASSWORD" psql -h 127.0.0.1 -U "$DB_OWNER" -d "$DB_NAME" -c 'select current_user;'
@@ -147,6 +149,8 @@ TLS to PostgreSQL needs `v0.1.0-alpha.13` or newer. Earlier releases cannot encr
 
 Keep `DB_OWNER_PASSWORD` and `DB_PASSWORD` in this shell until step 5, which writes them into the environment files. They are not needed anywhere else.
 
+**With PostgreSQL on the Apelora host, go on with [step 3](#3-get-the-programs).** The next section is only for another server.
+
 ### On another server (over TLS)
 
 You need a server certificate for PostgreSQL from your certificate authority, and that authority's certificate. The certificate must:
@@ -155,7 +159,7 @@ You need a server certificate for PostgreSQL from your certificate authority, an
 - be a server certificate, not a certificate authority (`CA:FALSE`, with `serverAuth`);
 - be signed with SHA-256 or stronger, with an RSA key or an ECDSA key on a named curve.
 
-On the PostgreSQL server, as well as steps 2 and 3 above (the paths are for PostgreSQL 17; write 18 for PostgreSQL 18):
+On the PostgreSQL server, in the shell where you [created the database](#create-the-database) (the paths are for PostgreSQL 17; write 18 for PostgreSQL 18):
 
 1. Put the certificate and key where PostgreSQL reads them. Put the server's certificate first in `server.crt`, then any intermediate authorities. The key must belong to `postgres` with mode `0600`, or PostgreSQL refuses to start:
 
@@ -165,55 +169,76 @@ On the PostgreSQL server, as well as steps 2 and 3 above (the paths are for Post
    install -m 0600 -o postgres -g postgres server.key /etc/postgresql/tls/server.key
    ```
 
-2. Turn TLS on and listen on the server's private address. In `/etc/postgresql/17/main/postgresql.conf`, set:
+2. Turn TLS on and listen on the server's private address, here `10.0.10.20`:
 
-   ```text
-   listen_addresses = 'localhost,10.0.10.20'
+   ```sh
+   DB_ADDRESS=10.0.10.20
+   cat >/etc/postgresql/17/main/conf.d/apelora.conf <<EOF
+   listen_addresses = 'localhost,$DB_ADDRESS'
    ssl = on
    ssl_cert_file = '/etc/postgresql/tls/server.crt'
    ssl_key_file = '/etc/postgresql/tls/server.key'
+   EOF
    ```
 
-3. Let only the Apelora host in, only over TLS, for this database and its two roles, with password authentication. Add to `/etc/postgresql/17/main/pg_hba.conf`:
+3. Let only the Apelora host in, here `10.0.10.5`. It gets in only over TLS, with a password, and only to this database with its two roles:
 
-   ```text
-   hostssl    apelora    apelora,apelora_service    10.0.10.5/32    scram-sha-256
+   ```sh
+   APELORA_ADDRESS=10.0.10.5
+   echo "hostssl    $DB_NAME    $DB_OWNER,$DB_USER    $APELORA_ADDRESS/32    scram-sha-256" >>/etc/postgresql/17/main/pg_hba.conf
    ```
 
    `hostssl` refuses the same connection without TLS.
 
-4. Restart PostgreSQL, and allow TCP 5432 from the Apelora host only:
+4. Restart PostgreSQL, and check that it listens on both addresses:
 
    ```sh
    systemctl restart postgresql
-   systemctl is-active postgresql
+   systemctl is-active postgresql@17-main
+   ss -ltn | grep 5432
    ```
 
-   Good: `active`. If it is not, `journalctl -u postgresql@17-main -n 20` names the file it could not use.
+   Good: `active`, then `127.0.0.1:5432` and the server's private address. If it is not active, `journalctl -u postgresql@17-main -n 20` names the file it could not use. If this server has a firewall, allow TCP 5432 from the Apelora host only.
+
+5. Show the two passwords. You type them on the Apelora host in step 7:
+
+   ```sh
+   printf '%s\n' "$DB_OWNER_PASSWORD" "$DB_PASSWORD"
+   ```
+
+   The first is the owner's, the second the service role's. Do not keep them in a file here. Clear the screen once step 8 works.
 
 On the Apelora host:
 
-5. Copy your certificate authority's certificate to `/etc/apelora/db-ca.crt`. It is not secret, and the services must be able to read it:
+6. Copy your certificate authority's certificate to `/etc/apelora/db-ca.crt`. It is not secret, and the services must be able to read it:
 
    ```sh
    install -m 0644 -o root -g root db-ca.crt /etc/apelora/db-ca.crt
    ```
 
-6. Set the values for step 5 of this page:
+7. Set the values for step 5 of this page. The two passwords are asked for, and not shown while you type:
 
    ```sh
    DB_HOST=db.example.internal
    DB_TLS='?sslmode=verify-full&sslrootcert=/etc/apelora/db-ca.crt'
+   DB_NAME=apelora DB_OWNER=apelora DB_USER=apelora_service
+   read -rs -p "Password of $DB_OWNER: " DB_OWNER_PASSWORD; echo
+   read -rs -p "Password of $DB_USER: " DB_PASSWORD; echo
    ```
 
-7. Check the connection with the same checks Apelora makes (`apt-get install -y postgresql-client`):
+   Keep this shell open until step 5 of this page.
+
+8. Check the connection with the same checks Apelora makes:
 
    ```sh
-   PGPASSWORD="$DB_PASSWORD" psql "host=$DB_HOST dbname=$DB_NAME user=$DB_USER sslmode=verify-full sslrootcert=/etc/apelora/db-ca.crt" \
-     -c 'select ssl, version from pg_stat_ssl where pid = pg_backend_pid();'
+   apt-get install -y postgresql-client
+   for role in "$DB_OWNER:$DB_OWNER_PASSWORD" "$DB_USER:$DB_PASSWORD"; do
+     PGPASSWORD="${role#*:}" psql "host=$DB_HOST dbname=$DB_NAME user=${role%%:*} sslmode=verify-full sslrootcert=/etc/apelora/db-ca.crt" \
+       -c 'select current_user, ssl, version from pg_stat_ssl where pid = pg_backend_pid();'
+   done
    ```
 
-   Good: one row, `t` and `TLSv1.3` (or `TLSv1.2`). An error about the certificate means the services would refuse it too: see [if something goes wrong](#if-something-goes-wrong).
+   Good: one row for `apelora` and one for `apelora_service`, each with `t` and `TLSv1.3` (or `TLSv1.2`). An error about the certificate means the services would refuse it too: see [if something goes wrong](#if-something-goes-wrong).
 
 To survive the loss of this server, add [a standby](database-standby.md) once the installation works.
 
@@ -907,9 +932,16 @@ rm -f /etc/nginx/sites-enabled/apelora.conf && systemctl reload nginx
 rm -f /usr/local/bin/apelora-control-plane /usr/local/bin/apelora-deployment-worker /usr/local/bin/apelora-dns
 rm -rf /srv/apelora /usr/local/share/doc/apelora
 shred -u /etc/apelora/*.key && rm -rf /etc/apelora
-sudo -u postgres psql -c 'DROP DATABASE apelora;' -c 'DROP ROLE IF EXISTS apelora_service;' -c 'DROP ROLE apelora;'    # after a last backup, if you may need the records
 userdel apelora
 ```
+
+Delete Apelora's records, on the machine that runs PostgreSQL. **This cannot be undone:** make a last backup first if you may need them.
+
+```sh
+sudo -u postgres psql -c 'DROP DATABASE apelora;' -c 'DROP ROLE IF EXISTS apelora_service;' -c 'DROP ROLE apelora;'
+```
+
+If that is another server, also delete `/etc/postgresql/17/main/conf.d/apelora.conf` and the `hostssl` line for Apelora in `pg_hba.conf`, and restart PostgreSQL.
 
 Then, on a cluster member, remove Apelora's identities from Incus (`incus config trust list` shows their fingerprints):
 
