@@ -5,7 +5,7 @@
 // machine, as for a person who copies the blocks in order, and every answer is compared with what
 // the guide calls good. Then it checks the running services and both sites, runs preflight and
 // follows the first-application tutorial in a browser (tests/lab/first-application.spec.ts).
-// The layout "upgrade" starts from the release before the newest, and while that application runs
+// The layout "upgrade" starts from the newest release with fewer changes to the tables, and while that application runs
 // it follows the upgrade page: to the newest, back, back with a database restore, and up again.
 //
 // It changes the machine it runs on, so it refuses to run unless APELORA_THROWAWAY=1.
@@ -25,7 +25,7 @@ if (process.env.APELORA_THROWAWAY !== "1" || process.getuid?.() !== 0) {
 }
 
 const HOST = "apelora-host";
-/** Where PostgreSQL runs: "same-host", as the guide recommends, or "another-server", over TLS. "upgrade" is the same host, from the release before the newest to the newest and back. */
+/** Where PostgreSQL runs: "same-host", as the guide recommends, or "another-server", over TLS. "upgrade" is the same host, from an earlier release to the newest and back. */
 const LAYOUT = process.env.LAYOUT || "same-host";
 const OTHER = { "another-server": "PostgreSQL is on the Apelora host in this run", upgrade: "this run does not upgrade" };
 if (LAYOUT !== "same-host" && !OTHER[LAYOUT]) throw new Error(`LAYOUT is same-host, ${Object.keys(OTHER).join(" or ")}, not ${LAYOUT}`);
@@ -116,34 +116,37 @@ const after = {
   },
   /** The upgrade worked. Then a change that the backup, made during the upgrade, does not know. */
   async upgraded() {
-    const last = await runs(ctx.newest, "Upgrade");
+    const last = await runs(ctx.newest, "Upgrade", true);
     ctx.backup = last.backup;
     if (!ctx.backup) throw new Error("the upgrade names no database backup");
     inHost(`set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token create --name ${MARK} --role fabric-admin >/dev/null 2>&1`);
     if (!marked()) throw new Error(`token list has no ${MARK}`);
   },
   async rolledBack() {
-    await runs(ctx.previous, "Roll back, the database stays");
+    await runs(ctx.previous, "Roll back, the database stays", true);
     if (!marked()) throw new Error("going back without a restore lost a change made after the upgrade");
     say("a change made with the newer release is still there");
   },
   async restored() {
-    await runs(ctx.previous, "Restore the database from before the upgrade");
+    await runs(ctx.previous, "Restore the database from before the upgrade", false);
     if (marked()) throw new Error("the restored database has a change that was made after the backup");
     say("the database is the one from before the upgrade");
   },
-  upgradedAgain: () => runs(ctx.newest, "Upgrade again, on the restored database"),
+  upgradedAgain: () => runs(ctx.newest, "Upgrade again, on the restored database", true),
 };
 
 const MARK = "after-the-backup";
+/** How many changes to the tables the database has now. */
+const tables = () => Number(inHost("runuser -u postgres -- psql -d apelora -tAc 'select count(*) from _sqlx_migrations'"));
 const marked = () => inHost("set -a; . /etc/apelora/apelora.env; set +a; /usr/local/bin/apelora-control-plane token list").includes(MARK);
 let watch = 0;
 let processes = "";
+let tablesBefore = 0;
 const timed = [];
 /** The first application's two instances, with the process each was started as: the same one means that nothing restarted it. */
 const running = () => JSON.parse(sh("incus", ["list", "--project", "apelora", "--format", "json"])).filter((i) => i.name.startsWith("hello-web-")).map((i) => `${i.name} ${i.status} ${i.state?.pid}`).sort().join(", ");
 /** This release runs and is healthy, and the application noticed nothing. Returns the upgrade command's last result. */
-async function runs(tag, what) {
+async function runs(tag, what, upgradedTables) {
   await until(`${tag} connected to Incus`, 120_000, () => {
     const h = JSON.parse(inHost("curl -fsS -m 5 -o /dev/null http://127.0.0.1:9471/readyz 2>/dev/null && curl -fsS -m 5 http://127.0.0.1:8080/api/v1/health 2>/dev/null || echo '{}'"));
     return h.version === tag.slice(1) && h.status === "ok" && h.incus?.connected === true;
@@ -154,8 +157,9 @@ async function runs(tag, what) {
     return items.length === 2 && items.every((i) => i.status === "Running");
   });
   if (running() !== processes) throw new Error(`the application's instances changed:\n  before: ${processes}\n  now:    ${running()}`);
+  if (tables() > tablesBefore !== upgradedTables) throw new Error(`the database has ${tables()} changes to its tables; before the upgrade it had ${tablesBefore}`);
   const last = JSON.parse(inHost("cat /var/lib/apelora-upgrade/last.json"));
-  timed.push(`| ${what} | ${tag} | ${seconds} | ${what.startsWith("Restore") ? "" : last.secondsAway} |`);
+  timed.push(`| ${what} | ${tag} | ${tables()} | ${seconds} | ${what.startsWith("Restore") ? "" : last.secondsAway} |`);
   say(`${what}: ${tag} runs after ${seconds} s, and the application's instances are the same processes as before`);
   return last;
 }
@@ -196,9 +200,10 @@ const before = {
   async tidy() {
     if (LAYOUT === "upgrade") {
       processes = running();
+      tablesBefore = tables();
       say(`before the upgrade: ${processes}`);
       for (const g of UPGRADE) await guide(g);
-      ctx.measured = `| Step | Release that runs then | Seconds until it is healthy | API away, seconds |\n|---|---|---|---|\n${timed.join("\n")}`;
+      ctx.measured = `| Step | Release that runs then | Changes to the tables | Seconds until it is healthy | API away, seconds |\n|---|---|---|---|---|\n${timed.join("\n")}`;
     }
     installed();
     if (LAYOUT === "same-host") ctx.measured = `Memory and disk with the first application running:\n\n${sizes()}\n\n${await idleContainers(20)}`;
@@ -257,11 +262,20 @@ async function bare(name) {
   inMachine(name, "if command -v sudo >/dev/null; then SUDO_FORCE_REMOVE=yes DEBIAN_FRONTEND=noninteractive apt-get purge -y sudo >/dev/null; fi; if command -v sudo; then echo 'sudo is still there' >&2; exit 1; fi");
 }
 
-/** The newest release and the one before it, without drafts and withdrawn ones. */
+/**
+ * The newest release, and the one an upgrade starts from: the newest one before it with fewer
+ * changes to the tables, so that the upgrade has some to make. Without drafts and withdrawn ones.
+ */
 function releases() {
   const list = JSON.parse(sh("gh", ["release", "list", "--repo", "Apelora/apelora-fabric", "--limit", "20", "--json", "tagName,name,isDraft"]));
-  [ctx.newest, ctx.previous] = list.filter((r) => !r.isDraft && !/withdrawn/i.test(r.name)).map((r) => r.tagName);
-  if (LAYOUT === "upgrade") say(`from ${ctx.previous} to ${ctx.newest}`);
+  const [newest, ...older] = list.filter((r) => !r.isDraft && !/withdrawn/i.test(r.name)).map((r) => r.tagName);
+  ctx.newest = newest;
+  if (LAYOUT !== "upgrade") return;
+  const changes = (tag) => JSON.parse(sh("gh", ["api", `repos/Apelora/apelora-fabric/contents/crates/persistence/migrations?ref=${tag}`])).filter((f) => f.name.endsWith(".sql")).length;
+  const now = changes(newest);
+  ctx.previous = older.slice(0, 10).find((tag) => changes(tag) < now);
+  if (!ctx.previous) throw new Error(`none of the ten releases before ${newest} has fewer changes to the tables`);
+  say(`from ${ctx.previous} (${changes(ctx.previous)} changes to the tables) to ${newest} (${now})`);
 }
 
 async function machines() {

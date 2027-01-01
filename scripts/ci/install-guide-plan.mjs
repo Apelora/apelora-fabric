@@ -12,7 +12,7 @@
 // secret: the output holds a credential and is never printed
 // again:  typed once more, after 30 s, when the output shows this; only for blocks that may run twice
 // otherwise: what the guide says to do instead when the output shows `when`
-// older:  typed instead in the layout "upgrade", which starts from the release before the newest
+// older:  typed instead in the layout "upgrade", which starts from an earlier release
 // before, then: a function of install-guide.mjs that runs before or after the block
 
 const trial = "a trial with one server uses the page's shortcut for one database";
@@ -125,7 +125,7 @@ const carried = (what) => ({ when: new RegExp(`${NO_LIST.source}|${NO_PROOF.sour
 const applied = { section: "Upgrade now", starts: "apelora-upgrade apply", on: "host", otherwise: carried("apply"), good: [/done: {newest} runs/] };
 
 /**
- * The layout "upgrade": from the release before the newest to the newest with the upgrade command,
+ * The layout "upgrade": from an earlier release to the newest with the upgrade command,
  * back with it, back with a restore of the database, and to the newest again (issue #17). It runs
  * while the first application does.
  */
@@ -158,7 +158,7 @@ export const UPGRADE = [
       { section: "Set it up once", starts: "install -d -m 0755 /etc/apt/keyrings", on: "host", good: [/gh version (?:2\.(?:49|[5-9]\d|\d{3,})|[3-9]|\d{2,})\./] },
       { section: "Set it up once", starts: "apelora-upgrade status", on: "host", good: [/installed: {previous}; running: \S+; channel: \w+; trust: attestation/] },
       { section: "Upgrade now", starts: "apelora-upgrade check", on: "host", good: [/{newest} is available; {previous} is installed/], otherwise: { when: NO_LIST, skip: "GitHub's API does not answer this machine" } },
-      { section: "Upgrade now", starts: "apelora-upgrade plan", on: "host", otherwise: carried("plan"), good: [/from {previous} to {newest}/, /^apelora-upgrade: database: /m, /nothing was changed/] },
+      { section: "Upgrade now", starts: "apelora-upgrade plan", on: "host", otherwise: carried("plan"), good: [/from {previous} to {newest}/, /database: [1-9]\d* change\(s\)/, /nothing was changed/] },
       { ...applied, before: "stopwatch", then: "upgraded" },
       { section: "Let the host do it every night", starts: "SRC=", on: "host", good: [/apelora-upgrade\.timer/] },
       { section: "Go back", starts: "apelora-upgrade rollback", on: "host", before: "stopwatch", good: [/done: {previous} runs/], then: "rolledBack" },

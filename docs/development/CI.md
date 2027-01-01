@@ -117,7 +117,7 @@ A released migration that is gone or renumbered fails the job before anything ru
 |---|---|
 | `same-host` | PostgreSQL is on the Apelora host |
 | `another-server` | PostgreSQL is in a Debian 13 container of its own, reached over TLS with a certificate from an authority made for the run |
-| `upgrade` | Installs the release before the newest and deploys the first application. Then it follows [upgrade Apelora](../runbooks/upgrade-apelora.md) to the newest release, goes back with `apelora-upgrade rollback`, goes back again by [restoring the database](../runbooks/offline-update.md#7-roll-back-only-if-the-check-fails), and upgrades once more |
+| `upgrade` | Installs the newest earlier release whose tables differ from the newest one's, and deploys the first application. Then it follows [upgrade Apelora](../runbooks/upgrade-apelora.md) to the newest release, goes back with `apelora-upgrade rollback`, goes back again by [restoring the database](../runbooks/offline-update.md#7-roll-back-only-if-the-check-fails), and upgrades once more |
 
 - `scripts/ci/guide-blocks.mjs` reads the shell blocks out of the guides, so the test types what the page says. It holds no copy of a command.
 - `scripts/ci/install-guide-plan.mjs` has one step for every block of the sections it covers: run it, or skip it with the reason. `on` names the machine, and `only` a step that belongs to one of the jobs. The plan `UPGRADE` is what the job `upgrade` does while the first application runs. Only the example values (names, addresses, passwords) are replaced.
@@ -131,7 +131,7 @@ The `same-host` job also measures the memory of the installation and of twenty i
 
 What it does not show: DNS names and certificates from a real authority, more than one server, a server's own network cards, or how fast a real server is.
 
-The `upgrade` job checks after every step that the right release runs, that it is connected to Incus, and that the application's two instances are still the same processes. A change made after the upgrade must survive `rollback` and must be gone after the restore. The run's summary has the seconds each step took. The job installs the older release with today's guide, so a release that changes the installation steps makes this job fail until the release after it is out.
+The `upgrade` job checks after every step that the right release runs, that it is connected to Incus, and that the application's two instances are still the same processes. It also compares how many changes the tables have with the number before the upgrade. A change made after the upgrade must survive `rollback` and must be gone after the restore. The run's summary has the seconds each step took. The job installs the older release with today's guide, so a release that changes the installation steps makes this job fail until the release after it is out.
 
 ## Speed rules
 

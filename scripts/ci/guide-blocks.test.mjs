@@ -57,7 +57,7 @@ test("only a missing connection or an answer 5xx is worth typing a block again",
   for (const l of ["curl: (22) The requested URL returned error: 404", "curl: (22) The requested URL returned error: 403", "curl: (60) SSL certificate problem"]) assert.doesNotMatch(l, NETWORK);
 });
 
-test("the upgrade starts from the release before the newest, and carries the newest in when GitHub's API does not answer", () => {
+test("the upgrade starts from an earlier release, and carries the newest in when GitHub's API does not answer", () => {
   const first = PLAN.flatMap((g) => g.steps).find((s) => s.older);
   const out = execFileSync("bash", ["-c", `uname() { echo x86_64; }\n${first.older.replace("{previous}", "v0.1.0-alpha.35")}`], { encoding: "utf8" });
   for (const g of first.good) assert.match(out, g);
