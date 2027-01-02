@@ -107,6 +107,7 @@ Apelora opens connections to the systems below and to nothing else. Allow these 
 | Your identity provider, and each directory | TCP 443; TCP 636 or 389 | Sign-in: the provider's keys and discovery document, directory sign-ins |
 | Your image mirrors | TCP 443 | Preflight checks that each mirror answers |
 | Alert webhook receivers | TCP 443 | Alert notifications from the worker |
+| Your log collector, if `APELORA_AUDIT_STREAM_URL` is set | as set | The audit trail, from the worker |
 | Your trace receiver, if `APELORA_OTLP_ENDPOINT` is set | as set | Traces |
 | MAAS and server management controllers, if used | as configured | Machines and fencing |
 | Cluster members, if the fence probe is on (`APELORA_FENCE_PROBE=ssh`) | TCP 22 | Reading the shared storage's leases |
