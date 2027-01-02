@@ -53,7 +53,7 @@ pub type ClientSource = Arc<dyn Fn() -> reqwest::ClientBuilder + Send + Sync>;
 pub use apelora_domain::outbound::{embedded_ipv4, forbidden_address};
 
 /// The full cause chain of an error, for the log.
-fn chain(e: &dyn std::error::Error) -> String {
+pub(crate) fn chain(e: &dyn std::error::Error) -> String {
     let mut out = e.to_string();
     let mut cur = e.source();
     while let Some(c) = cur {
@@ -84,7 +84,7 @@ fn tls_failed(e: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// The reason the channel's status shows for a request that got no answer: coarse on purpose.
-fn coarse(e: &reqwest::Error) -> String {
+pub(crate) fn coarse(e: &reqwest::Error) -> String {
     if e.is_timeout() {
         "the receiver did not answer within 5 s".into()
     } else if e.is_connect() && tls_failed(e) {
@@ -347,6 +347,10 @@ impl Sink for Routed {
         self.other.name()
     }
 
+    fn ready(&self, m: &Message) -> bool {
+        m.topic == ALERT_TOPIC || self.other.ready(m)
+    }
+
     fn deliver<'a>(&'a self, m: &'a Message) -> Delivery<'a> {
         if m.topic == ALERT_TOPIC {
             self.alerts.deliver(m)
@@ -357,4 +361,4 @@ impl Sink for Routed {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

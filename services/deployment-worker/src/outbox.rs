@@ -12,13 +12,14 @@
 //! Only one worker relays at a time: the holder of the `outbox-relay` leader lease
 //! (`crates/persistence/src/coordination.rs`), and every write it makes is fenced by the lease.
 //!
-//! Sinks plug in here: today [`LogSink`] (one log line per message, without its detail); wave 3
-//! adds alerts and webhooks, and later replication to the global plane.
+//! Sinks plug in here: [`LogSink`] (one log line per message, without its detail), the audit
+//! trail's copy for a log collection ([`crate::audit_stream`]) and the alert channels
+//! ([`crate::webhook`]).
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apelora_persistence::outbox::{self, Message};
 use apelora_persistence::{Leadership, Pool, StoreError, begin_fenced};
@@ -30,6 +31,11 @@ use crate::supervisor::{AbortOnDrop, LEADER_LEASE_SECS, LEADER_RENEW_EVERY, Lead
 pub const LEADER_LEASE: &str = "outbox-relay";
 /// Messages read per pass.
 const BATCH: i64 = 100;
+/// A pass ends after this long, also in the middle of a batch: a slow receiver of one kind of
+/// message must not keep the next alert waiting.
+const PASS: Duration = Duration::from_secs(10);
+/// The wait of messages whose receiver is known to be down.
+const PUT_OFF_SECS: f64 = 30.0;
 /// Delivered messages are kept this long (for troubleshooting), then removed.
 const KEEP_DELIVERED_SECS: f64 = 7.0 * 24.0 * 3600.0;
 /// The longest wait between two attempts at one message.
@@ -43,6 +49,11 @@ pub type Delivery<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send +
 pub trait Sink: Send + Sync {
     /// A short name for logs.
     fn name(&self) -> &'static str;
+    /// Whether the receiver of this message is expected to answer. When it is not, a refused
+    /// delivery is put off for [`PUT_OFF_SECS`] with the others like it, without a warning each.
+    fn ready(&self, _m: &Message) -> bool {
+        true
+    }
     /// Delivers one message; `Err` with a reason (no secrets) to have it retried later.
     fn deliver<'a>(&'a self, m: &'a Message) -> Delivery<'a>;
 }
@@ -130,8 +141,8 @@ pub struct Pass {
     pub failing: i64,
 }
 
-/// One pass as the relay: delivers what is due, oldest first, marks it delivered, records
-/// failures with their backoff, removes old delivered messages and reports the backlog. Every
+/// One pass as the relay: delivers what is due, alerts first and then oldest first, marks it
+/// delivered, records failures with their backoff, removes old delivered messages and reports the backlog. Every
 /// write is fenced by `lease` (`None` in tests): a relay that lost the lease gets
 /// `StoreError::Conflict` and writes nothing (what it delivered is delivered again by the next
 /// leader, as at-least-once allows).
@@ -143,12 +154,22 @@ pub async fn relay_once(
     let mut pass = Pass::default();
     let due = outbox::due(pool, BATCH).await?;
     let mut delivered = Vec::new();
+    let (mut put_off, mut put_off_for) = (Vec::new(), String::new());
+    let started = Instant::now();
     for m in &due {
+        if started.elapsed() >= PASS {
+            break;
+        }
+        let ready = sink.ready(m);
         let topic = apelora_metrics::topic_label(&m.topic);
         match sink.deliver(m).await {
             Ok(()) => {
                 apelora_metrics::OUTBOX_DELIVERIES.inc(&[topic, "delivered"]);
                 delivered.push(m.id);
+            }
+            Err(reason) if !ready => {
+                put_off_for = reason;
+                put_off.push(m.id);
             }
             Err(reason) => {
                 apelora_metrics::OUTBOX_DELIVERIES.inc(&[topic, "failed"]);
@@ -160,6 +181,11 @@ pub async fn relay_once(
                 pass.failed += 1;
             }
         }
+    }
+    if !put_off.is_empty() {
+        let mut tx = begin_fenced(pool, lease).await?;
+        outbox::put_off(&mut *tx, &put_off, &put_off_for, PUT_OFF_SECS).await?;
+        tx.commit().await?;
     }
     if !delivered.is_empty() {
         let mut tx = begin_fenced(pool, lease).await?;

@@ -240,7 +240,7 @@ This is by design. The error is `audit_events is append-only`. Triggers refuse `
 
 ### The outbox backlog grows
 
-Every audit row also writes an outbox message. The worker that holds the `outbox-relay` lease delivers them. Today it delivers them to its own log, as `INFO outbox: message`. Use these steps when the metric `apelora_outbox_pending` or `apelora_outbox_oldest_pending_age_seconds` keeps growing.
+Every audit row also writes an outbox message. The worker that holds the `outbox-relay` lease delivers them. It writes them to its own log, as `INFO outbox: message`, and sends them to your log collector when `APELORA_AUDIT_STREAM_URL` is set. Use these steps when the metric `apelora_outbox_pending` or `apelora_outbox_oldest_pending_age_seconds` keeps growing.
 
 1. **Check that a relay runs.** In the database:
 
@@ -256,6 +256,17 @@ Every audit row also writes an outbox message. The worker that holds the `outbox
    ```
 
    Retries wait 2, 4, 8 … seconds, at most five minutes. Nothing is dropped.
+
+   For messages with the topic `audit.recorded` or `audit.sealed`, the reason is about your log collector:
+
+   | `last_error` | Why | What to do |
+   |---|---|---|
+   | `the collector answered 401` or `403` | It does not accept the token | Correct `APELORA_AUDIT_STREAM_TOKEN` and restart the worker |
+   | `the collector answered 404`, or a number from 300 to 399 | The address is not the one that takes entries | Correct `APELORA_AUDIT_STREAM_URL` and restart the worker. Apelora follows no redirect |
+   | `the collector answered 400` or `413` | It refuses this entry for its form or size | Check what the collector's log says about it, and its size limit |
+   | `the collector answered 429`, or `500` and above | It is overloaded or broken | Repair the collector. The entries follow by themselves |
+   | another reason, such as a failed connection or certificate | The worker cannot reach it | Look for `WARN audit stream: the collector did not take an entry` in the worker's log: it has the exact error |
+   | `waits for the collector, which did not take an entry` | The entry before it met one of the problems above | Look at the other rows |
 3. **If you see `WARN outbox: pass stopped: the relay lease is no longer held`,** another worker took over. It delivers the rest. Some messages may be delivered twice, by design.
 
 Delivered messages are removed after seven days. Undelivered ones are kept.
@@ -432,7 +443,7 @@ Some log fields identify people. Treat the log store like the audit trail: limit
 
 E-mail addresses are never logged; they are in the audit trail and the user records only.
 
-The default outbox sink (`APELORA_OUTBOX_SINK=log`) writes one `outbox: message` line at info for every audit event, with its `actor` and `audit_target`. That copies audit actors into the logs, and the target of some events is a username (`auth.password.failed`, `auth.locked`). Set `APELORA_OUTBOX_SINK=off` on every worker if your logs must not hold them.
+The default outbox sink (`APELORA_OUTBOX_SINK=log`) writes one `outbox: message` line at info for every audit event, with its `actor` and `audit_target`. That copies audit actors into the logs, and the target of some events is a username (`auth.password.failed`, `auth.locked`). Set `APELORA_OUTBOX_SINK=off` on every worker if your logs must not hold them. That also stops alert notifications and the copy for your log collector, because the same relay sends them. With `APELORA_AUDIT_STREAM_URL`, your log collector gets each entry in full, with names and details.
 
 How long logs are kept is your choice: Apelora writes to standard output and keeps nothing itself. Set the retention in the journal (`SystemMaxUse=`, `MaxRetentionSec=` in `journald.conf`) or in your log store, to match your organisation's rules for personal data.
 

@@ -1500,7 +1500,36 @@ pub const SETTINGS: &[Setting] = &[
         values: "`log` writes them as log lines. `off` runs no relay on this worker: no audit messages and no alert notifications from it.",
         example: "`off`",
         wrong: "Another value: the worker refuses to start. Off on every worker: messages wait, and the outbox and leader alerts fire.",
-        related: &["APELORA_ALERT_SECRET_<NAME>"],
+        related: &["APELORA_ALERT_SECRET_<NAME>", "APELORA_AUDIT_STREAM_URL"],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_AUDIT_STREAM_URL",
+        group: Alerts,
+        reads: Worker,
+        shown: false,
+        what: "Your log collector's address. The worker sends every audit entry and every seal there, in full, one HTTPS POST with a JSON object each.",
+        values: "An `https://` address, without a user name or password. `http://` only for a collector on the worker's own host (`localhost` or a loopback address).",
+        example: "`https://logs.example.org:8443/apelora`",
+        wrong: "Not such an address, or set together with `APELORA_OUTBOX_SINK=off`: the worker refuses to start. A collector that does not answer 2xx: entries wait, and the outbox alert fires.",
+        related: &[
+            "APELORA_AUDIT_STREAM_TOKEN",
+            "APELORA_OUTBOX_SINK",
+            "APELORA_CA_BUNDLE",
+        ],
+        ..BASE
+    },
+    Setting {
+        name: "APELORA_AUDIT_STREAM_TOKEN",
+        group: Alerts,
+        reads: Worker,
+        shown: false,
+        what: "What the worker sends in the `Authorization` header to the log collector.",
+        unset: "None: no such header",
+        values: "One word is sent as `Bearer <word>`. With a space in it, the value is sent as it is, for collectors that want another scheme.",
+        example: "`Basic <base64 of user:password>`",
+        wrong: "Set without the address, or with characters a header cannot hold: the worker refuses to start. Refused by the collector: entries wait, with the reason `the collector answered 401`.",
+        related: &["APELORA_AUDIT_STREAM_URL"],
         ..BASE
     },
     // Logs, metrics and traces

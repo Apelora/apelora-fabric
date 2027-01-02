@@ -5,6 +5,7 @@
 
 pub mod alerts;
 pub mod audit_seal;
+pub mod audit_stream;
 pub mod bmc;
 pub mod check_repair;
 pub mod export;
@@ -292,9 +293,12 @@ pub async fn serve_plane(
     ));
     // The outbox relay (EVERY-SIZE.md §2.5): delivers what changes wrote to the outbox, while
     // this worker holds the `outbox-relay` lease. APELORA_OUTBOX_SINK=log (default) or off.
-    // Alert notifications (topic `alert`) go to webhook channels; everything else to that sink.
+    // Alert notifications (topic `alert`) go to webhook channels; everything else to that sink,
+    // and the audit trail to APELORA_AUDIT_STREAM_URL as well when it is set (ADR 0042).
+    let env = |k: &str| std::env::var(k).ok();
+    let log = crate::outbox::sink_from_env(env).map_err(|e| e.to_string())?;
     let relay =
-        match crate::outbox::sink_from_env(|k| std::env::var(k).ok()).map_err(|e| e.to_string())? {
+        match crate::audit_stream::AuditStream::from_env(env, log).map_err(|e| e.to_string())? {
             Some(other) => {
                 let webhooks =
                     crate::webhook::WebhookSink::new(pool.clone()).map_err(|e| e.to_string())?;

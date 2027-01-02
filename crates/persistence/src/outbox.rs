@@ -44,14 +44,23 @@ pub async fn enqueue(db: impl PgExecutor<'_>, topic: &str, payload: &Value) -> R
     )
 }
 
-/// Up to `limit` messages that are due (never delivered, and past their backoff), oldest first.
+/// Messages that are due (never delivered, and past their backoff): up to `limit` alerts, then up
+/// to `limit` others, each oldest first. However many audit entries wait, an alert is among them.
 pub async fn due(pool: &PgPool, limit: i64) -> Result<Vec<Message>> {
     Ok(sqlx::query_as(
-        "SELECT id, topic, payload, created_at, attempts FROM outbox
-         WHERE delivered_at IS NULL AND next_attempt_at <= now()
-         ORDER BY id LIMIT $1",
+        "SELECT id, topic, payload, created_at, attempts FROM (
+           (SELECT id, topic, payload, created_at, attempts FROM outbox
+            WHERE delivered_at IS NULL AND next_attempt_at <= now() AND topic = $2
+            ORDER BY id LIMIT $1)
+           UNION ALL
+           (SELECT id, topic, payload, created_at, attempts FROM outbox
+            WHERE delivered_at IS NULL AND next_attempt_at <= now() AND topic <> $2
+            ORDER BY id LIMIT $1)
+         ) AS due
+         ORDER BY (topic <> $2), id",
     )
     .bind(limit.clamp(1, 1000))
+    .bind(crate::alerts::ALERT_TOPIC)
     .fetch_all(pool)
     .await?)
 }
@@ -91,12 +100,28 @@ pub async fn mark_failed(
     Ok(())
 }
 
+/// Puts messages off together for `secs`, because their receiver is known not to answer. Each
+/// counts as tried once, however often it is put off, so its backoff does not grow meanwhile.
+pub async fn put_off(db: impl PgExecutor<'_>, ids: &[i64], reason: &str, secs: f64) -> Result<()> {
+    sqlx::query(
+        "UPDATE outbox SET attempts = greatest(attempts, 1), last_error = $2,
+                next_attempt_at = now() + make_interval(secs => $3)
+         WHERE id = ANY($1) AND delivered_at IS NULL",
+    )
+    .bind(ids)
+    .bind(reason)
+    .bind(secs.max(0.0))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// What is waiting: undelivered messages and the age of the oldest, in seconds (0 when none).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Backlog {
     pub pending: i64,
     pub oldest_age_secs: f64,
-    /// Undelivered messages whose last attempt failed.
+    /// Undelivered messages whose last attempt failed, or that wait for a receiver that is down.
     pub failing: i64,
 }
 

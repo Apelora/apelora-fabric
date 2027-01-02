@@ -1,6 +1,7 @@
 // Test fixtures use fixed secrets and keys on purpose; this file is left out of code scanning.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use apelora_persistence::outbox;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -68,17 +69,19 @@ fn urls_and_secret_references_are_checked() {
 }
 
 /// The requests a receiver got: head (lowercased) and body.
-type Seen = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+pub(crate) type Seen = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
 /// A local HTTPS receiver with a self-signed certificate. Records each request and answers
 /// `status`.
-struct Receiver {
-    url: String,
-    cert: CertificateDer<'static>,
-    seen: Seen,
+pub(crate) struct Receiver {
+    pub(crate) url: String,
+    pub(crate) cert: CertificateDer<'static>,
+    pub(crate) seen: Seen,
+    /// What it answers from now on.
+    pub(crate) status: Arc<AtomicU16>,
 }
 
-async fn receiver(status: u16) -> Receiver {
+pub(crate) async fn receiver(status: u16) -> Receiver {
     let key = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("cert");
     let cert = CertificateDer::from(key.cert.der().to_vec());
     let pk = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.signing_key.serialize_der()));
@@ -97,6 +100,8 @@ async fn receiver(status: u16) -> Receiver {
     let port = listener.local_addr().expect("addr").port();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
+    let status = Arc::new(AtomicU16::new(status));
+    let answer = status.clone();
     tokio::spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
             let Ok(mut tls) = acceptor.accept(tcp).await else {
@@ -129,6 +134,7 @@ async fn receiver(status: u16) -> Receiver {
                 }
             };
             record.lock().expect("lock").push((head, body));
+            let status = answer.load(Ordering::Relaxed);
             let reply =
                 format!("HTTP/1.1 {status} X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
             let _ = tls.write_all(reply.as_bytes()).await;
@@ -139,6 +145,7 @@ async fn receiver(status: u16) -> Receiver {
         url: format!("https://localhost:{port}/hook"),
         cert,
         seen,
+        status,
     }
 }
 

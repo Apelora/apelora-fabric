@@ -595,9 +595,34 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
 
    Good: a number above `0` after any change, such as a sign-in. `0` after a change means no worker runs the relay: check that no worker has `APELORA_OUTBOX_SINK=off`.
 
-2. **Send the journal to your log collection,** so that a copy of each entry leaves the Apelora host. With `APELORA_LOG_FORMAT=json` (set by the install guide), each line is one JSON object.
+2. **Send the trail to your log collection,** so that a copy of each entry leaves the Apelora host. There are two ways, and you can use both:
 
-3. **Export the trail regularly** to storage that cannot be changed afterwards. For one day, with your personal token (it needs permission to read the audit trail):
+   - **Straight from Apelora.** The worker sends each entry in full to your collector, keeps it until the collector has taken it, and an alert tells you when that stops working. Your collector must accept JSON over HTTPS. Steps 3 and 4 set this up. They need a release after `v0.1.0-alpha.36`.
+   - **Through the journal.** Forward the worker's journal with the tool your organisation uses. With `APELORA_LOG_FORMAT=json` (set by the install guide), each line is one JSON object. The lines leave out the details of an entry. Go on with step 5.
+
+3. **Give the worker the collector's address.** On every host that runs a worker, add these lines to `/etc/apelora/apelora.env`, with your own values:
+
+   ```sh
+   APELORA_AUDIT_STREAM_URL=https://logs.example.org:8443/apelora
+   APELORA_AUDIT_STREAM_TOKEN=paste-the-token-here
+   ```
+
+   The token is sent as `Authorization: Bearer …`. If your collector wants a user name and password, write `APELORA_AUDIT_STREAM_TOKEN="Basic …"`, with the Base64 form of `user:password`. Leave the line out if the collector asks for nothing. If its certificate comes from your own certificate authority, that authority must be in the trust bundle (section 3.5).
+
+   Then restart the worker:
+
+   ```sh
+   systemctl restart apelora-deployment-worker
+   journalctl -u apelora-deployment-worker --since -1min | grep 'outbox relay started'
+   ```
+
+   Good: a line that names `log and audit stream`. If the worker does not start, its log names the setting that is wrong.
+
+4. **Check that entries arrive.** Sign in to the Fabric Console, then look for that entry in your collector. You should see an object with `"topic": "audit.recorded"`, the `action`, who acted (`actor`, `actorName`) and the `target`. Sort by `id`: an entry that was sent again can arrive late, or twice with the same `eventId`. Seals arrive as `"topic": "audit.sealed"`. Keep those for as long as you keep the trail.
+
+   Nothing arrives? See [The outbox backlog grows](../runbooks/troubleshooting.md#the-outbox-backlog-grows).
+
+5. **Export the trail regularly** to storage that cannot be changed afterwards. For one day, with your personal token (it needs permission to read the audit trail):
 
    ```sh
    DAY=2026-12-11
@@ -608,7 +633,7 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
 
    Good: one line per event of that day. The export itself is recorded as `audit.exported`. On macOS, replace the `date` part with `$(date -u -j -v+1d -f %F "$DAY" +%F)`.
 
-4. **Check the trail against its seals.** This step and the next need `v0.1.0-alpha.25` or later. The worker adds a seal over the new entries every ten minutes. Each seal's digest covers the entries and the seal before it, so a changed, removed or added entry no longer matches. As root on the Apelora host:
+6. **Check the trail against its seals.** This step and the next need `v0.1.0-alpha.25` or later. The worker adds a seal over the new entries every ten minutes. Each seal's digest covers the entries and the seal before it, so a changed, removed or added entry no longer matches. As root on the Apelora host:
 
    ```sh
    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane audit verify'
@@ -616,13 +641,13 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
 
    Good: `The audit trail matches its seals.` `No seals yet` is normal in the first ten to twenty minutes. The worker does this check once a day by itself, and the alert [The audit trail was altered](../runbooks/alerts.md#the-audit-trail-was-altered) reports a mismatch.
 
-5. **Compare with a seal from your log collection.** Whoever has the database owner's rights could write new seals too, but not the copies that left the host. Find a seal in the log:
+7. **Compare with a seal from your log collection.** Whoever has the database owner's rights could write new seals too, but not the copies that left the host. Find a seal in the log:
 
    ```sh
    journalctl -u apelora-deployment-worker --since -1d | grep audit.sealed | tail -1
    ```
 
-   Take the numbers from its `seal` and `digest` fields, from the copy in your log collection, and give them to the check:
+   If the worker sends the trail to your collector, search there for `audit.sealed` instead. Take the numbers from its `seal` and `digest` fields, from the copy in your log collection, and give them to the check:
 
    ```sh
    SEAL=12
@@ -630,7 +655,7 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
    bash -c 'set -a; . /etc/apelora/apelora.env; set +a; exec /usr/local/bin/apelora-control-plane audit verify --expect "$1:$2"' verify "$SEAL" "$DIGEST"
    ```
 
-   Good: the same answer as in step 4. After you restored the database from a backup, newer seals from the log no longer match: use one from before the backup.
+   Good: the same answer as in step 6. After you restored the database from a backup, newer seals from the log no longer match: use one from before the backup.
 
 ## 9. Backups of the database
 
@@ -807,7 +832,7 @@ Say these plainly to anyone who asks how the installation is protected.
 - **No secret store** in `v0.1.0-alpha.25` and earlier. Later releases keep the secrets of applications encrypted in the database (section 2.4). Inside the instance a secret is a file that only its program's user and `root` can read, on the instance's own disk. Whoever may deploy an application can also deploy a program that reads its secrets. Apelora's own secrets are files on the Apelora host, protected by their owners and modes.
 - **No connection to an outside secret manager.**
 - **No tamper evidence for the audit trail** in `v0.1.0-alpha.24` and earlier. Later releases seal it (section 8). A change within the ten to twenty minutes before an entry is sealed is not found, nor is a chain written again by the database owner unless you compare it with a seal from your log collection.
-- **No retention period for the audit trail.** Entries are kept for ever. Nothing streams them to log collection other than the worker's log lines.
+- **No retention period for the audit trail.** Entries are kept for ever. In `v0.1.0-alpha.36` and earlier, only the worker's log lines carry them to your log collection. Later releases can send each entry in full (section 8).
 - **No encryption at rest by Apelora.** The database and the volumes are as encrypted as the disks under them (section 1.4). Apelora holds no keys for them, and cannot use a separate key for each tenant. Backups can be encrypted (section 9).
 - **The OVN tunnels between servers are not encrypted.** Keep them on a private network.
 - **No automatic removal of people who leave.** See section 6.1.
@@ -853,6 +878,7 @@ The settings this page changes, in the file where they belong. Every setting is 
 | [`APELORA_CONSOLE_UID`](../architecture/SETTINGS.md#apelora_console_uid) | not `0` | `1000` | `control-plane.env` |
 | [`APELORA_ALLOWED_ORIGINS`](../architecture/SETTINGS.md#apelora_allowed_origins) | not set, with one host name per screen | none | none |
 | [`APELORA_OUTBOX_SINK`](../architecture/SETTINGS.md#apelora_outbox_sink) | `log` on at least one worker | `log` | `apelora.env` |
+| [`APELORA_AUDIT_STREAM_URL`](../architecture/SETTINGS.md#apelora_audit_stream_url), [`APELORA_AUDIT_STREAM_TOKEN`](../architecture/SETTINGS.md#apelora_audit_stream_token) | your log collector's address and token | not set | `apelora.env` |
 | [`APELORA_DB_BACKUP_DIR`](../architecture/SETTINGS.md#apelora_db_backup_dir) | the backup directory | none | `control-plane.env` |
 | [`APELORA_RESTORE_DRILL_RECORD`](../architecture/SETTINGS.md#apelora_restore_drill_record) | the drill's result file | none | `apelora.env` |
 | [`APELORA_METRICS_ADDR`](../architecture/SETTINGS.md#apelora_metrics_addr) | `off`, or a loopback address | `off` | `control-plane.env` |
@@ -867,6 +893,7 @@ Both services read `apelora.env`. Only the control plane reads `control-plane.en
 - **What has run.** The published `v0.1.0-alpha.16` was installed by the install guide on Debian 13, with systemd 257, Debian's PostgreSQL 17 and NGINX 1.26, in a container on a workstation, with the simulated cluster instead of Incus. On it, the commands of this page were run as written: the firewall and the listener list, the unit confinement and its score, the worker's drop-in, the file modes, the headers and the redirect through the example proxy, the two database roles and the refused audit change, turning API tokens off and the way back in, the Metrics Reader identity, the mirror settings' log lines, the audit export, and the backup timers and directory.
 - **Tried on a workstation build.** The refusals of plain HTTP and of a database without `verify-full`, and the access policies, against a control plane built from the source with PostgreSQL 18.
 - **Changed since that run, and checked by the control plane's tests only** (against PostgreSQL 18, with the simulated cluster): the multi-factor policy's *infrastructure* option no longer covers reads, metrics and alerts, so the metrics collector keeps scraping, and the policy and its last multi-factor provider cannot be removed in a way that would lock everyone out (section 6.3); a misspelt `APELORA_LEGACY_TOKENS` stops the control plane at start, and `token list` prints `expired` for an expired token (section 5.3).
+- **Sending the audit trail to a log collector** (section 8, steps 3 and 4) ran on a workstation, with a real collector over HTTPS, a private certificate authority and a user name and password. Entries arrived in full, waited while the collector was stopped, and followed when it was back. It has not run for weeks, nor against a hosted log service.
 - **Not run for this page.** A production host, PostgreSQL on another server, the Incus commands of sections 3.4, 3.5 and 12, a real image mirror, a backup and its drill, a volume export, and sign-in through a real identity provider. Those steps repeat the pages they link to, whose own *Before you rely on it* lists say what was tried.
 - Treat your first hardened installation as an evaluation, and report what you find.
 

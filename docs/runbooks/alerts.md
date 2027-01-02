@@ -239,7 +239,8 @@ The oldest undelivered message in the outbox (audit copies, alert notifications)
 
 1. that a worker holds the `outbox-relay` role;
 2. that `APELORA_OUTBOX_SINK` is not `off`;
-3. the **Channels** tab for failing webhooks.
+3. the **Channels** tab for failing webhooks;
+4. your log collector, if `APELORA_AUDIT_STREAM_URL` is set: entries wait until it takes them.
 
 See [The outbox backlog grows](troubleshooting.md#the-outbox-backlog-grows).
 

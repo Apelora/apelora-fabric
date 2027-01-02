@@ -1262,7 +1262,31 @@ Where the outbox relay sends audit messages. The same relay delivers alert notif
 - **Allowed values:** `log` writes them as log lines. `off` runs no relay on this worker: no audit messages and no alert notifications from it.
 - **Example:** `off`
 - **If it is wrong:** Another value: the worker refuses to start. Off on every worker: messages wait, and the outbox and leader alerts fire.
-- **Related:** `APELORA_ALERT_SECRET_<NAME>`
+- **Related:** `APELORA_ALERT_SECRET_<NAME>`, `APELORA_AUDIT_STREAM_URL`
+
+### `APELORA_AUDIT_STREAM_URL`
+
+Your log collector's address. The worker sends every audit entry and every seal there, in full, one HTTPS POST with a JSON object each. The Console never shows its value.
+
+- **Read by:** worker
+- **Required:** No
+- **Default:** None
+- **Allowed values:** An `https://` address, without a user name or password. `http://` only for a collector on the worker's own host (`localhost` or a loopback address).
+- **Example:** `https://logs.example.org:8443/apelora`
+- **If it is wrong:** Not such an address, or set together with `APELORA_OUTBOX_SINK=off`: the worker refuses to start. A collector that does not answer 2xx: entries wait, and the outbox alert fires.
+- **Related:** `APELORA_AUDIT_STREAM_TOKEN`, `APELORA_OUTBOX_SINK`, `APELORA_CA_BUNDLE`
+
+### `APELORA_AUDIT_STREAM_TOKEN`
+
+What the worker sends in the `Authorization` header to the log collector. The Console never shows its value.
+
+- **Read by:** worker
+- **Required:** No
+- **Default:** None: no such header
+- **Allowed values:** One word is sent as `Bearer <word>`. With a space in it, the value is sent as it is, for collectors that want another scheme.
+- **Example:** `Basic <base64 of user:password>`
+- **If it is wrong:** Set without the address, or with characters a header cannot hold: the worker refuses to start. Refused by the collector: entries wait, with the reason `the collector answered 401`.
+- **Related:** `APELORA_AUDIT_STREAM_URL`
 
 ### `APELORA_ALERT_SECRET_<NAME>`
 

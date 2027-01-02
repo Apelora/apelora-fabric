@@ -61,7 +61,7 @@ The *outbox* is a table of messages waiting to be delivered. A change, its audit
 - replication between planes;
 - alert and webhook delivery.
 
-The `outbox` table comes from migration 0022. Every audit row writes one message in the same statement. The relay runs in the worker that holds the `outbox-relay` leader lease, and delivers the oldest messages first, with backoff, to a pluggable *sink*. Audit messages go to the log sink, one log line each. Alert notifications go to webhooks through the same outbox, with the topic `alert`. Replication to other planes is a later sink.
+The `outbox` table comes from migration 0022. Every audit row writes one message in the same statement. The relay runs in the worker that holds the `outbox-relay` leader lease, and delivers alerts first and then the oldest messages, with backoff, to a pluggable *sink*. Audit messages go to the log sink, one log line each, and in full to the organisation's log collector when `APELORA_AUDIT_STREAM_URL` is set ([ADR 0042](../adr/0042-the-audit-trail-is-sent-to-the-log-collection.md)). Alert notifications go to webhooks through the same outbox, with the topic `alert`. Replication to other planes is a later sink.
 
 ```mermaid
 flowchart LR
@@ -73,6 +73,7 @@ flowchart LR
   end
   TX --> R["Relay in one worker<br/>holder of the outbox-relay lease"]
   R -- "at least once, oldest first" --> S1["Log sink<br/>audit messages"]
+  R -- "when an address is set" --> S4["Log collector<br/>audit entries in full"]
   R -- "at least once, oldest first" --> S2["Webhooks<br/>alert notifications"]
   R -.-> S3["Copies for other planes<br/>later"]
 ```
