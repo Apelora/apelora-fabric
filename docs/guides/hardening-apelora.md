@@ -598,7 +598,7 @@ Apelora writes every change and every refusal to its audit trail, in the same tr
 
 2. **Send the trail to your log collection,** so that a copy of each entry leaves the Apelora host. There are two ways, and you can use both:
 
-   - **Straight from Apelora.** The worker sends each entry in full to your collector, keeps it until the collector has taken it, and an alert tells you when that stops working. Your collector must accept JSON over HTTPS. Steps 3 and 4 set this up. They need a release after `v0.1.0-alpha.36`.
+   - **Straight from Apelora.** The worker sends each entry in full to your collector, keeps it until the collector has taken it, and an alert tells you when that stops working. Your collector must accept JSON over HTTPS. Steps 3 and 4 set this up. They need `v0.1.0-alpha.37` or later.
    - **Through the journal.** Forward the worker's journal with the tool your organisation uses. With `APELORA_LOG_FORMAT=json` (set by the install guide), each line is one JSON object. The lines leave out the details of an entry. Go on with step 5.
 
 3. **Give the worker the collector's address.** On every host that runs a worker, add these lines to `/etc/apelora/apelora.env`, with your own values:
