@@ -8,6 +8,7 @@
 //         the test runs with LAYOUT=another-server)
 // only:   "another-server" or "upgrade": skipped in the other layouts of the test
 // values: the guide's example values and what this test uses instead ({name} is filled in at run time)
+// release: the block names a release; the test puts the newest published one there
 // good:   what the guide says a good answer looks like
 // secret: the output holds a credential and is never printed
 // again:  typed once more, after 30 s, when the output shows this; only for blocks that may run twice
@@ -50,7 +51,7 @@ export const PLAN = [
       { section: "", starts: "PROJECT=apelora", on: "member", values: { "UPLINK=uplink ": "UPLINK=incusbr0 ", "SERVICE_RANGE=10.0.20.160/28": "SERVICE_RANGE=198.18.100.0/28" } },
       { section: "1. Create the project", starts: 'incus project create "$PROJECT"', on: "member" },
       { section: "1. Create the project", starts: 'incus project show "$PROJECT"', on: "member", good: [/restricted: "true"/, /network: apelora-default/, /pool: local/] },
-      { section: "2. Keep replicas apart (placement)", starts: "TAG=", on: "member", good: [/\S/] },
+      { section: "2. Keep replicas apart (placement)", starts: "TAG=", on: "member", release: true, good: [/\S/] },
       { section: "3. Make the two client certificates", starts: "DIR=/root/apelora-incus", on: "host", good: [/Version: 3 \(0x2\)/, /Public-Key: \(384 bit\)/, /TLS Web Client Authentication/] },
       { section: "4. Trust them", starts: "scp /root/apelora-incus/deploy.crt", skip: "the test copies the two certificates itself", copy: "certificates" },
       { section: "4. Trust them", starts: "# on that member", on: "member", good: [/apelora-admin\s*│\s*client\s*│\s*NO/, /apelora-deploy\s*│\s*client\s*│\s*YES\s*│\s*apelora/] },

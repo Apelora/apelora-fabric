@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { pair, shellBlocks, withValues } from "./guide-blocks.mjs";
+import { pair, shellBlocks, withRelease, withValues } from "./guide-blocks.mjs";
 import { NETWORK, PLAN, UPGRADE } from "./install-guide-plan.mjs";
 
 const guide = [
@@ -34,11 +34,17 @@ test("an example value is replaced everywhere, and must be there", () => {
   assert.throws(() => withValues("a", { "10.0.0.1": "x" }), /no longer has the example value: 10\.0\.0\.1/);
 });
 
+test("the release a guide names becomes the newest published one", () => {
+  assert.equal(withRelease("TAG=v0.1.0-alpha.37        # the release\ncurl $TAG", "v0.1.0-alpha.36"), "TAG=v0.1.0-alpha.36        # the release\ncurl $TAG");
+  assert.throws(() => withRelease("TAG=$(curl x)", "v0.1.0"), /no longer names a release/);
+});
+
 for (const [layout, plan] of Object.entries({ install: PLAN, upgrade: UPGRADE })) for (const { guide: file, steps } of plan) {
   test(`${layout}: a step for every shell block of ${file}, ${steps[0].section || "values"} and on`, () => {
     for (const { block, step } of pair(shellBlocks(readFileSync(file, "utf8")), steps)) {
       assert.ok(step.skip || step.on, `line ${block.line} is neither run nor skipped with a reason`);
       withValues(block.code, step.values);
+      if (step.on && /^\s*TAG=v\d/m.test(block.code)) assert.ok(step.release, `line ${block.line} names a release, which may not be published yet`);
     }
   });
 }

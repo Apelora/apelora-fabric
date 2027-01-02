@@ -48,6 +48,13 @@ export function pair(blocks, steps) {
   return pairs;
 }
 
+/** The code with `tag` as the release it names: a guide names the next release shortly before that one is published. */
+export function withRelease(code, tag) {
+  const named = /^(\s*TAG=)v\d+\.\d+\.\d+[-.\w]*/m;
+  if (!named.test(code)) throw new Error("the guide no longer names a release here: TAG=v…");
+  return code.replace(named, (_, name) => name + tag);
+}
+
 /** The code with the guide's example values replaced. Each example must be there, or the guide changed. */
 export function withValues(code, values = {}) {
   let out = code;

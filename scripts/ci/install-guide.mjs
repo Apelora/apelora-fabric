@@ -15,7 +15,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pair, shellBlocks, withValues } from "./guide-blocks.mjs";
+import { pair, shellBlocks, withRelease, withValues } from "./guide-blocks.mjs";
 import { busyModules } from "./busy-modules.mjs";
 import { PLAN, UPGRADE } from "./install-guide-plan.mjs";
 
@@ -317,7 +317,7 @@ async function guide({ guide: file, steps }) {
     }
     const at = Date.now();
     const values = Object.fromEntries(Object.entries(step.values ?? {}).map(([k, v]) => [k, fill(v)]));
-    const code = LAYOUT === "upgrade" && step.older ? fill(step.older) : withValues(block.code, values);
+    const code = LAYOUT === "upgrade" && step.older ? fill(step.older) : withValues(step.release ? withRelease(block.code, ctx.newest) : block.code, values);
     const type = () => shells[step.on].block(code, step.input ? `${ctx[step.input]}\n` : "");
     let out = await type();
     if (step.again?.test(out)) {
